@@ -47,8 +47,8 @@ None. Generation failed before provider planning and customer resource creation.
 - Documentation convention checks and `git diff --check` passed.
 - CI run `46175200469` passed all seven checks; automated review found no
   findings at implementation head `6fbec8a`.
-- Fresh-head CI for this evidence update, protected release, and the next hosted
-  plan-only run are pending.
+- Evidence head `08dd7df` passed all seven checks in CI run `46175678542`.
+- Protected release and the next hosted plan-only run are pending.
 
 ## Observed result
 

@@ -13,10 +13,10 @@ path is undeclared. Other target/type/output mismatches remain fail-closed.
 Focused regressions and full `make verify` pass (2,120 tests, Ruff, Actions
 configuration, OpenAPI, and Compose syntax); documentation and diff checks
 also pass. CI run `46175200469` passed all seven checks, and automated review
-found no issues at implementation head `6fbec8a`. This documentation update
-needs fresh-head CI; protected deployment and the next hosted plan-only run
-remain pending. No Nova customer workload has been applied, operated,
-destroyed, or certified.
+found no issues at implementation head `6fbec8a`; CI run `46175678542` passed
+all seven checks at evidence head `08dd7df`. Protected deployment and the next
+hosted plan-only run remain pending. No Nova customer workload has been
+applied, operated, destroyed, or certified.
 
 ## 28 November 2026 — deployed v31 and v32 credential-feedback work
 

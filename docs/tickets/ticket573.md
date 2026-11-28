@@ -54,7 +54,7 @@ strict validation for ambiguous or mismatched references.
       normalized to the canonical provider output path.
 - [x] Wrong target, wrong type, multiple databases/consumers, and unrelated
       secret paths remain unchanged and fail normal contract validation.
-- [ ] Focused tests, full verification, documentation checks, and required CI
+- [x] Focused tests, full verification, documentation checks, and required CI
       pass; no manual local clean-room stack is run.
 - [ ] One fresh post-deployment hosted plan-only result is recorded while the
       customer revision remains unapproved and no workload is applied/destroyed.
@@ -64,10 +64,10 @@ strict validation for ambiguous or mismatched references.
 The normalization is limited to an undeclared output on a typed secret
 reference already targeting the single RDS resource from the single Lambda
 `*_SECRET_ARN` variable. Synthetic regression tests and full local verification
-pass. Final-head CI run `46175200469` passed all seven checks and automated
-review found no findings for implementation head `6fbec8a`; this documentation
-update still requires fresh-head CI. Deployment and the next hosted plan-only
-result remain pending.
+pass. Implementation-head CI run `46175200469` passed all seven checks and automated
+review found no findings for implementation head `6fbec8a`. CI run
+`46175678542` passed all seven checks for evidence head `08dd7df`; deployment
+and the next hosted plan-only result remain pending.
 
 ## Validation and evidence
 
@@ -83,6 +83,8 @@ post-deployment hosted plan-only request remain pending.
 - Documentation conventions and `git diff --check` passed.
 - CI run `46175200469` passed all seven checks; automated review found no
   findings at implementation head `6fbec8a`.
+- Updated evidence head `08dd7df` passed all seven checks in run
+  `46175678542`; no local Compose stack was started.
 - No manual local clean-room stack was started.
 
 ## Evidence files produced
