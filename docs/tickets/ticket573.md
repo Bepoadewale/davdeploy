@@ -64,8 +64,10 @@ strict validation for ambiguous or mismatched references.
 The normalization is limited to an undeclared output on a typed secret
 reference already targeting the single RDS resource from the single Lambda
 `*_SECRET_ARN` variable. Synthetic regression tests and full local verification
-pass. CI, review, deployment, and the next hosted plan-only result remain
-pending.
+pass. Final-head CI run `46175200469` passed all seven checks and automated
+review found no findings for implementation head `6fbec8a`; this documentation
+update still requires fresh-head CI. Deployment and the next hosted plan-only
+result remain pending.
 
 ## Validation and evidence
 
@@ -79,6 +81,8 @@ post-deployment hosted plan-only request remain pending.
 - Full `make verify`: 2,120 passed; Ruff, Actions configuration, OpenAPI, and
   Compose syntax passed.
 - Documentation conventions and `git diff --check` passed.
+- CI run `46175200469` passed all seven checks; automated review found no
+  findings at implementation head `6fbec8a`.
 - No manual local clean-room stack was started.
 
 ## Evidence files produced

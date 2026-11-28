@@ -45,8 +45,10 @@ None. Generation failed before provider planning and customer resource creation.
 - `GITHUB_PR_NUMBER=573 make verify` passed: 2,120 tests, Ruff, Actions
   configuration, OpenAPI snapshot, and Compose configuration syntax.
 - Documentation convention checks and `git diff --check` passed.
-- Final CI, review, protected release, and the next hosted plan-only run are
-  pending.
+- CI run `46175200469` passed all seven checks; automated review found no
+  findings at implementation head `6fbec8a`.
+- Fresh-head CI for this evidence update, protected release, and the next hosted
+  plan-only run are pending.
 
 ## Observed result
 
