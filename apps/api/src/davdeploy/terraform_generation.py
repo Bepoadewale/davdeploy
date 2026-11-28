@@ -308,6 +308,8 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "observed_resource_type chosen from the validated AWS resource type string, an optional "
     "secret_reference_location from a fixed location category, and an optional "
     "credential_value_category from a fixed vocabulary, and optional "
+    "credential_location_category from lambda_environment_variable/"
+    "lambda_environment_entry/database_password_argument/resource_argument, plus optional "
     "plan_access_failure_category from unsupported_resource_type/unsafe_resource_scope/"
     "unsafe_resource_reference/no_supported_resources, plus optional "
     "target_resource_category/consumer_resource_category from "
@@ -320,6 +322,8 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "credential_value_category is present, treat it only as a class such as password_field, "
     "secret_field, token_field, credential_field, or authorization_field; correct the category "
     "using its fixed guidance without asking for or echoing the field name or value. If "
+    "credential_location_category is present, use its fixed location guidance; the category "
+    "contains no argument key or value. "
     "secret_reference_location is "
     "lambda_environment_variable_name, rename only the environment variable to end in "
     "_SECRET_ARN. If it is lambda_other_argument, move the typed reference to the allowed Lambda "
@@ -342,7 +346,7 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "profile; preserve every trusted application requirement, and "
     "report a limitation if no supported shape satisfies it."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v35"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v36"
 
 _REFERENCE_VALUE_TYPE_CATEGORIES = frozenset(
     {"resource_name", "aws_arn", "aws_queue_url", "https_url", "secret_reference", "other"}
@@ -634,6 +638,31 @@ _RESOURCE_CREDENTIAL_CATEGORY_GUIDANCE = {
     ),
     "sensitive_field": _RESOURCE_CREDENTIAL_GUIDANCE,
 }
+_CREDENTIAL_LOCATION_GUIDANCE = {
+    "lambda_environment_variable": (
+        "The rejected credential is in a Lambda environment variables map. Preserve the Lambda, "
+        "replace only that credential value with the exact typed secret_reference object shown "
+        "in the task, and use an environment variable name ending in _SECRET_ARN. Remove the "
+        "literal value; do not copy it into another variable."
+    ),
+    "lambda_environment_entry": (
+        "The rejected credential is in a Lambda environment entry. Preserve the Lambda and its "
+        "required behavior; use the supported environment variables map with a _SECRET_ARN name "
+        "and exact typed secret_reference object, or report the limitation. Remove the literal."
+    ),
+    "database_password_argument": (
+        "The rejected credential is on an RDS resource. Preserve the database, enable its "
+        "AWS-managed master secret, declare the supported secret ARN output, and do not set a "
+        "password argument. A Lambda may receive the typed secret reference only in a "
+        "_SECRET_ARN environment variable."
+    ),
+    "resource_argument": (
+        "The rejected credential is in a resource argument with no supported secret-reference "
+        "location. Remove the literal and preserve the requirement by using only the documented "
+        "AWS-managed RDS secret to Lambda _SECRET_ARN flow; otherwise report the limitation."
+    ),
+}
+_CREDENTIAL_LOCATION_CATEGORIES = frozenset(_CREDENTIAL_LOCATION_GUIDANCE)
 _RESOURCE_RESERVED_TAG_GUIDANCE = (
     "Remove every tag whose key starts with DavDeploy. Trusted execution code adds the "
     "required ownership tags."
@@ -720,6 +749,7 @@ _ALLOWED_FEEDBACK_GUIDANCE = frozenset(
         _RESOURCE_EXPRESSION_GUIDANCE,
         _RESOURCE_CREDENTIAL_GUIDANCE,
         *_RESOURCE_CREDENTIAL_CATEGORY_GUIDANCE.values(),
+        *_CREDENTIAL_LOCATION_GUIDANCE.values(),
         _RESOURCE_RESERVED_TAG_GUIDANCE,
         _RESOURCE_OUTPUT_GUIDANCE,
         *_SECRET_REFERENCE_LOCATION_GUIDANCE.values(),
@@ -836,6 +866,15 @@ class NovaTerraformGenerationFailed(ModelGatewayUnavailable):
                 and credential_category in CREDENTIAL_VALUE_CATEGORIES
             ):
                 sanitized["credential_value_category"] = credential_category
+            credential_location = item.get("credential_location_category")
+            if (
+                isinstance(credential_location, str)
+                and credential_location in _CREDENTIAL_LOCATION_CATEGORIES
+            ):
+                sanitized["credential_location_category"] = credential_location
+                sanitized["credential_location_guidance"] = _CREDENTIAL_LOCATION_GUIDANCE[
+                    credential_location
+                ]
             plan_access_category = item.get("plan_access_failure_category")
             if isinstance(plan_access_category, str) and plan_access_category in _PLAN_ACCESS_GUIDANCE:
                 sanitized["plan_access_failure_category"] = plan_access_category
@@ -1152,11 +1191,94 @@ def _sanitize_pydantic_feedback(
             if isinstance(category, str) and category in CREDENTIAL_VALUE_CATEGORIES:
                 entry["credential_value_category"] = category
                 entry["guidance"] = _RESOURCE_CREDENTIAL_CATEGORY_GUIDANCE[category]
+                location = _credential_location_category(normalized_output, cause.resource_type)
+                if location is not None:
+                    entry["credential_location_category"] = location
+                    entry["credential_location_guidance"] = _CREDENTIAL_LOCATION_GUIDANCE[
+                        location
+                    ]
             if re.fullmatch(r"aws_[a-z0-9_]{2,120}", cause.resource_type):
                 entry["observed_resource_type"] = cause.resource_type
         entry["field"] = feedback_field
         feedback.append(entry)
     return feedback or [{"code": "invalid", "field": "proposal"}]
+
+
+def _credential_location_category(output: Any, resource_type: str) -> str | None:
+    """Classify a credential location without returning field names or values."""
+    if not isinstance(output, dict) or not isinstance(output.get("resources"), list):
+        return None
+    resources = output["resources"]
+    markers = (
+        "password",
+        "passwd",
+        "secret",
+        "credential",
+        "apikey",
+        "token",
+        "accesstoken",
+        "refreshtoken",
+        "idtoken",
+        "authtoken",
+        "sessiontoken",
+        "privatekey",
+        "accesskey",
+        "bearertoken",
+        "authorization",
+        "proxyauthorization",
+        "httpauthorization",
+    )
+
+    for resource in resources:
+        if not isinstance(resource, dict) or resource.get("resource_type") != resource_type:
+            continue
+        arguments = resource.get("arguments")
+        if not isinstance(arguments, dict):
+            continue
+        if resource_type == "aws_lambda_function":
+            environment = arguments.get("environment")
+            if isinstance(environment, list):
+                for block in environment:
+                    if not isinstance(block, dict):
+                        continue
+                    variables = block.get("variables")
+                    if isinstance(variables, dict) and any(
+                        isinstance(name, str)
+                        and any(
+                            marker in "".join(c for c in name.casefold() if c.isalnum())
+                            for marker in markers
+                        )
+                        and not (
+                            isinstance(value, dict)
+                            and value.get("kind") == "resource_reference"
+                            and value.get("value_type") == "secret_reference"
+                        )
+                        for name, value in variables.items()
+                    ):
+                        return "lambda_environment_variable"
+                    if isinstance(block.get("name"), str) and "value" in block:
+                        name = "".join(
+                            c for c in block["name"].casefold() if c.isalnum()
+                        )
+                        value = block["value"]
+                        if any(marker in name for marker in markers) and not (
+                            isinstance(value, dict)
+                            and value.get("kind") == "resource_reference"
+                            and value.get("value_type") == "secret_reference"
+                        ):
+                            return "lambda_environment_entry"
+            return "resource_argument"
+        if resource_type in {"aws_db_instance", "aws_rds_cluster"} and any(
+            isinstance(name, str)
+            and any(
+                marker in "".join(c for c in name.casefold() if c.isalnum())
+                for marker in ("password", "passwd")
+            )
+            for name in arguments
+        ):
+            return "database_password_argument"
+        return "resource_argument"
+    return None
 
 
 def _reference_type_mismatch_categories(output: Any) -> dict[str, str]:

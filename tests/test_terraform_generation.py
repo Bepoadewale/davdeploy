@@ -14,6 +14,7 @@ from davdeploy.model_gateway import (
 )
 from davdeploy.nova_plan_access import SUPPORTED_PLAN_RESOURCE_TYPES
 from davdeploy.terraform_generation import (
+    _CREDENTIAL_LOCATION_GUIDANCE,
     _GRAPH_VALIDATION_FEEDBACK,
     _HEALTH_PAYLOAD_SIZE_GUIDANCE,
     _HEALTH_TARGET_COMPATIBILITY_GUIDANCE,
@@ -198,7 +199,7 @@ def test_nova_generation_uses_typed_contract_and_stays_plan_only():
     assert "append a numeric suffix such as -2 or -3" in document["task"]
     assert "stay within 24 characters" in document["task"]
     assert "without weakening customer requirements or inventing resource IDs" in document["task"]
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v35"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v36"
     assert "master_user_secret[0].secret_arn" in document["task"]
     assert _HEALTH_TARGET_COMPATIBILITY_GUIDANCE in document["task"]
     assert _LAMBDA_HEALTH_ASSERTION_EXAMPLES in document["task"]
@@ -1386,7 +1387,19 @@ def test_nova_repairs_literal_credential_with_managed_database_secret_reference(
 
     def invalid(request, document):
         result = _valid_proposal(request, document)
-        result["resources"][0]["arguments"]["db_secret"] = secret_value
+        result["resources"] = [
+            {
+                "resource_id": "api",
+                "resource_type": "aws_lambda_function",
+                "name": "api",
+                "arguments": {
+                    "environment": [
+                        {"variables": {"DATABASE_SECRET": secret_value}}
+                    ]
+                },
+                "rationale": "The application connects to its database.",
+            }
+        ]
         return result
 
     def repaired(request, document):
@@ -1441,6 +1454,8 @@ def test_nova_repairs_literal_credential_with_managed_database_secret_reference(
     feedback = gateway.calls[1][1]["validation_feedback"]
     assert feedback[0]["issue"] == "credential_value"
     assert feedback[0]["credential_value_category"] == "secret_field"
+    assert feedback[0]["credential_location_category"] == "lambda_environment_variable"
+    assert "replace only that credential value" in feedback[0]["credential_location_guidance"]
     assert "secret_reference" in feedback[0]["guidance"]
     assert "db_secret" not in str(feedback)
     assert secret_value not in str(gateway.calls[1][1])
@@ -1461,6 +1476,10 @@ def test_nova_repairs_literal_credential_with_managed_database_secret_reference(
     assert failure.value.failure_code == "proposal_invalid"
     assert failure.value.validation_feedback[0]["issue"] == "credential_value"
     assert failure.value.validation_feedback[0]["credential_value_category"] == "secret_field"
+    assert (
+        failure.value.validation_feedback[0]["credential_location_category"]
+        == "lambda_environment_variable"
+    )
     assert secret_value not in str(failure.value)
 
 
@@ -1557,7 +1576,7 @@ def test_resource_level_value_errors_receive_fixed_safe_guidance(resource_update
     with pytest.raises(ValidationError) as error:
         GeneratedDeploymentProposal.model_validate(invalid)
 
-    feedback = _sanitize_pydantic_feedback(error.value)
+    feedback = _sanitize_pydantic_feedback(error.value, invalid)
     if issue == "credential_value":
         assert feedback[0] == {
             "code": "value_error",
@@ -1566,6 +1585,10 @@ def test_resource_level_value_errors_receive_fixed_safe_guidance(resource_update
             "guidance": guidance,
             "observed_resource_type": "aws_s3_bucket",
             "credential_value_category": "secret_field",
+            "credential_location_category": "resource_argument",
+            "credential_location_guidance": _CREDENTIAL_LOCATION_GUIDANCE[
+                "resource_argument"
+            ],
         }
         assert "db_secret" not in str(feedback)
         assert "private-value" not in str(feedback)
@@ -1603,7 +1626,7 @@ def test_credential_feedback_uses_fixed_category_and_redacts_field_and_value(fie
     with pytest.raises(ValidationError) as error:
         GeneratedDeploymentProposal.model_validate(invalid)
 
-    feedback = _sanitize_pydantic_feedback(error.value)
+    feedback = _sanitize_pydantic_feedback(error.value, invalid)
     credential_feedback = next(item for item in feedback if item.get("issue") == "credential_value")
     assert credential_feedback == {
         "code": "value_error",
@@ -1612,6 +1635,8 @@ def test_credential_feedback_uses_fixed_category_and_redacts_field_and_value(fie
         "guidance": _RESOURCE_CREDENTIAL_CATEGORY_GUIDANCE[category],
         "observed_resource_type": "aws_ecs_cluster",
         "credential_value_category": category,
+        "credential_location_category": "resource_argument",
+        "credential_location_guidance": _CREDENTIAL_LOCATION_GUIDANCE["resource_argument"],
     }
     assert f"'{field_name}':" not in repr(feedback)
     assert raw_value not in str(feedback)
@@ -1633,6 +1658,8 @@ def test_credential_feedback_uses_fixed_category_and_redacts_field_and_value(fie
             {
                 **credential_feedback,
                 "credential_value_category": "untrusted-category",
+                "credential_location_category": "private-field-name",
+                "credential_location_guidance": "private generated field name leaked",
                 "observed_resource_type": field_name,
                 "field_name": field_name,
                 "value": raw_value,
@@ -1647,6 +1674,7 @@ def test_credential_feedback_uses_fixed_category_and_redacts_field_and_value(fie
     )
     assert f"'{field_name}':" not in repr(hostile.validation_feedback)
     assert raw_value not in str(hostile.validation_feedback)
+    assert "private generated field name leaked" not in str(hostile.validation_feedback)
 
 
 @pytest.mark.parametrize(
@@ -1860,7 +1888,7 @@ def test_reference_type_mismatch_stays_strict_and_gets_actionable_bounded_repair
     assert "value_type must exactly equal that output's value_type" in task
     assert "SQS output queue_url/aws_queue_url" in task
     assert "Lambda output arn/aws_arn" in task
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v35"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v36"
 
     rejecting_gateway = SequenceGateway([invalid, invalid])
     with pytest.raises(NovaTerraformGenerationFailed) as failure:
