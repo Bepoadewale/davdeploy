@@ -226,7 +226,14 @@ _TYPED_REFERENCE_REPAIR_GUIDANCE = (
     "output arn/aws_arn -> function_name reference/aws_arn; SQS output queue_url/aws_queue_url "
     "-> QUEUE_URL reference/aws_queue_url; RDS output "
     "master_user_secret[0].secret_arn/secret_reference -> Lambda "
-    "<NAME>_SECRET_ARN reference/secret_reference. Never infer a type from the consuming field."
+    "<NAME>_SECRET_ARN reference/secret_reference. Never infer a type from the consuming field. "
+    "When validation feedback includes target_resource_category, consumer_resource_category, "
+    "output_value_type_category, or reference_value_type_category, those labels are bounded "
+    "categories only; they contain no resource IDs, output names, argument paths, or values. "
+    "Use the categories to regenerate references with the exact same declared-output and "
+    "reference value type. Do not coerce, rename outputs, or change the selected architecture "
+    "to make the types appear compatible. If a category is `other` or the supported contract "
+    "does not establish a matching pair, preserve the requirement and report the limitation."
 )
 _HEALTH_TARGET_PAIR_GUIDANCE = {
     ("container_readiness", "aws_lambda_function"): _LAMBDA_CONTAINER_READINESS_GUIDANCE,
@@ -288,7 +295,12 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "field paths, allowlisted issue codes, trusted correction guidance, and an optional "
     "observed_resource_type chosen from the validated AWS resource type string, an optional "
     "secret_reference_location from a fixed location category, and an optional "
-    "credential_value_category from a fixed vocabulary. A credential category never contains "
+    "credential_value_category from a fixed vocabulary, and optional "
+    "target_resource_category/consumer_resource_category from "
+    "database/queue/function/event_binding/api/storage/identity/network/other, plus "
+    "output_value_type_category/reference_value_type_category from "
+    "resource_name/aws_arn/aws_queue_url/https_url/secret_reference/other. These categories "
+    "never contain generated resource IDs, output names, argument paths, or values. A credential category never contains "
     "the generated field name or value; follow its fixed guidance and do not repeat either. If "
     "credential_value_category is present, treat it only as a class such as password_field, "
     "secret_field, token_field, credential_field, or authorization_field; correct the category "
@@ -312,7 +324,45 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "within the fixed plan-access profile; preserve every trusted application requirement, and "
     "report a limitation if no supported shape satisfies it."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v32"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v33"
+
+_REFERENCE_VALUE_TYPE_CATEGORIES = frozenset(
+    {"resource_name", "aws_arn", "aws_queue_url", "https_url", "secret_reference", "other"}
+)
+_REFERENCE_RESOURCE_CATEGORIES = frozenset(
+    {"database", "queue", "function", "event_binding", "api", "storage", "identity", "network", "other"}
+)
+_REFERENCE_VALUE_TYPE_CATEGORY_BY_TYPE = {
+    "resource_name": "resource_name",
+    "aws_arn": "aws_arn",
+    "aws_queue_url": "aws_queue_url",
+    "https_url": "https_url",
+    "url": "https_url",
+    "secret_reference": "secret_reference",
+}
+_REFERENCE_RESOURCE_CATEGORY_BY_TYPE = {
+    "aws_db_instance": "database",
+    "aws_rds_cluster": "database",
+    "aws_rds_cluster_instance": "database",
+    "aws_dynamodb_table": "database",
+    "aws_sqs_queue": "queue",
+    "aws_lambda_function": "function",
+    "aws_lambda_event_source_mapping": "event_binding",
+    "aws_apigatewayv2_api": "api",
+    "aws_apigatewayv2_authorizer": "api",
+    "aws_apigatewayv2_deployment": "api",
+    "aws_apigatewayv2_integration": "api",
+    "aws_apigatewayv2_route": "api",
+    "aws_apigatewayv2_stage": "api",
+    "aws_s3_bucket": "storage",
+    "aws_iam_role": "identity",
+    "aws_iam_policy": "identity",
+    "aws_iam_role_policy": "identity",
+    "aws_iam_role_policy_attachment": "identity",
+    "aws_vpc": "network",
+    "aws_subnet": "network",
+    "aws_security_group": "network",
+}
 
 _MAX_VALIDATION_FEEDBACK = 12
 _ALLOWED_GENERATION_FAILURE_CODES = frozenset(
@@ -771,6 +821,14 @@ class NovaTerraformGenerationFailed(ModelGatewayUnavailable):
                 and credential_category in CREDENTIAL_VALUE_CATEGORIES
             ):
                 sanitized["credential_value_category"] = credential_category
+            for category_field in ("output_value_type_category", "reference_value_type_category"):
+                category = item.get(category_field)
+                if isinstance(category, str) and category in _REFERENCE_VALUE_TYPE_CATEGORIES:
+                    sanitized[category_field] = category
+            for category_field in ("target_resource_category", "consumer_resource_category"):
+                category = item.get(category_field)
+                if isinstance(category, str) and category in _REFERENCE_RESOURCE_CATEGORIES:
+                    sanitized[category_field] = category
             sanitized_feedback.append(sanitized)
         self.validation_feedback = tuple(sanitized_feedback)
 
@@ -920,7 +978,7 @@ class NovaTerraformGenerator:
                     normalized_output
                 )
             except ValidationError as error:
-                feedback = _sanitize_pydantic_feedback(error)
+                feedback = _sanitize_pydantic_feedback(error, normalized_output)
             else:
                 feedback = _trusted_context_feedback(
                     proposal, context, trusted_context_digest
@@ -987,7 +1045,9 @@ class NovaTerraformGenerator:
         }
 
 
-def _sanitize_pydantic_feedback(error: ValidationError) -> list[dict[str, str]]:
+def _sanitize_pydantic_feedback(
+    error: ValidationError, normalized_output: Any = None
+) -> list[dict[str, str]]:
     """Expose stable error codes, canonical schema paths, and fixed guidance."""
 
     feedback: list[dict[str, str]] = []
@@ -1008,6 +1068,12 @@ def _sanitize_pydantic_feedback(error: ValidationError) -> list[dict[str, str]]:
         guidance = _validation_guidance(safe_code, safe_field, cause)
         if guidance:
             entry["guidance"] = guidance
+        if (
+            issue == "reference_type_mismatch"
+            and isinstance(cause, ValueError)
+            and str(cause) == "reference must match a declared output type"
+        ):
+            entry.update(_reference_type_mismatch_categories(normalized_output))
         feedback_field = safe_field
         if (
             safe_code == "value_error"
@@ -1057,6 +1123,79 @@ def _sanitize_pydantic_feedback(error: ValidationError) -> list[dict[str, str]]:
         entry["field"] = feedback_field
         feedback.append(entry)
     return feedback or [{"code": "invalid", "field": "proposal"}]
+
+
+def _reference_type_mismatch_categories(output: Any) -> dict[str, str]:
+    """Return fixed semantic categories for the first safely resolvable mismatch.
+
+    The proposal is inspected only in memory. No IDs, output names, argument
+    paths, or model-supplied values are copied into feedback.
+    """
+    if not isinstance(output, dict) or not isinstance(output.get("resources"), list):
+        return {}
+    resources = output["resources"]
+    by_id: dict[str, dict[str, Any]] = {}
+    for resource in resources:
+        if not isinstance(resource, dict) or not isinstance(resource.get("resource_id"), str):
+            return {}
+        resource_id = resource["resource_id"]
+        if resource_id in by_id:
+            return {}
+        by_id[resource_id] = resource
+
+    def references(value: Any):
+        pending = [value]
+        visited = 0
+        while pending and visited < 2048:
+            current = pending.pop()
+            visited += 1
+            if isinstance(current, dict):
+                if current.get("kind") == "resource_reference":
+                    yield current
+                else:
+                    pending.extend(reversed(tuple(current.values())))
+            elif isinstance(current, list):
+                pending.extend(reversed(current))
+
+    for consumer in resources:
+        arguments = consumer.get("arguments")
+        if not isinstance(arguments, (dict, list)):
+            continue
+        for reference in references(arguments):
+            resource_id = reference.get("resource_id")
+            output_name = reference.get("output_name")
+            target = by_id.get(resource_id) if isinstance(resource_id, str) else None
+            outputs = target.get("outputs") if isinstance(target, dict) else None
+            if not isinstance(outputs, list) or not isinstance(output_name, str):
+                continue
+            matches = [
+                item
+                for item in outputs
+                if isinstance(item, dict) and item.get("name") == output_name
+            ]
+            if len(matches) != 1:
+                continue
+            declared_type = matches[0].get("value_type")
+            reference_type = reference.get("value_type")
+            if declared_type == reference_type:
+                continue
+            target_type = target.get("resource_type")
+            consumer_type = consumer.get("resource_type")
+            return {
+                "target_resource_category": _REFERENCE_RESOURCE_CATEGORY_BY_TYPE.get(
+                    target_type, "other"
+                ),
+                "consumer_resource_category": _REFERENCE_RESOURCE_CATEGORY_BY_TYPE.get(
+                    consumer_type, "other"
+                ),
+                "output_value_type_category": _REFERENCE_VALUE_TYPE_CATEGORY_BY_TYPE.get(
+                    declared_type, "other"
+                ),
+                "reference_value_type_category": _REFERENCE_VALUE_TYPE_CATEGORY_BY_TYPE.get(
+                    reference_type, "other"
+                ),
+            }
+    return {}
 
 
 _RESOURCE_ARGUMENT_FEEDBACK = {
