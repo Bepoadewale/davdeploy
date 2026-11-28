@@ -57,7 +57,9 @@ still fails terminally if Nova does not return a valid proposal.
 - No local Compose stack was started; the fresh-runner integration proof is
   provided by the required GitHub Actions `local-e2e` check.
 - Documentation conventions and diff checks passed on the current draft contents.
-- Required GitHub CI and review: pending.
+- CI run `46181246173` passed all seven checks on head `661e8f905f96c2aa4fb6858f3dfca52dabedc765`.
+- Automated review completed on that head with no findings.
+- A documentation-only update records these results; its fresh merge-gate CI is pending.
 - Protected control-plane deployment and one fresh hosted v33 plan-only run:
   pending. Customer approval/apply/destroy/certification are explicitly out of scope.
 

@@ -35,7 +35,8 @@ report a limitation while strict contract validation remains in force.
 - [x] Repair feedback contains no generated resource IDs, output names, paths, or values.
 - [x] Strict mismatch rejection, bounded repair, and unknown-category fallback pass tests.
 - [x] Focused tests, full verification, and documentation checks pass.
-- [ ] Required GitHub CI and review pass.
+- [x] CI run `46181246173` passed all seven checks on evidence head `661e8f90`;
+      automated review completed with no findings.
 - [ ] Post-deployment unapproved hosted plan-only result is recorded; no workload is applied.
 
 ## Tests / validation performed
@@ -61,8 +62,9 @@ normalized proposal in memory, capped to one safely resolved mismatch, and
 sanitized against explicit category allowlists before being passed to Nova or
 persisted. Unknown categories become `other`. Exact type validation remains
 fail-closed. Focused tests, full verification, documentation conventions, and
-diff checks pass; required CI, review, protected deployment, and hosted v33
-plan-only verification remain pending.
+diff checks pass. The implementation/evidence head passed required CI and
+automated review; this documentation update still needs its merge-gate CI.
+Protected deployment and hosted v33 plan-only verification remain pending.
 
 See `docs/test/test574.md`. The hosted v32 run is not repeated; no workload
 resources or customer approval/apply/destroy/certification were created.
