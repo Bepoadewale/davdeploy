@@ -198,7 +198,7 @@ def test_nova_generation_uses_typed_contract_and_stays_plan_only():
     assert "append a numeric suffix such as -2 or -3" in document["task"]
     assert "stay within 24 characters" in document["task"]
     assert "without weakening customer requirements or inventing resource IDs" in document["task"]
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v32"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v33"
     assert "master_user_secret[0].secret_arn" in document["task"]
     assert _HEALTH_TARGET_COMPATIBILITY_GUIDANCE in document["task"]
     assert _LAMBDA_HEALTH_ASSERTION_EXAMPLES in document["task"]
@@ -1805,9 +1805,19 @@ def _typed_reference_proposal(request, document, value_type):
 
 
 def test_reference_type_mismatch_stays_strict_and_gets_actionable_bounded_repair():
-    invalid = lambda request, document: _typed_reference_proposal(
-        request, document, "resource_name"
-    )
+    def invalid(request, document):
+        output = _typed_reference_proposal(request, document, "resource_name")
+        output["resources"][0]["outputs"][0]["name"] = "private_customer_output_xyz"
+        output["resources"][1]["arguments"]["environment"][0]["variables"]["QUEUE_URL"][
+            "output_name"
+        ] = "private_customer_output_xyz"
+        output["resources"][1]["arguments"]["environment"][0]["variables"][
+            "private_customer_env_xyz"
+        ] = output["resources"][1]["arguments"]["environment"][0]["variables"].pop(
+            "QUEUE_URL"
+        )
+        return output
+
     repaired = lambda request, document: _typed_reference_proposal(
         request, document, "aws_queue_url"
     )
@@ -1837,15 +1847,20 @@ def test_reference_type_mismatch_stays_strict_and_gets_actionable_bounded_repair
             "guidance": _GRAPH_VALIDATION_FEEDBACK[
                 "reference must match a declared output type"
             ][1],
+            "target_resource_category": "queue",
+            "consumer_resource_category": "function",
+            "output_value_type_category": "aws_queue_url",
+            "reference_value_type_category": "resource_name",
         }
     ]
     assert "jobs-queue" not in str(feedback)
-    assert "resource_name" not in str(feedback)
+    assert "private_customer_output_xyz" not in str(feedback)
+    assert "private_customer_env_xyz" not in str(feedback)
     task = repair_document["task"]
     assert "value_type must exactly equal that output's value_type" in task
     assert "SQS output queue_url/aws_queue_url" in task
     assert "Lambda output arn/aws_arn" in task
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v32"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v33"
 
     rejecting_gateway = SequenceGateway([invalid, invalid])
     with pytest.raises(NovaTerraformGenerationFailed) as failure:
@@ -1858,6 +1873,40 @@ def test_reference_type_mismatch_stays_strict_and_gets_actionable_bounded_repair
         )
     assert failure.value.failure_code == "proposal_invalid"
     assert failure.value.validation_feedback[0]["issue"] == "reference_type_mismatch"
+
+
+def test_reference_type_feedback_maps_unrecognized_types_to_other_without_echoing_values():
+    def unknown_type(request, document):
+        output = _typed_reference_proposal(request, document, "private_customer_type_xyz")
+        output["resources"][0]["outputs"][0]["value_type"] = "private_output_type_xyz"
+        output["resources"][0]["outputs"][0]["name"] = "sensitive_output_xyz"
+        output["resources"][1]["arguments"]["environment"][0]["variables"]["QUEUE_URL"][
+            "output_name"
+        ] = "sensitive_output_xyz"
+        output["resources"][1]["arguments"]["environment"][0]["variables"][
+            "private_customer_env_xyz"
+        ] = output["resources"][1]["arguments"]["environment"][0]["variables"].pop(
+            "QUEUE_URL"
+        )
+        return output
+
+    gateway = SequenceGateway([unknown_type, unknown_type])
+    with pytest.raises(NovaTerraformGenerationFailed) as failure:
+        NovaTerraformGenerator(
+            gateway=gateway, max_output_tokens=800, timeout_seconds=30
+        ).generate(
+            approved_plan={"target": {"region": "us-east-1"}},
+            tenant=scope(),
+            source_revision="unknown-reference-type-1",
+        )
+
+    feedback = failure.value.validation_feedback
+    assert failure.value.failure_code == "proposal_invalid"
+    assert feedback[0]["output_value_type_category"] == "other"
+    assert feedback[0]["reference_value_type_category"] == "other"
+    assert "private_customer_type_xyz" not in str(feedback)
+    assert "private_output_type_xyz" not in str(feedback)
+    assert "sensitive_output_xyz" not in str(feedback)
 
 
 def test_unknown_reference_output_gets_specific_safe_feedback_and_stays_fail_closed():

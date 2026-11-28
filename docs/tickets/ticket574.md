@@ -1,6 +1,6 @@
 # ticket574 — Bounded Nova reference type mismatch feedback
 
-PR: pending
+PR: #574
 Branch: `fix/nova-reference-type-feedback-574`
 
 ## Problem / goal
@@ -17,13 +17,13 @@ report a limitation while strict contract validation remains in force.
   planning with sanitized `reference_type_mismatch` feedback.
 - No customer workload has been applied, approved, destroyed, or certified.
 
-## Research / references
+## Research / references used
 
 - `generated_deployment_contract.py` enforces declared outputs and exact type matches.
 - `terraform_generation.py` owns bounded repair feedback and prompt versioning.
 - `docs/test/test573.md` records the prior hosted attempt.
 
-## Work planned
+## Work planned for the PR
 
 - Add allowlisted semantic categories for mismatched declared output/reference types.
 - Keep identifiers, output names, argument paths and generated values out of feedback.
@@ -31,17 +31,44 @@ report a limitation while strict contract validation remains in force.
 
 ## Acceptance criteria
 
-- [ ] Mismatch categories are derived only from an in-memory proposal and fixed allowlists.
-- [ ] Repair feedback contains no resource IDs, output names, paths, or values.
-- [ ] Strict mismatch rejection, bounded repair, and unknown-category fallback pass tests.
-- [ ] Focused tests, full verification, documentation checks, and hosted CI pass.
+- [x] Mismatch categories are derived only from an in-memory proposal and fixed allowlists.
+- [x] Repair feedback contains no generated resource IDs, output names, paths, or values.
+- [x] Strict mismatch rejection, bounded repair, and unknown-category fallback pass tests.
+- [x] Focused tests, full verification, and documentation checks pass.
+- [ ] Required GitHub CI and review pass.
 - [ ] Post-deployment unapproved hosted plan-only result is recorded; no workload is applied.
 
-## Validation / evidence
+## Tests / validation performed
 
-Pending implementation. Runtime evidence will be recorded in `docs/test/test574.md`.
+Focused suites passed (163 tests). Full `make verify` passed with 2,121 tests,
+Ruff, Actions configuration, OpenAPI, and Compose configuration. Documentation
+conventions and diff checks passed on the current draft contents.
+
+## Evidence files produced
+
+- `docs/test/test574.md`
 
 ## Boundaries
 
 No raw model output, credential, plan value, customer approval, workload apply,
 destroy, or certification is part of this PR.
+
+## Acceptance status
+
+The feedback now adds only fixed categories for target resource, consumer
+resource, declared output type, and reference type. It is derived from the
+normalized proposal in memory, capped to one safely resolved mismatch, and
+sanitized against explicit category allowlists before being passed to Nova or
+persisted. Unknown categories become `other`. Exact type validation remains
+fail-closed. Focused tests, full verification, documentation conventions, and
+diff checks pass; required CI, review, protected deployment, and hosted v33
+plan-only verification remain pending.
+
+See `docs/test/test574.md`. The hosted v32 run is not repeated; no workload
+resources or customer approval/apply/destroy/certification were created.
+
+## Follow-up work
+
+After PR merge and the protected control-plane release, issue one fresh
+unapproved hosted v33 plan-only request and record its exact outcome. Do not
+apply or certify a customer workload.
