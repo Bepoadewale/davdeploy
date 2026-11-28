@@ -1,5 +1,23 @@
 # Implementation Status
 
+## 28 November 2026 — hosted v32 output-reference failure
+
+PR #572 merge `2b0d8e8a53f0adfe26d5180ab7e03404be0ec48a` is the current
+deployed source. One fresh, unapproved hosted v32 plan-only run
+`c5d6c546-5ac5-43c3-a907-a2c389caad7f` failed before Terraform planning with
+sanitized `unknown_reference_output` feedback after one bounded repair; no plan
+artifact or customer resources were produced. PR #573 extends the existing
+managed-RDS secret normalizer for only an unambiguous typed reference from one
+Lambda `*_SECRET_ARN` variable to the one declared RDS database when its output
+path is undeclared. Other target/type/output mismatches remain fail-closed.
+Focused regressions and full `make verify` pass (2,120 tests, Ruff, Actions
+configuration, OpenAPI, and Compose syntax); documentation and diff checks
+also pass. CI run `46175200469` passed all seven checks, and automated review
+found no issues at implementation head `6fbec8a`; CI run `46175678542` passed
+all seven checks at evidence head `08dd7df`. Protected deployment and the next
+hosted plan-only run remain pending. No Nova customer workload has been
+applied, operated, destroyed, or certified.
+
 ## 28 November 2026 — deployed v31 and v32 credential-feedback work
 
 PR #570 (`df861459eae1bf642227c3c897adb4b3bb078607`) is merged and deployed
