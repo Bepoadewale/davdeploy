@@ -29,10 +29,16 @@ None. No AWS API or customer workload request was made for this PR's tests.
 
 ## Observed result
 
-The focused suites passed 165 tests. Full `make verify` passed 2,123 tests,
+The focused suites passed 166 tests. Full `make verify` passed 2,124 tests,
 Ruff, Actions configuration, OpenAPI, and Compose syntax. Documentation
 conventions and diff checks passed. No local Compose stack was started; the
 fresh-runner `local-e2e` integration gate will run in GitHub Actions.
+
+Automated review found a P2 issue where a multi-Lambda proposal could classify
+the wrong Lambda. The sanitizer now uses the in-memory Pydantic resource index;
+a regression test verifies that a valid earlier Lambda does not mask the
+credential location on the failing Lambda. This change exposes no index,
+resource ID, field name, or value in feedback.
 
 ## Teardown
 

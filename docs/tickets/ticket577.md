@@ -55,8 +55,8 @@ No customer workload has been approved, applied, destroyed, or certified.
 
 ## Tests / validation performed
 
-Focused generation, plan-run, and customer-review suites passed 165 tests. Full
-`make verify` passed 2,123 tests, Ruff, Actions configuration, OpenAPI, and
+Focused generation, plan-run, and customer-review suites passed 166 tests. Full
+`make verify` passed 2,124 tests, Ruff, Actions configuration, OpenAPI, and
 Compose syntax. Documentation conventions and diff checks passed. See
 `docs/test/test577.md` for details.
 

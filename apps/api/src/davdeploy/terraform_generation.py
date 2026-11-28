@@ -1191,7 +1191,11 @@ def _sanitize_pydantic_feedback(
             if isinstance(category, str) and category in CREDENTIAL_VALUE_CATEGORIES:
                 entry["credential_value_category"] = category
                 entry["guidance"] = _RESOURCE_CREDENTIAL_CATEGORY_GUIDANCE[category]
-                location = _credential_location_category(normalized_output, cause.resource_type)
+                location = _credential_location_category(
+                    normalized_output,
+                    cause.resource_type,
+                    _resource_index_from_error(item.get("loc")),
+                )
                 if location is not None:
                     entry["credential_location_category"] = location
                     entry["credential_location_guidance"] = _CREDENTIAL_LOCATION_GUIDANCE[
@@ -1204,7 +1208,21 @@ def _sanitize_pydantic_feedback(
     return feedback or [{"code": "invalid", "field": "proposal"}]
 
 
-def _credential_location_category(output: Any, resource_type: str) -> str | None:
+def _resource_index_from_error(location: Any) -> int | None:
+    if (
+        isinstance(location, (tuple, list))
+        and len(location) > 1
+        and location[0] == "resources"
+        and type(location[1]) is int
+        and location[1] >= 0
+    ):
+        return location[1]
+    return None
+
+
+def _credential_location_category(
+    output: Any, resource_type: str, resource_index: int | None
+) -> str | None:
     """Classify a credential location without returning field names or values."""
     if not isinstance(output, dict) or not isinstance(output.get("resources"), list):
         return None
@@ -1229,9 +1247,22 @@ def _credential_location_category(output: Any, resource_type: str) -> str | None
         "httpauthorization",
     )
 
-    for resource in resources:
+    if resource_index is not None:
+        if resource_index >= len(resources):
+            return None
+        candidates = [resources[resource_index]]
+    else:
+        candidates = [
+            resource
+            for resource in resources
+            if isinstance(resource, dict) and resource.get("resource_type") == resource_type
+        ]
+        if len(candidates) != 1:
+            return None
+
+    for resource in candidates:
         if not isinstance(resource, dict) or resource.get("resource_type") != resource_type:
-            continue
+            return None
         arguments = resource.get("arguments")
         if not isinstance(arguments, dict):
             continue

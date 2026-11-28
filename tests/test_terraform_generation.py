@@ -1677,6 +1677,47 @@ def test_credential_feedback_uses_fixed_category_and_redacts_field_and_value(fie
     assert "private generated field name leaked" not in str(hostile.validation_feedback)
 
 
+def test_credential_location_feedback_uses_the_failing_resource_index():
+    invalid = proposal(
+        None,
+        {
+            "trusted_generation_context": {
+                "context_digest": "a" * 64,
+                "region": "us-east-1",
+            }
+        },
+    )
+    invalid["resources"] = [
+        {
+            "resource_id": "api-primary",
+            "resource_type": "aws_lambda_function",
+            "name": "api_primary",
+            "arguments": {},
+            "rationale": "Synthetic valid Lambda with no credentials.",
+        },
+        {
+            "resource_id": "api-worker",
+            "resource_type": "aws_lambda_function",
+            "name": "api_worker",
+            "arguments": {
+                "environment": [
+                    {"variables": {"PRIVATE_SECRET_FIELD": "private-value"}}
+                ]
+            },
+            "rationale": "Synthetic Lambda with an invalid credential.",
+        },
+    ]
+
+    with pytest.raises(ValidationError) as error:
+        GeneratedDeploymentProposal.model_validate(invalid)
+
+    feedback = _sanitize_pydantic_feedback(error.value, invalid)
+    assert feedback[0]["observed_resource_type"] == "aws_lambda_function"
+    assert feedback[0]["credential_location_category"] == "lambda_environment_variable"
+    assert "PRIVATE_SECRET_FIELD" not in str(feedback)
+    assert "private-value" not in str(feedback)
+
+
 @pytest.mark.parametrize(
     ("code", "location", "guidance"),
     [
