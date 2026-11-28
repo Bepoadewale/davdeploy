@@ -7,10 +7,14 @@ import hashlib
 import re
 from typing import Any
 
-from davdeploy.generated_deployment_contract import GeneratedDeploymentProposal
+from davdeploy.generated_deployment_contract import (
+    GENERATED_OUTPUT_PATH_PATTERN,
+    GeneratedDeploymentProposal,
+)
 from davdeploy.model_gateway import ModelGatewayUnavailable, model_input_digest
 
 _RESOURCE_ID = re.compile(r"^[a-z][a-z0-9-]{0,23}$")
+_OUTPUT_PATH = re.compile(GENERATED_OUTPUT_PATH_PATTERN)
 _LAMBDA_SECRET_ARN_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,62}_SECRET_ARN$")
 _SAFE_SOURCE_ID = re.compile(r"^[A-Za-z][A-Za-z0-9 _.-]{0,63}$")
 _SENSITIVE_SOURCE_ID = re.compile(
@@ -128,10 +132,14 @@ def _rewrite_typed_references(value: Any, mapping: dict[str, str]) -> Any:
 
 
 def normalize_managed_lambda_secret_reference(output: Any) -> Any:
-    """Replace one declared Lambda secret-ARN literal with the unique RDS secret ref.
+    """Bind one Lambda secret-ARN consumer to the unique managed RDS secret output.
 
     No value is logged or retained in the normalized result. Ambiguous or
-    unsupported shapes remain untouched for strict contract validation.
+    unsupported shapes remain untouched for strict contract validation. A
+    typed reference is normalized only when it already targets the sole RDS
+    resource, declares the secret-reference type, and names an undeclared
+    output; references to another resource or a declared output are left for
+    ordinary validation.
     """
     if not isinstance(output, dict) or not isinstance(output.get("resources"), list):
         return output
@@ -188,6 +196,14 @@ def normalize_managed_lambda_secret_reference(output: Any) -> Any:
         return output
 
     candidates: list[tuple[dict[str, Any], str]] = []
+    database_id = database.get("resource_id")
+    if not isinstance(database_id, str) or not _RESOURCE_ID.fullmatch(database_id):
+        return output
+    declared_output_names = {
+        item.get("name")
+        for item in outputs
+        if isinstance(item, dict) and isinstance(item.get("name"), str)
+    }
     for resource in resources:
         if not isinstance(resource, dict) or resource.get("resource_type") != "aws_lambda_function":
             continue
@@ -201,17 +217,24 @@ def normalize_managed_lambda_secret_reference(output: Any) -> Any:
         if not isinstance(variables, dict):
             continue
         for name, value in variables.items():
-            if (
-                isinstance(name, str)
-                and _LAMBDA_SECRET_ARN_NAME.fullmatch(name)
-                and isinstance(value, str)
+            if isinstance(name, str) and _LAMBDA_SECRET_ARN_NAME.fullmatch(name) and (
+                isinstance(value, str)
+                or (
+                    isinstance(value, dict)
+                    and value.get("kind") == "resource_reference"
+                    and value.get("resource_id") == database_id
+                    and value.get("value_type") == "secret_reference"
+                    and isinstance(value.get("output_name"), str)
+                    and _OUTPUT_PATH.fullmatch(value["output_name"])
+                    and value.get("output_name") not in declared_output_names
+                )
             ):
                 candidates.append((resource, name))
     if len(candidates) != 1:
         return output
 
     lambda_resource, variable_name = candidates[0]
-    resource_id = database.get("resource_id")
+    resource_id = database_id
     if not isinstance(resource_id, str) or not _RESOURCE_ID.fullmatch(resource_id):
         return output
     if not isinstance(lambda_resource.get("resource_id"), str) or not _RESOURCE_ID.fullmatch(

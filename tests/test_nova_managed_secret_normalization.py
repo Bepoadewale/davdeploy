@@ -107,6 +107,86 @@ def test_unique_rds_secret_output_name_is_normalized_for_one_lambda_consumer():
     GeneratedDeploymentProposal.model_validate(normalized)
 
 
+def test_unique_typed_rds_reference_to_undeclared_output_uses_canonical_secret_path():
+    original = proposal(
+        variables={
+            "DATABASE_SECRET_ARN": {
+                "kind": "resource_reference",
+                "resource_id": "db",
+                "output_name": "provider_generated_secret_path",
+                "value_type": "secret_reference",
+            }
+        }
+    )
+
+    normalized = normalize_managed_lambda_secret_reference(original)
+
+    assert normalized is not original
+    assert normalized["resources"][0]["outputs"] == [
+        {
+            "name": "master_user_secret[0].secret_arn",
+            "value_type": "secret_reference",
+            "sensitive": True,
+        }
+    ]
+    assert normalized["resources"][1]["arguments"]["environment"][0]["variables"][
+        "DATABASE_SECRET_ARN"
+    ] == {
+        "kind": "resource_reference",
+        "resource_id": "db",
+        "output_name": "master_user_secret[0].secret_arn",
+        "value_type": "secret_reference",
+    }
+    assert original["resources"][1]["arguments"]["environment"][0]["variables"][
+        "DATABASE_SECRET_ARN"
+    ]["output_name"] == "provider_generated_secret_path"
+    GeneratedDeploymentProposal.model_validate(normalized)
+
+
+@pytest.mark.parametrize(
+    "reference",
+    [
+        {
+            "kind": "resource_reference",
+            "resource_id": "other-db",
+            "output_name": "provider_generated_secret_path",
+            "value_type": "secret_reference",
+        },
+        {
+            "kind": "resource_reference",
+            "resource_id": "db",
+            "output_name": "provider_generated_secret_path",
+            "value_type": "aws_arn",
+        },
+        {
+            "kind": "resource_reference",
+            "resource_id": "db",
+            "output_name": "id",
+            "value_type": "secret_reference",
+        },
+        {
+            "kind": "resource_reference",
+            "resource_id": "db",
+            "output_name": "invalid/output/path",
+            "value_type": "secret_reference",
+        },
+    ],
+)
+def test_typed_reference_normalization_leaves_wrong_target_type_or_declared_output(
+    reference: dict[str, str],
+):
+    original = proposal(variables={"DATABASE_SECRET_ARN": reference})
+    original["resources"][0]["outputs"] = [
+        {"name": "id", "value_type": "resource_name"}
+    ]
+    before = deepcopy(original)
+
+    assert normalize_managed_lambda_secret_reference(original) is original
+    assert original == before
+    with pytest.raises(ValidationError):
+        GeneratedDeploymentProposal.model_validate(original)
+
+
 def test_unsupported_secret_output_on_non_rds_resource_is_not_normalized():
     original = proposal()
     original["resources"].append(
