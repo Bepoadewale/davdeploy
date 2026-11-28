@@ -44,13 +44,13 @@ revealing generated field names or values.
 - [x] Credential location categories are fixed and derived only in memory.
 - [x] No generated field names or values appear in feedback or diagnostics.
 - [x] Strict credential and typed-secret-reference validation remains unchanged.
-- [ ] Focused tests, full verification, documentation checks, review, and required CI pass.
+- [x] Focused tests, full verification, documentation checks, review, and required CI pass.
 - [ ] After deployment, one fresh unapproved same-digest plan-only result is recorded.
 
 ## Acceptance status
 
-Implementation and local verification complete. Review and required CI,
-protected deployment, and one v36 same-digest hosted plan-only attempt remain.
+Implementation, local verification, automated review, and required CI complete.
+Protected deployment and one v36 same-digest hosted plan-only attempt remain.
 No customer workload has been approved, applied, destroyed, or certified.
 
 ## Tests / validation performed

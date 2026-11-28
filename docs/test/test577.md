@@ -34,13 +34,13 @@ Ruff, Actions configuration, OpenAPI, and Compose syntax. Documentation
 conventions and diff checks passed. No local Compose stack was started; the
 fresh-runner `local-e2e` integration gate will run in GitHub Actions.
 
-PR CI run `46192450397` passed all seven checks on the implementation before
-the review fix. Automated review found a P2 issue where a multi-Lambda proposal
-could classify the wrong Lambda. The sanitizer now uses the in-memory Pydantic
-resource index; a regression test verifies that a valid earlier Lambda does
-not mask the credential location on the failing Lambda. This change exposes no
-index, resource ID, field name, or value in feedback. Updated-head CI and
-automated review of the fix are pending.
+PR CI run `46192450397` passed all seven checks on implementation commit
+`cb57c54e895be9b6790d1e2ed5a306e8625a4e94`. Automated review found a P2 issue
+where a multi-Lambda proposal could classify the wrong Lambda. The sanitizer
+now uses the in-memory Pydantic resource index; a regression test verifies that
+a valid earlier Lambda does not mask the credential location on the failing
+Lambda. This change exposes no index, resource ID, field name, or value in
+feedback. Follow-up automated review on `cb57c54` found no further issues.
 
 ## Teardown
 
