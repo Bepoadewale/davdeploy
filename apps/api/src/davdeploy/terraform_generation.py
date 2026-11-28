@@ -235,6 +235,18 @@ _TYPED_REFERENCE_REPAIR_GUIDANCE = (
     "to make the types appear compatible. If a category is `other` or the supported contract "
     "does not establish a matching pair, preserve the requirement and report the limitation."
 )
+_UNKNOWN_REFERENCE_OUTPUT_GUIDANCE = (
+    "For an unknown_reference_output, the typed reference names an output that its target does "
+    "not declare. Feedback may include fixed target_resource_category, consumer_resource_category, "
+    "reference_value_type_category, and declared_output_type_categories labels. They contain no "
+    "resource IDs, output names, argument paths, or generated values. Regenerate the complete "
+    "proposal while preserving the target, consumer, and customer requirement. Declare only a "
+    "provider-schema-valid output on that same target and make each reference's output_name match "
+    "that declaration exactly; its value_type must equal the declared output's value_type. Use "
+    "known provider outputs only when their exact path is supported by the target resource schema. "
+    "If the schema does not establish a safe output for the required behavior, report the limitation "
+    "instead of inventing an output or changing the architecture."
+)
 _HEALTH_TARGET_PAIR_GUIDANCE = {
     ("container_readiness", "aws_lambda_function"): _LAMBDA_CONTAINER_READINESS_GUIDANCE,
     ("http_response", "aws_lambda_function"): _LAMBDA_HTTP_RESPONSE_GUIDANCE,
@@ -299,7 +311,8 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "target_resource_category/consumer_resource_category from "
     "database/queue/function/event_binding/api/storage/identity/network/other, plus "
     "output_value_type_category/reference_value_type_category from "
-    "resource_name/aws_arn/aws_queue_url/https_url/secret_reference/other. These categories "
+    "resource_name/aws_arn/aws_queue_url/https_url/secret_reference/other, and an optional "
+    "comma-separated declared_output_type_categories list from the same fixed vocabulary. These categories "
     "never contain generated resource IDs, output names, argument paths, or values. A credential category never contains "
     "the generated field name or value; follow its fixed guidance and do not repeat either. If "
     "credential_value_category is present, treat it only as a class such as password_field, "
@@ -316,6 +329,8 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "declared outputs. "
     + _TYPED_REFERENCE_REPAIR_GUIDANCE
     + " "
+    + _UNKNOWN_REFERENCE_OUTPUT_GUIDANCE
+    + " "
     "Correct the stated graph, reference, health, event-binding, or cost-target issue without "
     "weakening customer requirements or inventing resource IDs. Correct those issues using the "
     "original approved_plan and trusted generation "
@@ -324,7 +339,7 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "within the fixed plan-access profile; preserve every trusted application requirement, and "
     "report a limitation if no supported shape satisfies it."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v33"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v34"
 
 _REFERENCE_VALUE_TYPE_CATEGORIES = frozenset(
     {"resource_name", "aws_arn", "aws_queue_url", "https_url", "secret_reference", "other"}
@@ -525,11 +540,7 @@ _GRAPH_VALIDATION_FEEDBACK = {
     ),
     "references must name a declared output": (
         "unknown_reference_output",
-        (
-            "The target resource exists but this output_name is not declared. Use only an existing, "
-            "provider-schema-valid output name. Do not invent output paths or change the selected "
-            "architecture; report the limitation if no supported output satisfies the requirement."
-        ),
+        _UNKNOWN_REFERENCE_OUTPUT_GUIDANCE,
     ),
     "reference must match a declared output type": (
         "reference_type_mismatch",
@@ -829,6 +840,16 @@ class NovaTerraformGenerationFailed(ModelGatewayUnavailable):
                 category = item.get(category_field)
                 if isinstance(category, str) and category in _REFERENCE_RESOURCE_CATEGORIES:
                     sanitized[category_field] = category
+            output_categories = item.get("declared_output_type_categories")
+            if isinstance(output_categories, str):
+                categories = output_categories.split(",")
+                if (
+                    1 <= len(categories) <= 6
+                    and all(category in _REFERENCE_VALUE_TYPE_CATEGORIES for category in categories)
+                ):
+                    sanitized["declared_output_type_categories"] = ",".join(
+                        sorted(set(categories))
+                    )
             sanitized_feedback.append(sanitized)
         self.validation_feedback = tuple(sanitized_feedback)
 
@@ -1074,6 +1095,12 @@ def _sanitize_pydantic_feedback(
             and str(cause) == "reference must match a declared output type"
         ):
             entry.update(_reference_type_mismatch_categories(normalized_output))
+        if (
+            issue == "unknown_reference_output"
+            and isinstance(cause, ValueError)
+            and str(cause) == "references must name a declared output"
+        ):
+            entry.update(_unknown_reference_output_categories(normalized_output))
         feedback_field = safe_field
         if (
             safe_code == "value_error"
@@ -1195,6 +1222,75 @@ def _reference_type_mismatch_categories(output: Any) -> dict[str, str]:
                     reference_type, "other"
                 ),
             }
+    return {}
+
+
+def _unknown_reference_output_categories(output: Any) -> dict[str, str]:
+    """Return fixed categories for the first reference to an undeclared output."""
+    if not isinstance(output, dict) or not isinstance(output.get("resources"), list):
+        return {}
+    resources = output["resources"]
+    by_id: dict[str, dict[str, Any]] = {}
+    for resource in resources:
+        if not isinstance(resource, dict) or not isinstance(resource.get("resource_id"), str):
+            return {}
+        resource_id = resource["resource_id"]
+        if resource_id in by_id:
+            return {}
+        by_id[resource_id] = resource
+
+    def references(value: Any):
+        pending = [value]
+        visited = 0
+        while pending and visited < 2048:
+            current = pending.pop()
+            visited += 1
+            if isinstance(current, dict):
+                if current.get("kind") == "resource_reference":
+                    yield current
+                else:
+                    pending.extend(reversed(tuple(current.values())))
+            elif isinstance(current, list):
+                pending.extend(reversed(current))
+
+    for consumer in resources:
+        arguments = consumer.get("arguments")
+        if not isinstance(arguments, (dict, list)):
+            continue
+        for reference in references(arguments):
+            resource_id = reference.get("resource_id")
+            output_name = reference.get("output_name")
+            target = by_id.get(resource_id) if isinstance(resource_id, str) else None
+            outputs = target.get("outputs") if isinstance(target, dict) else None
+            if not isinstance(outputs, list) or not isinstance(output_name, str):
+                continue
+            if any(isinstance(item, dict) and item.get("name") == output_name for item in outputs):
+                continue
+            output_categories = sorted(
+                {
+                    _REFERENCE_VALUE_TYPE_CATEGORY_BY_TYPE.get(
+                        item.get("value_type"), "other"
+                    )
+                    for item in outputs
+                    if isinstance(item, dict) and isinstance(item.get("name"), str)
+                }
+            )[:6]
+            target_type = target.get("resource_type")
+            consumer_type = consumer.get("resource_type")
+            categories = {
+                "target_resource_category": _REFERENCE_RESOURCE_CATEGORY_BY_TYPE.get(
+                    target_type, "other"
+                ),
+                "consumer_resource_category": _REFERENCE_RESOURCE_CATEGORY_BY_TYPE.get(
+                    consumer_type, "other"
+                ),
+                "reference_value_type_category": _REFERENCE_VALUE_TYPE_CATEGORY_BY_TYPE.get(
+                    reference.get("value_type"), "other"
+                ),
+            }
+            if output_categories:
+                categories["declared_output_type_categories"] = ",".join(output_categories)
+            return categories
     return {}
 
 

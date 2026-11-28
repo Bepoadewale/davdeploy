@@ -198,7 +198,7 @@ def test_nova_generation_uses_typed_contract_and_stays_plan_only():
     assert "append a numeric suffix such as -2 or -3" in document["task"]
     assert "stay within 24 characters" in document["task"]
     assert "without weakening customer requirements or inventing resource IDs" in document["task"]
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v33"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v34"
     assert "master_user_secret[0].secret_arn" in document["task"]
     assert _HEALTH_TARGET_COMPATIBILITY_GUIDANCE in document["task"]
     assert _LAMBDA_HEALTH_ASSERTION_EXAMPLES in document["task"]
@@ -1860,7 +1860,7 @@ def test_reference_type_mismatch_stays_strict_and_gets_actionable_bounded_repair
     assert "value_type must exactly equal that output's value_type" in task
     assert "SQS output queue_url/aws_queue_url" in task
     assert "Lambda output arn/aws_arn" in task
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v33"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v34"
 
     rejecting_gateway = SequenceGateway([invalid, invalid])
     with pytest.raises(NovaTerraformGenerationFailed) as failure:
@@ -1912,9 +1912,16 @@ def test_reference_type_feedback_maps_unrecognized_types_to_other_without_echoin
 def test_unknown_reference_output_gets_specific_safe_feedback_and_stays_fail_closed():
     def unknown_output(request, document):
         result = _typed_reference_proposal(request, document, "aws_queue_url")
-        result["resources"][1]["arguments"]["environment"][0]["variables"]["QUEUE_URL"][
-            "output_name"
-        ] = "missing_output"
+        target = result["resources"][0]
+        target["resource_id"] = "private_target_id_xyz"
+        reference = result["resources"][1]["arguments"]["environment"][0]["variables"].pop(
+            "QUEUE_URL"
+        )
+        reference["resource_id"] = "private_target_id_xyz"
+        reference["output_name"] = "private_output_name_xyz"
+        result["resources"][1]["arguments"]["environment"][0]["variables"][
+            "private_consumer_field_xyz"
+        ] = reference
         return result
 
     gateway = SequenceGateway([unknown_output, unknown_output])
@@ -1930,10 +1937,59 @@ def test_unknown_reference_output_gets_specific_safe_feedback_and_stays_fail_clo
     feedback = failure.value.validation_feedback
     assert failure.value.failure_code == "proposal_invalid"
     assert feedback[0]["issue"] == "unknown_reference_output"
-    assert "provider-schema-valid output name" in feedback[0]["guidance"]
-    assert "missing_output" not in str(feedback)
+    assert feedback[0]["target_resource_category"] == "queue"
+    assert feedback[0]["consumer_resource_category"] == "function"
+    assert feedback[0]["reference_value_type_category"] == "aws_queue_url"
+    assert feedback[0]["declared_output_type_categories"] == "aws_queue_url"
+    assert "target does not declare" in feedback[0]["guidance"]
+    assert "private_target_id_xyz" not in str(feedback)
+    assert "private_output_name_xyz" not in str(feedback)
+    assert "private_consumer_field_xyz" not in str(feedback)
     assert "jobs-queue" not in str(feedback)
-    assert "missing_output" not in str(gateway.calls[1][1])
+    assert "private_target_id_xyz" not in str(gateway.calls[1][1])
+    assert "private_output_name_xyz" not in str(gateway.calls[1][1])
+    assert "private_consumer_field_xyz" not in str(gateway.calls[1][1])
+
+
+def test_unknown_reference_output_categories_map_unrecognized_types_to_other():
+    def unknown_output(request, document):
+        result = _typed_reference_proposal(request, document, "private_reference_type_xyz")
+        target = result["resources"][0]
+        target["resource_id"] = "private_target_id_xyz"
+        target["outputs"][0]["value_type"] = "private_output_type_xyz"
+        reference = result["resources"][1]["arguments"]["environment"][0]["variables"].pop(
+            "QUEUE_URL"
+        )
+        reference["resource_id"] = "private_target_id_xyz"
+        reference["output_name"] = "private_missing_output_xyz"
+        result["resources"][1]["arguments"]["environment"][0]["variables"][
+            "private_consumer_field_xyz"
+        ] = reference
+        return result
+
+    gateway = SequenceGateway([unknown_output, unknown_output])
+    with pytest.raises(NovaTerraformGenerationFailed) as failure:
+        NovaTerraformGenerator(
+            gateway=gateway, max_output_tokens=800, timeout_seconds=30
+        ).generate(
+            approved_plan={"target": {"region": "us-east-1"}},
+            tenant=scope(),
+            source_revision="unknown-output-category-1",
+        )
+
+    feedback = failure.value.validation_feedback
+    assert feedback[0]["issue"] == "unknown_reference_output"
+    assert feedback[0]["reference_value_type_category"] == "other"
+    assert feedback[0]["declared_output_type_categories"] == "other"
+    for private_marker in (
+        "private_reference_type_xyz",
+        "private_output_type_xyz",
+        "private_target_id_xyz",
+        "private_missing_output_xyz",
+        "private_consumer_field_xyz",
+    ):
+        assert private_marker not in str(feedback)
+        assert private_marker not in str(gateway.calls[1][1])
 
 
 def test_semantic_repair_uses_only_sanitized_feedback_and_preserves_trusted_inputs():
