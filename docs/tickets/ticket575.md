@@ -1,6 +1,6 @@
 # ticket575 — Bounded Nova undeclared reference output feedback
 
-PR: pending
+PR: #575
 Branch: `fix/nova-reference-output-feedback-575`
 
 ## Problem / goal
@@ -36,20 +36,24 @@ strict declared-output checks and the exact submitted customer revision.
 
 ## Acceptance criteria
 
-- [ ] Categories are derived only in memory from a unique, safely resolvable reference.
-- [ ] Feedback contains no generated resource IDs, output names, paths, or values.
-- [ ] Unknown categories map to `other`; strict output validation remains unchanged.
+- [x] Categories are derived only in memory from a unique, safely resolvable reference.
+- [x] Feedback contains no generated resource IDs, output names, paths, or values.
+- [x] Unknown categories map to `other`; strict output validation remains unchanged.
 - [ ] Focused tests, full verification, documentation checks, review, and required CI pass.
 - [ ] After deployment, one fresh unapproved same-digest plan-only result is recorded.
 
 ## Acceptance status
 
-Pending implementation. No customer workload has been approved, applied,
-destroyed, or certified.
+Implementation and local verification complete. Review, required CI, deployment,
+and one post-deployment v34 hosted plan-only run remain. No customer workload has
+been approved, applied, destroyed, or certified.
 
 ## Tests / validation performed
 
-Pending implementation. Results will be recorded in `docs/test/test575.md`.
+Focused generation, plan-run, and customer-review suites passed 164 tests. Full
+`make verify` passed 2,122 tests, Ruff, Actions configuration, OpenAPI, and
+Compose syntax. Documentation conventions and diff checks passed. See
+`docs/test/test575.md` for the execution boundary.
 
 ## Evidence files produced
 
