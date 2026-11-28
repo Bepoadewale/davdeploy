@@ -39,14 +39,14 @@ strict declared-output checks and the exact submitted customer revision.
 - [x] Categories are derived only in memory from a unique, safely resolvable reference.
 - [x] Feedback contains no generated resource IDs, output names, paths, or values.
 - [x] Unknown categories map to `other`; strict output validation remains unchanged.
-- [ ] Focused tests, full verification, documentation checks, review, and required CI pass.
+- [x] Focused tests, full verification, documentation checks, review, and required CI pass.
 - [ ] After deployment, one fresh unapproved same-digest plan-only result is recorded.
 
 ## Acceptance status
 
-Implementation and local verification complete. Review, required CI, deployment,
-and one post-deployment v34 hosted plan-only run remain. No customer workload has
-been approved, applied, destroyed, or certified.
+Implementation, local verification, automated review, and required CI complete.
+Deployment and one post-deployment v34 hosted plan-only run remain. No customer
+workload has been approved, applied, destroyed, or certified.
 
 ## Tests / validation performed
 
