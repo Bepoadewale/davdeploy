@@ -42,14 +42,14 @@ resource.
 
 - [x] Only the four fixed categories can reach Nova feedback or persisted diagnostics.
 - [x] Existing guidance and strict plan-access checks remain unchanged.
-- [ ] Focused tests, full verification, documentation checks, review, and required CI pass.
+- [x] Focused tests, full verification, documentation checks, review, and required CI pass.
 - [ ] After deployment, one fresh unapproved same-digest plan-only result is recorded.
 
 ## Acceptance status
 
-Implementation and local verification complete. Review and required CI, exact
-merge deployment, and one v35 same-digest hosted plan-only attempt remain. No
-customer workload has been approved, applied, destroyed, or certified.
+Implementation, local verification, automated review, and required CI complete.
+Exact merge deployment and one v35 same-digest hosted plan-only attempt remain.
+No customer workload has been approved, applied, destroyed, or certified.
 
 ## Tests / validation performed
 

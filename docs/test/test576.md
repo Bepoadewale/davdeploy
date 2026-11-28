@@ -33,6 +33,10 @@ Ruff, Actions configuration, OpenAPI, and Compose syntax. Documentation
 conventions and diff checks passed. No local Compose stack was started; the
 fresh-runner `local-e2e` integration gate will run in GitHub Actions.
 
+PR CI run `46188560168` passed all seven checks on head
+`167a49f5e8ed209473ce8307527e764e2a0071bd`. Automated review completed with no
+findings.
+
 ## Teardown
 
 Not applicable; validation creates no cloud or local container resources.
@@ -40,6 +44,6 @@ Not applicable; validation creates no cloud or local container resources.
 ## Final boundary
 
 This is synthetic validation evidence, not a successful hosted Nova plan or
-customer deployment. Review, required CI, deployment, and the fresh v35 hosted
-plan-only result remain pending. No customer plan was approved and no workload
-was applied, destroyed, or certified.
+customer deployment. Deployment and the fresh v35 hosted plan-only result
+remain pending. No customer plan was approved and no workload was applied,
+destroyed, or certified.
