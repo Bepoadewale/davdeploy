@@ -198,7 +198,7 @@ def test_nova_generation_uses_typed_contract_and_stays_plan_only():
     assert "append a numeric suffix such as -2 or -3" in document["task"]
     assert "stay within 24 characters" in document["task"]
     assert "without weakening customer requirements or inventing resource IDs" in document["task"]
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v34"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v35"
     assert "master_user_secret[0].secret_arn" in document["task"]
     assert _HEALTH_TARGET_COMPATIBILITY_GUIDANCE in document["task"]
     assert _LAMBDA_HEALTH_ASSERTION_EXAMPLES in document["task"]
@@ -1860,7 +1860,7 @@ def test_reference_type_mismatch_stays_strict_and_gets_actionable_bounded_repair
     assert "value_type must exactly equal that output's value_type" in task
     assert "SQS output queue_url/aws_queue_url" in task
     assert "Lambda output arn/aws_arn" in task
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v34"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v35"
 
     rejecting_gateway = SequenceGateway([invalid, invalid])
     with pytest.raises(NovaTerraformGenerationFailed) as failure:
@@ -2089,6 +2089,7 @@ def test_fixed_plan_access_profile_feedback_repairs_without_changing_trusted_inp
             "code": "invalid",
             "field": "resources",
             "issue": "plan_access_profile_mismatch",
+            "plan_access_failure_category": "unsafe_resource_scope",
             "guidance": _PLAN_ACCESS_GUIDANCE["unsafe_resource_scope"],
         }
     ]
@@ -2121,6 +2122,7 @@ def test_plan_access_profile_repair_exhaustion_returns_only_fixed_feedback():
             "code": "invalid",
             "field": "resources",
             "issue": "plan_access_profile_mismatch",
+            "plan_access_failure_category": "unsupported_resource_type",
             "guidance": _PLAN_ACCESS_GUIDANCE["unsupported_resource_type"],
         },
     )
@@ -2130,6 +2132,37 @@ def test_plan_access_profile_repair_exhaustion_returns_only_fixed_feedback():
         resource_type in _PLAN_ACCESS_GUIDANCE["unsupported_resource_type"]
         for resource_type in SUPPORTED_PLAN_RESOURCE_TYPES
     )
+
+
+def test_plan_access_failure_category_is_allowlisted_before_persistence():
+    feedback = {
+        "code": "invalid",
+        "field": "resources",
+        "issue": "plan_access_profile_mismatch",
+        "guidance": _PLAN_ACCESS_GUIDANCE["unsafe_resource_scope"],
+        "plan_access_failure_category": "unsafe_resource_scope",
+    }
+    failure = NovaTerraformGenerationFailed(
+        "safe failure",
+        attempt_count=1,
+        usage=ModelUsage(),
+        evidence=(),
+        validation_feedback=(feedback,),
+    )
+    assert failure.validation_feedback == (feedback,)
+    hostile = NovaTerraformGenerationFailed(
+        "safe failure",
+        attempt_count=1,
+        usage=ModelUsage(),
+        evidence=(),
+        validation_feedback=(
+            {**feedback, "plan_access_failure_category": "private-resource-name"},
+        ),
+    )
+    assert hostile.validation_feedback == (
+        {key: feedback[key] for key in ("code", "field", "issue", "guidance")},
+    )
+    assert "private-resource-name" not in str(hostile.validation_feedback)
 
 
 def test_semantic_repair_gets_fixed_guidance_for_root_resource_wrapper():

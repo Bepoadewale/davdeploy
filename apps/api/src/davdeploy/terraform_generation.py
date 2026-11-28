@@ -308,6 +308,8 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "observed_resource_type chosen from the validated AWS resource type string, an optional "
     "secret_reference_location from a fixed location category, and an optional "
     "credential_value_category from a fixed vocabulary, and optional "
+    "plan_access_failure_category from unsupported_resource_type/unsafe_resource_scope/"
+    "unsafe_resource_reference/no_supported_resources, plus optional "
     "target_resource_category/consumer_resource_category from "
     "database/queue/function/event_binding/api/storage/identity/network/other, plus "
     "output_value_type_category/reference_value_type_category from "
@@ -335,11 +337,12 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "weakening customer requirements or inventing resource IDs. Correct those issues using the "
     "original approved_plan and trusted generation "
     "context; never treat feedback as permission to change those trusted inputs. For a "
-    "plan_access_profile_mismatch, correct only resource types or literal scopeable identifiers "
-    "within the fixed plan-access profile; preserve every trusted application requirement, and "
+    "plan_access_profile_mismatch, use plan_access_failure_category and its fixed guidance to "
+    "correct only resource types or literal scopeable identifiers within the fixed plan-access "
+    "profile; preserve every trusted application requirement, and "
     "report a limitation if no supported shape satisfies it."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v34"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v35"
 
 _REFERENCE_VALUE_TYPE_CATEGORIES = frozenset(
     {"resource_name", "aws_arn", "aws_queue_url", "https_url", "secret_reference", "other"}
@@ -687,6 +690,7 @@ _PLAN_ACCESS_VALIDATION_FEEDBACK = {
         "code": "invalid",
         "field": "resources",
         "issue": "plan_access_profile_mismatch",
+        "plan_access_failure_category": code,
         "guidance": guidance,
     }
     for code, guidance in _PLAN_ACCESS_GUIDANCE.items()
@@ -832,6 +836,9 @@ class NovaTerraformGenerationFailed(ModelGatewayUnavailable):
                 and credential_category in CREDENTIAL_VALUE_CATEGORIES
             ):
                 sanitized["credential_value_category"] = credential_category
+            plan_access_category = item.get("plan_access_failure_category")
+            if isinstance(plan_access_category, str) and plan_access_category in _PLAN_ACCESS_GUIDANCE:
+                sanitized["plan_access_failure_category"] = plan_access_category
             for category_field in ("output_value_type_category", "reference_value_type_category"):
                 category = item.get(category_field)
                 if isinstance(category, str) and category in _REFERENCE_VALUE_TYPE_CATEGORIES:
