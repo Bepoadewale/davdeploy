@@ -256,20 +256,29 @@ _UNKNOWN_REFERENCE_OUTPUT_GUIDANCE = (
     "instead of inventing an output or changing the architecture."
 )
 _API_GATEWAY_UNKNOWN_REFERENCE_OUTPUT_GUIDANCE = (
-    "For an API-to-API reference, match the consumer argument to the exact output type and path "
-    "in the initialized AWS provider schema. For API Gateway v2, `api_id` arguments on "
-    "`aws_apigatewayv2_integration`, `aws_apigatewayv2_route`, `aws_apigatewayv2_deployment`, "
-    "`aws_apigatewayv2_stage`, and `aws_apigatewayv2_authorizer` refer to the API identifier: "
-    "declare the provider-supported `id` output as `resource_name`, then copy `output_name: id` "
-    "and `value_type: resource_name` into that consumer's typed reference. Do not use an ARN or "
-    "endpoint URL for an `api_id`. The API `api_endpoint` output is a URL (`https_url` for an "
-    "HTTPS API); `execution_arn` and `arn` are `aws_arn` values for schema-supported ARN or "
-    "permission arguments, not API identifiers or URLs. These pairs are examples, not permission "
-    "to bypass provider-schema validation. Declare an output only when its exact path is "
-    "supported by the initialized schema. Copy exact names and types between each target output "
-    "and reference. If the target, consumer argument, or output path cannot be matched safely, "
-    "preserve the customer requirement and report the limitation rather than inventing a name, "
-    "changing the architecture, or weakening validation."
+    "Exact API Gateway v2 repair: add an output entry with `name: id` and "
+    "`value_type: resource_name` to the existing `aws_apigatewayv2_api`. For every "
+    "`api_id` argument on its declared `aws_apigatewayv2_integration`, "
+    "`aws_apigatewayv2_route`, `aws_apigatewayv2_deployment`, `aws_apigatewayv2_stage`, or "
+    "`aws_apigatewayv2_authorizer` consumer, keep the exact existing target `resource_id` and "
+    "set the typed reference's `output_name` to `id` and `value_type` to `resource_name`. "
+    "The output object shape is `{'name':'id','value_type':'resource_name'}`. The reference "
+    "shape is `{'kind':'resource_reference','resource_id':'<existing API resource_id>',"
+    "'output_name':'id','value_type':'resource_name'}`; replace the explanatory placeholder "
+    "with the unchanged declared resource ID, never the placeholder itself. "
+    "Do not use an ARN or endpoint URL for `api_id`. Keep `api_endpoint` as a separate URL "
+    "output (`https_url` for an HTTPS API); `execution_arn` and `arn` are `aws_arn` values for "
+    "schema-supported ARN or permission arguments, not API identifiers or URLs. Follow the "
+    "initialized provider schema exactly; this guidance does not bypass output or type validation. "
+    "Preserve the API resource, all of its identifiers, the selected architecture, and the customer "
+    "requirements. If this exact provider-supported shape cannot be established, report the "
+    "limitation instead of inventing an output, changing the architecture, or weakening validation."
+)
+_API_GATEWAY_UNKNOWN_REFERENCE_OUTPUT_PRIORITY = (
+    "When validation_feedback reports `unknown_reference_output` with both "
+    "`target_resource_category` and `consumer_resource_category` equal to `api`, first apply this "
+    "exact API Gateway v2 repair before changing other proposal fields: "
+    + _API_GATEWAY_UNKNOWN_REFERENCE_OUTPUT_GUIDANCE
 )
 _HEALTH_TARGET_PAIR_GUIDANCE = {
     ("container_readiness", "aws_lambda_function"): _LAMBDA_CONTAINER_READINESS_GUIDANCE,
@@ -298,6 +307,8 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "environment variable ending in _SECRET_ARN. If a different reference would collide with "
     "an existing variable or the repair is ambiguous, report the limitation without changing "
     "resources or outputs. Apply this repair before other proposal changes. "
+    + _API_GATEWAY_UNKNOWN_REFERENCE_OUTPUT_PRIORITY
+    + " "
     "Generate the smallest complete typed deployment proposal that satisfies the customer's "
     "explicit workload requirements, and set "
     "contract_version to 1.1. Use only "
@@ -413,7 +424,7 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "service. If unsupported_resource_types is present, those labels identify rejected proposal "
     "types; use a supported type only when it meets the same explicit requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v45"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v46"
 
 _REFERENCE_VALUE_TYPE_CATEGORIES = frozenset(
     {"resource_name", "aws_arn", "aws_queue_url", "https_url", "secret_reference", "other"}
