@@ -19,7 +19,10 @@ creation, or Terraform planning. No customer resource was created or changed.
   and queued one v43 plan-only attempt.
 - Retrieved only the bounded generation diagnostics; no raw proposal, saved-plan
   bytes, state, or secret values were retrieved.
-- PR #585 tests, CI, deployment, and the one authorized v43 retry remain pending.
+- Focused generation tests passed: 96 tests. Full `make verify` passed: 2,140
+  tests, Ruff, Actions configuration, OpenAPI snapshot, and Compose syntax.
+  Documentation conventions and diff checks passed. PR CI and the one authorized
+  v43 retry remain pending.
 
 ## Observed result
 

@@ -48,19 +48,24 @@ resource graph, secret output, and typed-reference value.
 
 ## Acceptance criteria
 
-- [ ] The targeted correction appears before general generation guidance.
-- [ ] Every misplaced Lambda secret reference is corrected or generation fails closed.
-- [ ] No output, ID, secret value, resource, validator, or policy is changed.
-- [ ] Focused tests, full verification, documentation checks, and required CI pass.
+- [x] The targeted correction appears before general generation guidance.
+- [x] Every misplaced Lambda secret reference is addressed by a full-proposal scan; ambiguous repairs fail closed.
+- [x] No output, ID, secret value, resource, validator, or policy is changed.
+- [x] Focused tests, full verification, documentation checks, and diff checks pass locally.
+- [ ] Required CI and review pass.
 - [ ] One post-deployment v44 plan-only result is recorded; approval/apply remain separate.
 
 ## Acceptance status
 
-- [ ] Implementation and validation pending.
+- [x] Implementation and focused validation complete.
+- [ ] Full verification and CI pending.
 - [ ] Hosted v44 retry pending.
 
 ## Tests / validation performed
 
+- `PYTHONPATH=apps/api/src .venv-pr399/bin/pytest tests/test_terraform_generation.py -q`: 96 passed.
+- `GITHUB_PR_NUMBER=585 make verify PYTHON=.venv-pr399/bin/python VENV=.venv-pr399`: 2,140 passed; Ruff, Actions configuration, OpenAPI snapshot, and Compose syntax passed.
+- `GITHUB_PR_NUMBER=585 python3 scripts/check_doc_conventions.py` and `git diff --check` passed.
 - The v43 attempt failed during proposal generation before CodeBuild or Terraform.
 - No local Compose stack, Terraform mutation, customer approval, or workload apply was started.
 

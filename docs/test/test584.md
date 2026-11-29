@@ -51,3 +51,15 @@ This is evidence of a hosted plan-only generation failure and local synthetic
 repair work, not a customer deployment or certification. The v43 result remains
 pending; any eventual exact costed plan must be shown to the user for approval
 before customer apply.
+
+### Post-deployment v43 attempt
+
+After PR #584 merge `1025813d03b8641834da235f4e3035cc6912c1a3` was deployed
+with protected plan `46275820921` and apply `46276394279`, a fresh unapproved
+revision `d254f683-9fa5-4634-8e1f-bb506b865eba` was submitted with the same
+workload digest. Run `acfdd808-8d2a-4696-8882-f3470de1a20a` failed with the same
+`invalid_secret_reference_location` / `lambda_other_argument` issue after two
+attempts (one repair), using prompt `terraform-nova2-contract-v43`; it consumed
+17,085 input and 3,249 output tokens in 15,928 ms. The estimated cost field was
+null. No artifact, CodeBuild, Terraform plan, approval, or customer AWS
+resource was created. The revision remains unapproved.

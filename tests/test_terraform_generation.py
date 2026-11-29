@@ -181,6 +181,10 @@ def test_nova_generation_uses_typed_contract_and_stays_plan_only():
     assert request.purpose.value == "terraform_generation"
     assert request.provider == "bedrock"
     assert request.prompt_version == NOVA_TERRAFORM_PROMPT_VERSION
+    assert document["task"].startswith("Highest-priority repair rule:")
+    assert document["task"].index("Highest-priority repair rule:") < document["task"].index(
+        "Generate the smallest complete typed deployment proposal"
+    )
     assert "^[a-z][a-z0-9_]{0,62}$" in document["task"]
     assert "Do not use hyphens, uppercase letters, spaces, or punctuation" in document["task"]
     assert "^[a-z][a-z0-9-]{0,23}$" in document["task"]
@@ -203,7 +207,7 @@ def test_nova_generation_uses_typed_contract_and_stays_plan_only():
     assert "append a numeric suffix such as -2 or -3" in document["task"]
     assert "stay within 24 characters" in document["task"]
     assert "without weakening customer requirements or inventing resource IDs" in document["task"]
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v43"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v44"
     assert "master_user_secret[0].secret_arn" in document["task"]
     assert _HEALTH_TARGET_COMPATIBILITY_GUIDANCE in document["task"]
     assert _LAMBDA_HEALTH_ASSERTION_EXAMPLES in document["task"]
@@ -218,6 +222,8 @@ def test_nova_generation_uses_typed_contract_and_stays_plan_only():
     assert "do not embed a username/password in `DATABASE_URL`" in document["task"]
     assert "report the limitation instead of inventing a value" in document["task"]
     assert "secret_reference_location" in document["task"]
+    assert "scan every aws_lambda_function arguments object" in document["task"]
+    assert "scan every Lambda again" in document["task"]
     assert "place the unchanged object at arguments.environment[0].variables.DATABASE_SECRET_ARN" in document["task"]
     assert "Do not leave a copy in the original argument" in document["task"]
     assert "credential_value_category" in document["task"]
@@ -1520,6 +1526,7 @@ def test_nova_moves_misplaced_secret_reference_to_lambda_environment():
     )
 
     feedback = gateway.calls[1][1]["validation_feedback"][0]
+    assert gateway.calls[1][1]["task"].startswith("Highest-priority repair rule:")
     assert feedback["issue"] == "invalid_secret_reference_location"
     assert feedback["secret_reference_location"] == "lambda_other_argument"
     assert "Remove the same typed reference" in feedback["guidance"]
@@ -1533,7 +1540,7 @@ def test_nova_moves_misplaced_secret_reference_to_lambda_environment():
     assert result.proposal.resources[1].arguments == {
         "environment": [{"variables": {"DATABASE_SECRET_ARN": secret_reference}}]
     }
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v43"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v44"
 
 
 def test_nova_repairs_literal_credential_with_managed_database_secret_reference():
@@ -1905,8 +1912,8 @@ def test_api_gateway_integration_credential_feedback_guides_bounded_repair():
     assert "aws_apigatewayv2_integration" == feedback[0]["observed_resource_type"]
     assert private_key not in str(repair)
     assert private_value not in str(repair)
-    assert gateway.calls[0][0].prompt_version == "terraform-nova2-contract-v43"
-    assert gateway.calls[1][0].prompt_version == "terraform-nova2-contract-v43"
+    assert gateway.calls[0][0].prompt_version == "terraform-nova2-contract-v44"
+    assert gateway.calls[1][0].prompt_version == "terraform-nova2-contract-v44"
     assert "api_gateway_integration_argument" in gateway.calls[1][1]["task"]
 
 
@@ -2159,7 +2166,7 @@ def test_reference_type_mismatch_stays_strict_and_gets_actionable_bounded_repair
     assert "value_type must exactly equal that output's value_type" in task
     assert "SQS output queue_url/aws_queue_url" in task
     assert "Lambda output arn/aws_arn" in task
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v43"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v44"
 
     rejecting_gateway = SequenceGateway([invalid, invalid])
     with pytest.raises(NovaTerraformGenerationFailed) as failure:
@@ -2337,7 +2344,7 @@ def test_api_gateway_unknown_output_feedback_repairs_only_schema_bound_pairs():
     ):
         assert private_marker not in str(feedback)
         assert private_marker not in str(gateway.calls[1][1])
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v43"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v44"
 
     rejecting_gateway = SequenceGateway(
         [
