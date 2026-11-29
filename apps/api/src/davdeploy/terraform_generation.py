@@ -87,6 +87,13 @@ _RESOURCE_NAME_GUIDANCE = (
     "resource_id=db-primary with name=primary_database; resource_id=job-queue with name=job_queue. "
     "Never copy a hyphenated resource_id into the Terraform `name` field."
 )
+_RESOURCE_TYPE_GUIDANCE = (
+    "Set resource_type to the intended AWS provider resource identifier using the exact format "
+    "^aws_[a-z0-9_]{2,120}$: lowercase `aws_`, followed by lowercase letters, digits, or "
+    "underscores. Preserve the intended behavior and all customer requirements. Do not use a "
+    "different type to bypass the fixed plan-access profile; if no supported type meets the "
+    "requirement, report the limitation."
+)
 
 _GENERIC_VALIDATION_GUIDANCE = (
     "The proposal did not match the typed deployment contract. Regenerate the complete proposal "
@@ -309,7 +316,8 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "secret_reference_location from a fixed location category, and an optional "
     "credential_value_category from a fixed vocabulary, and optional "
     "credential_location_category from lambda_environment_variable/"
-    "lambda_environment_entry/database_password_argument/resource_argument, plus optional "
+    "lambda_environment_entry/database_password_argument/"
+    "api_gateway_integration_argument/resource_argument, plus optional "
     "plan_access_failure_category from unsupported_resource_type/unsafe_resource_scope/"
     "unsafe_resource_reference/no_supported_resources, plus optional "
     "target_resource_category/consumer_resource_category from "
@@ -350,7 +358,7 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "present, those labels identify rejected proposal types; replace only those when a supported "
     "shape preserves the same behavior, and otherwise report the unsupported requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v37"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v38"
 
 _REFERENCE_VALUE_TYPE_CATEGORIES = frozenset(
     {"resource_name", "aws_arn", "aws_queue_url", "https_url", "secret_reference", "other"}
@@ -660,6 +668,14 @@ _CREDENTIAL_LOCATION_GUIDANCE = {
         "password argument. A Lambda may receive the typed secret reference only in a "
         "_SECRET_ARN environment variable."
     ),
+    "api_gateway_integration_argument": (
+        "The rejected credential-like value is in an API Gateway v2 integration argument. "
+        "Do not include credential, secret, token, or authorization literals. Preserve the "
+        "declared integration behavior and customer authentication requirements. Use only "
+        "resource references and authentication shapes supported by the validated contract; "
+        "if the requirement cannot be expressed safely, report that limitation instead of "
+        "weakening authentication, inventing secret material, or adding an unvalidated resource."
+    ),
     "resource_argument": (
         "The rejected credential is in a resource argument with no supported secret-reference "
         "location. Remove the literal and preserve the requirement by using only the documented "
@@ -747,6 +763,7 @@ _ALLOWED_FEEDBACK_GUIDANCE = frozenset(
     {
         _ID_PATTERN_GUIDANCE,
         _RESOURCE_NAME_GUIDANCE,
+        _RESOURCE_TYPE_GUIDANCE,
         _GENERIC_VALIDATION_GUIDANCE,
         _RESOURCE_GRAPH_GUIDANCE,
         _RESOURCE_ARGUMENT_GUIDANCE,
@@ -1366,6 +1383,8 @@ def _credential_location_category(
             for name in arguments
         ):
             return "database_password_argument"
+        if resource_type == "aws_apigatewayv2_integration":
+            return "api_gateway_integration_argument"
         return "resource_argument"
     return None
 
@@ -1575,6 +1594,8 @@ def _validation_guidance(code: str, field: str, cause: Any = None) -> str | None
         return _RESOURCE_OBJECT_SHAPE_GUIDANCE[code]
     if code == "string_pattern_mismatch" and field == "resources[*].name":
         return _RESOURCE_NAME_GUIDANCE
+    if code == "string_pattern_mismatch" and field == "resources[*].resource_type":
+        return _RESOURCE_TYPE_GUIDANCE
     if (
         field == "health_assertions[*].payload_size_bytes"
         and code in {"extra_forbidden", "greater_than_equal", "less_than_equal"}
