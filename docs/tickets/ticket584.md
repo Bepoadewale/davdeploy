@@ -57,14 +57,15 @@ the validator or expose model-generated values in repair feedback.
 - [x] Focused tests, full verification, documentation checks, and diff checks pass locally.
 - [x] Implementation-head GitHub CI run `46274038381` passed all seven checks;
   automated review found no findings on `32e32b7d`.
-- [ ] Final evidence-head GitHub CI passes.
+- [x] Evidence-head GitHub CI run `46274482266` passed all seven checks on
+  `313470df`.
 - [ ] One post-deployment v43 hosted plan-only outcome is recorded; approval and apply remain separate.
 
 ## Acceptance status
 
 - [x] Implementation and local validation complete.
 - [x] Automated review found no code findings on implementation commit `32e32b7d`.
-- [ ] Final evidence-head CI pending.
+- [x] Required GitHub CI passed on both implementation and evidence heads.
 - [ ] Hosted post-deployment v43 attempt pending.
 
 ## Tests / validation performed

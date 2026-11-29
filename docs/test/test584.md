@@ -28,7 +28,8 @@ created or changed.
   Documentation conventions and diff checks passed. Implementation-head PR CI
   run `46274038381` passed all seven checks, including hosted `local-e2e`;
   automated review found no findings on commit `32e32b7d`. The final evidence-head
-  CI and post-deployment v43 run remain pending.
+  CI run `46274482266` also passed all seven checks on `313470df`. The
+  post-deployment v43 run remains pending.
 
 ## Observed result
 
