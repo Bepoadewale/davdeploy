@@ -21,8 +21,10 @@ creation, or Terraform planning. No customer resource was created or changed.
   bytes, state, or secret values were retrieved.
 - Focused generation tests passed: 96 tests. Full `make verify` passed: 2,140
   tests, Ruff, Actions configuration, OpenAPI snapshot, and Compose syntax.
-  Documentation conventions and diff checks passed. PR CI and the one authorized
-  v43 retry remain pending.
+  Documentation conventions and diff checks passed. Implementation-head PR CI
+  run `46277696126` passed all seven checks, including hosted `local-e2e`;
+  automated review found no findings on commit `d81224ea`. The final
+  evidence-head CI and the one authorized v43 retry remain pending.
 
 ## Observed result
 
