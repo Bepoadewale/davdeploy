@@ -25,8 +25,10 @@ created or changed.
   Terraform state, or secret values were retrieved.
 - Focused generation tests passed: 96 tests. Full `make verify` passed: 2,140
   tests, Ruff, Actions configuration, OpenAPI snapshot, and Compose syntax.
-  Documentation conventions and diff checks passed. PR CI and post-deployment
-  v43 run remain pending.
+  Documentation conventions and diff checks passed. Implementation-head PR CI
+  run `46274038381` passed all seven checks, including hosted `local-e2e`;
+  automated review found no findings on commit `32e32b7d`. The final evidence-head
+  CI and post-deployment v43 run remain pending.
 
 ## Observed result
 
