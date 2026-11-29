@@ -358,7 +358,7 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "present, those labels identify rejected proposal types; replace only those when a supported "
     "shape preserves the same behavior, and otherwise report the unsupported requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v38"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v39"
 
 _REFERENCE_VALUE_TYPE_CATEGORIES = frozenset(
     {"resource_name", "aws_arn", "aws_queue_url", "https_url", "secret_reference", "other"}
@@ -653,9 +653,20 @@ _RESOURCE_CREDENTIAL_CATEGORY_GUIDANCE = {
 _CREDENTIAL_LOCATION_GUIDANCE = {
     "lambda_environment_variable": (
         "The rejected credential is in a Lambda environment variables map. Preserve the Lambda, "
-        "replace only that credential value with the exact typed secret_reference object shown "
-        "in the task, and use an environment variable name ending in _SECRET_ARN. Remove the "
-        "literal value; do not copy it into another variable."
+        "remove the literal value completely, and never copy it to another field. For a database "
+        "credential, use this exact supported pair only when the plan already requires an RDS "
+        "database: on its declared aws_db_instance or aws_rds_cluster, set "
+        'arguments.manage_master_user_password=true and declare output '
+        '{"name":"master_user_secret[0].secret_arn","value_type":"secret_reference",'
+        '"sensitive":true}. In the declared Lambda, use an environment variable ending in '
+        '_SECRET_ARN whose value is exactly '
+        '{"kind":"resource_reference","resource_id":"db",'
+        '"output_name":"master_user_secret[0].secret_arn",'
+        '"value_type":"secret_reference"}; replace `db` with the exact declared RDS '
+        "resource_id. The output name and value_type must match exactly. This is only the "
+        "supported database-secret flow. For another required secret with no existing supported "
+        "secret_reference output, preserve the requirement and report a limitation; do not "
+        "invent a secret/resource, use a literal ARN, or weaken authentication."
     ),
     "lambda_environment_entry": (
         "The rejected credential is in a Lambda environment entry. Preserve the Lambda and its "
