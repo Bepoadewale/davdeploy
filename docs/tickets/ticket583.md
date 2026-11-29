@@ -61,6 +61,9 @@ validation.
 - Add regressions for useful field-level repair, unsafe-label removal, and
   value redaction. Keep the access policy, schema checks, approval boundary,
   and runner behavior unchanged.
+- Automated review found that a bad role path could be attributed to a
+  preceding IAM attachment instead of its referenced role. The follow-up
+  regression places the attachment before the role and checks the safe label.
 
 ## Acceptance criteria
 
@@ -76,6 +79,8 @@ validation.
 - [x] Documentation convention checks pass.
 - [x] Implementation-head CI run `46267201693` passed all seven checks,
   including hosted `local-e2e`.
+- [x] Automated review's role-path attribution finding is fixed and covered by
+  a regression; updated CI and review remain pending.
 - [ ] Final evidence-head CI passes and automated review reports no findings.
 - [ ] After merge/deployment, one same-digest v42 plan-only result is recorded.
   Customer approval and workload apply remain separate gates.
@@ -89,7 +94,8 @@ validation.
 - [x] Prompt version v42 and repair instructions use the field-level labels.
 - [x] Fixed access policy, validation, approval, and execution boundaries are
   unchanged.
-- [x] Focused suites and full `make verify` pass locally.
+- [x] Focused suites and full `make verify` pass locally, including the
+  attachment-before-role regression.
 - [x] Documentation checks and implementation-head CI pass.
 - [ ] Final evidence-head CI and automated review pass.
 - [ ] A fresh hosted v42 plan-only run succeeds or returns actionable failure
@@ -97,10 +103,11 @@ validation.
 
 ## Tests / validation performed
 
-- Focused regression suites: 209 passed across plan access, generation,
+- Focused regression suites before review correction: 209 passed across plan access, generation,
   generated-plan runs, and customer plan review.
-- Targeted field-level feedback regressions: 4 passed.
-- Full `make verify`: 2,136 tests, Ruff, Actions configuration, OpenAPI
+- Targeted field-level feedback regressions: 5 passed, including IAM
+  attachment-before-role path attribution.
+- Full `make verify` after the review correction: 2,137 tests, Ruff, Actions configuration, OpenAPI
   snapshot, and Compose syntax passed. No local Compose stack was started.
 - Documentation conventions and implementation-head GitHub Actions run
   `46267201693` passed all seven checks, including hosted `local-e2e`.

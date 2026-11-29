@@ -493,7 +493,7 @@ def build_nova_plan_access_policy(
             ):
                 raise NovaPlanAccessError(
                     "IAM role path cannot be safely scoped",
-                    resource_type=kind,
+                    resource_type=target.resource_type if target is not None else kind,
                     argument_field="path",
                 )
             resources_by_service["iam-role"].add(

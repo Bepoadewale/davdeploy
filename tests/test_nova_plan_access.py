@@ -613,6 +613,37 @@ def test_name_prefix_without_exact_resource_name_fails_closed():
     assert "app-jobs-" not in str(error.value)
 
 
+def test_iam_role_path_feedback_targets_referenced_role_before_attachment_order():
+    attachment = resource(
+        "policy-attachment",
+        "aws_iam_role_policy_attachment",
+        {
+            "role": {
+                "kind": "resource_reference",
+                "resource_id": "application-role",
+                "output_name": "name",
+                "value_type": "resource_name",
+            },
+            "policy_arn": "arn:aws:iam::aws:policy/ReadOnlyAccess",
+        },
+    )
+    role = resource(
+        "application-role",
+        "aws_iam_role",
+        {"name": "app-role", "path": "unsafe"},
+        outputs=(GeneratedOutput(name="name", value_type="resource_name"),),
+    )
+
+    with pytest.raises(NovaPlanAccessError, match="IAM role path") as error:
+        build_nova_plan_access_policy(
+            proposal(attachment, role), account_id=ACCOUNT_ID, region=REGION
+        )
+
+    assert error.value.resource_type == "aws_iam_role"
+    assert error.value.argument_field == "path"
+    assert "unsafe" not in str(error.value)
+
+
 def test_plan_access_repair_codes_are_fixed_and_do_not_include_proposal_values():
     assert (
         nova_plan_access_repair_code(
