@@ -54,14 +54,15 @@ resource graph, secret output, and typed-reference value.
 - [x] Focused tests, full verification, documentation checks, and diff checks pass locally.
 - [x] Implementation-head GitHub CI run `46277696126` passed all seven checks;
   automated review found no findings on `d81224ea`.
-- [ ] Final evidence-head CI passes.
+- [x] Evidence-head GitHub CI run `46278157113` passed all seven checks on
+  `a44efa06`.
 - [ ] One post-deployment v44 plan-only result is recorded; approval/apply remain separate.
 
 ## Acceptance status
 
 - [x] Implementation and focused validation complete.
 - [x] Automated review found no code findings on implementation commit `d81224ea`.
-- [ ] Final evidence-head CI pending.
+- [x] Required GitHub CI passed on implementation and evidence heads.
 - [ ] Hosted v44 retry pending.
 
 ## Tests / validation performed

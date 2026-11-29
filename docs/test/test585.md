@@ -24,7 +24,8 @@ creation, or Terraform planning. No customer resource was created or changed.
   Documentation conventions and diff checks passed. Implementation-head PR CI
   run `46277696126` passed all seven checks, including hosted `local-e2e`;
   automated review found no findings on commit `d81224ea`. The final
-  evidence-head CI and the one authorized v43 retry remain pending.
+  evidence-head CI run `46278157113` also passed all seven checks on
+  `a44efa06`. The one authorized v43 retry remains pending.
 
 ## Observed result
 
