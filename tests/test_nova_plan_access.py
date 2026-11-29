@@ -604,10 +604,117 @@ def test_unsupported_resource_type_fails_before_policy_creation():
 
 def test_name_prefix_without_exact_resource_name_fails_closed():
     resource_with_prefix = resource("queue", "aws_sqs_queue", {"name_prefix": "app-jobs-"})
-    with pytest.raises(NovaPlanAccessError, match="resource name"):
+    with pytest.raises(NovaPlanAccessError, match="resource name") as error:
         build_nova_plan_access_policy(
             proposal(resource_with_prefix), account_id=ACCOUNT_ID, region=REGION
         )
+    assert error.value.resource_type == "aws_sqs_queue"
+    assert error.value.argument_field == "name"
+    assert "app-jobs-" not in str(error.value)
+
+
+def test_iam_role_path_feedback_targets_referenced_role_before_attachment_order():
+    attachment = resource(
+        "policy-attachment",
+        "aws_iam_role_policy_attachment",
+        {
+            "role": {
+                "kind": "resource_reference",
+                "resource_id": "application-role",
+                "output_name": "name",
+                "value_type": "resource_name",
+            },
+            "policy_arn": "arn:aws:iam::aws:policy/ReadOnlyAccess",
+        },
+    )
+    role = resource(
+        "application-role",
+        "aws_iam_role",
+        {"name": "app-role", "path": "unsafe"},
+        outputs=(GeneratedOutput(name="name", value_type="resource_name"),),
+    )
+
+    with pytest.raises(NovaPlanAccessError, match="IAM role path") as error:
+        build_nova_plan_access_policy(
+            proposal(attachment, role), account_id=ACCOUNT_ID, region=REGION
+        )
+
+    assert error.value.resource_type == "aws_iam_role"
+    assert error.value.argument_field == "path"
+    assert "unsafe" not in str(error.value)
+
+
+def test_iam_role_name_feedback_targets_referenced_role_before_attachment_order():
+    attachment = resource(
+        "policy-attachment",
+        "aws_iam_role_policy_attachment",
+        {
+            "role": {
+                "kind": "resource_reference",
+                "resource_id": "application-role",
+                "output_name": "name",
+                "value_type": "resource_name",
+            },
+            "policy_arn": "arn:aws:iam::aws:policy/ReadOnlyAccess",
+        },
+    )
+    role = resource(
+        "application-role",
+        "aws_iam_role",
+        {"name_prefix": "app-"},
+        outputs=(GeneratedOutput(name="name", value_type="resource_name"),),
+    )
+
+    with pytest.raises(NovaPlanAccessError, match="resource name") as error:
+        build_nova_plan_access_policy(
+            proposal(attachment, role), account_id=ACCOUNT_ID, region=REGION
+        )
+
+    assert error.value.resource_type == "aws_iam_role"
+    assert error.value.argument_field == "name"
+    assert "app-" not in str(error.value)
+
+
+def test_iam_policy_path_feedback_targets_referenced_policy_before_attachment_order():
+    attachment = resource(
+        "policy-attachment",
+        "aws_iam_role_policy_attachment",
+        {
+            "role": {
+                "kind": "resource_reference",
+                "resource_id": "application-role",
+                "output_name": "name",
+                "value_type": "resource_name",
+            },
+            "policy_arn": {
+                "kind": "resource_reference",
+                "resource_id": "application-policy",
+                "output_name": "name",
+                "value_type": "resource_name",
+            },
+        },
+    )
+    role = resource(
+        "application-role",
+        "aws_iam_role",
+        {"name": "app-role"},
+        outputs=(GeneratedOutput(name="name", value_type="resource_name"),),
+    )
+    policy = resource(
+        "application-policy",
+        "aws_iam_policy",
+        {"name": "app-policy", "path": "unsafe"},
+        outputs=(GeneratedOutput(name="name", value_type="resource_name"),),
+    )
+
+    with pytest.raises(NovaPlanAccessError, match="IAM policy path") as error:
+        build_nova_plan_access_policy(
+            proposal(attachment, role, policy), account_id=ACCOUNT_ID, region=REGION
+        )
+
+    assert error.value.resource_type == "aws_iam_policy"
+    assert error.value.argument_field == "path"
+    assert "unsafe" not in str(error.value)
 
 
 def test_plan_access_repair_codes_are_fixed_and_do_not_include_proposal_values():

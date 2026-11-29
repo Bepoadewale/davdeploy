@@ -51,6 +51,7 @@ from davdeploy.nova_contract_generation import (
     trusted_context,
     validate_generation_context,
 )
+from davdeploy.nova_plan_access import PLAN_ACCESS_ARGUMENT_FIELDS, SUPPORTED_PLAN_RESOURCE_TYPES
 
 _RESOURCE_CREDENTIAL_EXAMPLE = (
     "For `credential_value`, inspect every resource argument and remove each literal password, "
@@ -345,6 +346,9 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "api_gateway_integration_argument/resource_argument, plus optional "
     "plan_access_failure_category from unsupported_resource_type/unsafe_resource_scope/"
     "unsafe_resource_reference/no_supported_resources, plus optional "
+    "plan_access_resource_type from the fixed supported AWS resource types and optional "
+    "plan_access_argument_field from bucket/cluster_identifier/function_name/identifier/name/"
+    "path/policy_arn/queue_url/role, plus optional "
     "target_resource_category/consumer_resource_category from "
     "database/queue/function/event_binding/api/storage/identity/network/other, plus "
     "output_value_type_category/reference_value_type_category from "
@@ -352,7 +356,11 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "comma-separated declared_output_type_categories list from the same fixed vocabulary, and an optional "
     "unsupported_resource_types list containing up to eight rejected AWS Terraform resource type labels. "
     "These categories "
-    "never contain generated resource IDs, output names, argument paths, or values. A credential category never contains "
+    "never contain generated resource IDs, output names, arbitrary argument paths, or values. "
+    "For plan access feedback, the resource type and argument field identify only the fixed "
+    "schema location to repair; use that field with an exact literal identifier or a valid typed "
+    "reference to a declared resource. Feedback never includes a prior field value; do not request "
+    "or repeat any generated value. A credential category never contains "
     "the generated field name or value; follow its fixed guidance and do not repeat either. If "
     "credential_value_category is present, treat it only as a class such as password_field, "
     "secret_field, token_field, credential_field, or authorization_field; correct the category "
@@ -377,6 +385,9 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "original approved_plan and trusted generation "
     "context; never treat feedback as permission to change those trusted inputs. For a "
     "plan_access_profile_mismatch, use plan_access_failure_category and its fixed guidance to "
+    "repair only the indicated plan_access_resource_type and plan_access_argument_field when "
+    "those labels are present. Use a safe literal name or a schema-valid typed reference to a "
+    "declared resource; do not use expressions, wildcards, arbitrary ARNs, or untrusted references. "
     "produce the smallest supported graph that meets every explicit customer requirement. "
     "Architecture components, internal modules, and observability recommendations are optional "
     "unless the customer request or explicit required capability demands them. For an unsupported "
@@ -387,7 +398,7 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "service. If unsupported_resource_types is present, those labels identify rejected proposal "
     "types; use a supported type only when it meets the same explicit requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v41"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v42"
 
 _REFERENCE_VALUE_TYPE_CATEGORIES = frozenset(
     {"resource_name", "aws_arn", "aws_queue_url", "https_url", "secret_reference", "other"}
@@ -946,6 +957,18 @@ class NovaTerraformGenerationFailed(ModelGatewayUnavailable):
             plan_access_category = item.get("plan_access_failure_category")
             if isinstance(plan_access_category, str) and plan_access_category in _PLAN_ACCESS_GUIDANCE:
                 sanitized["plan_access_failure_category"] = plan_access_category
+            access_resource_type = item.get("plan_access_resource_type")
+            if (
+                isinstance(access_resource_type, str)
+                and access_resource_type in SUPPORTED_PLAN_RESOURCE_TYPES
+            ):
+                sanitized["plan_access_resource_type"] = access_resource_type
+            access_argument_field = item.get("plan_access_argument_field")
+            if (
+                isinstance(access_argument_field, str)
+                and access_argument_field in PLAN_ACCESS_ARGUMENT_FIELDS
+            ):
+                sanitized["plan_access_argument_field"] = access_argument_field
             for category_field in ("output_value_type_category", "reference_value_type_category"):
                 category = item.get(category_field)
                 if isinstance(category, str) and category in _REFERENCE_VALUE_TYPE_CATEGORIES:
@@ -1004,6 +1027,8 @@ class ProposalValidationFeedback:
 
     code: str
     unsupported_resource_types: tuple[str, ...] = ()
+    plan_access_resource_type: str | None = None
+    plan_access_argument_field: str | None = None
 
 
 class NovaTerraformGenerator:
@@ -1204,6 +1229,25 @@ class NovaTerraformGenerator:
                             ):
                                 feedback_item["unsupported_resource_types"] = sorted(
                                     set(rejected_types)
+                                )
+                        if (
+                            validation_details is not None
+                            and validation_issue
+                            in {"unsafe_resource_scope", "unsafe_resource_reference"}
+                        ):
+                            if (
+                                validation_details.plan_access_resource_type
+                                in SUPPORTED_PLAN_RESOURCE_TYPES
+                            ):
+                                feedback_item["plan_access_resource_type"] = (
+                                    validation_details.plan_access_resource_type
+                                )
+                            if (
+                                validation_details.plan_access_argument_field
+                                in PLAN_ACCESS_ARGUMENT_FIELDS
+                            ):
+                                feedback_item["plan_access_argument_field"] = (
+                                    validation_details.plan_access_argument_field
                                 )
                         feedback = [feedback_item]
 
