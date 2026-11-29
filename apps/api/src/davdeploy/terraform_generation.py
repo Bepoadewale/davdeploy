@@ -369,8 +369,12 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "contains no argument key or value. "
     "secret_reference_location is "
     "lambda_environment_variable_name, rename only the environment variable to end in "
-    "_SECRET_ARN. If it is lambda_other_argument, move the typed reference to the allowed Lambda "
-    "environment path. If it is non_lambda_resource, preserve the selected architecture and do "
+    "_SECRET_ARN. If it is lambda_other_argument, remove the same typed reference from its "
+    "current Lambda argument and place the unchanged object at "
+    "arguments.environment[0].variables.DATABASE_SECRET_ARN. Create the environment block and "
+    "variables map if absent. Do not leave a copy in the original argument or put it in any "
+    "other Lambda argument. Preserve the resource ID, output name, and value type already "
+    "declared in the proposal. If it is non_lambda_resource, preserve the selected architecture and do "
     "not add a Lambda solely to pass validation; do not remove or weaken a customer requirement. "
     "If no supported location preserves that architecture and requirement, report the limitation "
     "instead of inventing a resource. "
@@ -398,7 +402,7 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "service. If unsupported_resource_types is present, those labels identify rejected proposal "
     "types; use a supported type only when it meets the same explicit requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v42"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v43"
 
 _REFERENCE_VALUE_TYPE_CATEGORIES = frozenset(
     {"resource_name", "aws_arn", "aws_queue_url", "https_url", "secret_reference", "other"}
@@ -812,8 +816,12 @@ _SECRET_REFERENCE_LOCATION_GUIDANCE = {
         "so the name ends with _SECRET_ARN. Do not change the secret output or add a resource."
     ),
     "lambda_other_argument": (
-        "Keep the declared Lambda and typed secret reference; move it only to "
-        "environment[0].variables.<NAME>_SECRET_ARN. Do not change the secret output or add a resource."
+        "Keep the declared Lambda and secret output. Remove the same typed reference from its "
+        "current Lambda argument and move the unchanged object to "
+        "environment[0].variables.DATABASE_SECRET_ARN, creating the environment block and "
+        "variables map if absent. Do not leave a copy in the original argument or put the "
+        "reference in any other Lambda argument. Preserve its existing resource_id, output_name, "
+        "and value_type; do not change outputs or add a resource."
     ),
 }
 _ALLOWED_FEEDBACK_GUIDANCE = frozenset(
