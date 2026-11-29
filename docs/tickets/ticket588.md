@@ -56,22 +56,41 @@ boundary.
 
 ## Acceptance criteria
 
-- [ ] Combined expression and misplaced-secret feedback is ordered so the
+- [x] Combined expression and misplaced-secret feedback is ordered so the
   actionable secret-location issue is presented first and remains value-free.
-- [ ] The repair instructions require literal JSON, typed links, no expressions,
+- [x] The repair instructions require literal JSON, typed links, no expressions,
   and an unchanged reference moved only to the supported Lambda environment
   variable.
-- [ ] Strict validation, policy, plan access, and approval behavior are
+- [x] Strict validation, policy, plan access, and approval behavior are
   unchanged.
-- [ ] Focused tests, full `make verify`, docs conventions, final-head GitHub CI,
-  and automated review pass.
+- [x] Focused tests, full `make verify`, and local docs conventions pass;
+  final-head GitHub CI and automated review remain pending.
 - [ ] After merge and protected deployment, one fresh unapproved v47 hosted
   plan-only run is recorded. No customer apply occurs without the user's
   decision on the exact costed plan.
 
+## Acceptance status
+
+- [x] Local implementation, focused tests, full verification, and docs checks.
+- [ ] GitHub CI and automated review.
+- [ ] Protected deployment and fresh hosted v47 plan-only result.
+
 ## Validation / evidence
 
-See `docs/test/test588.md`. Implementation and CI evidence are pending.
+See `docs/test/test588.md`. Focused generation suite: 99 passed. Full
+`make verify`: 2,143 passed; Ruff, Actions configuration, OpenAPI snapshot, and
+Compose syntax passed. Final-head CI, automated review, protected deployment,
+and hosted v47 result are pending.
+
+## Tests / validation performed
+
+- `PYTHONPATH=apps/api/src GITHUB_PR_NUMBER=588 /Users/adewale/Projects/davdeploy/.venv-pr399/bin/python -m pytest tests/test_terraform_generation.py -q`: 99 passed.
+- `GITHUB_PR_NUMBER=588 make verify PYTHON=/Users/adewale/Projects/davdeploy/.venv-pr399/bin/python VENV=/Users/adewale/Projects/davdeploy/.venv-pr399`: 2,143 passed; Ruff, Actions configuration, OpenAPI snapshot, and Compose syntax passed.
+- `GITHUB_PR_NUMBER=588 python3 scripts/check_doc_conventions.py` and `git diff --check`: passed.
+
+## Evidence files produced
+
+- `docs/test/test588.md`
 
 ## Boundaries
 
@@ -79,7 +98,7 @@ This work changes Nova repair feedback only. It does not make the generation
 validator permissive, approve a customer plan, apply customer resources, or
 certify a workload.
 
-## Follow-up
+## Follow-up work
 
 Use the deployed prompt for exactly one fresh same-digest plan-only attempt.
 Continue from its bounded diagnostics if it fails. If it creates a valid exact
