@@ -3,7 +3,7 @@
 Date: 2026-11-29
 Execution type: Hosted Nova plan-only generation failed before Terraform planning; synthetic tests
 Customer repository: `Bepoadewale/davdeploy`
-Commit: implementation commit pending
+Commit: `093c129a` (implementation and initial evidence commit)
 AWS account: `654654474502` (operator/control-plane account also used as isolated customer target)
 AWS region: `us-east-1`
 
