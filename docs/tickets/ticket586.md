@@ -56,15 +56,16 @@ expression, while preserving the deterministic planner and its fixed IAM scope.
   expressions, wildcards, and arbitrary ARNs remain rejected.
 - [x] IAM action lists, policy scope, and plan validators are unchanged.
 - [x] Focused and full verification, docs conventions, and diff checks pass.
-- [ ] Required GitHub CI and automated review pass.
+- [x] Required GitHub CI and automated review pass on implementation head
+  `af51555beb7768aaaedc71d27597ebead4c2e246` (run `46314676917`, seven checks).
 - [ ] Protected deployment identity and health are verified; one fresh hosted
   plan-only result is recorded without approval or apply.
 
 ## Acceptance status
 
 - [x] Implementation and focused validation complete.
-- [ ] Automated review complete.
-- [ ] Required GitHub CI passed.
+- [x] Automated review found no code findings on `af51555`.
+- [x] Required GitHub CI passed all seven checks in run `46314676917`.
 - [ ] Post-deployment hosted plan-only result recorded.
 
 ## Tests / validation performed
@@ -72,6 +73,7 @@ expression, while preserving the deterministic planner and its fixed IAM scope.
 - `PYTHONPATH=apps/api/src /Users/adewale/Projects/davdeploy/.venv-pr399/bin/pytest tests/test_terraform_generation.py -q`: 98 passed.
 - `GITHUB_PR_NUMBER=586 make verify PYTHON=/Users/adewale/Projects/davdeploy/.venv-pr399/bin/python VENV=/Users/adewale/Projects/davdeploy/.venv-pr399`: 2,142 passed; Ruff, Actions configuration, OpenAPI snapshot, and Compose syntax passed.
 - `GITHUB_PR_NUMBER=586 python3 scripts/check_doc_conventions.py` and `git diff --check` passed.
+- PR #586 run `46314676917` passed all seven required checks; automated review found no code findings on the implementation head.
 - No local Compose stack, AWS mutation, customer approval, or workload apply has
   been started for this PR.
 
