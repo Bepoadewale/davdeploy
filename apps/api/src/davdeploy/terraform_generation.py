@@ -369,7 +369,8 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "never contain generated resource IDs, output names, arbitrary argument paths, or values. "
     "For plan access feedback, the resource type and argument field identify only the fixed "
     "schema location to repair; use that field with an exact literal identifier or a valid typed "
-    "reference to a declared resource. Feedback never includes a prior field value; do not request "
+    "reference to a declared resource. Any accompanying guidance is fixed and specific to the "
+    "allowlisted resource-type/field pair. Feedback never includes a prior field value; do not request "
     "or repeat any generated value. A credential category never contains "
     "the generated field name or value; follow its fixed guidance and do not repeat either. If "
     "credential_value_category is present, treat it only as a class such as password_field, "
@@ -412,7 +413,7 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "service. If unsupported_resource_types is present, those labels identify rejected proposal "
     "types; use a supported type only when it meets the same explicit requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v44"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v45"
 
 _REFERENCE_VALUE_TYPE_CATEGORIES = frozenset(
     {"resource_name", "aws_arn", "aws_queue_url", "https_url", "secret_reference", "other"}
@@ -803,6 +804,15 @@ _PLAN_ACCESS_GUIDANCE = {
         "Preserve the trusted application behavior and data needs; do not remove requirements or "
         "add an unrelated resource. If the required architecture has no supported shape, report "
         "that limitation."
+    ),
+}
+_PLAN_ACCESS_FIELD_GUIDANCE = {
+    ("aws_iam_role", "name"): (
+        "For this aws_iam_role, set arguments.name to one exact literal role name, such as "
+        "app-worker. Do not use name_prefix, an expression, wildcard, or ARN. If a declared "
+        "role policy refers to this role, use a typed resource_reference to this role's declared "
+        "name or id output with value_type resource_name. Preserve the role trust and permissions; "
+        "do not broaden planner access."
     ),
 }
 _PLAN_ACCESS_VALIDATION_FEEDBACK = {
@@ -1267,6 +1277,14 @@ class NovaTerraformGenerator:
                                 feedback_item["plan_access_argument_field"] = (
                                     validation_details.plan_access_argument_field
                                 )
+                            field_guidance = _PLAN_ACCESS_FIELD_GUIDANCE.get(
+                                (
+                                    validation_details.plan_access_resource_type,
+                                    validation_details.plan_access_argument_field,
+                                )
+                            )
+                            if field_guidance is not None:
+                                feedback_item["guidance"] = field_guidance
                         feedback = [feedback_item]
 
         raise _generation_failure(

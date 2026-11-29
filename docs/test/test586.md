@@ -19,16 +19,18 @@ plan-only attempt is pending after the PR is deployed.
   Terraform monitor, and AWS caller identity before implementation.
 - Inspected the fixed plan-access name validation and the bounded Nova repair
   feedback path.
-- Focused/full verification and final-hosted plan commands will be recorded
-  here when run.
+- Focused suite passed 98 tests; full verification passed 2,142 tests with Ruff,
+  Actions configuration, OpenAPI, and Compose syntax. Documentation conventions
+  and diff checks passed. No local Compose stack was started.
 
 ## Observed result
 
 The prior v43 request's single retry ran under prompt v44 and failed with
 `plan_access_profile_mismatch` / `unsafe_resource_scope` at
 `aws_iam_role.name`. No plan artifact, CodeBuild run, Terraform plan, customer
-approval, or workload operation occurred. The retry is exhausted. Current PR
-implementation and hosted follow-up are pending.
+approval, or workload operation occurred. The retry is exhausted. PR #586
+implementation is locally verified; CI, review, protected deployment, and the
+fresh hosted plan-only follow-up are pending.
 
 ## Teardown
 
