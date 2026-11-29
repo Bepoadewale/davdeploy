@@ -203,7 +203,7 @@ def test_nova_generation_uses_typed_contract_and_stays_plan_only():
     assert "append a numeric suffix such as -2 or -3" in document["task"]
     assert "stay within 24 characters" in document["task"]
     assert "without weakening customer requirements or inventing resource IDs" in document["task"]
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v41"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v42"
     assert "master_user_secret[0].secret_arn" in document["task"]
     assert _HEALTH_TARGET_COMPATIBILITY_GUIDANCE in document["task"]
     assert _LAMBDA_HEALTH_ASSERTION_EXAMPLES in document["task"]
@@ -1811,8 +1811,8 @@ def test_api_gateway_integration_credential_feedback_guides_bounded_repair():
     assert "aws_apigatewayv2_integration" == feedback[0]["observed_resource_type"]
     assert private_key not in str(repair)
     assert private_value not in str(repair)
-    assert gateway.calls[0][0].prompt_version == "terraform-nova2-contract-v41"
-    assert gateway.calls[1][0].prompt_version == "terraform-nova2-contract-v41"
+    assert gateway.calls[0][0].prompt_version == "terraform-nova2-contract-v42"
+    assert gateway.calls[1][0].prompt_version == "terraform-nova2-contract-v42"
     assert "api_gateway_integration_argument" in gateway.calls[1][1]["task"]
 
 
@@ -2065,7 +2065,7 @@ def test_reference_type_mismatch_stays_strict_and_gets_actionable_bounded_repair
     assert "value_type must exactly equal that output's value_type" in task
     assert "SQS output queue_url/aws_queue_url" in task
     assert "Lambda output arn/aws_arn" in task
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v41"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v42"
 
     rejecting_gateway = SequenceGateway([invalid, invalid])
     with pytest.raises(NovaTerraformGenerationFailed) as failure:
@@ -2243,7 +2243,7 @@ def test_api_gateway_unknown_output_feedback_repairs_only_schema_bound_pairs():
     ):
         assert private_marker not in str(feedback)
         assert private_marker not in str(gateway.calls[1][1])
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v41"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v42"
 
     rejecting_gateway = SequenceGateway(
         [
@@ -2339,7 +2339,16 @@ def test_fixed_plan_access_profile_feedback_repairs_without_changing_trusted_inp
         "target": {"account_id": "123456789012", "region": "us-east-1"},
         "required_behavior": "write records and process queued work",
     }
-    validations = iter(["unsafe_resource_scope", None])
+    validations = iter(
+        [
+            ProposalValidationFeedback(
+                "unsafe_resource_scope",
+                plan_access_resource_type="aws_s3_bucket",
+                plan_access_argument_field="bucket",
+            ),
+            None,
+        ]
+    )
 
     result = NovaTerraformGenerator(
         gateway=gateway,
@@ -2368,11 +2377,40 @@ def test_fixed_plan_access_profile_feedback_repairs_without_changing_trusted_inp
             "field": "resources",
             "issue": "plan_access_profile_mismatch",
             "plan_access_failure_category": "unsafe_resource_scope",
+            "plan_access_resource_type": "aws_s3_bucket",
+            "plan_access_argument_field": "bucket",
             "guidance": _PLAN_ACCESS_GUIDANCE["unsafe_resource_scope"],
         }
     ]
     assert "Runs the proposed application workload" not in str(second_document["validation_feedback"])
     assert result.proposal.source_revision == "trusted-access-profile-revision"
+
+
+def test_plan_access_feedback_drops_untrusted_resource_and_field_labels():
+    gateway = SequenceGateway([_valid_proposal, _valid_proposal])
+    validations = iter(
+        [
+            ProposalValidationFeedback(
+                "unsafe_resource_scope",
+                plan_access_resource_type="aws_untrusted_generated_type",
+                plan_access_argument_field="private_generated_argument",
+            ),
+            None,
+        ]
+    )
+
+    NovaTerraformGenerator(gateway=gateway).generate(
+        approved_plan={"target": {"region": "us-east-1"}},
+        tenant=scope(),
+        source_revision="trusted-access-feedback-allowlist",
+        proposal_validator=lambda _proposal: next(validations),
+    )
+
+    feedback = gateway.calls[1][1]["validation_feedback"][0]
+    assert feedback["plan_access_failure_category"] == "unsafe_resource_scope"
+    assert "plan_access_resource_type" not in feedback
+    assert "plan_access_argument_field" not in feedback
+    assert "private_generated_argument" not in str(gateway.calls[1][1])
 
 
 def test_unsupported_resource_type_feedback_identifies_only_bounded_type_labels():
@@ -2677,6 +2715,8 @@ def test_plan_access_failure_category_is_allowlisted_before_persistence():
         "issue": "plan_access_profile_mismatch",
         "guidance": _PLAN_ACCESS_GUIDANCE["unsafe_resource_scope"],
         "plan_access_failure_category": "unsafe_resource_scope",
+        "plan_access_resource_type": "aws_s3_bucket",
+        "plan_access_argument_field": "bucket",
     }
     failure = NovaTerraformGenerationFailed(
         "safe failure",
@@ -2692,13 +2732,20 @@ def test_plan_access_failure_category_is_allowlisted_before_persistence():
         usage=ModelUsage(),
         evidence=(),
         validation_feedback=(
-            {**feedback, "plan_access_failure_category": "private-resource-name"},
+            {
+                **feedback,
+                "plan_access_failure_category": "private-resource-name",
+                "plan_access_resource_type": "aws_private_generated_type",
+                "plan_access_argument_field": "private_generated_argument",
+            },
         ),
     )
     assert hostile.validation_feedback == (
         {key: feedback[key] for key in ("code", "field", "issue", "guidance")},
     )
     assert "private-resource-name" not in str(hostile.validation_feedback)
+    assert "aws_private_generated_type" not in str(hostile.validation_feedback)
+    assert "private_generated_argument" not in str(hostile.validation_feedback)
 
 
 def test_semantic_repair_gets_fixed_guidance_for_root_resource_wrapper():

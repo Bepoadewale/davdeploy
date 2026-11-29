@@ -162,6 +162,7 @@ from davdeploy.module_ports import (
 )
 from davdeploy.nova_apply_dispatch import NovaApplyDispatchError, NovaExactPlanApplyDispatcher
 from davdeploy.nova_plan_access import (
+    PLAN_ACCESS_ARGUMENT_FIELDS,
     NovaPlanAccessError,
     build_nova_plan_access_policy,
     nova_plan_access_repair_code,
@@ -240,6 +241,16 @@ def _nova_plan_access_repair_code(
             return ProposalValidationFeedback(
                 code=code,
                 unsupported_resource_types=error.unsupported_resource_types,
+            )
+        if code in {"unsafe_resource_scope", "unsafe_resource_reference"}:
+            return ProposalValidationFeedback(
+                code=code,
+                plan_access_resource_type=error.resource_type,
+                plan_access_argument_field=(
+                    error.argument_field
+                    if error.argument_field in PLAN_ACCESS_ARGUMENT_FIELDS
+                    else None
+                ),
             )
         return code
     return None

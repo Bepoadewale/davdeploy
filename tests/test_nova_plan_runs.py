@@ -16,6 +16,7 @@ from davdeploy.db import make_engine, run_migrations
 from davdeploy.domain import GeneratedPlanGenerationReconciliationRequest
 from davdeploy.generated_deployment_contract import (
     GeneratedDeploymentProposal,
+    GeneratedOutput,
     GeneratedResource,
     WorkloadRequirements,
 )
@@ -35,7 +36,7 @@ from davdeploy.nova_plan_dispatch import NovaPlanBuild, NovaPlanDispatchError
 from davdeploy.nova_plan_role_profile import NovaPlanRoleProfile
 from davdeploy.policy import PolicyClient
 from davdeploy.security import Principal, issue_local_token
-from davdeploy.service import ProductService, plan_hash
+from davdeploy.service import ProductService, _nova_plan_access_repair_code, plan_hash
 from davdeploy.terraform_generation import (
     _GENERIC_VALIDATION_GUIDANCE,
     _ID_PATTERN_GUIDANCE,
@@ -51,6 +52,51 @@ from test_generated_plan_review import make_submitted_revision
 from test_product import LocalExecutor, founder, make_service
 
 PROJECT = "davdeploy-nova-plan-only"
+
+
+def test_plan_access_feedback_identifies_only_safe_resource_type_and_field():
+    proposal = GeneratedDeploymentProposal(
+        contract_version="1.1",
+        source_revision="trusted-revision",
+        context_digest="a" * 64,
+        resources=(
+            GeneratedResource(
+                resource_id="private-storage-id",
+                resource_type="aws_s3_bucket",
+                name="private_storage",
+                arguments={
+                    "bucket": {
+                        "kind": "resource_reference",
+                        "resource_id": "resource-table",
+                        "output_name": "name",
+                        "value_type": "resource_name",
+                    }
+                },
+                depends_on=("resource-table",),
+                rationale="Private fixture storage.",
+            ),
+            GeneratedResource(
+                resource_id="resource-table",
+                resource_type="aws_dynamodb_table",
+                name="resource_table",
+                arguments={"name": "private-table"},
+                outputs=(GeneratedOutput(name="name", value_type="resource_name"),),
+                rationale="Declared reference target fixture.",
+            ),
+        ),
+        requirements=WorkloadRequirements(region="us-east-1"),
+    )
+
+    feedback = _nova_plan_access_repair_code(
+        proposal, account_id="654654474502", region="us-east-1"
+    )
+
+    assert feedback.code == "unsafe_resource_scope"
+    assert feedback.plan_access_resource_type == "aws_s3_bucket"
+    assert feedback.plan_access_argument_field == "bucket"
+    assert "private-storage-id" not in repr(feedback)
+    assert "resource-table" not in repr(feedback)
+    assert "private-table" not in repr(feedback)
 
 
 class StaticGenerator:
@@ -761,7 +807,7 @@ def test_schema_generation_failure_exposes_only_bounded_diagnostics():
     assert failed["generation_diagnostics"] == {
         "failure_code": "proposal_invalid",
         "model": "fixture-nova-model",
-        "prompt_version": "terraform-nova2-contract-v41",
+        "prompt_version": "terraform-nova2-contract-v42",
         "attempt_count": 2,
         "retry_count": 1,
         "input_tokens": 40,

@@ -604,10 +604,13 @@ def test_unsupported_resource_type_fails_before_policy_creation():
 
 def test_name_prefix_without_exact_resource_name_fails_closed():
     resource_with_prefix = resource("queue", "aws_sqs_queue", {"name_prefix": "app-jobs-"})
-    with pytest.raises(NovaPlanAccessError, match="resource name"):
+    with pytest.raises(NovaPlanAccessError, match="resource name") as error:
         build_nova_plan_access_policy(
             proposal(resource_with_prefix), account_id=ACCOUNT_ID, region=REGION
         )
+    assert error.value.resource_type == "aws_sqs_queue"
+    assert error.value.argument_field == "name"
+    assert "app-jobs-" not in str(error.value)
 
 
 def test_plan_access_repair_codes_are_fixed_and_do_not_include_proposal_values():

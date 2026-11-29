@@ -153,10 +153,32 @@ class NovaPlanAccessError(ValueError):
     """A proposal cannot run under the fixed customer plan permission profile."""
 
     def __init__(
-        self, message: str, *, unsupported_resource_types: tuple[str, ...] = ()
+        self,
+        message: str,
+        *,
+        unsupported_resource_types: tuple[str, ...] = (),
+        resource_type: str | None = None,
+        argument_field: str | None = None,
     ) -> None:
         super().__init__(message)
         self.unsupported_resource_types = unsupported_resource_types
+        self.resource_type = resource_type
+        self.argument_field = argument_field
+
+
+PLAN_ACCESS_ARGUMENT_FIELDS = frozenset(
+    {
+        "bucket",
+        "cluster_identifier",
+        "function_name",
+        "identifier",
+        "name",
+        "path",
+        "policy_arn",
+        "queue_url",
+        "role",
+    }
+)
 
 
 _PLAN_ACCESS_REPAIR_CODES = {
@@ -272,7 +294,11 @@ def build_nova_plan_access_policy(
                 and target_value is not None
             ):
                 return target_value
-        raise NovaPlanAccessError("resource name cannot be safely scoped")
+        raise NovaPlanAccessError(
+            "resource name cannot be safely scoped",
+            resource_type=resource.resource_type,
+            argument_field=field,
+        )
 
     resources_by_service: dict[str, set[str]] = {
         "s3": set(),
@@ -317,7 +343,11 @@ def build_nova_plan_access_policy(
                 ):
                     subnet_group_name = exact_subnet_group_name(target.arguments.get("name"))
             if subnet_group_name is None:
-                raise NovaPlanAccessError("RDS subnet-group name cannot be safely scoped")
+                raise NovaPlanAccessError(
+                    "RDS subnet-group name cannot be safely scoped",
+                    resource_type=kind,
+                    argument_field="name",
+                )
             resources_by_service["rds-subnet-group"].add(
                 f"arn:{partition}:rds:{region}:{account_id}:subgrp:{subnet_group_name}"
             )
@@ -354,7 +384,11 @@ def build_nova_plan_access_policy(
                 ):
                     identifier = exact_rds_identifier(target.arguments.get(target_field))
             if identifier is None:
-                raise NovaPlanAccessError("RDS identifier cannot be safely scoped")
+                raise NovaPlanAccessError(
+                    "RDS identifier cannot be safely scoped",
+                    resource_type=kind,
+                    argument_field=field,
+                )
             resource_type = "cluster" if kind == "aws_rds_cluster" else "db"
             profile = "rds-cluster" if kind == "aws_rds_cluster" else "rds-instance"
             resources_by_service[profile].add(
@@ -425,13 +459,21 @@ def build_nova_plan_access_policy(
                 or (path != "/" and not path.endswith("/"))
                 or any(marker in path for marker in ("*", "?", "%{", "${"))
             ):
-                raise NovaPlanAccessError("IAM role path cannot be safely scoped")
+                raise NovaPlanAccessError(
+                    "IAM role path cannot be safely scoped",
+                    resource_type=kind,
+                    argument_field="path",
+                )
             resources_by_service["iam-role"].add(
                 f"arn:{partition}:iam::{account_id}:role/{path.lstrip('/')}{role}"
             )
         elif kind in {"aws_iam_role_policy", "aws_iam_role_policy_attachment"}:
             if not isinstance(resource.arguments.get("role"), dict):
-                raise NovaPlanAccessError("IAM role references must target a declared role")
+                raise NovaPlanAccessError(
+                    "IAM role references must target a declared role",
+                    resource_type=kind,
+                    argument_field="role",
+                )
             role = known_name(
                 resource,
                 "role",
@@ -449,7 +491,11 @@ def build_nova_plan_access_policy(
                 or (path != "/" and not path.endswith("/"))
                 or any(marker in path for marker in ("*", "?", "%{", "${"))
             ):
-                raise NovaPlanAccessError("IAM role path cannot be safely scoped")
+                raise NovaPlanAccessError(
+                    "IAM role path cannot be safely scoped",
+                    resource_type=kind,
+                    argument_field="path",
+                )
             resources_by_service["iam-role"].add(
                 f"arn:{partition}:iam::{account_id}:role/{path.lstrip('/')}{role.lstrip('/')}"
             )
@@ -487,7 +533,11 @@ def build_nova_plan_access_policy(
                 ):
                     policy_arn = policy_value
                 if policy_arn is None:
-                    raise NovaPlanAccessError("IAM attached policy cannot be safely scoped")
+                    raise NovaPlanAccessError(
+                        "IAM attached policy cannot be safely scoped",
+                        resource_type=kind,
+                        argument_field="policy_arn",
+                    )
                 resources_by_service["iam-policy"].add(policy_arn)
         elif kind == "aws_iam_policy":
             name = known_name(resource, "name", allowed_reference_targets={})
@@ -498,7 +548,11 @@ def build_nova_plan_access_policy(
                 or (path != "/" and not path.endswith("/"))
                 or any(marker in path for marker in ("*", "?", "%{", "${"))
             ):
-                raise NovaPlanAccessError("IAM policy path cannot be safely scoped")
+                raise NovaPlanAccessError(
+                    "IAM policy path cannot be safely scoped",
+                    resource_type=kind,
+                    argument_field="path",
+                )
             resources_by_service["iam-policy"].add(
                 f"arn:{partition}:iam::{account_id}:policy/{path.lstrip('/')}{name}"
             )
