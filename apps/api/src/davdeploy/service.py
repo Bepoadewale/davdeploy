@@ -175,6 +175,7 @@ from davdeploy.terraform_generation import (
     NOVA_TERRAFORM_PROMPT_VERSION,
     NovaTerraformGenerationFailed,
     NovaTerraformGenerator,
+    ProposalValidationFeedback,
     generation_context_digest,
 )
 from davdeploy.terraform_state import terraform_state_scope_digest
@@ -227,7 +228,7 @@ def _model_evidence_summary(evidence: EvidenceRef) -> dict[str, Any]:
 
 def _nova_plan_access_repair_code(
     proposal: GeneratedDeploymentProposal, *, account_id: str, region: str
-) -> str | None:
+) -> str | ProposalValidationFeedback | None:
     """Classify model-correctable profile failures without retaining raw details."""
     try:
         build_nova_plan_access_policy(proposal, account_id=account_id, region=region)
@@ -235,6 +236,11 @@ def _nova_plan_access_repair_code(
         code = nova_plan_access_repair_code(error)
         if code is None:
             raise ValueError("trusted plan access validation failed") from None
+        if code == "unsupported_resource_type":
+            return ProposalValidationFeedback(
+                code=code,
+                unsupported_resource_types=error.unsupported_resource_types,
+            )
         return code
     return None
 

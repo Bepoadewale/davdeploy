@@ -316,7 +316,9 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "database/queue/function/event_binding/api/storage/identity/network/other, plus "
     "output_value_type_category/reference_value_type_category from "
     "resource_name/aws_arn/aws_queue_url/https_url/secret_reference/other, and an optional "
-    "comma-separated declared_output_type_categories list from the same fixed vocabulary. These categories "
+    "comma-separated declared_output_type_categories list from the same fixed vocabulary, and an optional "
+    "unsupported_resource_types list containing up to eight rejected AWS Terraform resource type labels. "
+    "These categories "
     "never contain generated resource IDs, output names, argument paths, or values. A credential category never contains "
     "the generated field name or value; follow its fixed guidance and do not repeat either. If "
     "credential_value_category is present, treat it only as a class such as password_field, "
@@ -344,9 +346,11 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "plan_access_profile_mismatch, use plan_access_failure_category and its fixed guidance to "
     "correct only resource types or literal scopeable identifiers within the fixed plan-access "
     "profile; preserve every trusted application requirement, and "
-    "report a limitation if no supported shape satisfies it."
+    "report a limitation if no supported shape satisfies it. If unsupported_resource_types is "
+    "present, those labels identify rejected proposal types; replace only those when a supported "
+    "shape preserves the same behavior, and otherwise report the unsupported requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v36"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v37"
 
 _REFERENCE_VALUE_TYPE_CATEGORIES = frozenset(
     {"resource_name", "aws_arn", "aws_queue_url", "https_url", "secret_reference", "other"}
@@ -801,7 +805,7 @@ class NovaTerraformGenerationFailed(ModelGatewayUnavailable):
         usage: ModelUsage,
         evidence: tuple[EvidenceRef, ...],
         failure_code: str = "proposal_invalid",
-        validation_feedback: tuple[dict[str, str], ...] = (),
+        validation_feedback: tuple[dict[str, Any], ...] = (),
         outcome_uncertain: bool = False,
     ):
         super().__init__(message, outcome_uncertain=outcome_uncertain)
@@ -896,6 +900,19 @@ class NovaTerraformGenerationFailed(ModelGatewayUnavailable):
                     sanitized["declared_output_type_categories"] = ",".join(
                         sorted(set(categories))
                     )
+            unsupported_types = item.get("unsupported_resource_types")
+            if (
+                isinstance(unsupported_types, (list, tuple))
+                and 1 <= len(unsupported_types) <= 8
+                and all(
+                    isinstance(resource_type, str)
+                    and re.fullmatch(r"aws_[a-z0-9_]{2,62}", resource_type)
+                    for resource_type in unsupported_types
+                )
+            ):
+                sanitized["unsupported_resource_types"] = sorted(
+                    set(unsupported_types)
+                )
             sanitized_feedback.append(sanitized)
         self.validation_feedback = tuple(sanitized_feedback)
 
@@ -915,6 +932,14 @@ def generation_context_digest(
 class TerraformGenerationResult:
     proposal: GeneratedDeploymentProposal
     response: ModelResponse
+
+
+@dataclass(frozen=True)
+class ProposalValidationFeedback:
+    """Bounded, trusted metadata for a deterministic proposal validator result."""
+
+    code: str
+    unsupported_resource_types: tuple[str, ...] = ()
 
 
 class NovaTerraformGenerator:
@@ -954,7 +979,13 @@ class NovaTerraformGenerator:
         approved_plan: dict[str, Any],
         tenant: TenantScope,
         source_revision: str | None = None,
-        proposal_validator: Callable[[GeneratedDeploymentProposal], str | None] | None = None,
+        proposal_validator: (
+            Callable[
+                [GeneratedDeploymentProposal],
+                str | ProposalValidationFeedback | None,
+            ]
+            | None
+        ) = None,
     ) -> TerraformGenerationResult:
         """Return an untrusted proposal bound to trusted revision and region."""
         context = trusted_context(approved_plan, source_revision)
@@ -1076,14 +1107,41 @@ class NovaTerraformGenerator:
                                 proposal=proposal,
                                 response=_aggregate_model_responses(responses),
                             )
-                        safe_feedback = _PLAN_ACCESS_VALIDATION_FEEDBACK.get(validation_code)
+                        validation_details = (
+                            validation_code
+                            if isinstance(validation_code, ProposalValidationFeedback)
+                            else None
+                        )
+                        validation_issue = (
+                            validation_details.code
+                            if validation_details is not None
+                            else validation_code
+                        )
+                        safe_feedback = _PLAN_ACCESS_VALIDATION_FEEDBACK.get(validation_issue)
                         if safe_feedback is None:
                             raise _generation_failure(
                                 "Nova proposal validation could not be confirmed safely.",
                                 responses,
                                 failure_code="proposal_invalid",
                             ) from None
-                        feedback = [dict(safe_feedback)]
+                        feedback_item = dict(safe_feedback)
+                        if (
+                            validation_details is not None
+                            and validation_issue == "unsupported_resource_type"
+                        ):
+                            rejected_types = validation_details.unsupported_resource_types
+                            if (
+                                1 <= len(rejected_types) <= 8
+                                and all(
+                                    isinstance(resource_type, str)
+                                    and re.fullmatch(r"aws_[a-z0-9_]{2,62}", resource_type)
+                                    for resource_type in rejected_types
+                                )
+                            ):
+                                feedback_item["unsupported_resource_types"] = sorted(
+                                    set(rejected_types)
+                                )
+                        feedback = [feedback_item]
 
         raise _generation_failure(
             "Nova could not produce a valid deployment proposal within the bounded "
