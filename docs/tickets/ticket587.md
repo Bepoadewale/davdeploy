@@ -62,15 +62,16 @@ typed-contract checks authoritative.
 - [x] Provider schema, typed-reference validation, plan policy, and IAM scope
   remain unchanged and fail closed.
 - [x] Focused/full verification, docs conventions, and diff checks pass.
-- [ ] Required GitHub CI and automated review pass.
+- [x] Required GitHub CI and automated review pass on implementation head
+  `8143925cba42339d527dc82929c5a17928bb4218` (run `46318517628`, seven checks).
 - [ ] Protected deployment is verified and a fresh unapproved plan-only result
   is recorded without customer approval or apply.
 
 ## Acceptance status
 
 - [x] Implementation and focused validation complete.
-- [ ] Automated review complete.
-- [ ] Required GitHub CI passed.
+- [x] Automated review found no code findings on `8143925c`.
+- [x] Required GitHub CI passed all seven checks in run `46318517628`.
 - [ ] Post-deployment hosted plan-only result recorded.
 
 ## Tests / validation performed
@@ -78,6 +79,7 @@ typed-contract checks authoritative.
 - `PYTHONPATH=apps/api/src /Users/adewale/Projects/davdeploy/.venv-pr399/bin/pytest tests/test_terraform_generation.py -q`: 98 passed.
 - `GITHUB_PR_NUMBER=587 make verify PYTHON=/Users/adewale/Projects/davdeploy/.venv-pr399/bin/python VENV=/Users/adewale/Projects/davdeploy/.venv-pr399`: 2,142 passed; Ruff, Actions configuration, OpenAPI snapshot, and Compose syntax passed.
 - `GITHUB_PR_NUMBER=587 python3 scripts/check_doc_conventions.py` and `git diff --check` passed.
+- PR #587 run `46318517628` passed all seven required checks; automated review found no code findings on the implementation head.
 - No local Compose stack, Terraform operation, customer approval, or workload
   apply is started for this PR.
 
