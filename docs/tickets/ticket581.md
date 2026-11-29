@@ -88,7 +88,10 @@ preserve it and explain the limitation.
 - [x] Focused generation tests (93 passed), full `make verify` (2,133 passed),
   Ruff, Actions configuration, OpenAPI, Compose syntax, documentation
   conventions, and diff checks pass locally.
-- [ ] Final GitHub CI passes and automated review has no unresolved findings.
+- [x] Implementation-head CI run `46233987204` passed all seven checks,
+  including GitHub-hosted `local-e2e`; automated review completed with no
+  findings on code head `ae1a0ef`. A final evidence-head CI run is required
+  after this documentation update.
 - [ ] After merge and exact control-plane deployment verification, one fresh
   same-digest unapproved hosted plan-only run is recorded. No customer plan is
   approved or applied in this PR.
@@ -112,7 +115,9 @@ Terraform plan, or CodeBuild run.
 - The first full verification attempt found two stale assertions expecting v39; those tests were updated to v40, then the full gate was rerun.
 - `GITHUB_PR_NUMBER=581 make verify PYTHON=/Users/adewale/Projects/davdeploy/.venv-pr399/bin/python VENV=/Users/adewale/Projects/davdeploy/.venv-pr399` — 2,133 passed; Ruff, Actions configuration, OpenAPI snapshot, and Compose syntax passed.
 - `GITHUB_PR_NUMBER=581 python3 scripts/check_doc_conventions.py` and `git diff --check` — passed.
-- Final-head GitHub CI/review and deployed v40 hosted plan-only outcome remain pending.
+- Implementation-head CI `46233987204` passed all seven checks. Automated
+  code review found no issues on code head `ae1a0ef`. Final evidence-head CI
+  and deployed v40 hosted plan-only outcome remain pending.
 
 ## Evidence files produced
 

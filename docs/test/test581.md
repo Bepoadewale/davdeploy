@@ -36,8 +36,10 @@ v40. Final full `make verify` passed (2,133 tests, Ruff,
 Actions configuration, OpenAPI snapshot, Compose syntax). Documentation
 conventions and diff checks passed. These are synthetic prompt/repair tests;
 they do not prove an actual Nova call, deterministic semantic completeness,
-or AWS workload behavior. Final-head
-GitHub CI/review and a fresh v40 hosted plan-only run remain pending.
+or AWS workload behavior. Implementation-head GitHub CI run `46233987204`
+passed all seven checks, including GitHub-hosted `local-e2e`; automated code
+review found no issues on code head `ae1a0ef`. A final CI run is pending for
+the evidence-head commit. A fresh v40 hosted plan-only run remains pending.
 
 ## Teardown
 
