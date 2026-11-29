@@ -254,6 +254,22 @@ _UNKNOWN_REFERENCE_OUTPUT_GUIDANCE = (
     "If the schema does not establish a safe output for the required behavior, report the limitation "
     "instead of inventing an output or changing the architecture."
 )
+_API_GATEWAY_UNKNOWN_REFERENCE_OUTPUT_GUIDANCE = (
+    "For an API-to-API reference, match the consumer argument to the exact output type and path "
+    "in the initialized AWS provider schema. For API Gateway v2, `api_id` arguments on "
+    "`aws_apigatewayv2_integration`, `aws_apigatewayv2_route`, `aws_apigatewayv2_deployment`, "
+    "`aws_apigatewayv2_stage`, and `aws_apigatewayv2_authorizer` refer to the API identifier: "
+    "declare the provider-supported `id` output as `resource_name`, then copy `output_name: id` "
+    "and `value_type: resource_name` into that consumer's typed reference. Do not use an ARN or "
+    "endpoint URL for an `api_id`. The API `api_endpoint` output is a URL (`https_url` for an "
+    "HTTPS API); `execution_arn` and `arn` are `aws_arn` values for schema-supported ARN or "
+    "permission arguments, not API identifiers or URLs. These pairs are examples, not permission "
+    "to bypass provider-schema validation. Declare an output only when its exact path is "
+    "supported by the initialized schema. Copy exact names and types between each target output "
+    "and reference. If the target, consumer argument, or output path cannot be matched safely, "
+    "preserve the customer requirement and report the limitation rather than inventing a name, "
+    "changing the architecture, or weakening validation."
+)
 _HEALTH_TARGET_PAIR_GUIDANCE = {
     ("container_readiness", "aws_lambda_function"): _LAMBDA_CONTAINER_READINESS_GUIDANCE,
     ("http_response", "aws_lambda_function"): _LAMBDA_HTTP_RESPONSE_GUIDANCE,
@@ -371,7 +387,7 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "service. If unsupported_resource_types is present, those labels identify rejected proposal "
     "types; use a supported type only when it meets the same explicit requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v40"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v41"
 
 _REFERENCE_VALUE_TYPE_CATEGORIES = frozenset(
     {"resource_name", "aws_arn", "aws_queue_url", "https_url", "secret_reference", "other"}
@@ -816,6 +832,7 @@ _ALLOWED_FEEDBACK_GUIDANCE = frozenset(
         _LAMBDA_CONTAINER_READINESS_GUIDANCE,
         _LAMBDA_HTTP_RESPONSE_GUIDANCE,
         _LAMBDA_EVENT_BINDING_GUIDANCE,
+        _API_GATEWAY_UNKNOWN_REFERENCE_OUTPUT_GUIDANCE,
         *(guidance for _, guidance in _GRAPH_VALIDATION_FEEDBACK.values()),
         *_PLAN_ACCESS_GUIDANCE.values(),
     }
@@ -1251,7 +1268,13 @@ def _sanitize_pydantic_feedback(
             and isinstance(cause, ValueError)
             and str(cause) == "references must name a declared output"
         ):
-            entry.update(_unknown_reference_output_categories(normalized_output))
+            reference_categories = _unknown_reference_output_categories(normalized_output)
+            entry.update(reference_categories)
+            if (
+                reference_categories.get("target_resource_category") == "api"
+                and reference_categories.get("consumer_resource_category") == "api"
+            ):
+                entry["guidance"] = _API_GATEWAY_UNKNOWN_REFERENCE_OUTPUT_GUIDANCE
         feedback_field = safe_field
         if (
             safe_code == "value_error"
