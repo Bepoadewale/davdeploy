@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 from davdeploy.contracts import EvidenceKind, EvidenceRef, ModelResponse, ModelUsage, TenantScope
@@ -33,6 +34,7 @@ from davdeploy.terraform_generation import (
     NOVA_TERRAFORM_PROMPT_VERSION,
     NovaTerraformGenerationFailed,
     NovaTerraformGenerator,
+    ProposalValidationFeedback,
     _canonical_field_path,
     _is_canonical_feedback_path,
     _sanitize_pydantic_feedback,
@@ -199,7 +201,7 @@ def test_nova_generation_uses_typed_contract_and_stays_plan_only():
     assert "append a numeric suffix such as -2 or -3" in document["task"]
     assert "stay within 24 characters" in document["task"]
     assert "without weakening customer requirements or inventing resource IDs" in document["task"]
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v36"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v37"
     assert "master_user_secret[0].secret_arn" in document["task"]
     assert _HEALTH_TARGET_COMPATIBILITY_GUIDANCE in document["task"]
     assert _LAMBDA_HEALTH_ASSERTION_EXAMPLES in document["task"]
@@ -1929,7 +1931,7 @@ def test_reference_type_mismatch_stays_strict_and_gets_actionable_bounded_repair
     assert "value_type must exactly equal that output's value_type" in task
     assert "SQS output queue_url/aws_queue_url" in task
     assert "Lambda output arn/aws_arn" in task
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v36"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v37"
 
     rejecting_gateway = SequenceGateway([invalid, invalid])
     with pytest.raises(NovaTerraformGenerationFailed) as failure:
@@ -2166,6 +2168,41 @@ def test_fixed_plan_access_profile_feedback_repairs_without_changing_trusted_inp
     assert result.proposal.source_revision == "trusted-access-profile-revision"
 
 
+def test_unsupported_resource_type_feedback_identifies_only_bounded_type_labels():
+    gateway = SequenceGateway([_valid_proposal, _valid_proposal])
+    validations = iter(
+        [
+            ProposalValidationFeedback(
+                "unsupported_resource_type",
+                ("aws_sns_topic", "aws_cloudwatch_log_group", "aws_sns_topic"),
+            ),
+            None,
+        ]
+    )
+
+    result = NovaTerraformGenerator(
+        gateway=gateway,
+        max_output_tokens=800,
+        timeout_seconds=30,
+        total_timeout_seconds=60,
+    ).generate(
+        approved_plan={"target": {"region": "us-east-1"}, "note": "synthetic"},
+        tenant=scope(),
+        source_revision="trusted-unsupported-types",
+        proposal_validator=lambda _proposal: next(validations),
+    )
+
+    feedback = gateway.calls[1][1]["validation_feedback"][0]
+    assert feedback["plan_access_failure_category"] == "unsupported_resource_type"
+    assert feedback["unsupported_resource_types"] == [
+        "aws_cloudwatch_log_group",
+        "aws_sns_topic",
+    ]
+    assert "unsupported_resource_types" in gateway.calls[1][1]["task"]
+    assert "private-generated-resource-id" not in str(gateway.calls[1][1])
+    assert result.proposal.source_revision == "trusted-unsupported-types"
+
+
 def test_plan_access_profile_repair_exhaustion_returns_only_fixed_feedback():
     gateway = SequenceGateway([_valid_proposal, _valid_proposal])
 
@@ -2180,7 +2217,9 @@ def test_plan_access_profile_repair_exhaustion_returns_only_fixed_feedback():
             approved_plan={"target": {"account_id": "123456789012", "region": "us-east-1"}},
             tenant=scope(),
             source_revision="trusted-access-profile-exhausted",
-            proposal_validator=lambda _proposal: "unsupported_resource_type",
+            proposal_validator=lambda _proposal: ProposalValidationFeedback(
+                "unsupported_resource_type", ("aws_sns_topic",)
+            ),
         )
 
     assert failure.value.failure_code == "plan_access_profile_mismatch"
@@ -2192,6 +2231,7 @@ def test_plan_access_profile_repair_exhaustion_returns_only_fixed_feedback():
             "field": "resources",
             "issue": "plan_access_profile_mismatch",
             "plan_access_failure_category": "unsupported_resource_type",
+            "unsupported_resource_types": ["aws_sns_topic"],
             "guidance": _PLAN_ACCESS_GUIDANCE["unsupported_resource_type"],
         },
     )
@@ -2201,6 +2241,44 @@ def test_plan_access_profile_repair_exhaustion_returns_only_fixed_feedback():
         resource_type in _PLAN_ACCESS_GUIDANCE["unsupported_resource_type"]
         for resource_type in SUPPORTED_PLAN_RESOURCE_TYPES
     )
+
+
+@pytest.mark.parametrize(
+    "rejected_types",
+    [
+        ["aws_sns_topic"],
+        ["aws_sns_topic", "aws_cloudwatch_log_group"],
+        ["aws_sns_topic", "bad-value"],
+        ["aws_sns_topic"] * 9,
+        "aws_sns_topic",
+    ],
+)
+def test_persisted_unsupported_types_are_strictly_bounded_and_sanitized(rejected_types):
+    feedback = {
+        "code": "invalid",
+        "field": "resources",
+        "issue": "plan_access_profile_mismatch",
+        "guidance": _PLAN_ACCESS_GUIDANCE["unsupported_resource_type"],
+        "plan_access_failure_category": "unsupported_resource_type",
+        "unsupported_resource_types": rejected_types,
+    }
+    failure = NovaTerraformGenerationFailed(
+        "safe failure",
+        attempt_count=1,
+        usage=ModelUsage(),
+        evidence=(),
+        validation_feedback=(feedback,),
+    )
+    if isinstance(rejected_types, list) and 1 <= len(rejected_types) <= 8 and all(
+        isinstance(value, str) and re.fullmatch(r"aws_[a-z0-9_]{2,62}", value)
+        for value in rejected_types
+    ):
+        assert failure.validation_feedback[0]["unsupported_resource_types"] == sorted(
+            set(rejected_types)
+        )
+    else:
+        assert "unsupported_resource_types" not in failure.validation_feedback[0]
+    assert "bad-value" not in str(failure.validation_feedback)
 
 
 def test_plan_access_failure_category_is_allowlisted_before_persistence():

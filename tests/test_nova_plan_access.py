@@ -584,7 +584,7 @@ def test_unsupported_resource_type_fails_before_policy_creation():
         outputs=(),
         rationale="Permission profile regression fixture.",
     )
-    with pytest.raises(NovaPlanAccessError, match="unsupported plan resource types"):
+    with pytest.raises(NovaPlanAccessError, match="unsupported plan resource types") as error:
         build_nova_plan_access_policy(
             GeneratedDeploymentProposal.model_construct(
                 contract_version="1.1",
@@ -596,6 +596,10 @@ def test_unsupported_resource_type_fails_before_policy_creation():
             account_id=ACCOUNT_ID,
             region=REGION,
         )
+    assert error.value.unsupported_resource_types == (
+        "aws_secretsmanager_secret",
+        "aws_secretsmanager_secret_version",
+    )
 
 
 def test_name_prefix_without_exact_resource_name_fails_closed():

@@ -152,6 +152,12 @@ SUPPORTED_PLAN_RESOURCE_TYPES = frozenset(
 class NovaPlanAccessError(ValueError):
     """A proposal cannot run under the fixed customer plan permission profile."""
 
+    def __init__(
+        self, message: str, *, unsupported_resource_types: tuple[str, ...] = ()
+    ) -> None:
+        super().__init__(message)
+        self.unsupported_resource_types = unsupported_resource_types
+
 
 _PLAN_ACCESS_REPAIR_CODES = {
     "proposal contains unsupported plan resource types": "unsupported_resource_type",
@@ -219,7 +225,10 @@ def build_nova_plan_access_policy(
         }
     )
     if unsupported:
-        raise NovaPlanAccessError("proposal contains unsupported plan resource types")
+        raise NovaPlanAccessError(
+            "proposal contains unsupported plan resource types",
+            unsupported_resource_types=tuple(unsupported),
+        )
 
     has_network_resources = any(
         resource.resource_type in SUPPORTED_PLAN_NETWORK_RESOURCE_TYPES
