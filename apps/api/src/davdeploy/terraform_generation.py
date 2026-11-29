@@ -288,6 +288,16 @@ _HEALTH_TARGET_COMPATIBILITY_GUIDANCE = (
 )
 
 NOVA_TERRAFORM_GENERATION_TASK = (
+    "Highest-priority repair rule: when validation_feedback reports issue "
+    "invalid_secret_reference_location with secret_reference_location "
+    "lambda_other_argument, first scan every aws_lambda_function arguments object. Remove each "
+    "misplaced typed secret_reference and move the unchanged object to "
+    "environment[0].variables.DATABASE_SECRET_ARN; preserve resource_id, output_name, "
+    "value_type, outputs, and the complete resource graph. Do not leave copies in unsupported "
+    "arguments. Then scan every Lambda again and confirm no secret_reference remains outside an "
+    "environment variable ending in _SECRET_ARN. If a different reference would collide with "
+    "an existing variable or the repair is ambiguous, report the limitation without changing "
+    "resources or outputs. Apply this repair before other proposal changes. "
     "Generate the smallest complete typed deployment proposal that satisfies the customer's "
     "explicit workload requirements, and set "
     "contract_version to 1.1. Use only "
@@ -402,7 +412,7 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "service. If unsupported_resource_types is present, those labels identify rejected proposal "
     "types; use a supported type only when it meets the same explicit requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v43"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v44"
 
 _REFERENCE_VALUE_TYPE_CATEGORIES = frozenset(
     {"resource_name", "aws_arn", "aws_queue_url", "https_url", "secret_reference", "other"}
