@@ -74,7 +74,9 @@ validation.
   execution boundaries do not change.
 - [x] Focused tests and full `make verify` pass.
 - [x] Documentation convention checks pass.
-- [ ] Required final-head GitHub CI passes.
+- [x] Implementation-head CI run `46267201693` passed all seven checks,
+  including hosted `local-e2e`.
+- [ ] Final evidence-head CI passes and automated review reports no findings.
 - [ ] After merge/deployment, one same-digest v42 plan-only result is recorded.
   Customer approval and workload apply remain separate gates.
 
@@ -88,7 +90,8 @@ validation.
 - [x] Fixed access policy, validation, approval, and execution boundaries are
   unchanged.
 - [x] Focused suites and full `make verify` pass locally.
-- [ ] Documentation checks and required final-head GitHub CI pass.
+- [x] Documentation checks and implementation-head CI pass.
+- [ ] Final evidence-head CI and automated review pass.
 - [ ] A fresh hosted v42 plan-only run succeeds or returns actionable failure
   evidence; customer approval/apply remain separate.
 
@@ -99,8 +102,9 @@ validation.
 - Targeted field-level feedback regressions: 4 passed.
 - Full `make verify`: 2,136 tests, Ruff, Actions configuration, OpenAPI
   snapshot, and Compose syntax passed. No local Compose stack was started.
-- Documentation conventions, final-head GitHub Actions, and hosted
-  `local-e2e` are pending.
+- Documentation conventions and implementation-head GitHub Actions run
+  `46267201693` passed all seven checks, including hosted `local-e2e`.
+- The final evidence-head CI run and automated review are pending.
 
 ## Evidence files produced
 
