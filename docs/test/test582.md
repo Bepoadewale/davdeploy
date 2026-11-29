@@ -26,6 +26,9 @@ workload resource was created or changed.
   `make verify` passed: 2,134 tests, Ruff, Actions configuration, OpenAPI
   snapshot, and Compose syntax. Documentation conventions and `git diff --check`
   passed. No local Compose stack or clean-room cycle was started.
+GitHub PR CI run `46259355008` passed all seven checks, including hosted
+`local-e2e`. Automated code review found no issues on implementation commit
+`092c3294ee23a88f891a38122d0c3efb8d7826b8`.
 
 ## Observed result
 
@@ -43,8 +46,8 @@ The repair test preserved the API Gateway target and consumer and replaced the
 undeclared ARN reference with the API's schema-supported `id` output typed as
 `resource_name`. A second test leaves the bad reference in place and confirms
 that validation remains fail-closed. Synthetic tests are not represented as
-hosted plan success or workload behavior. GitHub CI/review, deployment, and the
-fresh v41 hosted plan-only result remain pending.
+hosted plan success or workload behavior. The final evidence-head CI, deployment,
+and fresh v41 hosted plan-only result remain pending.
 
 ## Teardown
 

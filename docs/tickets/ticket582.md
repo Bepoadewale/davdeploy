@@ -57,16 +57,16 @@ requirements, weakening validation, or expanding the plan-access profile.
 
 ## Acceptance criteria
 
-- [ ] API-to-API unknown-output feedback gives precise, provider-schema-bound
+- [x] API-to-API unknown-output feedback gives precise, provider-schema-bound
   examples for API ID, endpoint URL, and execution ARN roles.
-- [ ] The prompt tells Nova to copy exact declared output names and types and to
+- [x] The prompt tells Nova to copy exact declared output names and types and to
   report a limitation when no schema-supported matching output exists.
-- [ ] Feedback exposes only fixed categories/guidance; no generated identifier,
+- [x] Feedback exposes only fixed categories/guidance; no generated identifier,
   output name, argument path, or value appears in diagnostics.
-- [ ] Existing strict graph/provider validation, policy, plan-access profile,
+- [x] Existing strict graph/provider validation, policy, plan-access profile,
   IAM, approval, and execution behavior are unchanged.
-- [ ] Focused tests, full verification, documentation checks, and required
-  GitHub CI pass.
+- [x] Focused tests, full verification, documentation checks, and
+  implementation-head GitHub CI pass.
 - [ ] After deployment, one fresh same-digest v41 plan-only run is recorded.
   Customer approval and apply remain separate and require the exact valid plan.
 
@@ -82,7 +82,9 @@ requirements, weakening validation, or expanding the plan-access profile.
   behavior changed.
 - [x] Focused tests, full verification, documentation checks, and diff checks
   pass locally.
-- [ ] Required GitHub CI and review pass.
+- [x] Implementation-head CI run `46259355008` passed all seven checks,
+  including hosted `local-e2e`; automated review found no issues on commit
+  `092c3294ee23a88f891a38122d0c3efb8d7826b8`.
 - [ ] After merge/deployment, a fresh same-digest v41 plan-only outcome is
   recorded. Customer approval and apply remain separate.
 
@@ -96,8 +98,8 @@ requirements, weakening validation, or expanding the plan-access profile.
 - `GITHUB_PR_NUMBER=582 python3 scripts/check_doc_conventions.py` and `git diff --check` — passed.
 - No local Compose stack or clean-room cycle was started; GitHub-hosted `local-e2e` remains the integration gate.
 
-Implementation, review, final-head CI, deployment, and the v41 hosted plan-only
-outcome remain pending.
+Deployment and the v41 hosted plan-only outcome remain pending. A fresh
+final-evidence-head CI run is required before merge.
 
 ## Evidence files produced
 
