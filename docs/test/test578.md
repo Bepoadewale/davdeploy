@@ -37,6 +37,9 @@ or tests.
 - PR CI run `46208305601` passed all seven checks on implementation head
   `1666e69dd8b6f0a87cdb54d0b191c40b06eaa408`, including GitHub-hosted
   `local-e2e`. Automated review completed on that head with no findings.
+- Final evidence-head CI run `46208772695` passed all seven checks on
+  `15b568cec9746e2998c90e23efde54f48308695d`, including GitHub-hosted
+  `local-e2e`.
 
 ## Observed result
 
