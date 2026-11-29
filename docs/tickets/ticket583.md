@@ -86,9 +86,10 @@ validation.
 - [x] Implementation-head CI run `46267201693` passed all seven checks,
   including hosted `local-e2e`.
 - [x] Automated review's role path, policy path, and referenced role-name
-  attribution findings are fixed and covered by regressions; updated CI and
-  review remain pending.
-- [ ] Final evidence-head CI passes and automated review reports no findings.
+  attribution findings are fixed and covered by regressions.
+- [x] Final code-head CI run `46269959397` passed all seven checks; automated
+  review of `d2f91854` found no remaining issues.
+- [ ] Final evidence-head CI passes.
 - [ ] After merge/deployment, one same-digest v42 plan-only result is recorded.
   Customer approval and workload apply remain separate gates.
 
@@ -103,8 +104,9 @@ validation.
   unchanged.
 - [x] Focused suites and full `make verify` pass locally, including the
   attachment-before-role/policy and invalid referenced-role-name regressions.
-- [x] Documentation checks and implementation-head CI pass.
-- [ ] Final evidence-head CI and automated review pass.
+- [x] Documentation checks, implementation-head CI, and final code-head CI
+  pass; automated review of `d2f91854` reports no findings.
+- [ ] Evidence-head CI passes.
 - [ ] A fresh hosted v42 plan-only run succeeds or returns actionable failure
   evidence; customer approval/apply remain separate.
 
@@ -116,9 +118,11 @@ validation.
   attachment-before-role/policy and referenced-role-name attribution.
 - Full `make verify` after the three review corrections: 2,139 tests, Ruff, Actions configuration, OpenAPI
   snapshot, and Compose syntax passed. No local Compose stack was started.
-- Documentation conventions and implementation-head GitHub Actions run
-  `46267201693` passed all seven checks, including hosted `local-e2e`.
-- The final evidence-head CI run and automated review are pending.
+- Documentation conventions passed. Implementation-head run `46267201693`
+  and final code-head run `46269959397` each passed all seven checks,
+  including hosted `local-e2e`.
+- Automated review of `d2f91854` completed with no findings. The evidence-head
+  CI run remains pending.
 
 ## Evidence files produced
 
