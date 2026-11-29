@@ -63,8 +63,8 @@ graph checks, policy, and plan access.
 
 ## Acceptance status
 
-- [x] Implementation, 102 focused tests, full verification, docs conventions,
-  and diff checks.
+- [x] Implementation commit `a3458bb2`, 102 focused tests, full verification,
+  docs conventions, and diff checks.
 - [ ] GitHub CI and automated review.
 - [ ] Protected deployment and hosted v48 result.
 
