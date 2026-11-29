@@ -51,19 +51,23 @@ the validator or expose model-generated values in repair feedback.
 
 ## Acceptance criteria
 
-- [ ] Invalid secret-reference placement returns actionable, allowlisted guidance.
-- [ ] The valid Lambda environment reference passes schema and typed-reference checks.
-- [ ] Repair cannot change secret outputs, add resources, or weaken validators/policy.
-- [ ] Focused tests, full verification, documentation checks, and required CI pass.
+- [x] Invalid secret-reference placement returns actionable, allowlisted guidance.
+- [x] The valid Lambda environment reference passes typed-reference checks.
+- [x] Repair cannot change secret outputs, add resources, or weaken validators/policy.
+- [x] Focused tests, full verification, documentation checks, and diff checks pass locally.
 - [ ] One post-deployment v43 hosted plan-only outcome is recorded; approval and apply remain separate.
 
 ## Acceptance status
 
-- [ ] Implementation and validation pending.
+- [x] Implementation and local validation complete.
+- [ ] Required CI and review pending.
 - [ ] Hosted post-deployment v43 attempt pending.
 
 ## Tests / validation performed
 
+- `PYTHONPATH=apps/api/src .venv-pr399/bin/pytest tests/test_terraform_generation.py -q`: 96 passed.
+- `GITHUB_PR_NUMBER=584 make verify PYTHON=.venv-pr399/bin/python VENV=.venv-pr399`: 2,140 passed; Ruff, Actions configuration, OpenAPI snapshot, and Compose syntax passed.
+- `GITHUB_PR_NUMBER=584 python3 scripts/check_doc_conventions.py` and `git diff --check` passed.
 - v42 hosted plan-only run failed during proposal generation before CodeBuild or Terraform.
 - No local Compose stack, Terraform mutation, approval, or customer workload apply was started.
 

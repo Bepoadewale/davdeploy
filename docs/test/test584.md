@@ -23,7 +23,10 @@ created or changed.
 - Queued v42 plan-only run `952553d4-b492-4615-b15c-bb99481adfd6`.
 - Retrieved only bounded safe run diagnostics; no raw proposal, saved-plan bytes,
   Terraform state, or secret values were retrieved.
-- PR #584 focused tests, full verification, CI, and post-deployment v43 run are pending.
+- Focused generation tests passed: 96 tests. Full `make verify` passed: 2,140
+  tests, Ruff, Actions configuration, OpenAPI snapshot, and Compose syntax.
+  Documentation conventions and diff checks passed. PR CI and post-deployment
+  v43 run remain pending.
 
 ## Observed result
 
