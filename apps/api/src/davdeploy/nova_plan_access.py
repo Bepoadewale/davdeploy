@@ -518,6 +518,19 @@ def build_nova_plan_access_policy(
                         )
                         policy_path = policy_target.arguments.get("path", "/")
                         if (
+                            not isinstance(policy_path, str)
+                            or not policy_path.startswith("/")
+                            or (policy_path != "/" and not policy_path.endswith("/"))
+                            or any(
+                                marker in policy_path for marker in ("*", "?", "%{", "${")
+                            )
+                        ):
+                            raise NovaPlanAccessError(
+                                "IAM policy path cannot be safely scoped",
+                                resource_type=policy_target.resource_type,
+                                argument_field="path",
+                            )
+                        if (
                             isinstance(policy_path, str)
                             and policy_path.startswith("/")
                             and (policy_path == "/" or policy_path.endswith("/"))

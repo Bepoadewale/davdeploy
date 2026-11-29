@@ -52,14 +52,14 @@ before CodeBuild or Terraform planning; it has no plan artifact.
 - Focused suites before review correction passed: 209 tests across `test_nova_plan_access.py`,
   `test_terraform_generation.py`, `test_nova_plan_runs.py`, and
   `test_customer_plan_review.py`.
-- Five targeted feedback regressions passed, including the new IAM
-  attachment-before-role path attribution case.
-- `GITHUB_PR_NUMBER=583 make verify ...` passed after the review correction:
-  2,137 tests, Ruff, Actions
+- Six targeted feedback regressions passed, including IAM
+  attachment-before-role and attachment-before-policy path attribution.
+- `GITHUB_PR_NUMBER=583 make verify ...` passed after both review corrections:
+  2,138 tests, Ruff, Actions
   configuration, OpenAPI snapshot, and Compose syntax.
-- Automated review finding: when an IAM policy attachment preceded its role,
-  an invalid role path was incorrectly labeled as an attachment path. The fix
-  reports only `aws_iam_role.path`.
+- Automated review findings: when an IAM policy attachment preceded its role
+  or referenced policy, an invalid path could be labeled as an attachment
+  field. The fixes report only `aws_iam_role.path` or `aws_iam_policy.path`.
 - Documentation conventions and implementation-head GitHub Actions run
   `46267201693` passed all seven checks, including hosted `local-e2e`.
 - The final evidence-head CI run and automated review are pending.

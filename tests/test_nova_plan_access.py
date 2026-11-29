@@ -644,6 +644,48 @@ def test_iam_role_path_feedback_targets_referenced_role_before_attachment_order(
     assert "unsafe" not in str(error.value)
 
 
+def test_iam_policy_path_feedback_targets_referenced_policy_before_attachment_order():
+    attachment = resource(
+        "policy-attachment",
+        "aws_iam_role_policy_attachment",
+        {
+            "role": {
+                "kind": "resource_reference",
+                "resource_id": "application-role",
+                "output_name": "name",
+                "value_type": "resource_name",
+            },
+            "policy_arn": {
+                "kind": "resource_reference",
+                "resource_id": "application-policy",
+                "output_name": "name",
+                "value_type": "resource_name",
+            },
+        },
+    )
+    role = resource(
+        "application-role",
+        "aws_iam_role",
+        {"name": "app-role"},
+        outputs=(GeneratedOutput(name="name", value_type="resource_name"),),
+    )
+    policy = resource(
+        "application-policy",
+        "aws_iam_policy",
+        {"name": "app-policy", "path": "unsafe"},
+        outputs=(GeneratedOutput(name="name", value_type="resource_name"),),
+    )
+
+    with pytest.raises(NovaPlanAccessError, match="IAM policy path") as error:
+        build_nova_plan_access_policy(
+            proposal(attachment, role, policy), account_id=ACCOUNT_ID, region=REGION
+        )
+
+    assert error.value.resource_type == "aws_iam_policy"
+    assert error.value.argument_field == "path"
+    assert "unsafe" not in str(error.value)
+
+
 def test_plan_access_repair_codes_are_fixed_and_do_not_include_proposal_values():
     assert (
         nova_plan_access_repair_code(
