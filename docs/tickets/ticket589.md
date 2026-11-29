@@ -50,20 +50,21 @@ graph checks, policy, and plan access.
 
 ## Acceptance criteria
 
-- [ ] Top-level `resources` errors receive fixed, actionable guidance that
+- [x] Top-level `resources` errors receive fixed, actionable guidance that
   preserves the required graph and customer requirements.
-- [ ] Resource list length failures expose only safe codes and the 1–200 bound.
-- [ ] Validators, provider schema checks, plan-access policy, and approvals are
+- [x] Resource list length failures expose only safe codes and the 1–200 bound.
+- [x] Validators, provider schema checks, plan-access policy, and approvals are
   unchanged and fail closed.
-- [ ] Focused tests, full `make verify`, docs conventions, final-head GitHub CI,
-  and automated review pass.
+- [x] Focused tests, full `make verify`, and local lint/configuration/OpenAPI/
+  Compose checks pass; final-head GitHub CI and automated review remain pending.
 - [ ] After merge/deployment, one fresh unapproved v48 plan-only run is
   recorded. No customer apply occurs without the user's decision on the exact
   costed plan.
 
 ## Acceptance status
 
-- [ ] Implementation and verification.
+- [x] Implementation, 102 focused tests, full verification, docs conventions,
+  and diff checks.
 - [ ] GitHub CI and automated review.
 - [ ] Protected deployment and hosted v48 result.
 
@@ -73,7 +74,9 @@ See `docs/test/test589.md` and the updated `docs/test/test588.md`.
 
 ## Tests / validation performed
 
-Pending implementation.
+Focused generation suite: 102 passed. Full `make verify`: 2,146 passed; Ruff,
+Actions configuration, OpenAPI snapshot, and Compose syntax passed. Docs
+conventions and diff checks passed.
 
 ## Evidence files produced
 

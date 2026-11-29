@@ -29,6 +29,7 @@ from davdeploy.terraform_generation import (
     _PLAN_ACCESS_GUIDANCE,
     _RESOURCE_CREDENTIAL_CATEGORY_GUIDANCE,
     _RESOURCE_GRAPH_GUIDANCE,
+    _RESOURCE_LIST_GUIDANCE,
     _RESOURCE_NAME_GUIDANCE,
     _RESOURCE_OBJECT_SHAPE_GUIDANCE,
     _RESOURCE_TYPE_GUIDANCE,
@@ -210,7 +211,7 @@ def test_nova_generation_uses_typed_contract_and_stays_plan_only():
     assert "append a numeric suffix such as -2 or -3" in document["task"]
     assert "stay within 24 characters" in document["task"]
     assert "without weakening customer requirements or inventing resource IDs" in document["task"]
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v47"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v48"
     assert "master_user_secret[0].secret_arn" in document["task"]
     assert _HEALTH_TARGET_COMPATIBILITY_GUIDANCE in document["task"]
     assert _LAMBDA_HEALTH_ASSERTION_EXAMPLES in document["task"]
@@ -1411,7 +1412,90 @@ def test_secret_location_feedback_precedes_expression_error_without_dropping_fee
         NOVA_TERRAFORM_GENERATION_TASK
     )
     assert "keep every other argument a literal JSON value" in NOVA_TERRAFORM_GENERATION_TASK
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v47"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v48"
+
+
+def test_top_level_resources_shape_feedback_is_actionable_and_value_free():
+    document = {
+        "trusted_generation_context": {
+            "context_digest": "a" * 64,
+            "region": "us-east-1",
+        }
+    }
+    raw = proposal(None, document)
+    raw["resources"] = {"private-wrapper-marker": "not-a-list"}
+
+    with pytest.raises(ValidationError) as error:
+        GeneratedDeploymentProposal.model_validate(raw)
+
+    feedback = _sanitize_pydantic_feedback(error.value, raw)
+    assert feedback == [
+        {
+            "code": "tuple_type",
+            "field": "resources",
+            "issue": "resource_list_shape",
+            "guidance": _RESOURCE_LIST_GUIDANCE,
+        }
+    ]
+    assert "private-wrapper-marker" not in str(feedback)
+    failure = NovaTerraformGenerationFailed(
+        "safe failure",
+        attempt_count=1,
+        usage=ModelUsage(),
+        evidence=(),
+        validation_feedback=tuple(feedback),
+    )
+    assert failure.validation_feedback == tuple(feedback)
+    assert "1 to 200" in NOVA_TERRAFORM_GENERATION_TASK
+    assert "private-wrapper-marker" not in str(failure.validation_feedback)
+    assert _validation_issue("invalid", "resources") == "resource_list_shape"
+    assert _validation_guidance("invalid", "resources") == _RESOURCE_LIST_GUIDANCE
+
+
+def test_top_level_resources_count_feedback_exposes_only_contract_bound():
+    document = {
+        "trusted_generation_context": {
+            "context_digest": "a" * 64,
+            "region": "us-east-1",
+        }
+    }
+    raw = proposal(None, document)
+    resource = raw["resources"][0]
+    raw["resources"] = [resource.copy() for _ in range(201)]
+
+    with pytest.raises(ValidationError) as error:
+        GeneratedDeploymentProposal.model_validate(raw)
+
+    feedback = _sanitize_pydantic_feedback(error.value, raw)
+    assert feedback == [
+        {
+            "code": "too_long",
+            "field": "resources",
+            "issue": "resource_count",
+            "guidance": _RESOURCE_LIST_GUIDANCE,
+        }
+    ]
+    assert "201" not in str(feedback)
+    assert "1 to 200" in str(feedback[0]["guidance"])
+
+
+def test_pydantic_list_length_codes_stay_generic_outside_resources():
+    document = {
+        "trusted_generation_context": {
+            "context_digest": "a" * 64,
+            "region": "us-east-1",
+        }
+    }
+    raw = proposal(None, document)
+    raw["assumptions"] = ["safe assumption"] * 65
+
+    with pytest.raises(ValidationError) as error:
+        GeneratedDeploymentProposal.model_validate(raw)
+
+    feedback = _sanitize_pydantic_feedback(error.value, raw)
+    assert feedback[0]["code"] == "invalid"
+    assert feedback[0]["field"] == "assumptions"
+    assert "too_long" not in str(feedback)
 
 
 def test_nova_repairs_lambda_secret_variable_name_with_bounded_feedback():
@@ -1575,7 +1659,7 @@ def test_nova_moves_misplaced_secret_reference_to_lambda_environment():
     assert result.proposal.resources[1].arguments == {
         "environment": [{"variables": {"DATABASE_SECRET_ARN": secret_reference}}]
     }
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v47"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v48"
 
 
 def test_nova_repairs_literal_credential_with_managed_database_secret_reference():
@@ -1947,8 +2031,8 @@ def test_api_gateway_integration_credential_feedback_guides_bounded_repair():
     assert "aws_apigatewayv2_integration" == feedback[0]["observed_resource_type"]
     assert private_key not in str(repair)
     assert private_value not in str(repair)
-    assert gateway.calls[0][0].prompt_version == "terraform-nova2-contract-v47"
-    assert gateway.calls[1][0].prompt_version == "terraform-nova2-contract-v47"
+    assert gateway.calls[0][0].prompt_version == "terraform-nova2-contract-v48"
+    assert gateway.calls[1][0].prompt_version == "terraform-nova2-contract-v48"
     assert "api_gateway_integration_argument" in gateway.calls[1][1]["task"]
 
 
@@ -2201,7 +2285,7 @@ def test_reference_type_mismatch_stays_strict_and_gets_actionable_bounded_repair
     assert "value_type must exactly equal that output's value_type" in task
     assert "SQS output queue_url/aws_queue_url" in task
     assert "Lambda output arn/aws_arn" in task
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v47"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v48"
 
     rejecting_gateway = SequenceGateway([invalid, invalid])
     with pytest.raises(NovaTerraformGenerationFailed) as failure:
@@ -2389,7 +2473,7 @@ def test_api_gateway_unknown_output_feedback_repairs_only_schema_bound_pairs():
     ):
         assert private_marker not in str(feedback)
         assert private_marker not in str(gateway.calls[1][1])
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v47"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v48"
 
     rejecting_gateway = SequenceGateway(
         [
@@ -2554,7 +2638,7 @@ def test_iam_role_name_feedback_uses_exact_literal_guidance():
 
     request, document, _ = gateway.calls[1]
     feedback = document["validation_feedback"][0]
-    assert request.prompt_version == "terraform-nova2-contract-v47"
+    assert request.prompt_version == "terraform-nova2-contract-v48"
     assert feedback["plan_access_resource_type"] == "aws_iam_role"
     assert feedback["plan_access_argument_field"] == "name"
     assert "arguments.name" in feedback["guidance"]

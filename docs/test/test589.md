@@ -10,7 +10,7 @@ Repository: `Bepoadewale/davdeploy`
 Customer repository: Synthetic Nova validation workspace; source contents were
 not retrieved.
 
-Commit: PR #589 bootstrap commit pending implementation.
+Commit: PR #589 implementation commit pending.
 
 Deployed baseline: PR #588 merge
 `570a132e668ae6d200d21c801a97ea141315101e`.
@@ -30,6 +30,8 @@ Terraform planning.
   and digest; created one fresh unapproved review revision and queued one v47
   plan-only attempt.
 - Read only bounded run status and sanitized generation diagnostics.
+- `PYTHONPATH=apps/api/src GITHUB_PR_NUMBER=589 /Users/adewale/Projects/davdeploy/.venv-pr399/bin/python -m pytest tests/test_terraform_generation.py -q`: 102 passed.
+- `GITHUB_PR_NUMBER=589 make verify PYTHON=/Users/adewale/Projects/davdeploy/.venv-pr399/bin/python VENV=/Users/adewale/Projects/davdeploy/.venv-pr399`: 2,146 passed; lint, config, OpenAPI, and Compose syntax passed.
 
 ## Observed result
 
@@ -42,9 +44,19 @@ approval, apply, destroy, or customer resource resulted. Do not retry v47.
 
 ## PR implementation evidence
 
-Pending. Record focused/full verification, CI/review, deployment, and the
-single v48 plan-only result here. Never include raw proposal content, plan/state
-values, credentials, or signed URLs.
+The implementation adds fixed top-level resource-array guidance and preserves
+safe Pydantic list-length codes. It does not relax the contract or change
+provider-schema, graph, plan-access, or approval checks.
+
+- Focused generation suite: 102 passed.
+- Full `make verify`: 2,146 passed; Ruff, Actions configuration, OpenAPI
+  snapshot, and Compose syntax passed.
+- Docs conventions and `git diff --check`: passed.
+- Final-head GitHub CI and automated review: pending.
+- Protected deployment and one fresh v48 hosted plan-only result: pending.
+
+Never include raw proposal content, plan/state values, credentials, or signed
+URLs.
 
 ## Teardown
 

@@ -65,7 +65,7 @@ boundary.
   unchanged.
 - [x] Focused tests, full `make verify`, docs conventions, all seven GitHub
   checks, and automated review pass on the implementation/evidence head.
-- [ ] After merge and protected deployment, one fresh unapproved v47 hosted
+- [x] After merge and protected deployment, one fresh unapproved v47 hosted
   plan-only run is recorded. No customer apply occurs without the user's
   decision on the exact costed plan.
 
@@ -75,15 +75,18 @@ boundary.
   documentation conventions, and diff checks.
 - [x] GitHub CI run `46322408366` passed all seven checks; automated review
   found no code findings on head `a524aa70`.
-- [ ] Protected deployment and fresh hosted v47 plan-only result.
+- [x] Protected apply `46324375735` deployed the exact merged SHA; one fresh
+  unapproved v47 plan-only result is recorded in `test588.md`.
 
 ## Validation / evidence
 
 See `docs/test/test588.md`. Focused generation suite: 99 passed. Full
 `make verify`: 2,143 passed; Ruff, Actions configuration, OpenAPI snapshot, and
 Compose syntax passed. GitHub run `46322408366` passed all seven checks and
-automated review found no findings on head `a524aa70`. Protected deployment and
-hosted v47 result remain pending.
+automated review found no findings on code head `a524aa70`. Protected apply
+`46324375735` deployed merge `570a132e`; the fresh v47 run failed before
+CodeBuild with generic `invalid` feedback at `resources`. No customer plan or
+resource was produced.
 
 ## Tests / validation performed
 
