@@ -57,7 +57,8 @@ behavior are unchanged.
 - Full `make verify`: 2,143 passed; Ruff, Actions configuration, OpenAPI
   snapshot, and Compose syntax passed.
 - Documentation conventions and `git diff --check`: passed.
-- Final-head GitHub CI and automated review: pending.
+- GitHub Actions run `46322408366` passed all seven checks on head `a524aa70`;
+  automated review completed with no findings.
 - Protected deployment and one fresh v47 hosted plan-only result: pending.
 
 Never include raw proposals, plan/state values, credentials, or signed artifact

@@ -63,8 +63,8 @@ boundary.
   variable.
 - [x] Strict validation, policy, plan access, and approval behavior are
   unchanged.
-- [x] Focused tests, full `make verify`, and local docs conventions pass;
-  final-head GitHub CI and automated review remain pending.
+- [x] Focused tests, full `make verify`, docs conventions, all seven GitHub
+  checks, and automated review pass on the implementation/evidence head.
 - [ ] After merge and protected deployment, one fresh unapproved v47 hosted
   plan-only run is recorded. No customer apply occurs without the user's
   decision on the exact costed plan.
@@ -73,15 +73,17 @@ boundary.
 
 - [x] Implementation commit `6b562f41` and local focused/full verification,
   documentation conventions, and diff checks.
-- [ ] GitHub CI and automated review.
+- [x] GitHub CI run `46322408366` passed all seven checks; automated review
+  found no code findings on head `a524aa70`.
 - [ ] Protected deployment and fresh hosted v47 plan-only result.
 
 ## Validation / evidence
 
 See `docs/test/test588.md`. Focused generation suite: 99 passed. Full
 `make verify`: 2,143 passed; Ruff, Actions configuration, OpenAPI snapshot, and
-Compose syntax passed. Final-head CI, automated review, protected deployment,
-and hosted v47 result are pending.
+Compose syntax passed. GitHub run `46322408366` passed all seven checks and
+automated review found no findings on head `a524aa70`. Protected deployment and
+hosted v47 result remain pending.
 
 ## Tests / validation performed
 
