@@ -82,7 +82,7 @@ requirements, weakening validation, or expanding the plan-access profile.
   behavior changed.
 - [x] Focused tests, full verification, documentation checks, and diff checks
   pass locally.
-- [x] Implementation-head CI run `46259355008` passed all seven checks,
+- [x] Evidence-head CI run `46259873874` passed all seven checks,
   including hosted `local-e2e`; automated review found no issues on commit
   `092c3294ee23a88f891a38122d0c3efb8d7826b8`.
 - [ ] After merge/deployment, a fresh same-digest v41 plan-only outcome is
@@ -98,8 +98,8 @@ requirements, weakening validation, or expanding the plan-access profile.
 - `GITHUB_PR_NUMBER=582 python3 scripts/check_doc_conventions.py` and `git diff --check` — passed.
 - No local Compose stack or clean-room cycle was started; GitHub-hosted `local-e2e` remains the integration gate.
 
-Deployment and the v41 hosted plan-only outcome remain pending. A fresh
-final-evidence-head CI run is required before merge.
+Deployment and the v41 hosted plan-only outcome remain pending. A fresh CI run
+is required for this final evidence update before merge.
 
 ## Evidence files produced
 
