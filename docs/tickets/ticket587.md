@@ -55,27 +55,29 @@ typed-contract checks authoritative.
 
 ## Acceptance criteria
 
-- [ ] API-to-API mismatch feedback places the exact repair before general
+- [x] API-to-API mismatch feedback places the exact repair before general
   generation instructions.
-- [ ] The repair preserves target resource identity, uses `id` with
+- [x] The repair preserves target resource identity, uses `id` with
   `resource_name` for `api_id`, and keeps endpoint URL output separate.
-- [ ] Provider schema, typed-reference validation, plan policy, and IAM scope
+- [x] Provider schema, typed-reference validation, plan policy, and IAM scope
   remain unchanged and fail closed.
-- [ ] Focused/full verification, docs conventions, and diff checks pass.
+- [x] Focused/full verification, docs conventions, and diff checks pass.
 - [ ] Required GitHub CI and automated review pass.
 - [ ] Protected deployment is verified and a fresh unapproved plan-only result
   is recorded without customer approval or apply.
 
 ## Acceptance status
 
-- [ ] Implementation and focused validation complete.
+- [x] Implementation and focused validation complete.
 - [ ] Automated review complete.
 - [ ] Required GitHub CI passed.
 - [ ] Post-deployment hosted plan-only result recorded.
 
 ## Tests / validation performed
 
-- None yet; implementation and checks are pending.
+- `PYTHONPATH=apps/api/src /Users/adewale/Projects/davdeploy/.venv-pr399/bin/pytest tests/test_terraform_generation.py -q`: 98 passed.
+- `GITHUB_PR_NUMBER=587 make verify PYTHON=/Users/adewale/Projects/davdeploy/.venv-pr399/bin/python VENV=/Users/adewale/Projects/davdeploy/.venv-pr399`: 2,142 passed; Ruff, Actions configuration, OpenAPI snapshot, and Compose syntax passed.
+- `GITHUB_PR_NUMBER=587 python3 scripts/check_doc_conventions.py` and `git diff --check` passed.
 - No local Compose stack, Terraform operation, customer approval, or workload
   apply is started for this PR.
 

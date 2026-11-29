@@ -20,8 +20,9 @@ hosted plan-only run is pending after this PR is deployed.
   session, source plan, and plan-only customer connection before this work.
 - Inspected the exact safe v45 validation categories and schema/reference
   validation path.
-- Focused/full verification and final hosted plan commands will be recorded
-  after implementation.
+- Focused suite passed 98 tests; full verification passed 2,142 tests with Ruff,
+  Actions configuration, OpenAPI, and Compose syntax. Documentation conventions
+  and diff checks passed. No local Compose stack was started.
 
 ## Observed result
 
@@ -31,7 +32,8 @@ feedback reported `unknown_reference_output`, API target/API consumer,
 reference type `aws_arn`, and only `https_url` declared outputs. It used 17,095
 input and 3,050 output tokens across two attempts; cost metadata was unavailable.
 The run produced no artifact, plan, approval, or workload changes. Its repair
-attempt is exhausted and will not be retried.
+attempt is exhausted and will not be retried. PR #587 implementation is locally
+verified; CI, review, deployment, and a fresh hosted plan-only run remain pending.
 
 ## Teardown
 
