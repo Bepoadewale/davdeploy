@@ -59,8 +59,9 @@ contract cannot safely express another required secret.
 - [x] Sanitization excludes generated field names and values; trusted inputs
   and bounded repair limits remain unchanged.
 - [x] Focused tests, full verification, and documentation conventions pass.
-- [x] Automated review found no issues on head `52d4931`; required GitHub CI
-  run `46215698481` passed all seven checks, including GitHub-hosted `local-e2e`.
+- [x] Automated review found no issues on implementation head `52d4931`; all
+  seven required GitHub CI checks passed on final evidence head `b591ce74` in
+  run `46216083232`, including GitHub-hosted `local-e2e`.
 - [ ] After merge/deployment, one fresh same-digest unapproved plan-only result
   is recorded.
 

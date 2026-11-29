@@ -32,6 +32,9 @@ customer-plan approval.
 - PR CI run `46215698481` passed all seven checks on head
   `52d4931a95e7003d976d5471bdbedc2ea314ba6d`, including GitHub-hosted
   `local-e2e`. Automated code review on that head completed with no findings.
+- Final evidence-head CI run `46216083232` passed all seven checks on
+  `b591ce7445cd77281825686f0b3285ef1b8277e6`, including GitHub-hosted
+  `local-e2e`.
 - No local Compose stack or AWS customer workload was started.
 
 ## Observed result
