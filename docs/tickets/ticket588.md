@@ -71,7 +71,8 @@ boundary.
 
 ## Acceptance status
 
-- [x] Local implementation, focused tests, full verification, and docs checks.
+- [x] Implementation commit `6b562f41` and local focused/full verification,
+  documentation conventions, and diff checks.
 - [ ] GitHub CI and automated review.
 - [ ] Protected deployment and fresh hosted v47 plan-only result.
 
