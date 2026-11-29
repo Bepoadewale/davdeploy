@@ -297,14 +297,19 @@ _HEALTH_TARGET_COMPATIBILITY_GUIDANCE = (
 )
 
 NOVA_TERRAFORM_GENERATION_TASK = (
-    "Highest-priority repair rule: when validation_feedback reports issue "
+    "Highest-priority repair rule: when validation_feedback contains multiple issues, correct "
+    "every listed issue in the same regenerated proposal. If it reports "
     "invalid_secret_reference_location with secret_reference_location "
-    "lambda_other_argument, first scan every aws_lambda_function arguments object. Remove each "
+    "lambda_other_argument, resolve that exact location error before generic "
+    "terraform_expression feedback. First scan every aws_lambda_function arguments object. Remove each "
     "misplaced typed secret_reference and move the unchanged object to "
     "environment[0].variables.DATABASE_SECRET_ARN; preserve resource_id, output_name, "
     "value_type, outputs, and the complete resource graph. Do not leave copies in unsupported "
     "arguments. Then scan every Lambda again and confirm no secret_reference remains outside an "
-    "environment variable ending in _SECRET_ARN. If a different reference would collide with "
+    "environment variable ending in _SECRET_ARN. For each terraform_expression issue, remove "
+    "the expression instead of converting it to a string; keep resource links as typed "
+    "resource_reference objects and keep every other argument a literal JSON value. If a "
+    "different reference would collide with "
     "an existing variable or the repair is ambiguous, report the limitation without changing "
     "resources or outputs. Apply this repair before other proposal changes. "
     + _API_GATEWAY_UNKNOWN_REFERENCE_OUTPUT_PRIORITY
@@ -424,7 +429,7 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "service. If unsupported_resource_types is present, those labels identify rejected proposal "
     "types; use a supported type only when it meets the same explicit requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v46"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v47"
 
 _REFERENCE_VALUE_TYPE_CATEGORIES = frozenset(
     {"resource_name", "aws_arn", "aws_queue_url", "https_url", "secret_reference", "other"}
@@ -1204,7 +1209,9 @@ class NovaTerraformGenerator:
                     normalized_output
                 )
             except ValidationError as error:
-                feedback = _sanitize_pydantic_feedback(error, normalized_output)
+                feedback = _prioritize_secret_reference_location_feedback(
+                    _sanitize_pydantic_feedback(error, normalized_output)
+                )
             else:
                 feedback = _trusted_context_feedback(
                     proposal, context, trusted_context_digest
@@ -1425,6 +1432,19 @@ def _sanitize_pydantic_feedback(
         entry["field"] = feedback_field
         feedback.append(entry)
     return feedback or [{"code": "invalid", "field": "proposal"}]
+
+
+def _prioritize_secret_reference_location_feedback(
+    feedback: list[dict[str, str]],
+) -> list[dict[str, str]]:
+    """Put the exact supported secret-location repair before generic argument errors."""
+    return sorted(
+        feedback,
+        key=lambda item: not (
+            item.get("issue") == "invalid_secret_reference_location"
+            and item.get("secret_reference_location") == "lambda_other_argument"
+        ),
+    )
 
 
 def _resource_index_from_error(location: Any) -> int | None:
