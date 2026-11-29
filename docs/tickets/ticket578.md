@@ -51,7 +51,8 @@ Nova can repair a compatible proposal or state the limitation.
 - [x] Diagnostic persistence accepts only bounded AWS type labels.
 - [x] Unsupported and hostile feedback remains fail-closed; policy is unchanged.
 - [ ] Focused tests, full verification, documentation checks, automated review,
-      and required GitHub CI pass (local checks pass; review and CI pending).
+      and required GitHub CI pass (all pass on implementation head; final
+      evidence-head CI remains pending).
 - [ ] After deployment, a fresh same-digest unapproved hosted plan-only result
       is recorded.
 
@@ -59,9 +60,11 @@ Nova can repair a compatible proposal or state the limitation.
 
 Implementation, 203 focused tests, the 2,130-test full suite, lint, Actions
 configuration, OpenAPI, Compose syntax, documentation conventions, and diff
-checks pass. The hosted v36 run is failed and must not be retried. The next run
-must use a new submitted review revision with the same trusted content digest
-and remain unapproved. Automated review and required CI are pending.
+checks pass. Automated review found no issues and all seven required checks
+passed on implementation head `1666e69d` (run `46208305601`). Final evidence-
+head CI remains pending. The hosted v36 run is failed and must not be retried.
+The next run must use a new submitted review revision with the same trusted
+content digest and remain unapproved.
 
 ## Tests / validation performed
 
