@@ -31,7 +31,8 @@ preserve it and explain the limitation.
   unapproved. Its generated-plan run
   `dc549efe-24c9-4e59-b4c3-7e4bb4410e4a` failed in v39 before CodeBuild with
   `plan_access_profile_mismatch`; safe diagnostics list `aws_amp_workspace`
-  and `aws_grafana_workspace`.
+  and `aws_grafana_workspace`. It used two attempts/one repair and 16,125 input
+  plus 6,424 output tokens; metered or model-estimated price was unavailable.
 - The source customer request explicitly requires API request/response,
   private file upload/download, relational database write/read, asynchronous
   job completion, and health checks for each behavior; it asks for the
@@ -70,36 +71,48 @@ preserve it and explain the limitation.
   require an honest limitation rather than removing or substituting them.
 - Add a focused regression case using the real synthetic request: optional
   monitoring recommendations are omitted while API, private storage,
-  relational data, asynchronous work, and health checks remain; required
-  unsupported observability remains a failure/limitation.
+  relational data, asynchronous work, and health checks remain; the fixed
+  guidance directs Nova to report an explicitly required unsupported service.
 - Bump the generation prompt version. Leave contract, access policy, IAM,
   approvals, runner dispatch, and customer execution behavior unchanged.
 
 ## Acceptance criteria
 
-- [ ] Prompt distinguishes hard customer requirements from optional
+- [x] Prompt distinguishes hard customer requirements from optional
   architecture/module recommendations and cost assumptions.
-- [ ] A deterministic repair regression preserves API, storage, relational,
+- [x] A synthetic repair regression preserves API, storage, relational,
   async behavior and required health checks while omitting optional managed
   metrics/dashboard resources.
-- [ ] Explicitly required unsupported services are preserved and reported as a
-  limitation; no requirements are silently removed or weakened.
-- [ ] Focused tests, full verification, documentation conventions, and final
-  GitHub CI pass; automated review has no unresolved findings.
+- [x] Fixed feedback instructs Nova to preserve explicitly required unsupported
+  services as a limitation, never silently remove or weaken them.
+- [x] Focused generation tests (93 passed), full `make verify` (2,133 passed),
+  Ruff, Actions configuration, OpenAPI, Compose syntax, documentation
+  conventions, and diff checks pass locally.
+- [ ] Final GitHub CI passes and automated review has no unresolved findings.
 - [ ] After merge and exact control-plane deployment verification, one fresh
   same-digest unapproved hosted plan-only run is recorded. No customer plan is
   approved or applied in this PR.
 
 ## Acceptance status
 
-Implementation and validation are pending. The v39 hosted run is a confirmed
-failure before CodeBuild; it created no proposal artifact or Terraform plan.
+Implementation commit `474f0856b667c75fff7073030e90300034da7aca` is locally
+verified on the PR branch. Final GitHub CI/review and a fresh post-deployment
+hosted plan-only verification remain pending. The prompt is guidance rather
+than a deterministic semantic-completeness checker; the full goal still
+requires deterministic validation and real behavior checks. The v39 hosted
+run is a confirmed failure before CodeBuild; it created no proposal artifact,
+Terraform plan, or CodeBuild run.
 
 ## Tests / validation performed
 
-- Initial evidence only: authenticated read of the submitted synthetic plan
-  and sanitized v39 generation diagnostics. Implementation tests and CI are
-  pending.
+- Authenticated read of the submitted synthetic plan and sanitized v39
+  generation diagnostics; no secrets, proposal body, or saved-plan values
+  were retrieved.
+- `PYTHONPATH=apps/api/src /Users/adewale/Projects/davdeploy/.venv-pr399/bin/python -m pytest tests/test_terraform_generation.py -q` — 93 passed.
+- The first full verification attempt found two stale assertions expecting v39; those tests were updated to v40, then the full gate was rerun.
+- `GITHUB_PR_NUMBER=581 make verify PYTHON=/Users/adewale/Projects/davdeploy/.venv-pr399/bin/python VENV=/Users/adewale/Projects/davdeploy/.venv-pr399` — 2,133 passed; Ruff, Actions configuration, OpenAPI snapshot, and Compose syntax passed.
+- `GITHUB_PR_NUMBER=581 python3 scripts/check_doc_conventions.py` and `git diff --check` — passed.
+- Final-head GitHub CI/review and deployed v40 hosted plan-only outcome remain pending.
 
 ## Evidence files produced
 

@@ -3,7 +3,7 @@
 Date: 2026-11-29
 Execution type: Synthetic proposal/repair tests; hosted Nova plan-only verification after release
 Customer repository: `Bepoadewale/davdeploy`
-Commit: pending
+Commit: `474f0856b667c75fff7073030e90300034da7aca` (implementation; evidence commit pending)
 AWS account: `654654474502` (same-account customer isolation)
 AWS region: `us-east-1`
 
@@ -22,9 +22,22 @@ run will be plan-only; no customer workload apply is authorized here.
 
 ## Observed result
 
-Validation is pending. The v39 run failed with unsupported `aws_amp_workspace`
-and `aws_grafana_workspace` before CodeBuild; its source revision remains
-submitted and unapproved.
+The v39 run `dc549efe-24c9-4e59-b4c3-7e4bb4410e4a` failed before CodeBuild with
+`plan_access_profile_mismatch`; safe feedback listed unsupported
+`aws_amp_workspace` and `aws_grafana_workspace`. It used two attempts/one
+repair, 16,125 input tokens, 6,424 output tokens, and 30,525 ms; the model
+reported no cost estimate. It created no proposal artifact or Terraform plan.
+The source revision remains submitted and unapproved.
+
+Focused tests passed (93) at implementation commit
+`474f0856b667c75fff7073030e90300034da7aca`. The first full run found two
+expected test assertions still pinned to prompt v39; those were updated to
+v40. Final full `make verify` passed (2,133 tests, Ruff,
+Actions configuration, OpenAPI snapshot, Compose syntax). Documentation
+conventions and diff checks passed. These are synthetic prompt/repair tests;
+they do not prove an actual Nova call, deterministic semantic completeness,
+or AWS workload behavior. Final-head
+GitHub CI/review and a fresh v40 hosted plan-only run remain pending.
 
 ## Teardown
 
