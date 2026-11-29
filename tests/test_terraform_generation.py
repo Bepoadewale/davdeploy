@@ -202,7 +202,7 @@ def test_nova_generation_uses_typed_contract_and_stays_plan_only():
     assert "append a numeric suffix such as -2 or -3" in document["task"]
     assert "stay within 24 characters" in document["task"]
     assert "without weakening customer requirements or inventing resource IDs" in document["task"]
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v39"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v40"
     assert "master_user_secret[0].secret_arn" in document["task"]
     assert _HEALTH_TARGET_COMPATIBILITY_GUIDANCE in document["task"]
     assert _LAMBDA_HEALTH_ASSERTION_EXAMPLES in document["task"]
@@ -1810,8 +1810,8 @@ def test_api_gateway_integration_credential_feedback_guides_bounded_repair():
     assert "aws_apigatewayv2_integration" == feedback[0]["observed_resource_type"]
     assert private_key not in str(repair)
     assert private_value not in str(repair)
-    assert gateway.calls[0][0].prompt_version == "terraform-nova2-contract-v39"
-    assert gateway.calls[1][0].prompt_version == "terraform-nova2-contract-v39"
+    assert gateway.calls[0][0].prompt_version == "terraform-nova2-contract-v40"
+    assert gateway.calls[1][0].prompt_version == "terraform-nova2-contract-v40"
     assert "api_gateway_integration_argument" in gateway.calls[1][1]["task"]
 
 
@@ -2026,7 +2026,7 @@ def test_reference_type_mismatch_stays_strict_and_gets_actionable_bounded_repair
     assert "value_type must exactly equal that output's value_type" in task
     assert "SQS output queue_url/aws_queue_url" in task
     assert "Lambda output arn/aws_arn" in task
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v39"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v40"
 
     rejecting_gateway = SequenceGateway([invalid, invalid])
     with pytest.raises(NovaTerraformGenerationFailed) as failure:
@@ -2336,6 +2336,188 @@ def test_plan_access_profile_repair_exhaustion_returns_only_fixed_feedback():
         resource_type in _PLAN_ACCESS_GUIDANCE["unsupported_resource_type"]
         for resource_type in SUPPORTED_PLAN_RESOURCE_TYPES
     )
+
+
+def test_optional_monitoring_repair_preserves_all_required_application_behaviors():
+    approved_plan = {
+        "application_analysis": {
+            "request": (
+                "Build the smallest reliable API with private file upload/download, relational "
+                "write/read, asynchronous job completion, and deterministic health checks. "
+                "Avoid unnecessary services."
+            ),
+            "workload_spec": {
+                "capability_requirements": [
+                    "API request and response",
+                    "private file upload/download",
+                    "relational database write/read",
+                    "asynchronous job completion",
+                ]
+            },
+        },
+        "architecture": {
+            "components": [
+                {"service": "Amazon Managed Service for Prometheus"},
+                {"service": "Amazon Managed Grafana"},
+            ],
+            "modules": [{"identifier": "aws-observability"}],
+            "observability": {"dashboard": "baseline health and capacity"},
+        },
+        "cost_estimate": {"monthly_low": 50, "monthly_high": 170},
+        "target": {"account_id": "123456789012", "region": "us-east-1"},
+    }
+
+    def minimum_application(request, document):
+        output = _valid_proposal(request, document)
+        output["resources"] = [
+            {
+                "resource_id": "api",
+                "resource_type": "aws_apigatewayv2_stage",
+                "name": "public_api",
+                "arguments": {"name": "prod", "auto_deploy": True},
+                "rationale": "Serves the required API request and response behavior.",
+            },
+            {
+                "resource_id": "files",
+                "resource_type": "aws_s3_bucket",
+                "name": "private_files",
+                "arguments": {"bucket": "nova-customer-private-files"},
+                "rationale": "Stores required private uploads.",
+            },
+            {
+                "resource_id": "database",
+                "resource_type": "aws_rds_cluster",
+                "name": "application_database",
+                "arguments": {"cluster_identifier": "nova-customer-database"},
+                "rationale": "Stores the required relational records.",
+            },
+            {
+                "resource_id": "queue",
+                "resource_type": "aws_sqs_queue",
+                "name": "background_jobs",
+                "arguments": {"name": "nova-customer-jobs"},
+                "outputs": [{"name": "arn", "value_type": "aws_arn"}],
+                "rationale": "Accepts required asynchronous jobs.",
+            },
+            {
+                "resource_id": "worker",
+                "resource_type": "aws_lambda_function",
+                "name": "job_processor",
+                "arguments": {"function_name": "nova-customer-worker"},
+                "outputs": [{"name": "arn", "value_type": "aws_arn"}],
+                "rationale": "Processes queued jobs.",
+            },
+            {
+                "resource_id": "job_binding",
+                "resource_type": "aws_lambda_event_source_mapping",
+                "name": "job_queue_binding",
+                "arguments": {
+                    "event_source_arn": {
+                        "kind": "resource_reference",
+                        "resource_id": "queue",
+                        "output_name": "arn",
+                        "value_type": "aws_arn",
+                    },
+                    "function_name": {
+                        "kind": "resource_reference",
+                        "resource_id": "worker",
+                        "output_name": "arn",
+                        "value_type": "aws_arn",
+                    },
+                },
+                "rationale": "Connects queued jobs to the worker.",
+            },
+        ]
+        output["health_assertions"] = [
+            {
+                "kind": "http_response",
+                "target_resource_id": "api",
+                "description": "The API returns a successful application response.",
+            },
+            {
+                "kind": "storage_roundtrip",
+                "target_resource_id": "files",
+                "description": "A private file can be uploaded and read back.",
+            },
+            {
+                "kind": "database_roundtrip",
+                "target_resource_id": "database",
+                "description": "A relational record can be written, read, and deleted.",
+            },
+            {
+                "kind": "event_processing",
+                "target_resource_id": "worker",
+                "source_resource_id": "queue",
+                "description": "A queued job is processed by the worker.",
+            },
+        ]
+        return output
+
+    def with_optional_monitoring(request, document):
+        output = minimum_application(request, document)
+        output["resources"].extend(
+            [
+                {
+                    "resource_id": "metrics",
+                    "resource_type": "aws_amp_workspace",
+                    "name": "metrics_workspace",
+                    "arguments": {},
+                    "rationale": "Adds planner-recommended metrics.",
+                },
+                {
+                    "resource_id": "dashboard",
+                    "resource_type": "aws_grafana_workspace",
+                    "name": "operations_dashboard",
+                    "arguments": {},
+                    "rationale": "Adds planner-recommended dashboard.",
+                },
+            ]
+        )
+        return output
+
+    gateway = SequenceGateway([with_optional_monitoring, minimum_application])
+    validations = iter(
+        [
+            ProposalValidationFeedback(
+                "unsupported_resource_type",
+                ("aws_amp_workspace", "aws_grafana_workspace"),
+            ),
+            None,
+        ]
+    )
+    result = NovaTerraformGenerator(
+        gateway=gateway, max_output_tokens=1200, timeout_seconds=30
+    ).generate(
+        approved_plan=approved_plan,
+        tenant=scope(),
+        source_revision="trusted-minimum-application",
+        proposal_validator=lambda _proposal: next(validations),
+    )
+
+    feedback = gateway.calls[1][1]["validation_feedback"][0]
+    final_types = {item.resource_type for item in result.proposal.resources}
+    assert final_types == {
+        "aws_apigatewayv2_stage",
+        "aws_s3_bucket",
+        "aws_rds_cluster",
+        "aws_sqs_queue",
+        "aws_lambda_function",
+        "aws_lambda_event_source_mapping",
+    }
+    assert [item.kind for item in result.proposal.health_assertions] == [
+        "http_response",
+        "storage_roundtrip",
+        "database_roundtrip",
+        "event_processing",
+    ]
+    assert gateway.calls[0][1]["approved_plan"] == gateway.calls[1][1]["approved_plan"] == approved_plan
+    assert "recommendations, not additional customer requirements" in gateway.calls[0][1]["task"]
+    assert "Do not provision a managed metrics backend or dashboard solely" in gateway.calls[0][1]["task"]
+    assert "optional unsupported monitoring resources" in feedback["guidance"]
+    assert "If the customer explicitly requires the unsupported service" in feedback["guidance"]
+    assert feedback["unsupported_resource_types"] == ["aws_amp_workspace", "aws_grafana_workspace"]
+    assert "nova-customer-private-files" not in str(feedback)
+    assert result.proposal.source_revision == "trusted-minimum-application"
 
 
 @pytest.mark.parametrize(
