@@ -72,15 +72,32 @@ requirements, weakening validation, or expanding the plan-access profile.
 
 ## Acceptance status
 
-Bootstrap ticket and hosted v40 evidence are recorded. Implementation, tests,
-review, CI, deployment, and the v41 hosted plan-only result are pending.
+- [x] API-to-API unknown-output feedback gives fixed schema-bound guidance for
+  API identifier, endpoint URL, and execution ARN use.
+- [x] The repair copies exact output names/types and fails closed when the
+  provider schema cannot establish a safe pair.
+- [x] Feedback contains only fixed categories and guidance; generated ID and
+  output-name test markers are absent from stored feedback and the repair input.
+- [x] No graph validator, plan-access, IAM, policy, approval, state, or execution
+  behavior changed.
+- [x] Focused tests, full verification, documentation checks, and diff checks
+  pass locally.
+- [ ] Required GitHub CI and review pass.
+- [ ] After merge/deployment, a fresh same-digest v41 plan-only outcome is
+  recorded. Customer approval and apply remain separate.
 
 ## Tests / validation performed
 
 - Read-only authenticated inspection of v40's customer-safe run diagnostics.
 - v40 produced no artifact, Terraform plan, CodeBuild build, approval, or
   customer workload change.
-- Implementation-focused and full repository validation: pending.
+- `PYTHONPATH=apps/api/src /Users/adewale/Projects/davdeploy/.venv-pr399/bin/python -m pytest tests/test_terraform_generation.py -q` — 94 passed.
+- `GITHUB_PR_NUMBER=582 make verify PYTHON=/Users/adewale/Projects/davdeploy/.venv-pr399/bin/python VENV=/Users/adewale/Projects/davdeploy/.venv-pr399` — 2,134 passed; Ruff, Actions configuration, OpenAPI snapshot, and Compose syntax passed.
+- `GITHUB_PR_NUMBER=582 python3 scripts/check_doc_conventions.py` and `git diff --check` — passed.
+- No local Compose stack or clean-room cycle was started; GitHub-hosted `local-e2e` remains the integration gate.
+
+Implementation, review, final-head CI, deployment, and the v41 hosted plan-only
+outcome remain pending.
 
 ## Evidence files produced
 

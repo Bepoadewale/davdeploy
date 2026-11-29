@@ -3,7 +3,7 @@
 Date: 2026-11-29
 Execution type: Hosted Nova plan-only attempt and synthetic repair tests
 Customer repository: `Bepoadewale/davdeploy`
-Commit: `b93e36ecad49216ad2644ea54c090d631160d4d8` (deployed v40; PR implementation pending)
+Commit: PR #582 branch `fix/nova-api-reference-feedback-582` (based on deployed main `b93e36ecad49216ad2644ea54c090d631160d4d8`)
 AWS account: `654654474502` (same-account customer isolation)
 AWS region: `us-east-1`
 
@@ -22,7 +22,10 @@ workload resource was created or changed.
 - Queued one v40 plan-only run `f7852fed-586c-4842-b748-b50617b59669`.
 - Retrieved only the API's bounded, customer-safe run diagnostics; raw proposal,
   saved-plan bytes, Terraform state, and secret values were not retrieved.
-- Focused tests and verification for this PR: pending.
+- Focused tests passed: 94 in `tests/test_terraform_generation.py`. Full
+  `make verify` passed: 2,134 tests, Ruff, Actions configuration, OpenAPI
+  snapshot, and Compose syntax. Documentation conventions and `git diff --check`
+  passed. No local Compose stack or clean-room cycle was started.
 
 ## Observed result
 
@@ -36,8 +39,12 @@ and 16,172 ms. The stored cost field was null; token-rate estimate is
 `$0.01534885`, not metered. No artifact or Terraform plan exists. Do not retry
 v40.
 
-The implementation and v41 hosted plan-only result are pending. Synthetic tests
-will not be represented as hosted plan success or workload behavior.
+The repair test preserved the API Gateway target and consumer and replaced the
+undeclared ARN reference with the API's schema-supported `id` output typed as
+`resource_name`. A second test leaves the bad reference in place and confirms
+that validation remains fail-closed. Synthetic tests are not represented as
+hosted plan success or workload behavior. GitHub CI/review, deployment, and the
+fresh v41 hosted plan-only result remain pending.
 
 ## Teardown
 

@@ -15,6 +15,7 @@ from davdeploy.model_gateway import (
 )
 from davdeploy.nova_plan_access import SUPPORTED_PLAN_RESOURCE_TYPES
 from davdeploy.terraform_generation import (
+    _API_GATEWAY_UNKNOWN_REFERENCE_OUTPUT_GUIDANCE,
     _CREDENTIAL_LOCATION_GUIDANCE,
     _GRAPH_VALIDATION_FEEDBACK,
     _HEALTH_PAYLOAD_SIZE_GUIDANCE,
@@ -202,7 +203,7 @@ def test_nova_generation_uses_typed_contract_and_stays_plan_only():
     assert "append a numeric suffix such as -2 or -3" in document["task"]
     assert "stay within 24 characters" in document["task"]
     assert "without weakening customer requirements or inventing resource IDs" in document["task"]
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v40"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v41"
     assert "master_user_secret[0].secret_arn" in document["task"]
     assert _HEALTH_TARGET_COMPATIBILITY_GUIDANCE in document["task"]
     assert _LAMBDA_HEALTH_ASSERTION_EXAMPLES in document["task"]
@@ -1810,8 +1811,8 @@ def test_api_gateway_integration_credential_feedback_guides_bounded_repair():
     assert "aws_apigatewayv2_integration" == feedback[0]["observed_resource_type"]
     assert private_key not in str(repair)
     assert private_value not in str(repair)
-    assert gateway.calls[0][0].prompt_version == "terraform-nova2-contract-v40"
-    assert gateway.calls[1][0].prompt_version == "terraform-nova2-contract-v40"
+    assert gateway.calls[0][0].prompt_version == "terraform-nova2-contract-v41"
+    assert gateway.calls[1][0].prompt_version == "terraform-nova2-contract-v41"
     assert "api_gateway_integration_argument" in gateway.calls[1][1]["task"]
 
 
@@ -1970,6 +1971,44 @@ def _typed_reference_proposal(request, document, value_type):
     return result
 
 
+def _api_gateway_reference_proposal(request, document, *, repair):
+    result = _valid_proposal(request, document)
+    target_id = "private_api_target_xyz"
+    output_name = "id" if repair else "private_api_output_xyz"
+    output_type = "resource_name" if repair else "aws_arn"
+    outputs = [
+        {"name": "execution_arn", "value_type": "aws_arn", "sensitive": False},
+        {"name": "api_endpoint", "value_type": "https_url", "sensitive": False},
+    ]
+    if repair:
+        outputs.insert(0, {"name": "id", "value_type": "resource_name", "sensitive": False})
+    result["resources"] = [
+        {
+            "resource_id": target_id,
+            "resource_type": "aws_apigatewayv2_api",
+            "name": "customer_api",
+            "arguments": {"name": "customer-api", "protocol_type": "HTTP"},
+            "outputs": outputs,
+            "rationale": "Provides the required HTTP API.",
+        },
+        {
+            "resource_id": "private_api_consumer_xyz",
+            "resource_type": "aws_apigatewayv2_integration",
+            "name": "api_integration",
+            "arguments": {
+                "api_id": {
+                    "kind": "resource_reference",
+                    "resource_id": target_id,
+                    "output_name": output_name,
+                    "value_type": output_type,
+                }
+            },
+            "rationale": "Connects the selected API graph.",
+        },
+    ]
+    return result
+
+
 def test_reference_type_mismatch_stays_strict_and_gets_actionable_bounded_repair():
     def invalid(request, document):
         output = _typed_reference_proposal(request, document, "resource_name")
@@ -2026,7 +2065,7 @@ def test_reference_type_mismatch_stays_strict_and_gets_actionable_bounded_repair
     assert "value_type must exactly equal that output's value_type" in task
     assert "SQS output queue_url/aws_queue_url" in task
     assert "Lambda output arn/aws_arn" in task
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v40"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v41"
 
     rejecting_gateway = SequenceGateway([invalid, invalid])
     with pytest.raises(NovaTerraformGenerationFailed) as failure:
@@ -2156,6 +2195,79 @@ def test_unknown_reference_output_categories_map_unrecognized_types_to_other():
     ):
         assert private_marker not in str(feedback)
         assert private_marker not in str(gateway.calls[1][1])
+
+
+def test_api_gateway_unknown_output_feedback_repairs_only_schema_bound_pairs():
+    gateway = SequenceGateway(
+        [
+            lambda request, document: _api_gateway_reference_proposal(
+                request, document, repair=False
+            ),
+            lambda request, document: _api_gateway_reference_proposal(
+                request, document, repair=True
+            ),
+        ]
+    )
+    result = NovaTerraformGenerator(
+        gateway=gateway, max_output_tokens=800, timeout_seconds=30
+    ).generate(
+        approved_plan={"target": {"region": "us-east-1"}},
+        tenant=scope(),
+        source_revision="api-gateway-reference-repair-1",
+    )
+
+    reference = result.proposal.resources[1].arguments["api_id"]
+    assert reference["output_name"] == "id"
+    assert reference["value_type"] == "resource_name"
+    feedback = gateway.calls[1][1]["validation_feedback"]
+    assert feedback == [
+        {
+            "code": "value_error",
+            "field": "proposal",
+            "issue": "unknown_reference_output",
+            "guidance": _API_GATEWAY_UNKNOWN_REFERENCE_OUTPUT_GUIDANCE,
+            "target_resource_category": "api",
+            "consumer_resource_category": "api",
+            "reference_value_type_category": "aws_arn",
+            "declared_output_type_categories": "aws_arn,https_url",
+        }
+    ]
+    guidance = feedback[0]["guidance"]
+    assert "`id` output as `resource_name`" in guidance
+    assert "`api_endpoint` output is a URL (`https_url`" in guidance
+    assert "`execution_arn` and `arn` are `aws_arn`" in guidance
+    for private_marker in (
+        "private_api_target_xyz",
+        "private_api_consumer_xyz",
+        "private_api_output_xyz",
+    ):
+        assert private_marker not in str(feedback)
+        assert private_marker not in str(gateway.calls[1][1])
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v41"
+
+    rejecting_gateway = SequenceGateway(
+        [
+            lambda request, document: _api_gateway_reference_proposal(
+                request, document, repair=False
+            ),
+            lambda request, document: _api_gateway_reference_proposal(
+                request, document, repair=False
+            ),
+        ]
+    )
+    with pytest.raises(NovaTerraformGenerationFailed) as failure:
+        NovaTerraformGenerator(
+            gateway=rejecting_gateway, max_output_tokens=800, timeout_seconds=30
+        ).generate(
+            approved_plan={"target": {"region": "us-east-1"}},
+            tenant=scope(),
+            source_revision="api-gateway-reference-repair-fail-closed",
+        )
+    assert failure.value.failure_code == "proposal_invalid"
+    assert failure.value.validation_feedback[0]["issue"] == "unknown_reference_output"
+    assert failure.value.validation_feedback[0]["guidance"] == (
+        _API_GATEWAY_UNKNOWN_REFERENCE_OUTPUT_GUIDANCE
+    )
 
 
 def test_semantic_repair_uses_only_sanitized_feedback_and_preserves_trusted_inputs():
