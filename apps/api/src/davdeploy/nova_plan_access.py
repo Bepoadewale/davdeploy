@@ -294,6 +294,17 @@ def build_nova_plan_access_policy(
                 and target_value is not None
             ):
                 return target_value
+            if (
+                target is not None
+                and target.resource_type in allowed_reference_targets
+                and value.get("output_name") in allowed_outputs
+                and target_value is None
+            ):
+                raise NovaPlanAccessError(
+                    "resource name cannot be safely scoped",
+                    resource_type=target.resource_type,
+                    argument_field=target_field or field,
+                )
         raise NovaPlanAccessError(
             "resource name cannot be safely scoped",
             resource_type=resource.resource_type,

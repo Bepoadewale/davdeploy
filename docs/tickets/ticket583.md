@@ -67,6 +67,9 @@ validation.
 - Updated review also found that a bad referenced IAM policy path could be
   attributed to the attachment. The follow-up reports the policy path and
   covers attachment-before-policy ordering.
+- A third review pass found that a valid reference to a role with only
+  `name_prefix` could mislabel the target name error as an attachment
+  reference error. The validator now reports the target role name field.
 
 ## Acceptance criteria
 
@@ -82,8 +85,9 @@ validation.
 - [x] Documentation convention checks pass.
 - [x] Implementation-head CI run `46267201693` passed all seven checks,
   including hosted `local-e2e`.
-- [x] Automated review's role and policy path attribution findings are fixed
-  and covered by regressions; updated CI and review remain pending.
+- [x] Automated review's role path, policy path, and referenced role-name
+  attribution findings are fixed and covered by regressions; updated CI and
+  review remain pending.
 - [ ] Final evidence-head CI passes and automated review reports no findings.
 - [ ] After merge/deployment, one same-digest v42 plan-only result is recorded.
   Customer approval and workload apply remain separate gates.
@@ -98,7 +102,7 @@ validation.
 - [x] Fixed access policy, validation, approval, and execution boundaries are
   unchanged.
 - [x] Focused suites and full `make verify` pass locally, including the
-  attachment-before-role and attachment-before-policy regressions.
+  attachment-before-role/policy and invalid referenced-role-name regressions.
 - [x] Documentation checks and implementation-head CI pass.
 - [ ] Final evidence-head CI and automated review pass.
 - [ ] A fresh hosted v42 plan-only run succeeds or returns actionable failure
@@ -108,9 +112,9 @@ validation.
 
 - Focused regression suites before review correction: 209 passed across plan access, generation,
   generated-plan runs, and customer plan review.
-- Targeted field-level feedback regressions: 6 passed, including IAM
-  attachment-before-role and attachment-before-policy path attribution.
-- Full `make verify` after both review corrections: 2,138 tests, Ruff, Actions configuration, OpenAPI
+- Targeted field-level feedback regressions: 7 passed, including IAM
+  attachment-before-role/policy and referenced-role-name attribution.
+- Full `make verify` after the three review corrections: 2,139 tests, Ruff, Actions configuration, OpenAPI
   snapshot, and Compose syntax passed. No local Compose stack was started.
 - Documentation conventions and implementation-head GitHub Actions run
   `46267201693` passed all seven checks, including hosted `local-e2e`.

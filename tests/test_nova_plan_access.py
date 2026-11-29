@@ -644,6 +644,37 @@ def test_iam_role_path_feedback_targets_referenced_role_before_attachment_order(
     assert "unsafe" not in str(error.value)
 
 
+def test_iam_role_name_feedback_targets_referenced_role_before_attachment_order():
+    attachment = resource(
+        "policy-attachment",
+        "aws_iam_role_policy_attachment",
+        {
+            "role": {
+                "kind": "resource_reference",
+                "resource_id": "application-role",
+                "output_name": "name",
+                "value_type": "resource_name",
+            },
+            "policy_arn": "arn:aws:iam::aws:policy/ReadOnlyAccess",
+        },
+    )
+    role = resource(
+        "application-role",
+        "aws_iam_role",
+        {"name_prefix": "app-"},
+        outputs=(GeneratedOutput(name="name", value_type="resource_name"),),
+    )
+
+    with pytest.raises(NovaPlanAccessError, match="resource name") as error:
+        build_nova_plan_access_policy(
+            proposal(attachment, role), account_id=ACCOUNT_ID, region=REGION
+        )
+
+    assert error.value.resource_type == "aws_iam_role"
+    assert error.value.argument_field == "name"
+    assert "app-" not in str(error.value)
+
+
 def test_iam_policy_path_feedback_targets_referenced_policy_before_attachment_order():
     attachment = resource(
         "policy-attachment",
