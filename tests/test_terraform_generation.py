@@ -29,6 +29,7 @@ from davdeploy.terraform_generation import (
     _RESOURCE_GRAPH_GUIDANCE,
     _RESOURCE_NAME_GUIDANCE,
     _RESOURCE_OBJECT_SHAPE_GUIDANCE,
+    _RESOURCE_TYPE_GUIDANCE,
     _SECRET_REFERENCE_LOCATION_GUIDANCE,
     _UNKNOWN_ARGUMENTS_FIELD_GUIDANCE,
     NOVA_TERRAFORM_PROMPT_VERSION,
@@ -201,7 +202,7 @@ def test_nova_generation_uses_typed_contract_and_stays_plan_only():
     assert "append a numeric suffix such as -2 or -3" in document["task"]
     assert "stay within 24 characters" in document["task"]
     assert "without weakening customer requirements or inventing resource IDs" in document["task"]
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v37"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v38"
     assert "master_user_secret[0].secret_arn" in document["task"]
     assert _HEALTH_TARGET_COMPATIBILITY_GUIDANCE in document["task"]
     assert _LAMBDA_HEALTH_ASSERTION_EXAMPLES in document["task"]
@@ -1003,6 +1004,62 @@ def test_resource_name_pattern_feedback_distinguishes_name_from_resource_id():
     assert all(item["field"] != "resources[*].resource_id" for item in feedback)
 
 
+def test_resource_type_pattern_feedback_is_actionable_and_redacts_invalid_value():
+    invalid_type = "AWS_Private_Type_with-secret-marker"
+    invalid = {
+        "contract_version": "1.1",
+        "source_revision": "revision-123",
+        "context_digest": "0" * 64,
+        "resources": [
+            {
+                "resource_id": "api",
+                "resource_type": invalid_type,
+                "name": "api",
+                "arguments": {},
+                "rationale": "Synthetic test resource.",
+            }
+        ],
+        "requirements": {"region": "us-east-1"},
+    }
+    with pytest.raises(ValidationError) as error:
+        GeneratedDeploymentProposal.model_validate(invalid)
+
+    feedback = _sanitize_pydantic_feedback(error.value)
+    type_feedback = next(
+        item for item in feedback if item["field"] == "resources[*].resource_type"
+    )
+    assert type_feedback == {
+        "code": "string_pattern_mismatch",
+        "field": "resources[*].resource_type",
+        "guidance": _RESOURCE_TYPE_GUIDANCE,
+    }
+    assert invalid_type not in repr(feedback)
+    assert "aws_[a-z0-9_]{2,120}" in type_feedback["guidance"]
+    assert _validation_guidance(
+        "string_pattern_mismatch", "resources[*].resource_type"
+    ) == _RESOURCE_TYPE_GUIDANCE
+
+    def invalid_resource_type(request, document):
+        result = _valid_proposal(request, document)
+        result["resources"][0]["resource_type"] = invalid_type
+        return result
+
+    gateway = SequenceGateway([invalid_resource_type, _valid_proposal])
+    NovaTerraformGenerator(
+        gateway=gateway, max_output_tokens=800, timeout_seconds=30
+    ).generate(
+        approved_plan={"target": {"region": "us-east-1"}},
+        tenant=scope(),
+        source_revision="resource-type-pattern-repair",
+    )
+    repair = gateway.calls[1][1]
+    assert repair["validation_feedback"][0]["guidance"] == _RESOURCE_TYPE_GUIDANCE
+    assert invalid_type not in str(repair)
+    assert gateway.calls[0][1]["trusted_generation_context"] == repair[
+        "trusted_generation_context"
+    ]
+
+
 def test_resource_id_pattern_feedback_is_actionable_and_redacts_invalid_value():
     invalid_id = "AWS_Resource_Identifier_Too_Long"
     invalid = {
@@ -1720,6 +1777,39 @@ def test_credential_location_feedback_uses_the_failing_resource_index():
     assert "private-value" not in str(feedback)
 
 
+def test_api_gateway_integration_credential_feedback_guides_bounded_repair():
+    private_key = "private_api_token_marker_xyz"
+    private_value = "private-synthetic-token-value"
+
+    def invalid_integration(request, document):
+        result = _valid_proposal(request, document)
+        result["resources"][0]["resource_type"] = "aws_apigatewayv2_integration"
+        result["resources"][0]["arguments"] = {private_key: private_value}
+        return result
+
+    gateway = SequenceGateway([invalid_integration, _valid_proposal])
+    NovaTerraformGenerator(
+        gateway=gateway, max_output_tokens=800, timeout_seconds=30
+    ).generate(
+        approved_plan={"target": {"region": "us-east-1"}},
+        tenant=scope(),
+        source_revision="api-integration-credential-repair",
+    )
+
+    repair = gateway.calls[1][1]
+    feedback = repair["validation_feedback"]
+    assert feedback[0]["issue"] == "credential_value"
+    assert feedback[0]["credential_value_category"] == "token_field"
+    assert feedback[0]["credential_location_category"] == "api_gateway_integration_argument"
+    assert "authentication requirements" in feedback[0]["credential_location_guidance"]
+    assert "aws_apigatewayv2_integration" == feedback[0]["observed_resource_type"]
+    assert private_key not in str(repair)
+    assert private_value not in str(repair)
+    assert gateway.calls[0][0].prompt_version == "terraform-nova2-contract-v38"
+    assert gateway.calls[1][0].prompt_version == "terraform-nova2-contract-v38"
+    assert "api_gateway_integration_argument" in gateway.calls[1][1]["task"]
+
+
 @pytest.mark.parametrize(
     ("code", "location", "guidance"),
     [
@@ -1931,7 +2021,7 @@ def test_reference_type_mismatch_stays_strict_and_gets_actionable_bounded_repair
     assert "value_type must exactly equal that output's value_type" in task
     assert "SQS output queue_url/aws_queue_url" in task
     assert "Lambda output arn/aws_arn" in task
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v37"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v38"
 
     rejecting_gateway = SequenceGateway([invalid, invalid])
     with pytest.raises(NovaTerraformGenerationFailed) as failure:
