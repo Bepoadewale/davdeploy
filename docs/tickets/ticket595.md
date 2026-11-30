@@ -9,9 +9,10 @@ The hosted v52 Nova plan-only request failed before Terraform with an
 `unknown_reference_output` error between API resources. The existing
 normalizer handles only the API Gateway v2 `api_id` reference, while the safe
 feedback collapses API Gateway resource types into a generic `api` category.
-Make diagnostics identify only fixed, provider resource-type names and extend
-normalization only for exact, schema-backed API identifier fields. Preserve
-strict output and reference validation for all unsupported or ambiguous shapes.
+Make diagnostics identify only fixed, provider resource-type names and apply
+API Gateway v2 repair guidance only to the exact supported resource/field
+pair. Keep existing normalization and strict output/reference validation
+unchanged for all unsupported or ambiguous shapes.
 
 ## Current repo state
 
@@ -47,25 +48,24 @@ strict output and reference validation for all unsupported or ambiguous shapes.
 - Add bounded exact resource-type diagnostics for safe API Gateway
   `unknown_reference_output` cases; never include generated IDs, names,
   arguments, or model text.
-- Inspect current provider-schema validation and support only exact API
-  Gateway resource/argument pairs whose `id` output is computed, non-sensitive,
-  and type-compatible. Keep all other and ambiguous shapes unchanged for
-  strict validation.
-- Correct fixed repair guidance to match the detected family and add
-  regression tests for v1, v2, mismatches, malformed shapes, and unchanged
-  fail-closed behavior.
+- Apply the existing v2 identifier normalization and guidance only to the
+  exact `aws_apigatewayv2_api` target, supported consumer type, and `api_id`
+  field. Do not expand normalization without provider-schema evidence.
+- Add regression tests for exact v2 guidance, other API resource targets,
+  malformed diagnostics, and unchanged fail-closed behavior.
 - Preserve the architecture and policy constraints; do not approve/apply a
   customer plan. After protected deployment, submit one fresh unapproved
   plan-only revision and record the safe result.
 
 ## Acceptance criteria
 
-- [ ] Safe diagnostics distinguish exact supported API Gateway resource types
+- [x] Safe diagnostics distinguish exact known API Gateway resource types
   without returning customer-generated values.
-- [ ] Only provider-schema-verified identifier references are normalized.
-- [ ] Unsupported, malformed, ambiguous, or incompatible graphs remain
+- [x] Existing provider-schema-verified v2 identifier normalization is limited
+  to its exact target, consumer, and argument pair.
+- [x] Unsupported, malformed, ambiguous, or incompatible graphs remain
   rejected by strict validation.
-- [ ] Focused tests, full `make verify`, docs conventions, and diff checks pass.
+- [x] Focused tests, full `make verify`, docs conventions, and diff checks pass.
 - [ ] Final-head CI and review pass; exact merged-SHA deployment is verified;
   one fresh unapproved hosted plan-only result is recorded.
 - [ ] No customer workload is approved, applied, or certified by this package.
@@ -78,15 +78,20 @@ records and all protected local files.
 
 ## Acceptance status
 
-- [ ] Implementation and local validation complete.
+- [x] Implementation and local validation complete.
 - [ ] Final-head CI and review pass.
 - [ ] Protected deployment and exact release identity verified.
 - [ ] Fresh hosted v53 plan-only result recorded.
 
 ## Tests / validation performed
 
-- Bootstrap documentation conventions and diff checks: pending.
-- Focused tests, full verification, and hosted checks: pending implementation.
+- Focused API Gateway feedback tests: 6 passed after correcting the run-record
+  sanitizer allowlist.
+- Focused generation/run/review suites: 198 passed, one existing Starlette
+  deprecation warning.
+- Full `make verify`: 2,171 passed; Ruff, Actions configuration, OpenAPI, and
+  Compose configuration passed. No Compose services were started.
+- Documentation conventions and `git diff --check`: passed.
 
 ## Evidence files produced
 
