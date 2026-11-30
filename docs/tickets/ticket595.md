@@ -66,8 +66,10 @@ unchanged for all unsupported or ambiguous shapes.
 - [x] Unsupported, malformed, ambiguous, or incompatible graphs remain
   rejected by strict validation.
 - [x] Focused tests, full `make verify`, docs conventions, and diff checks pass.
-- [ ] Final-head CI and review pass; exact merged-SHA deployment is verified;
-  one fresh unapproved hosted plan-only result is recorded.
+- [x] Implementation commit `044cc2d` passes all seven PR CI checks and
+  automated review reports no major findings.
+- [ ] Exact merged-SHA deployment is verified; one fresh unapproved hosted
+  v53 plan-only result is recorded.
 - [ ] No customer workload is approved, applied, or certified by this package.
 
 ## Boundaries
@@ -92,6 +94,8 @@ records and all protected local files.
 - Full `make verify`: 2,171 passed; Ruff, Actions configuration, OpenAPI, and
   Compose configuration passed. No Compose services were started.
 - Documentation conventions and `git diff --check`: passed.
+- Implementation commit `044cc2d4245d38397cf0ad63431f034cc88cd8e8` passed all
+  seven checks in CI run `46364588700`; Codex review reported no major issues.
 
 ## Evidence files produced
 
