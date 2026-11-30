@@ -10,8 +10,9 @@ Repository: `Bepoadewale/davdeploy`
 Customer repository: Synthetic Nova validation scenario; source contents were
 not retrieved.
 
-Commit: `705a2a16be65a7a3f4ad24a509f854d83abbe95d` (latest policy fix); prior
-binding fix `e1fc42b3ab02a55d3a0ca659ade268c6155b4ca1` and implementation
+Commit: `46793cf5d3d3dea82b9781ca0baf76f5c65a2ae9` (latest policy fix); prior
+Lambda trust fix `705a2a16be65a7a3f4ad24a509f854d83abbe95d`, binding fix
+`e1fc42b3ab02a55d3a0ca659ade268c6155b4ca1`, and implementation
 `959ce626c977747bcc755f27fe65c6e6a43fc553`; based on
 `219bd57e968a7e46019947bc408d62ac801fa55e` (merged PR #606).
 
@@ -50,11 +51,14 @@ part of this test.
   environment values remain denied.
 - The same evaluator requires that bound role to trust only Lambda; an extra
   EC2 trust principal is rejected.
-- Focused latest-review regression selection: 6 passed.
-- Full `make verify`: 2,219 passed; Ruff, Actions configuration, OpenAPI, and
+- Terraform reference fixtures include the full role/secret traversals and
+  their implied prefixes. An ordinary inline role policy may have an unknown
+  provider-generated name while its role and permission document remain known.
+- Focused latest-review regression selection: 11 passed.
+- Full `make verify`: 2,220 passed; Ruff, Actions configuration, OpenAPI, and
   Compose syntax passed. Documentation conventions and diff checks passed.
-  A newly posted trust-policy finding is addressed in the current change;
-  final-head CI/review, protected release, and the
+  The current follow-up findings are addressed; final-head CI/review, protected
+  release, and the
   next hosted plan-only run remain pending.
 
 ## Observed result

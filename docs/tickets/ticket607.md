@@ -37,6 +37,9 @@ weakening plan policy or inventing secret values.
 - AWS documents the RDS secret ownership and cluster identity tags in its
   [Secrets Manager CLI examples](https://docs.aws.amazon.com/cli/latest/userguide/cli_secrets-manager_code_examples.html)
   and tag-based IAM conditions in the [IAM user guide](https://docs.aws.amazon.com/IAM/latest/UserGuide/access_tags.html).
+- Terraform's [JSON expression format](https://developer.hashicorp.com/terraform/internals/json-format#expression-representation)
+  includes implied traversal prefixes in each multi-step reference; the plan
+  binding check matches that documented representation.
 
 ## Work planned for the PR
 
@@ -57,6 +60,8 @@ weakening plan policy or inventing secret values.
       unrelated unknown values and mismatched configuration references.
 - [x] Require the bound new execution role to trust only Lambda, including
       when its ARN is unknown in the first plan.
+- [x] Match Terraform's complete references and implied prefixes, and preserve
+      provider-generated names for ordinary inline role policies.
 - [x] Add positive and negative regression tests, including unbound grants,
       extra actions, wrong recipients, shared roles, managed-policy attachments,
       pre-existing roles, customer-managed keys, and missing trusted context.
@@ -111,6 +116,14 @@ weakening plan policy or inventing secret values.
   passed 2,219 tests, Ruff, Actions configuration, OpenAPI, Compose syntax,
   documentation conventions, and diff checks. Fresh-head CI/review, protected
   release, and the hosted v63 plan-only result remain pending.
+- The next review confirmed that Terraform includes implied prefixes in JSON
+  references and that ordinary `aws_iam_role_policy.name` can be provider
+  generated. The binding check now requires the exact Terraform traversal set
+  for role and RDS secret references; the unknown-name policy rule is scoped
+  back to role and policy. Regression tests cover both behaviors. The focused
+  selection passed 11 tests; full `make verify` passed 2,220 tests, Ruff,
+  Actions configuration, OpenAPI, and Compose syntax. Fresh-head CI and review
+  remain pending.
 
 ## Evidence files produced
 
