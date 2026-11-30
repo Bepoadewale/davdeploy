@@ -220,7 +220,7 @@ def test_nova_generation_uses_typed_contract_and_stays_plan_only():
     assert "append a numeric suffix such as -2 or -3" in document["task"]
     assert "stay within 24 characters" in document["task"]
     assert "without weakening customer requirements or inventing resource IDs" in document["task"]
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v61"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v62"
     assert "master_user_secret[0].secret_arn" in document["task"]
     assert _HEALTH_TARGET_COMPATIBILITY_GUIDANCE in document["task"]
     assert _LAMBDA_HEALTH_ASSERTION_EXAMPLES in document["task"]
@@ -1628,7 +1628,7 @@ def test_secret_location_feedback_precedes_expression_error_without_dropping_fee
         NOVA_TERRAFORM_GENERATION_TASK
     )
     assert "keep every other argument a literal JSON value" in NOVA_TERRAFORM_GENERATION_TASK
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v61"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v62"
 
 
 def test_top_level_resources_shape_feedback_is_actionable_and_value_free():
@@ -1916,7 +1916,7 @@ def test_nova_moves_misplaced_secret_reference_to_lambda_environment():
     assert result.proposal.resources[1].arguments == {
         "environment": [{"variables": {"DATABASE_SECRET_ARN": secret_reference}}]
     }
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v61"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v62"
 
 
 def test_nova_repairs_secret_location_and_extra_resource_key_together():
@@ -2009,7 +2009,7 @@ def test_nova_repairs_secret_location_and_extra_resource_key_together():
     assert result.proposal.resources[1].arguments == {
         "environment": [{"variables": {"DATABASE_SECRET_ARN": secret_reference}}]
     }
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v61"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v62"
 
 
 def test_nova_repairs_literal_credential_with_managed_database_secret_reference():
@@ -2381,8 +2381,8 @@ def test_api_gateway_integration_credential_feedback_guides_bounded_repair():
     assert "aws_apigatewayv2_integration" == feedback[0]["observed_resource_type"]
     assert private_key not in str(repair)
     assert private_value not in str(repair)
-    assert gateway.calls[0][0].prompt_version == "terraform-nova2-contract-v61"
-    assert gateway.calls[1][0].prompt_version == "terraform-nova2-contract-v61"
+    assert gateway.calls[0][0].prompt_version == "terraform-nova2-contract-v62"
+    assert gateway.calls[1][0].prompt_version == "terraform-nova2-contract-v62"
     assert "api_gateway_integration_argument" in gateway.calls[1][1]["task"]
 
 
@@ -2508,7 +2508,7 @@ def test_generation_normalizes_safe_local_name_before_strict_contract_validation
     assert result.proposal.resources[0].name == "application_api"
     assert result.proposal.resources[0].resource_id == "application"
     assert result.proposal.resources[0].arguments["name"] == "customer-application"
-    assert instance.gateway.calls[0][0].prompt_version == "terraform-nova2-contract-v61"
+    assert instance.gateway.calls[0][0].prompt_version == "terraform-nova2-contract-v62"
 
 
 def _invalid_with_untrusted_extra(request, document):
@@ -2654,7 +2654,7 @@ def test_reference_type_mismatch_stays_strict_and_gets_actionable_bounded_repair
     assert "value_type must exactly equal that output's value_type" in task
     assert "SQS output queue_url/aws_queue_url" in task
     assert "Lambda output arn/aws_arn" in task
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v61"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v62"
 
     rejecting_gateway = SequenceGateway([invalid, invalid])
     with pytest.raises(NovaTerraformGenerationFailed) as failure:
@@ -2986,7 +2986,7 @@ def test_api_gateway_unknown_output_feedback_repairs_only_schema_bound_pairs():
     ):
         assert private_marker not in str(feedback)
         assert private_marker not in str(gateway.calls[1][1])
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v61"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v62"
 
     rejecting_gateway = SequenceGateway(
         [
@@ -3215,7 +3215,7 @@ def test_iam_role_name_feedback_uses_exact_literal_guidance():
 
     request, document, _ = gateway.calls[1]
     feedback = document["validation_feedback"][0]
-    assert request.prompt_version == "terraform-nova2-contract-v61"
+    assert request.prompt_version == "terraform-nova2-contract-v62"
     assert feedback["plan_access_resource_type"] == "aws_iam_role"
     assert feedback["plan_access_argument_field"] == "name"
     assert "arguments.name" in feedback["guidance"]
@@ -3250,7 +3250,7 @@ def test_lambda_function_name_feedback_uses_exact_literal_guidance():
 
     request, document, _ = gateway.calls[1]
     feedback = document["validation_feedback"][0]
-    assert request.prompt_version == "terraform-nova2-contract-v61"
+    assert request.prompt_version == "terraform-nova2-contract-v62"
     assert feedback["plan_access_resource_type"] == "aws_lambda_function"
     assert feedback["plan_access_argument_field"] == "function_name"
     assert "arguments.function_name" in feedback["guidance"]
@@ -3428,7 +3428,7 @@ def test_terminal_plan_access_feedback_preserves_field_specific_static_guidance(
     )
     assert private_marker not in str(failure.value.validation_feedback)
     assert private_marker not in str(gateway.calls[1][1]["validation_feedback"])
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v61"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v62"
 
 
 def test_optional_monitoring_repair_preserves_all_required_application_behaviors():
@@ -3552,7 +3552,7 @@ def test_optional_monitoring_repair_preserves_all_required_application_behaviors
             [
                 {
                     "resource_id": "metrics",
-                    "resource_type": "aws_amp_workspace",
+                    "resource_type": "aws_aps_workspace",
                     "name": "metrics_workspace",
                     "arguments": {},
                     "rationale": "Adds planner-recommended metrics.",
@@ -3564,6 +3564,13 @@ def test_optional_monitoring_repair_preserves_all_required_application_behaviors
                     "arguments": {},
                     "rationale": "Adds planner-recommended dashboard.",
                 },
+                {
+                    "resource_id": "database-secret",
+                    "resource_type": "aws_secretsmanager_secret",
+                    "name": "database_secret",
+                    "arguments": {"name": "nova-recommended-database-secret"},
+                    "rationale": "Adds a planner-recommended standalone secret.",
+                },
             ]
         )
         return output
@@ -3573,7 +3580,11 @@ def test_optional_monitoring_repair_preserves_all_required_application_behaviors
         [
             ProposalValidationFeedback(
                 "unsupported_resource_type",
-                ("aws_amp_workspace", "aws_grafana_workspace"),
+                (
+                    "aws_aps_workspace",
+                    "aws_grafana_workspace",
+                    "aws_secretsmanager_secret",
+                ),
             ),
             None,
         ]
@@ -3606,9 +3617,15 @@ def test_optional_monitoring_repair_preserves_all_required_application_behaviors
     assert gateway.calls[0][1]["approved_plan"] == gateway.calls[1][1]["approved_plan"] == approved_plan
     assert "recommendations, not additional customer requirements" in gateway.calls[0][1]["task"]
     assert "Do not provision a managed metrics backend or dashboard solely" in gateway.calls[0][1]["task"]
+    assert "do not declare standalone secret resources or literal secret values" in gateway.calls[0][1]["task"]
+    assert "If another explicit secret requirement has no trusted supported `secret_reference`" in feedback["guidance"]
     assert "optional unsupported monitoring resources" in feedback["guidance"]
     assert "If the customer explicitly requires the unsupported service" in feedback["guidance"]
-    assert feedback["unsupported_resource_types"] == ["aws_amp_workspace", "aws_grafana_workspace"]
+    assert feedback["unsupported_resource_types"] == [
+        "aws_aps_workspace",
+        "aws_grafana_workspace",
+        "aws_secretsmanager_secret",
+    ]
     assert "nova-customer-private-files" not in str(feedback)
     assert result.proposal.source_revision == "trusted-minimum-application"
 

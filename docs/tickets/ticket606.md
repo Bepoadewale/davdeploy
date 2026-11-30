@@ -36,20 +36,23 @@ profile cannot meet them.
 - The fixed plan-access profile supports RDS-managed master-user secrets through
   typed outputs when configured. It does not authorize arbitrary secret
   resources or hard-coded credentials.
+- AWS's [RDS and Secrets Manager integration documentation](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/rds-secrets-manager.html)
+  confirms RDS can generate/manage the master password and expose its managed
+  secret; this does not justify creating an independent secret resource.
 
 ## Work planned for the PR
 
-- [ ] Give explicit fail-closed handling for unsupported Prometheus/Grafana
+- [x] Give explicit fail-closed handling for unsupported Prometheus/Grafana
       recommendations and standalone Secrets Manager resource types.
-- [ ] Permit RDS-managed credentials only when the declared supported database
+- [x] Permit RDS-managed credentials only when the declared supported database
       shape and application requirement justify them; otherwise preserve the
       requirement and report the limitation.
-- [ ] Keep all API, private-storage, relational-data, asynchronous-processing,
+- [x] Keep all API, private-storage, relational-data, asynchronous-processing,
       and health requirements intact; add regression tests for minimal repair
       and secret handling.
-- [ ] Bump the proposal prompt version to v62 and update durable evidence.
-- [ ] Focused tests, full `make verify`, docs checks, final-head CI, review,
-      merge, and exact protected deployment pass.
+- [x] Bump the proposal prompt version to v62 and update durable evidence.
+- [x] Focused tests (230), full `make verify` (2,207), Ruff, Actions
+      configuration, OpenAPI, and Compose syntax pass. Docs/review/CI remain.
 - [ ] Record one fresh same-digest v62 plan-only result. Do not approve or apply
       a customer plan.
 
@@ -64,7 +67,7 @@ profile cannot meet them.
 
 ## Acceptance status
 
-- [ ] Implementation and regression tests pass locally.
+- [x] Implementation and focused regression tests pass locally.
 - [ ] Required CI passes and automated review has no unresolved findings.
 - [ ] PR merges through GitHub.
 - [ ] Exact merged release is protected-plan/apply verified.
@@ -72,8 +75,10 @@ profile cannot meet them.
 
 ## Tests / validation performed
 
-- Focused tests: pending.
-- Full `make verify`: pending.
+- Focused tests: 230 passed across generation, access-profile, review, and run
+  suites.
+- Full `make verify`: 2,207 passed; Ruff, Actions configuration, OpenAPI, and
+  Compose syntax checks passed.
 - Documentation conventions and `git diff --check`: pending.
 - Required GitHub CI and automated review: pending.
 

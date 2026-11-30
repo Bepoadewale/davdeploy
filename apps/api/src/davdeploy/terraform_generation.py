@@ -550,12 +550,20 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "unless the customer request or explicit required capability demands them. For an unsupported "
     "optional recommendation, omit only its resources and references that are not needed by the "
     "required application behavior, while retaining all required deterministic health assertions. "
+    "For rejected `aws_aps_workspace` or `aws_grafana_workspace`, omit those resources and their "
+    "now-unused dependencies only when the original request does not require Prometheus or "
+    "Grafana; preserve every application health assertion. For rejected "
+    "`aws_secretsmanager_secret` or `aws_secretsmanager_secret_version`, do not declare standalone "
+    "secret resources or literal secret values. For required RDS database credentials, use the "
+    "supported RDS-managed master secret output and existing Lambda `_SECRET_ARN` typed-reference "
+    "example only when that database is already required. If another explicit secret requirement "
+    "has no trusted supported `secret_reference`, retain the requirement and report the limitation. "
     "If the customer explicitly requires an unsupported type or capability, preserve that "
     "requirement and report the limitation; do not silently remove it or substitute an unrelated "
     "service. If unsupported_resource_types is present, those labels identify rejected proposal "
     "types; use a supported type only when it meets the same explicit requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v61"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v62"
 
 _REFERENCE_VALUE_TYPE_CATEGORIES = frozenset(
     {"resource_name", "aws_arn", "aws_queue_url", "https_url", "secret_reference", "other"}
@@ -925,7 +933,17 @@ _PLAN_ACCESS_GUIDANCE = {
         "behavior can be met without them, but keep deterministic health assertions for each required "
         "behavior. If the customer explicitly requires the unsupported service or capability, preserve "
         "the requirement and report the limitation. Never remove or weaken a customer requirement, "
-        "invent a substitute, or add an unrelated resource."
+        "invent a substitute, or add an unrelated resource. For rejected types "
+        "`aws_aps_workspace` and `aws_grafana_workspace`, remove them only when they are optional "
+        "observability recommendations; keep all required application resources and deterministic "
+        "health assertions. For rejected `aws_secretsmanager_secret` or "
+        "`aws_secretsmanager_secret_version`, do not declare standalone secret resources or hard-code "
+        "a secret value. If the required application needs database credentials, use only the "
+        "supported RDS-managed master secret on an already required `aws_db_instance` or "
+        "`aws_rds_cluster`, with its typed `master_user_secret[0].secret_arn` output and the existing "
+        "Lambda `_SECRET_ARN` reference pattern. Use that database-secret pattern only when needed. "
+        "If another explicit secret requirement has no trusted supported `secret_reference`, preserve "
+        "it and report the limitation; never invent a credential or substitute."
     ),
     "unsafe_resource_scope": (
         "The fixed read-only plan profile must derive exact same-account, same-region resource "

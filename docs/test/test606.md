@@ -30,8 +30,10 @@ and Terraform planning.
   verification.
 - Authenticated CLI created and submitted one same-digest review revision;
   one plan-only run `3e22c0cb-5f2c-4564-8d60-7804002f029e` was requested.
-- Focused tests: pending.
-- Full `make verify`: pending.
+- Focused tests: 230 passed across generation, access-profile, review, and run
+  suites.
+- Full `make verify`: 2,207 passed; Ruff, Actions configuration, OpenAPI, and
+  Compose syntax checks passed.
 - Documentation conventions and `git diff --check`: pending.
 - Required GitHub CI, PR review, and post-release v62 run: pending.
 
