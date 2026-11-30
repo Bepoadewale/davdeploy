@@ -13,7 +13,7 @@ not retrieved.
 Deployed baseline: PR #590 merge
 `7c95fdab0b4cf85af9d36497ad310c4891a6b88b`.
 
-Commit: Pending implementation commit.
+Commit: `cb4b8f95` — `fix(nova): version empty-list prompt v49`.
 
 AWS account: `654654474502`
 
