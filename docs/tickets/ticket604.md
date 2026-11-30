@@ -15,6 +15,8 @@ both fixed feedback items together, without changing validation or policy.
 ## Current repo state
 
 - Main is `e7d1cfb011bf161f9f07988d844391890ccd2bea`, including merged PR #603.
+- PR #604 implementation commit is
+  `f8be402dc77c2a53a221b6d25e601dfeacff9201`.
 - Main CI `46431505699`, protected plan `46432464366`, and protected exact-plan
   apply `46433609133` succeeded. Database migration verification passed;
   `/healthz` returned HTTP 200; all six Lambda packages match the exact release

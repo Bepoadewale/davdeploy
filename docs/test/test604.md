@@ -11,7 +11,8 @@ Repository: `Bepoadewale/davdeploy`
 Customer repository: Synthetic source plan; its repository contents were not
 retrieved by this PR.
 
-Commit: Implementation commit pending; based on
+Commit: Implementation commit
+`f8be402dc77c2a53a221b6d25e601dfeacff9201`, based on
 `e7d1cfb011bf161f9f07988d844391890ccd2bea` (merged PR #603).
 
 AWS account: `654654474502` (used by the preceding hosted test, not accessed by
