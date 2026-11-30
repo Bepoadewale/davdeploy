@@ -213,7 +213,7 @@ def test_nova_generation_uses_typed_contract_and_stays_plan_only():
     assert "append a numeric suffix such as -2 or -3" in document["task"]
     assert "stay within 24 characters" in document["task"]
     assert "without weakening customer requirements or inventing resource IDs" in document["task"]
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v54"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v55"
     assert "master_user_secret[0].secret_arn" in document["task"]
     assert _HEALTH_TARGET_COMPATIBILITY_GUIDANCE in document["task"]
     assert _LAMBDA_HEALTH_ASSERTION_EXAMPLES in document["task"]
@@ -654,6 +654,113 @@ def test_lambda_http_response_feedback_targets_the_declared_api_gateway_stage():
     assert result.proposal.health_assertions[0].kind == "http_response"
     assert result.proposal.health_assertions[0].target_resource_id == "gateway-stage-22"
     assert len(gateway.calls) == 2
+
+
+def test_lambda_http_response_target_is_normalized_from_one_exact_declared_api_graph():
+    def graph_with_lambda_health_target(request, document):
+        output = proposal(request, document)
+        output["resources"] = [
+            {
+                "resource_id": "function",
+                "resource_type": "aws_lambda_function",
+                "name": "function",
+                "arguments": {},
+                "outputs": [{"name": "arn", "value_type": "aws_arn"}],
+                "rationale": "Handles application requests.",
+            },
+            {
+                "resource_id": "api",
+                "resource_type": "aws_apigatewayv2_api",
+                "name": "api",
+                "arguments": {},
+                "outputs": [{"name": "id", "value_type": "resource_name"}],
+                "rationale": "Exposes the application API.",
+            },
+            {
+                "resource_id": "integration",
+                "resource_type": "aws_apigatewayv2_integration",
+                "name": "integration",
+                "arguments": {
+                    "api_id": {
+                        "kind": "resource_reference",
+                        "resource_id": "api",
+                        "output_name": "id",
+                        "value_type": "resource_name",
+                    },
+                    "integration_uri": {
+                        "kind": "resource_reference",
+                        "resource_id": "function",
+                        "output_name": "arn",
+                        "value_type": "aws_arn",
+                    },
+                },
+                "outputs": [{"name": "integration_id", "value_type": "resource_name"}],
+                "rationale": "Connects the API to the Lambda function.",
+            },
+            {
+                "resource_id": "route",
+                "resource_type": "aws_apigatewayv2_route",
+                "name": "route",
+                "arguments": {
+                    "api_id": {
+                        "kind": "resource_reference",
+                        "resource_id": "api",
+                        "output_name": "id",
+                        "value_type": "resource_name",
+                    },
+                    "route_key": "GET /health",
+                    "target": {
+                        "kind": "resource_reference",
+                        "resource_id": "integration",
+                        "output_name": "integration_id",
+                        "value_type": "resource_name",
+                    },
+                },
+                "rationale": "Routes the health request to the integration.",
+            },
+            {
+                "resource_id": "stage",
+                "resource_type": "aws_apigatewayv2_stage",
+                "name": "stage",
+                "arguments": {
+                    "api_id": {
+                        "kind": "resource_reference",
+                        "resource_id": "api",
+                        "output_name": "id",
+                        "value_type": "resource_name",
+                    }
+                },
+                "rationale": "Publishes the declared API route.",
+            },
+        ]
+        output["health_assertions"] = [
+            {
+                "kind": "http_response",
+                "target_resource_id": "function",
+                "path": "/health",
+                "method": "GET",
+                "expected_status_code": 200,
+                "description": "HTTP health endpoint responds successfully.",
+            }
+        ]
+        return output
+
+    gateway = RecordingGateway(graph_with_lambda_health_target)
+    instance = NovaTerraformGenerator(gateway=gateway, max_output_tokens=800, timeout_seconds=30)
+    result = instance.generate(
+        approved_plan={
+            "summary": {"selected_profile": "aws-lambda-api"},
+            "target": {"region": "us-east-1"},
+        },
+        tenant=scope(),
+        source_revision="revision-123",
+    )
+
+    assert result.proposal.health_assertions[0].kind == "http_response"
+    assert result.proposal.health_assertions[0].target_resource_id == "stage"
+    assert result.proposal.health_assertions[0].path == "/health"
+    assert result.proposal.health_assertions[0].method == "GET"
+    assert len(gateway.calls) == 1
 
 
 def test_lambda_http_response_without_declared_api_stage_fails_with_actionable_feedback():
@@ -1414,7 +1521,7 @@ def test_secret_location_feedback_precedes_expression_error_without_dropping_fee
         NOVA_TERRAFORM_GENERATION_TASK
     )
     assert "keep every other argument a literal JSON value" in NOVA_TERRAFORM_GENERATION_TASK
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v54"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v55"
 
 
 def test_top_level_resources_shape_feedback_is_actionable_and_value_free():
@@ -1702,7 +1809,7 @@ def test_nova_moves_misplaced_secret_reference_to_lambda_environment():
     assert result.proposal.resources[1].arguments == {
         "environment": [{"variables": {"DATABASE_SECRET_ARN": secret_reference}}]
     }
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v54"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v55"
 
 
 def test_nova_repairs_literal_credential_with_managed_database_secret_reference():
@@ -2074,8 +2181,8 @@ def test_api_gateway_integration_credential_feedback_guides_bounded_repair():
     assert "aws_apigatewayv2_integration" == feedback[0]["observed_resource_type"]
     assert private_key not in str(repair)
     assert private_value not in str(repair)
-    assert gateway.calls[0][0].prompt_version == "terraform-nova2-contract-v54"
-    assert gateway.calls[1][0].prompt_version == "terraform-nova2-contract-v54"
+    assert gateway.calls[0][0].prompt_version == "terraform-nova2-contract-v55"
+    assert gateway.calls[1][0].prompt_version == "terraform-nova2-contract-v55"
     assert "api_gateway_integration_argument" in gateway.calls[1][1]["task"]
 
 
@@ -2201,7 +2308,7 @@ def test_generation_normalizes_safe_local_name_before_strict_contract_validation
     assert result.proposal.resources[0].name == "application_api"
     assert result.proposal.resources[0].resource_id == "application"
     assert result.proposal.resources[0].arguments["name"] == "customer-application"
-    assert instance.gateway.calls[0][0].prompt_version == "terraform-nova2-contract-v54"
+    assert instance.gateway.calls[0][0].prompt_version == "terraform-nova2-contract-v55"
 
 
 def _invalid_with_untrusted_extra(request, document):
@@ -2347,7 +2454,7 @@ def test_reference_type_mismatch_stays_strict_and_gets_actionable_bounded_repair
     assert "value_type must exactly equal that output's value_type" in task
     assert "SQS output queue_url/aws_queue_url" in task
     assert "Lambda output arn/aws_arn" in task
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v54"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v55"
 
     rejecting_gateway = SequenceGateway([invalid, invalid])
     with pytest.raises(NovaTerraformGenerationFailed) as failure:
@@ -2581,7 +2688,7 @@ def test_api_gateway_unknown_output_feedback_repairs_only_schema_bound_pairs():
     ):
         assert private_marker not in str(feedback)
         assert private_marker not in str(gateway.calls[1][1])
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v54"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v55"
 
     rejecting_gateway = SequenceGateway(
         [
@@ -2810,7 +2917,7 @@ def test_iam_role_name_feedback_uses_exact_literal_guidance():
 
     request, document, _ = gateway.calls[1]
     feedback = document["validation_feedback"][0]
-    assert request.prompt_version == "terraform-nova2-contract-v54"
+    assert request.prompt_version == "terraform-nova2-contract-v55"
     assert feedback["plan_access_resource_type"] == "aws_iam_role"
     assert feedback["plan_access_argument_field"] == "name"
     assert "arguments.name" in feedback["guidance"]
@@ -2987,7 +3094,7 @@ def test_terminal_plan_access_feedback_preserves_field_specific_static_guidance(
     )
     assert private_marker not in str(failure.value.validation_feedback)
     assert private_marker not in str(gateway.calls[1][1]["validation_feedback"])
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v54"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v55"
 
 
 def test_optional_monitoring_repair_preserves_all_required_application_behaviors():

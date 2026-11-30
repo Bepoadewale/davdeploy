@@ -300,6 +300,144 @@ def normalize_api_gateway_id_reference(output: Any) -> Any:
     return normalized
 
 
+def normalize_lambda_http_response_target(output: Any) -> Any:
+    """Retarget a Lambda HTTP probe only through one exact declared API graph.
+
+    The proposal must already declare a uniquely connected API Gateway v2
+    stage, exact-method route, integration, and Lambda. ``ANY``, wildcard, and
+    fallback routes are not accepted because API Gateway route precedence can
+    send the request elsewhere. Missing, malformed, or ambiguous graphs are
+    left unchanged for the strict contract validator to reject.
+    """
+    if (
+        not isinstance(output, dict)
+        or not isinstance(output.get("resources"), list)
+        or not isinstance(output.get("health_assertions"), list)
+    ):
+        return output
+
+    resources = output["resources"]
+    resource_ids = [
+        resource.get("resource_id")
+        for resource in resources
+        if isinstance(resource, dict) and isinstance(resource.get("resource_id"), str)
+    ]
+    if len(resource_ids) != len(resources) or len(resource_ids) != len(set(resource_ids)):
+        return output
+    by_id = {resource["resource_id"]: resource for resource in resources}
+
+    def reference_target(
+        value: Any,
+        *,
+        resource_type: str,
+        value_type: str,
+    ) -> dict[str, Any] | None:
+        if (
+            not isinstance(value, dict)
+            or set(value) != {"kind", "resource_id", "output_name", "value_type"}
+            or value.get("kind") != "resource_reference"
+            or value.get("value_type") != value_type
+            or not isinstance(value.get("resource_id"), str)
+            or not isinstance(value.get("output_name"), str)
+            or not _OUTPUT_PATH.fullmatch(value["output_name"])
+        ):
+            return None
+        target = by_id.get(value["resource_id"])
+        if not isinstance(target, dict) or target.get("resource_type") != resource_type:
+            return None
+        outputs = target.get("outputs", [])
+        if not isinstance(outputs, list) or any(not isinstance(item, dict) for item in outputs):
+            return None
+        matching = [item for item in outputs if item.get("name") == value["output_name"]]
+        if (
+            len(matching) != 1
+            or matching[0].get("value_type") != value_type
+            or matching[0].get("sensitive", False) is not False
+        ):
+            return None
+        return target
+
+    def argument(resource: dict[str, Any], name: str) -> Any:
+        arguments = resource.get("arguments")
+        return arguments.get(name) if isinstance(arguments, dict) else None
+
+    repaired: dict[int, str] = {}
+    for index, assertion in enumerate(output["health_assertions"]):
+        if not isinstance(assertion, dict) or assertion.get("kind") != "http_response":
+            continue
+        lambda_id = assertion.get("target_resource_id")
+        function = by_id.get(lambda_id) if isinstance(lambda_id, str) else None
+        if not isinstance(function, dict) or function.get("resource_type") != "aws_lambda_function":
+            continue
+        method = assertion.get("method")
+        path = assertion.get("path")
+        if not isinstance(method, str) or not isinstance(path, str):
+            continue
+
+        candidate_stages: set[str] = set()
+        for stage in resources:
+            if not isinstance(stage, dict) or stage.get("resource_type") != "aws_apigatewayv2_stage":
+                continue
+            api = reference_target(
+                argument(stage, "api_id"),
+                resource_type="aws_apigatewayv2_api",
+                value_type="resource_name",
+            )
+            if api is None:
+                continue
+            api_id = api["resource_id"]
+            for route in resources:
+                if not isinstance(route, dict) or route.get("resource_type") != "aws_apigatewayv2_route":
+                    continue
+                route_api = reference_target(
+                    argument(route, "api_id"),
+                    resource_type="aws_apigatewayv2_api",
+                    value_type="resource_name",
+                )
+                route_key = argument(route, "route_key")
+                if (
+                    route_api is None
+                    or route_api["resource_id"] != api_id
+                    or not isinstance(route_key, str)
+                    or route_key != f"{method} {path}"
+                ):
+                    continue
+                integration = reference_target(
+                    argument(route, "target"),
+                    resource_type="aws_apigatewayv2_integration",
+                    value_type="resource_name",
+                )
+                if integration is None:
+                    continue
+                integration_api = reference_target(
+                    argument(integration, "api_id"),
+                    resource_type="aws_apigatewayv2_api",
+                    value_type="resource_name",
+                )
+                integration_function = reference_target(
+                    argument(integration, "integration_uri"),
+                    resource_type="aws_lambda_function",
+                    value_type="aws_arn",
+                )
+                if (
+                    integration_api is not None
+                    and integration_api["resource_id"] == api_id
+                    and integration_function is not None
+                    and integration_function["resource_id"] == lambda_id
+                ):
+                    candidate_stages.add(stage["resource_id"])
+
+        if len(candidate_stages) == 1:
+            repaired[index] = next(iter(candidate_stages))
+
+    if not repaired:
+        return output
+    normalized = copy.deepcopy(output)
+    for index, stage_id in repaired.items():
+        normalized["health_assertions"][index]["target_resource_id"] = stage_id
+    return normalized
+
+
 def _resource_id_slug(value: str) -> str:
     slug = re.sub(r"[^a-z0-9]+", "-", value.casefold()).strip("-")
     if not slug:
