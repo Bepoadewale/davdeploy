@@ -60,7 +60,9 @@ before CodeBuild/Terraform and created no plan artifact or workload.
   snapshot, and `docker compose config --quiet` passed. No local containers
   were started. One existing Starlette/httpx deprecation warning was emitted.
 - Documentation conventions and `git diff --check`: passed.
-- Required GitHub CI and code review: pending.
+- Required GitHub CI run `46445609233` passed all seven checks on head
+  `6b41ad4fd7d6faf868214c1fce2f906afa325be6`, including hosted `local-e2e`.
+  Automated code review on that head completed with no findings.
 - Protected merge-SHA deployment and one fresh post-deployment v61 hosted
   plan-only run: pending.
 

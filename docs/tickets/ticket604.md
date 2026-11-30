@@ -53,7 +53,8 @@ both fixed feedback items together, without changing validation or policy.
       pending hosted CI/deployment gates.
 - [x] Focused tests (196 passed), full `make verify` (2,207 passed), docs
       conventions, and diff check pass.
-- [ ] Required CI and review pass.
+- [x] Required CI run `46445609233` passes all seven checks and automated
+      review on head `6b41ad4` reports no findings.
 - [ ] After merge and exact protected deployment verification, submit one new
       same-digest unapproved revision and one plan-only run. Do not retry the
       terminal v60 run.
@@ -63,7 +64,7 @@ both fixed feedback items together, without changing validation or policy.
 - [x] Combined safe feedback is covered in one bounded repair regression.
 - [x] The prompt contract is versioned and policy/validator behavior is
       unchanged.
-- [ ] Required CI passes and review is clean.
+- [x] Required PR CI passes all seven checks and automated review is clean.
 - [ ] Exact merged release is verified and one fresh post-deployment v61 run
       is recorded without approval or workload execution.
 
