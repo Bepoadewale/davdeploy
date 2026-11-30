@@ -69,8 +69,11 @@ references. No customer workload resource was created.
   OpenAPI snapshot, and Compose syntax checks passed. Documentation conventions
   and `git diff --check` passed.
 - PR #598 implementation commit, CI/review, protected exact-SHA deployment,
-  and post-deployment hosted v56 plan-only run are pending. Record those exact
-  results here. Do not claim a customer workload was applied or certified.
+  and post-deployment hosted v56 plan-only run are pending. Commit
+  `bf181b5c4d5b917208b361d104c7ef99c3489037` passed all seven checks in GitHub
+  Actions run `46389138003`; automated code review completed with no findings.
+  This evidence update will receive its own CI run. Do not claim a customer
+  workload was applied or certified.
 
 ## Teardown
 

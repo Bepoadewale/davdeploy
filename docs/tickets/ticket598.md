@@ -89,7 +89,9 @@ generated references.
 - [x] Implementation and local verification: 261 focused tests, full
       `make verify` (2,192 tests, Ruff, Actions configuration, OpenAPI, Compose
       syntax), documentation conventions, and `git diff --check` pass.
-- [ ] Required CI/review and protected release verification.
+- [x] PR #598 final implementation commit `bf181b5c` passed all seven checks
+      in run `46389138003`; automated code review completed with no findings.
+- [ ] Protected release verification.
 - [ ] Hosted v56 plan-only evidence and follow-up acceptance status.
 
 ## Tests / validation performed
@@ -97,7 +99,10 @@ generated references.
 - Focused tests: 261 passed. Full `make verify`: 2,192 passed, Ruff passed,
   Actions configuration passed, OpenAPI snapshot matched, and Compose
   configuration parsed. Documentation conventions and diff checks passed.
-- GitHub Actions CI/review and hosted v56 plan-only result: pending.
+- GitHub Actions CI/review passed for `bf181b5c`; run `46389138003`, all
+  seven checks. Automated review completed with no findings. The required
+  evidence update is a separate documentation commit and will receive its own
+  CI run. Hosted v56 plan-only result remains pending deployment.
 
 ## Evidence files produced
 
