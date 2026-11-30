@@ -70,8 +70,9 @@ reference pair and preserve fail-closed validation.
 - [x] Focused suites (195 tests), full `make verify` (2,206 tests), Ruff,
       Actions configuration, OpenAPI, Compose syntax, docs conventions, and diff
       checks pass. Compose syntax validation did not start containers.
-- [ ] Required GitHub CI passes and automated review is clear; merge through
-      GitHub.
+- [x] Required GitHub CI run `46429473451` passes all seven checks and Codex
+      review on implementation head `37652cdc` reports no findings.
+- [ ] PR merges through GitHub.
 - [ ] Exact merged release is protected-plan/apply verified and the deployed
       API package identity matches the merged commit.
 - [ ] One fresh same-digest v60 plan-only result is recorded; no customer
@@ -97,7 +98,9 @@ Do not retrieve the Nova proposal, saved-plan bytes, state, or signed artifacts.
 - [x] Provider-backed reference shape is confirmed and prompt guidance/tests
       are implemented.
 - [x] Focused and full local checks pass.
-- [ ] Required GitHub CI passes and review is clear; PR merges through GitHub.
+- [x] Required GitHub CI run `46429473451` and review on implementation head
+      `37652cdc` pass with no findings.
+- [ ] PR merges through GitHub.
 - [ ] Exact merged release is deployed and one fresh v60 hosted plan-only
       result is recorded.
 

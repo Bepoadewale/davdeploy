@@ -57,7 +57,10 @@ Terraform plan, or customer workload resource was created.
 - Focused suites passed (195 tests). Full `make verify` passed (2,206 tests),
   Ruff, Actions configuration, OpenAPI and Compose syntax; the Compose check did
   not start local containers. Documentation conventions and diff checks passed.
-- Required PR CI, automated review, merge, protected deployment verification,
+- PR CI run `46429473451` passed all seven checks on head `37652cdc`, including
+  `local-e2e` on GitHub Actions. Codex review on that implementation head
+  completed with no findings.
+- Merge, protected deployment verification,
   and one fresh v60 hosted plan-only result remain pending.
 - No Nova proposal, raw model output, plan artifact, saved plan, or state was
   retrieved. No Terraform build or workload execution occurred.
