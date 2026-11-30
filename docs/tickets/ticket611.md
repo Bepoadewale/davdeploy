@@ -113,8 +113,9 @@ guarantee a valid Terraform plan.
 - [x] Forced proposal tool request and strict expected-tool parsing are
   implemented and locally covered.
 - [x] Schema regression coverage and other-purpose compatibility are covered.
-- [x] `make verify` passes: 2,224 tests, Ruff, configuration, OpenAPI, and
-  Compose syntax. Documentation conventions and diff checks remain.
+- [x] `make verify`, documentation conventions, and diff checks pass.
+      Full verification: 2,224 tests, Ruff, configuration, OpenAPI, and Compose
+      syntax.
 - [ ] Required CI passes and automated review has no unresolved findings.
 - [ ] Protected release succeeds and exact deployed identity is verified.
 - [ ] One post-release hosted plan-only run produces a valid saved plan.
@@ -123,10 +124,8 @@ guarantee a valid Terraform plan.
 
 - Focused tests passed: 143 tests in `test_queue_and_model_gateway.py` and
   `test_terraform_generation.py`.
-- The initial full run found two stale test fixtures still asserting v65.
-  After updating those fixtures, full `make verify` passed: 2,224 tests, Ruff,
-  configuration, OpenAPI, and Compose syntax.
-- Documentation convention and final diff checks remain.
+- Full `make verify` passed: 2,224 tests, Ruff, configuration, OpenAPI, and
+  Compose syntax. Documentation conventions and `git diff --check` passed.
 
 ## Evidence files produced
 

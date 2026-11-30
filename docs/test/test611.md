@@ -38,8 +38,8 @@ No cloud resources were created. No customer plan was approved or applied.
   tests/test_queue_and_model_gateway.py tests/test_terraform_generation.py` —
   143 passed.
 - Full `make verify` passed: 2,224 tests, Ruff, Actions configuration,
-  OpenAPI snapshot, and Compose syntax. Documentation conventions and final
-  diff checks are being completed.
+  OpenAPI snapshot, and Compose syntax. Documentation conventions and
+  `git diff --check` also passed.
 
 ## Observed result
 
@@ -54,7 +54,7 @@ output, now corrected in source. A forced tool call improves response shape but
 cannot establish workload completeness; deterministic validators and an actual
 saved plan remain required.
 
-Documentation conventions, CI, protected release, and one
+CI, automated review, protected release, and one
 post-release hosted plan-only result are pending. No valid saved plan is
 evidenced.
 
