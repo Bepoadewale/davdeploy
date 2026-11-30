@@ -57,8 +57,10 @@ terminal diagnostics so Nova and operators receive actionable, safe feedback.
   allowlist without exposing raw proposal values.
 - [x] Generic fallback and unsupported resource feedback remain unchanged.
 - [x] Focused tests, full `make verify`, docs conventions, and diff checks pass.
-- [ ] Final-head CI/review pass; exact merged-SHA deployment is verified; one
-  fresh unapproved hosted v54 plan-only result is recorded.
+- [x] Implementation commit `ed152260` passes all seven PR CI checks and
+  automated review reports no major findings.
+- [ ] Exact merged-SHA deployment is verified; one fresh unapproved hosted
+  v54 plan-only result is recorded.
 - [ ] No customer workload is approved, applied, or certified by this package.
 
 ## Boundaries
@@ -82,6 +84,8 @@ records and protected local files.
   snapshot, and Compose configuration passed. No Compose services were
   started.
 - Documentation conventions and `git diff --check`: passed.
+- Implementation commit `ed152260775cdae1cd6b58a0cb2ceb576955a699` passed all
+  seven checks in CI run `46372363386`; automated review found no issues.
 
 ## Evidence files produced
 
