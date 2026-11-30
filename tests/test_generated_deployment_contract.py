@@ -602,6 +602,84 @@ def test_resource_blocks_compile_references_only_after_contract_validation() -> 
     ]
 
 
+def test_api_gateway_route_target_compiles_with_fixed_integration_prefix() -> None:
+    from davdeploy.generated_deployment_contract import terraform_resource_blocks
+
+    generated = GeneratedDeploymentProposal.model_validate(
+        proposal(
+            [
+                resource(
+                    "integration",
+                    "integration",
+                    resource_type="aws_apigatewayv2_integration",
+                    outputs=({"name": "id", "value_type": "resource_name"},),
+                ),
+                resource(
+                    "route",
+                    "route",
+                    resource_type="aws_apigatewayv2_route",
+                    arguments={
+                        "target": {
+                            "kind": "resource_reference",
+                            "resource_id": "integration",
+                            "output_name": "id",
+                            "value_type": "resource_name",
+                        }
+                    },
+                ),
+            ]
+        )
+    )
+
+    blocks = terraform_resource_blocks(generated)
+    assert blocks["aws_apigatewayv2_route"]["route"]["target"] == (
+        "integrations/${aws_apigatewayv2_integration.integration.id}"
+    )
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        "integrations/external-integration",
+        {
+            "kind": "resource_reference",
+            "resource_id": "lambda",
+            "output_name": "arn",
+            "value_type": "aws_arn",
+        },
+    ],
+    ids=["literal", "wrong-resource-type"],
+)
+def test_api_gateway_route_requires_typed_declared_integration_target(target):
+    integration = resource(
+        "integration",
+        "integration",
+        resource_type="aws_apigatewayv2_integration",
+        outputs=({"name": "id", "value_type": "resource_name"},),
+    )
+    resources = [integration]
+    if isinstance(target, dict) and target["resource_id"] == "lambda":
+        resources.append(
+            resource(
+                "lambda",
+                "handler",
+                resource_type="aws_lambda_function",
+                outputs=({"name": "arn", "value_type": "aws_arn"},),
+            )
+        )
+    resources.append(
+        resource(
+            "route",
+            "route",
+            resource_type="aws_apigatewayv2_route",
+            arguments={"target": target},
+        )
+    )
+
+    with pytest.raises(ValidationError, match="route targets must reference a declared integration"):
+        GeneratedDeploymentProposal.model_validate(proposal(resources))
+
+
 def test_resource_blocks_compile_nested_secret_arn_reference() -> None:
     from davdeploy.generated_deployment_contract import terraform_resource_blocks
 

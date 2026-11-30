@@ -92,6 +92,24 @@ packages and release artifact.
 - No raw proposal, saved-plan values, state, credentials, or signed artifact
   references were retrieved.
 
+### Post-merge deployment and v55 follow-up (recorded by PR #598)
+
+- PR #597 merged as `8ff05ff7f47fbd1f52e4ba7d14ed51f2058e59e3`; merged-main CI
+  run `46383372702` passed all seven checks. Protected exact-SHA plan
+  `46384104769` and apply `46385245738` succeeded. The apply verified the
+  saved plan and completed database migrations.
+- Caller identity was AWS account `654654474502`; `/healthz` returned HTTP
+  200; all six Lambda package hashes matched the exact merged-SHA artifact
+  (`AhNQErJiV2vEKsQqURrPdsJ0hBfDq0v+P5BvUd9bYDs=`).
+- Fresh same-digest revision `aa377e9c-8a07-4e73-9513-f21aa32c37f2` remains
+  submitted, unapproved, and `UNEXECUTED_APPROVAL_ONLY`. v55 run
+  `eee6a802-2383-49f5-be4e-e27fa40ef409` failed before CodeBuild/Terraform
+  with safe `unknown_reference_output` feedback for a typed API Gateway
+  route-to-integration reference. No artifact or customer resources resulted.
+- No customer plan was approved/applied and no workload or GPU capability is
+  claimed as deployed or certified. Full safe diagnostics are in
+  `docs/test/test598.md`.
+
 ## Teardown
 
 No workload resources or plan artifact were created; no workload teardown was

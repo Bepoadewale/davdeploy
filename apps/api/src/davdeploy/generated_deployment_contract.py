@@ -453,6 +453,18 @@ class GeneratedDeploymentProposal(StrictContract):
             if resource.resource_id in dependencies or not dependencies.issubset(by_id):
                 raise ValueError("dependencies must reference other declared resources")
             graph[resource.resource_id] = dependencies
+            if resource.resource_type == "aws_apigatewayv2_route":
+                target_value = resource.arguments.get("target")
+                if not isinstance(target_value, dict) or target_value.get("kind") != "resource_reference":
+                    raise ValueError("API Gateway v2 route targets must reference a declared integration")
+                route_target = ResourceReference.model_validate(target_value)
+                target_resource = by_id.get(route_target.resource_id)
+                if (
+                    route_target.value_type != "resource_name"
+                    or target_resource is None
+                    or target_resource.resource_type != "aws_apigatewayv2_integration"
+                ):
+                    raise ValueError("API Gateway v2 route targets must reference a declared integration")
             for path, _reference in _secret_reference_paths(resource.arguments):
                 if not _is_supported_secret_reference_location(resource.resource_type, path):
                     raise InvalidSecretReferenceLocationError(
@@ -599,6 +611,17 @@ def terraform_resource_blocks(
     result: dict[str, dict[str, dict[str, Any]]] = {}
     for resource in proposal.resources:
         block = encode(resource.arguments)
+        if resource.resource_type == "aws_apigatewayv2_route":
+            target_reference = resource.arguments.get("target")
+            if (
+                isinstance(target_reference, dict)
+                and target_reference.get("kind") == "resource_reference"
+                and target_reference.get("value_type") == "resource_name"
+                and by_id[target_reference["resource_id"]].resource_type
+                == "aws_apigatewayv2_integration"
+                and target_reference.get("output_name") == "id"
+            ):
+                block["target"] = "integrations/" + block["target"]
         if resource.depends_on:
             block["depends_on"] = [
                 f"{by_id[dependency].resource_type}.{by_id[dependency].name}"

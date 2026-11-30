@@ -4093,11 +4093,28 @@ def add_lambda_permission(document, values, **change_metadata):
 def add_api_gateway_route(document, authorization_type=_OMIT, *, after_unknown=None):
     address = "aws_apigatewayv2_route.application"
     api_address = "aws_apigatewayv2_api.application"
+    integration_address = "aws_apigatewayv2_integration.application"
     document["planned_values"]["root_module"]["resources"].append(
         resource(api_address, "aws_apigatewayv2_api", {"name": "application-api", "protocol_type": "HTTP", "id": "api-123"})
     )
     document["resource_changes"].append(change(api_address, "aws_apigatewayv2_api"))
-    values = {"api_id": "api-123", "route_key": "GET /items"}
+    integration_values = {
+        "api_id": "api-123",
+        "integration_type": "AWS_PROXY",
+        "integration_uri": "arn:aws:lambda:us-east-1:123456789012:function:application",
+        "id": "integration-123",
+    }
+    document["planned_values"]["root_module"]["resources"].append(
+        resource(integration_address, "aws_apigatewayv2_integration", integration_values)
+    )
+    document["resource_changes"].append(
+        change(integration_address, "aws_apigatewayv2_integration")
+    )
+    values = {
+        "api_id": "api-123",
+        "route_key": "GET /items",
+        "target": "integrations/integration-123",
+    }
     if authorization_type is not _OMIT:
         values["authorization_type"] = authorization_type
     document["planned_values"]["root_module"]["resources"].append(
@@ -4118,6 +4135,7 @@ def add_api_gateway_route(document, authorization_type=_OMIT, *, after_unknown=N
                 "address": address,
                 "expressions": {
                     "api_id": {"references": [f"{api_address}.id"]},
+                    "target": {"references": [f"{integration_address}.id"]},
                 },
             }
         ]
@@ -4135,6 +4153,16 @@ def add_api_gateway_route(document, authorization_type=_OMIT, *, after_unknown=N
     )
     proposal_resources.append(
         {
+            "resource_id": "application-integration",
+            "resource_type": "aws_apigatewayv2_integration",
+            "name": "application",
+            "arguments": {},
+            "outputs": [{"name": "id", "value_type": "resource_name"}],
+            "rationale": "Connect the API route to its application handler.",
+        }
+    )
+    proposal_resources.append(
+        {
             "resource_id": "application-route",
             "resource_type": "aws_apigatewayv2_route",
             "name": "application",
@@ -4145,6 +4173,12 @@ def add_api_gateway_route(document, authorization_type=_OMIT, *, after_unknown=N
                     "resource_id": "application-api",
                     "output_name": "id",
                     "value_type": "string",
+                },
+                "target": {
+                    "kind": "resource_reference",
+                    "resource_id": "application-integration",
+                    "output_name": "id",
+                    "value_type": "resource_name",
                 },
             },
             "rationale": "Route API requests to the application.",
