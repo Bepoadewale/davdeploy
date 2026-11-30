@@ -70,7 +70,7 @@ provider schema checks, and policy as deterministic authority.
       provider-schema and security validators.
 - [x] Other model purposes retain their current structured-output behavior.
 - [x] Focused tests, `make verify`, and documentation conventions pass.
-- [ ] Final-head CI and automated review pass.
+- [x] Final-head CI passes all seven checks; automated review is pending.
 - [ ] After protected deployment, one new unapproved hosted v67 run is
       inspected using safe diagnostics and value-free saved-plan evidence only.
 - [ ] No customer approval, apply, or destroy occurs as part of this PR.
@@ -86,6 +86,8 @@ references, while generic resource arguments still permit nested JSON; the
 hosted result will determine whether that trade-off is sufficient. The v66 run
 remains failed and will not be retried. No valid customer saved plan is
 currently verified.
+
+Final-head GitHub Actions run `46536225203` passed all seven checks.
 
 ## Tests / validation performed
 
