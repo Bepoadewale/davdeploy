@@ -149,6 +149,40 @@ def test_graph_without_a_declared_stage_fails_closed():
     assert output["health_assertions"][0]["target_resource_id"] == "function"
 
 
+def test_any_route_is_not_used_when_explicit_method_route_targets_another_lambda():
+    output = api_graph(route_key="ANY /health")
+    output["resources"].extend(
+        [
+            resource(
+                "other-function",
+                "aws_lambda_function",
+                outputs=[{"name": "arn", "value_type": "aws_arn"}],
+            ),
+            resource(
+                "other-integration",
+                "aws_apigatewayv2_integration",
+                arguments={
+                    "api_id": ref("api", "id", "resource_name"),
+                    "integration_uri": ref("other-function", "arn", "aws_arn"),
+                },
+                outputs=[{"name": "integration_id", "value_type": "resource_name"}],
+            ),
+            resource(
+                "explicit-route",
+                "aws_apigatewayv2_route",
+                arguments={
+                    "api_id": ref("api", "id", "resource_name"),
+                    "route_key": "GET /health",
+                    "target": ref("other-integration", "integration_id", "resource_name"),
+                },
+            ),
+        ]
+    )
+
+    assert normalize_lambda_http_response_target(output) is output
+    assert output["health_assertions"][0]["target_resource_id"] == "function"
+
+
 def test_untyped_or_undeclared_graph_edge_fails_closed():
     output = api_graph()
     output["resources"][2]["arguments"]["integration_uri"]["value_type"] = "resource_name"

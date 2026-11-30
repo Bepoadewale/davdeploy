@@ -304,9 +304,10 @@ def normalize_lambda_http_response_target(output: Any) -> Any:
     """Retarget a Lambda HTTP probe only through one exact declared API graph.
 
     The proposal must already declare a uniquely connected API Gateway v2
-    stage, route, integration, and Lambda. The route key must match the probe's
-    exact method and path. Missing, malformed, or ambiguous graphs are left
-    unchanged for the strict contract validator to reject.
+    stage, exact-method route, integration, and Lambda. ``ANY``, wildcard, and
+    fallback routes are not accepted because API Gateway route precedence can
+    send the request elsewhere. Missing, malformed, or ambiguous graphs are
+    left unchanged for the strict contract validator to reject.
     """
     if (
         not isinstance(output, dict)
@@ -398,7 +399,7 @@ def normalize_lambda_http_response_target(output: Any) -> Any:
                     route_api is None
                     or route_api["resource_id"] != api_id
                     or not isinstance(route_key, str)
-                    or route_key not in {f"{method} {path}", f"ANY {path}"}
+                    or route_key != f"{method} {path}"
                 ):
                     continue
                 integration = reference_target(

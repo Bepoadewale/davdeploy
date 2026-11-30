@@ -75,15 +75,17 @@ packages and release artifact.
 
 ### PR #597 implementation and validation
 
-- Focused suites: 199 passed (generation, customer review, plan runs, and the
+- Focused suites: 200 passed (generation, customer review, plan runs, and the
   graph normalizer); one existing Starlette/httpx deprecation warning.
-- Full `make verify`: 2,180 tests passed; Ruff, Actions configuration, OpenAPI
+- Full `make verify`: 2,181 tests passed; Ruff, Actions configuration, OpenAPI
   snapshot, and Compose configuration checks passed. Compose syntax only; no
   local stack was started.
 - Documentation convention checks and `git diff --check` passed.
-- PR CI run `46379512861` passed all seven required checks. Automated review,
-  exact protected deployment, and one fresh hosted v55 plan-only result remain
-  pending.
+- Earlier PR CI runs `46379512861` and `46380212864` passed all seven checks.
+  Review identified API Gateway `ANY` route precedence; the correction now
+  accepts only an exact method/path route, with a regression test. CI/review
+  for this final code revision, exact protected deployment, and one fresh
+  hosted v55 plan-only result remain pending.
 - No raw proposal, saved-plan values, state, credentials, or signed artifact
   references were retrieved.
 

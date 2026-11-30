@@ -48,6 +48,11 @@ and fail closed for missing or ambiguous graphs.
 - The repair must not add resources, invent IDs, alter assertion kind/path/
   method, or claim a health check ran. The existing strict contract and
   provider-schema validation remain authoritative.
+- AWS documents API Gateway HTTP route priority: exact method/path routes take
+  precedence, greedy method routes follow, and `$default` is the fallback.
+  This repair accepts only an exact method/path route; it does not use `ANY`,
+  wildcard, or fallback routes.
+- Reference: [Create routes for HTTP APIs in API Gateway](https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-develop-routes.html).
 
 ## Work planned for the PR
 
@@ -66,14 +71,14 @@ synthetic customer plan.
       unsupported, or ambiguous graphs untouched for strict rejection.
 - [x] Preserve every other proposal field and the original customer health
       requirement. Do not add resources, relax policy, or authorize execution.
-- [x] Add positive, ambiguity, mismatch, malformed-reference, and no-stage
-      tests plus generation integration coverage.
+- [x] Add positive, ambiguity, route-precedence, mismatch, malformed-reference,
+      and no-stage tests plus generation integration coverage.
 - [x] Bump prompt telemetry to v55 and retain the existing bounded Nova repair.
 - [x] Focused tests, full `make verify`, docs conventions, and diff checks pass.
-- [x] Implementation commit `fceaac2b4ee49f055011ceda128addc961aaf2e2`
-      passes all seven GitHub Actions checks in run `46379512861`.
-- [ ] Automated review, protected exact-SHA deployment, release identity, and
-      fresh hosted plan-only evidence pass.
+- [ ] Current-head GitHub Actions CI and review pass after the route-precedence
+      correction.
+- [ ] Protected exact-SHA deployment, release identity, and fresh hosted
+      plan-only evidence pass.
 - [x] Keep the generated plan unapproved and unapplied; do not claim workload
       lifecycle or GPU certification.
 
@@ -83,25 +88,28 @@ synthetic customer plan.
       values.
 - [x] Deterministic repair is restricted to the exact declared typed API
       Gateway v2 graph.
-- [x] Focused tests: 199 passed; full `make verify`: 2,180 passed; Ruff,
+- [x] Focused tests: 200 passed; full `make verify`: 2,181 passed; Ruff,
       configuration, OpenAPI, Compose syntax, docs conventions, and diff checks
       pass.
-- [ ] Final-head CI and review pass.
+- [x] Automated review's `ANY`-route precedence finding is addressed by
+      accepting exact method/path routes only; follow-up review is pending.
+- [ ] Final-head CI and follow-up review pass.
 - [ ] Exact protected deployment and fresh hosted plan-only result pass.
 - [x] No customer plan is approved or applied by this PR.
 
 ## Tests / validation performed
 
-- Focused generation, review, run and normalization suites: 199 passed; one
+- Focused generation, review, run and normalization suites: 200 passed; one
   existing Starlette/httpx deprecation warning.
-- Full `make verify`: 2,180 tests passed; Ruff, Actions configuration,
+- Full `make verify`: 2,181 tests passed; Ruff, Actions configuration,
   OpenAPI snapshot, and Compose configuration passed. Compose was parsed only;
   no containers were started.
 - `GITHUB_PR_NUMBER=597 python3 scripts/check_doc_conventions.py` and
   `git diff --check`: passed.
-- PR #597 CI run `46379512861` passed all seven required checks.
-- Automated review, protected deployment, and hosted v55 plan-only result:
-  pending.
+- PR #597 CI runs `46379512861` and `46380212864` passed all seven checks on
+  prior heads. New code and review-fix CI: pending.
+- Follow-up automated review, protected deployment, and hosted v55 plan-only
+  result: pending.
 
 ## Evidence files produced
 
