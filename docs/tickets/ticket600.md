@@ -75,7 +75,7 @@ customer requirements.
       Gateway v2 deployment can be normalized to provider-computed `id`.
 - [ ] Malformed, duplicate, sensitive/conflicting, literal, or cross-type
       references remain rejected; provider schema stays authoritative.
-- [x] Focused tests (264 passed), full `make verify` (2,203 passed), Ruff,
+- [x] Focused tests (265 passed), full `make verify` (2,204 passed), Ruff,
       Actions configuration, OpenAPI, Compose syntax, docs conventions, and
       diff checks pass.
 - [ ] Required CI/review and exact protected deployment/migration/health/hash
@@ -88,7 +88,9 @@ customer requirements.
 - [x] PR #599 release and both v57 failures reconciled; duplicate request
       disclosed and no infrastructure resources created.
 - [ ] Implementation/local verification.
-- [ ] CI/review and protected release verification.
+- [ ] CI/review and protected release verification. Initial review finding
+      about malformed reference IDs is fixed with regression coverage; the
+      updated head still needs review.
 - [ ] Hosted v58 plan-only result and next safe diagnostics.
 
 ## Tests / validation performed

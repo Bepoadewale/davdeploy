@@ -434,6 +434,8 @@ def normalize_api_gateway_stage_deployment_reference(output: Any) -> Any:
         ):
             continue
         target_id = reference["resource_id"]
+        if not isinstance(target_id, str):
+            continue
         deployment = by_id.get(target_id)
         if not isinstance(deployment, dict) or deployment.get("resource_type") != "aws_apigatewayv2_deployment":
             continue
@@ -476,6 +478,7 @@ def normalize_api_gateway_stage_deployment_reference(output: Any) -> Any:
             isinstance(reference, dict)
             and set(reference) == {"kind", "resource_id", "output_name", "value_type"}
             and reference.get("kind") == "resource_reference"
+            and isinstance(reference.get("resource_id"), str)
             and reference.get("resource_id") in stage_target_ids
             and isinstance(reference.get("output_name"), str)
             and _OUTPUT_PATH.fullmatch(reference["output_name"])

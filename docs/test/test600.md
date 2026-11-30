@@ -69,11 +69,17 @@ Terraform plan artifact was created.
 
 ### PR #600 implementation and validation
 
-Focused tests: 264 passed. Full `make verify`: 2,203 passed; Ruff, Actions
+Focused tests: 265 passed. Full `make verify`: 2,204 passed; Ruff, Actions
 configuration, OpenAPI snapshot, and Compose syntax validation passed.
 Documentation conventions and diff checks passed. Record final CI/review,
 release, deployment identity, and one hosted v58 outcome here. No customer
 workload is applied or certified.
+
+Automated review identified a malformed typed reference ID that could raise a
+`TypeError` while a valid peer reference was normalized. The normalizer now
+checks the ID type before membership testing; a regression test proves the
+malformed peer is preserved for strict validation while the valid peer follows
+the bounded normalization path. The fix and updated-head review remain pending.
 
 ## Teardown
 

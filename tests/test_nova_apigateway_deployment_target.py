@@ -106,3 +106,25 @@ def test_duplicate_resource_ids_fail_closed():
     generated["resources"].append(deepcopy(generated["resources"][1]))
 
     assert normalize_api_gateway_stage_deployment_reference(generated) is generated
+
+
+def test_malformed_reference_id_with_valid_peer_does_not_crash_normalization():
+    generated = output()
+    malformed_stage = deepcopy(generated["resources"][2])
+    malformed_stage["resource_id"] = "stage2"
+    malformed_stage["arguments"]["deployment_id"] = reference("deployment")
+    generated["resources"].append(malformed_stage)
+    generated["resources"][3]["arguments"]["deployment_id"]["resource_id"] = [
+        "deployment"
+    ]
+    original = deepcopy(generated)
+
+    normalized = normalize_api_gateway_stage_deployment_reference(generated)
+
+    assert normalized is not generated
+    assert normalized["resources"][2]["arguments"]["deployment_id"] == reference(
+        "deployment", "id"
+    )
+    assert normalized["resources"][3]["arguments"]["deployment_id"] == original[
+        "resources"
+    ][3]["arguments"]["deployment_id"]
