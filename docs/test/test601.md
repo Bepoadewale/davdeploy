@@ -73,6 +73,11 @@ validation passed. Documentation conventions and `git diff --check` passed.
 Record final CI/review, protected release evidence, and one v59 plan-only
 result here. No customer workload is approved, applied, or certified.
 
+PR #601 implementation head `6e3837f6d36a955bdb307364a8f90c10c398f80d`
+passed all seven checks in run `46412575563`, including hosted `local-e2e` and
+cloud-contract checks. Automated review found no issues. The PR evidence-file
+update and merged-main run remain pending.
+
 ## Teardown
 
 No customer resource or generated plan artifact was created, so no workload

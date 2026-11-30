@@ -79,7 +79,10 @@ policy, IAM permissions, or customer requirements.
 - [x] Concrete initial prompt and repair guidance; focused suites (193 passed)
       and full `make verify` (2,204 passed), Ruff/config/OpenAPI/Compose,
       docs conventions, and diff checks passed.
-- [ ] Required CI/review and protected release verification.
+- [x] Implementation head `6e3837f6d36a955bdb307364a8f90c10c398f80d`
+      passed all seven checks in CI run `46412575563`; automated review found
+      no issues.
+- [ ] Protected release verification.
 - [ ] Hosted v59 plan-only outcome.
 
 ## Tests / validation performed
