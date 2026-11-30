@@ -960,6 +960,13 @@ class NovaTerraformGenerationFailed(ModelGatewayUnavailable):
                 and isinstance(item.get("guidance"), str)
                 and item.get("guidance") in _ALLOWED_FEEDBACK_GUIDANCE
             )
+            safe_resource_count = (
+                isinstance(item, dict)
+                and item.get("code") in {"too_long", "too_short"}
+                and item.get("field") == "resources"
+                and item.get("issue") == "resource_count"
+                and item.get("guidance") == _RESOURCE_LIST_GUIDANCE
+            )
             if (
                 not isinstance(item, dict)
                 or not isinstance(item.get("code"), str)
@@ -967,6 +974,7 @@ class NovaTerraformGenerationFailed(ModelGatewayUnavailable):
                     item.get("code") in _ALLOWED_PYDANTIC_ERROR_CODES
                     or item.get("code") == "trusted_context_mismatch"
                     or safe_invalid
+                    or safe_resource_count
                 )
                 or not isinstance(item.get("field"), str)
                 or not _SAFE_FEEDBACK_FIELD.fullmatch(item["field"])

@@ -1452,7 +1452,10 @@ def test_top_level_resources_shape_feedback_is_actionable_and_value_free():
     assert _validation_guidance("invalid", "resources") == _RESOURCE_LIST_GUIDANCE
 
 
-def test_top_level_resources_count_feedback_exposes_only_contract_bound():
+@pytest.mark.parametrize(("resource_count", "expected_code"), [(0, "too_short"), (201, "too_long")])
+def test_top_level_resources_count_feedback_exposes_only_contract_bound(
+    resource_count, expected_code
+):
     document = {
         "trusted_generation_context": {
             "context_digest": "a" * 64,
@@ -1461,7 +1464,7 @@ def test_top_level_resources_count_feedback_exposes_only_contract_bound():
     }
     raw = proposal(None, document)
     resource = raw["resources"][0]
-    raw["resources"] = [resource.copy() for _ in range(201)]
+    raw["resources"] = [resource.copy() for _ in range(resource_count)]
 
     with pytest.raises(ValidationError) as error:
         GeneratedDeploymentProposal.model_validate(raw)
@@ -1469,14 +1472,31 @@ def test_top_level_resources_count_feedback_exposes_only_contract_bound():
     feedback = _sanitize_pydantic_feedback(error.value, raw)
     assert feedback == [
         {
-            "code": "too_long",
+            "code": expected_code,
             "field": "resources",
             "issue": "resource_count",
             "guidance": _RESOURCE_LIST_GUIDANCE,
         }
     ]
-    assert "201" not in str(feedback)
     assert "1 to 200" in str(feedback[0]["guidance"])
+    failure = NovaTerraformGenerationFailed(
+        "safe failure",
+        attempt_count=1,
+        usage=ModelUsage(),
+        evidence=(),
+        validation_feedback=tuple(feedback),
+    )
+    assert failure.validation_feedback == tuple(feedback)
+    wrong_field = NovaTerraformGenerationFailed(
+        "safe failure",
+        attempt_count=1,
+        usage=ModelUsage(),
+        evidence=(),
+        validation_feedback=(
+            {**feedback[0], "field": "assumptions"},
+        ),
+    )
+    assert wrong_field.validation_feedback == ()
 
 
 def test_pydantic_list_length_codes_stay_generic_outside_resources():
