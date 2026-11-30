@@ -133,6 +133,52 @@ def test_simple_fastapi_customer_review_selects_one_non_eks_aws_plan_with_monito
     assert service.create_customer_plan_review(founder(), deployment.id).id == review.id
 
 
+def test_customer_review_preserves_composed_module_resource_and_policy_contracts():
+    service, _ = make_service()
+    project = service.create_project(
+        founder(),
+        "review-composed-api",
+        "https://github.com/example/composed-api",
+        "main",
+    )
+    prompt = (
+        "Deploy a Python API with private object storage for uploaded files, a relational "
+        "database for customer records, and asynchronous background jobs processed by a worker. "
+        "Support 10 requests per second on average and peak 20 requests per second. Keep the "
+        "monthly infrastructure budget below $900. Create staging and production."
+    )
+    intent = service.create_intent(
+        founder(),
+        project.id,
+        prompt,
+        project.repository_url,
+        None,
+        "customer-review-composed-api-001",
+    )
+    deployment = service.plan_intent(founder(), intent.id)
+    deployment.payload["spec"]["capability_requirements"].append("untrusted_capability")
+    service.db.commit()
+    review = service.create_customer_plan_review(founder(), deployment.id)
+
+    architecture = review.content["architecture"]
+    assert {
+        "file_storage",
+        "jobs",
+        "relational_data",
+    }.issubset(architecture["required_capabilities"])
+    assert "untrusted_capability" not in architecture["required_capabilities"]
+    contracts = {item["module_id"]: item for item in architecture["module_contracts"]}
+    assert "aws-file-storage" in contracts
+    assert "aws-relational-data" in contracts
+    assert "aws-jobs-events" in contracts
+    assert "aws_s3_bucket" in contracts["aws-file-storage"]["resources"]
+    assert "aws_rds_cluster" in contracts["aws-relational-data"]["resources"]
+    assert "aws_sqs_queue" in contracts["aws-jobs-events"]["resources"]
+    assert "private_objects" in contracts["aws-file-storage"]["policy_controls"]
+    assert review.state == InfrastructurePlanState.DRAFT
+    assert review.content["evidence"]["execution"] == "unexecuted customer plan review"
+
+
 def test_customer_review_is_tenant_scoped_and_never_marks_deployment_executed():
     service, _ = make_service()
     project = service.create_project(founder(), "review-boundary", "https://github.com/example/api")
@@ -610,7 +656,7 @@ def test_failed_nova_generation_persists_only_aggregated_usage_and_safe_evidence
     model_records = [
         record
         for record in records
-        if record.detail.get("prompt_version") == "terraform-nova2-contract-v64"
+        if record.detail.get("prompt_version") == "terraform-nova2-contract-v65"
     ]
     by_metric = {record.metric: record for record in model_records}
     assert by_metric["model_calls"].quantity == 1
