@@ -259,8 +259,16 @@ def validate_generated_proposal(
             raise GeneratedProviderSchemaError(
                 f"resource type {resource.resource_type} is absent from the pinned AWS provider"
             )
+        validation_arguments = resource.arguments
+        policy = resource.arguments.get("policy")
+        if (
+            resource.resource_type == "aws_iam_role_policy"
+            and isinstance(policy, dict)
+            and policy.get("kind") == "rds_managed_secret_access"
+        ):
+            validation_arguments = compiled_resources[resource.resource_type][resource.name]
         _validate_block(
-            compiled_resources[resource.resource_type][resource.name],
+            validation_arguments,
             schema.get("block", {}),
             f"{resource.resource_type}.{resource.name}",
         )

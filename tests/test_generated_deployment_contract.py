@@ -470,6 +470,7 @@ def rds_secret_grant_proposal(*, extra_lambda: bool = False, kms_key: str | None
             "secret-access",
             "secret_access",
             resource_type="aws_iam_role_policy",
+            depends_on=("database",),
             arguments={
                 "role": role_reference,
                 "policy": {
@@ -505,8 +506,8 @@ def test_contract_accepts_typed_rds_secret_grant_and_compiles_exact_policy():
     assert blocks["aws_iam_role_policy"]["secret_access"]["name"] == "secret_access"
     assert blocks["aws_iam_role_policy"]["secret_access"]["role"] == "app-role"
     assert blocks["aws_iam_role_policy"]["secret_access"]["depends_on"] == [
-        "aws_iam_role.role",
         "aws_rds_cluster.database",
+        "aws_iam_role.role",
     ]
 
 

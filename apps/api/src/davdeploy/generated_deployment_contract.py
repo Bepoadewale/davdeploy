@@ -737,6 +737,7 @@ def terraform_resource_blocks(
     result: dict[str, dict[str, dict[str, Any]]] = {}
     for resource in proposal.resources:
         block = encode(resource.arguments)
+        generated_dependency_ids: tuple[str, ...] = ()
         compiled_grant = encode_secret_grant(resource)
         if compiled_grant is not None:
             block["policy"] = compiled_grant
@@ -748,17 +749,7 @@ def terraform_resource_blocks(
             role = by_id[role_reference.resource_id]
             database = by_id[policy_object.secret_reference.resource_id]
             block["role"] = role.arguments["name"]
-            dependencies = [
-                f"{by_id[resource_id].resource_type}.{by_id[resource_id].name}"
-                for resource_id in dict.fromkeys(
-                    (
-                        *resource.depends_on,
-                        role.resource_id,
-                        database.resource_id,
-                    )
-                )
-            ]
-            block["depends_on"] = dependencies
+            generated_dependency_ids = (role.resource_id, database.resource_id)
         if resource.resource_type == "aws_apigatewayv2_route":
             target_reference = resource.arguments.get("target")
             if (
@@ -770,10 +761,11 @@ def terraform_resource_blocks(
                 and target_reference.get("output_name") == "id"
             ):
                 block["target"] = "integrations/" + block["target"]
-        if resource.depends_on:
+        dependency_ids = tuple(dict.fromkeys((*resource.depends_on, *generated_dependency_ids)))
+        if dependency_ids:
             block["depends_on"] = [
                 f"{by_id[dependency].resource_type}.{by_id[dependency].name}"
-                for dependency in resource.depends_on
+                for dependency in dependency_ids
             ]
         result.setdefault(resource.resource_type, {})[resource.name] = block
     return result

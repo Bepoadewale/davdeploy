@@ -219,6 +219,50 @@ def test_schema_validation_accepts_typed_resource_output_reference():
     validate_generated_proposal(generated, document)
 
 
+def test_schema_validation_preserves_typed_numeric_references():
+    document = schema()
+    attributes = document["provider_schemas"][PROVIDER]["resource_schemas"][
+        "aws_test_resource"
+    ]["block"]["attributes"]
+    attributes["number_output"] = {"type": "number", "computed": True}
+    attributes["number_input"] = {"type": "number", "optional": True}
+    generated = GeneratedDeploymentProposal.model_validate(
+        {
+            "contract_version": "1.1",
+            "source_revision": "revision",
+            "context_digest": "a" * 64,
+            "requirements": {"region": "us-east-1"},
+            "resources": [
+                {
+                    "resource_id": "source",
+                    "resource_type": "aws_test_resource",
+                    "name": "source",
+                    "arguments": {"name": "source"},
+                    "outputs": [{"name": "number_output", "value_type": "number"}],
+                    "rationale": "Produces a number.",
+                },
+                {
+                    "resource_id": "consumer",
+                    "resource_type": "aws_test_resource",
+                    "name": "consumer",
+                    "arguments": {
+                        "name": "consumer",
+                        "number_input": {
+                            "kind": "resource_reference",
+                            "resource_id": "source",
+                            "output_name": "number_output",
+                            "value_type": "number",
+                        },
+                    },
+                    "rationale": "Consumes the declared number.",
+                },
+            ],
+        }
+    )
+
+    validate_generated_proposal(generated, document)
+
+
 def test_schema_validation_accepts_rds_managed_nested_secret_arn_reference():
     document = schema()
     document["provider_schemas"][PROVIDER]["resource_schemas"][
