@@ -320,6 +320,22 @@ _API_GATEWAY_STAGE_DEPLOYMENT_GUIDANCE = (
     "expression. If HTTP API auto deployment meets the requested behavior, the "
     "optional deployment resource and `deployment_id` may be omitted together."
 )
+_IAM_ROLE_REFERENCE_GUIDANCE = (
+    "When the fixed read-only plan profile needs to inspect an IAM role, set the role's own "
+    "`aws_iam_role.arguments.name` to one exact literal such as `application-execution`; "
+    "never put a reference in the role's own name or use an expression, wildcard, ARN, or "
+    "`name_prefix` there. "
+    "Declare its `name` output as `resource_name`. Put the typed "
+    "reference only in a dependent `aws_iam_role_policy.arguments.role` or "
+    "`aws_iam_role_policy_attachment.arguments.role`, using `kind=resource_reference`, the role's "
+    "exact `resource_id`, `output_name=name`, and `value_type=resource_name`. Binding-only shape: "
+    "role arguments `{'name':'application-execution','path':'/'}`, output "
+    "`{'name':'name','value_type':'resource_name'}`, dependent policy role "
+    "`{'kind':'resource_reference','resource_id':'execution-role','output_name':'name',"
+    "'value_type':'resource_name'}`. Include all other required provider fields and preserve "
+    "the trust/permission behavior. If no exact safe literal and declared edge can meet the "
+    "requirements, report the limitation; do not broaden planner access."
+)
 _API_GATEWAY_UNKNOWN_REFERENCE_OUTPUT_PRIORITY = (
     "When validation_feedback reports `unknown_reference_output`, first inspect its exact "
     "`target_resource_type`, `consumer_resource_type`, and `reference_field_category`. Apply the "
@@ -408,6 +424,8 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     + " "
     + _API_GATEWAY_STAGE_DEPLOYMENT_GUIDANCE
     + " "
+    + _IAM_ROLE_REFERENCE_GUIDANCE
+    + " "
     + _HEALTH_TARGET_COMPATIBILITY_GUIDANCE
     + " "
     "Use only the fixed fixture IDs allowed by the schema; "
@@ -488,7 +506,7 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "service. If unsupported_resource_types is present, those labels identify rejected proposal "
     "types; use a supported type only when it meets the same explicit requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v58"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v59"
 
 _REFERENCE_VALUE_TYPE_CATEGORIES = frozenset(
     {"resource_name", "aws_arn", "aws_queue_url", "https_url", "secret_reference", "other"}
@@ -891,13 +909,7 @@ _PLAN_ACCESS_FIELD_GUIDANCE = {
         "Preserve the function's runtime, behavior, and permissions; do not broaden planner access."
     ),
     ("aws_iam_role", "name"): (
-        "For this aws_iam_role, set arguments.name to one exact literal string, such as "
-        "application-execution. arguments.name must not be a resource_reference, expression, "
-        "wildcard, ARN, or name_prefix. If an aws_iam_role_policy or "
-        "aws_iam_role_policy_attachment refers to this role, declare this role's name output as "
-        "{'name':'name','value_type':'resource_name'} and place the typed resource_reference "
-        "on that policy resource's role argument; never put a reference in the role's own name. "
-        "Keep the role trust, permissions, and path unchanged; do not broaden planner access."
+        _IAM_ROLE_REFERENCE_GUIDANCE
     ),
 }
 _PLAN_ACCESS_VALIDATION_FEEDBACK = {
