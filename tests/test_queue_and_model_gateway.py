@@ -1,3 +1,4 @@
+import hashlib
 import json
 from datetime import UTC, datetime, timedelta
 
@@ -5,6 +6,7 @@ import pytest
 from botocore.exceptions import ClientError, ReadTimeoutError
 from davdeploy.contracts import JobEnvelope, JobKind, ModelPurpose, ModelRequest, TenantScope
 from davdeploy.db import run_migrations
+from davdeploy.generated_deployment_contract import GeneratedDeploymentProposal
 from davdeploy.model_gateway import (
     NOVA_2_LITE_MODEL_ID,
     BedrockNovaGateway,
@@ -14,6 +16,7 @@ from davdeploy.model_gateway import (
     ModelCallPolicy,
     ModelGatewayUnavailable,
     NovaGatewayConfig,
+    _bedrock_compatible_schema,
     configured_model_gateway,
     decode_structured_json,
     guarded_complete,
@@ -240,6 +243,7 @@ def test_nova_gateway_requests_json_schema_and_records_safe_usage():
     assert schema["additionalProperties"] is False
     assert "minLength" not in schema["properties"]["workload_type"]
     assert "outputConfig" not in call
+    assert "toolConfig" not in call
     assert call["requestMetadata"]["tenant_digest"] != "org-demo"
     assert response.output == {"workload_type": "ai_api"}
     assert response.usage is not None
@@ -248,6 +252,92 @@ def test_nova_gateway_requests_json_schema_and_records_safe_usage():
     assert response.safety_result == "bedrock-json-locally-schema-validated"
     assert len(response.evidence) == 1
     assert response.evidence[0].location == "bedrock-request:bedrock-request-1"
+
+
+def test_bedrock_schema_preserves_dynamic_terraform_arguments_and_closes_fixed_objects():
+    schema = _bedrock_compatible_schema(GeneratedDeploymentProposal.model_json_schema())
+    resource_schema = schema["$defs"]["GeneratedResource"]
+
+    assert resource_schema["properties"]["arguments"]["additionalProperties"] is True
+    assert resource_schema["additionalProperties"] is False
+    assert schema["additionalProperties"] is False
+
+
+def test_terraform_generation_forces_the_named_proposal_tool_and_hashes_input():
+    document = {"task": "propose a small API", "approved_plan": {"requirements": []}}
+    proposal = {"resources": [{"resource_type": "aws_s3_bucket"}]}
+
+    class ToolRuntime:
+        def __init__(self):
+            self.calls = []
+
+        def converse(self, **kwargs):
+            self.calls.append(kwargs)
+            return {
+                "output": {
+                    "message": {
+                        "content": [{
+                            "toolUse": {
+                                "toolUseId": "tool-use-1",
+                                "name": "submit_terraform_proposal",
+                                "input": proposal,
+                            }
+                        }]
+                    }
+                },
+                "stopReason": "tool_use",
+                "usage": {"inputTokens": 100, "outputTokens": 20},
+                "metrics": {"latencyMs": 42},
+                "ResponseMetadata": {"RequestId": "tool-request-1"},
+            }
+
+    client = ToolRuntime()
+    gateway = BedrockNovaGateway(nova_config(), client)
+    response = gateway.generate_structured(
+        nova_request(
+            document,
+            purpose=ModelPurpose.TERRAFORM_GENERATION,
+            prompt_version="terraform-nova2-contract-v66",
+        ),
+        document,
+        GeneratedDeploymentProposal.model_json_schema(),
+    )
+
+    call = client.calls[0]
+    tool_config = call["toolConfig"]
+    prompt = json.loads(call["messages"][0]["content"][0]["text"])
+    assert tool_config["toolChoice"] == {"tool": {"name": "submit_terraform_proposal"}}
+    assert len(tool_config["tools"]) == 1
+    assert tool_config["tools"][0]["toolSpec"]["inputSchema"]["json"] == (
+        _bedrock_compatible_schema(GeneratedDeploymentProposal.model_json_schema())
+    )
+    assert "required_output_schema" not in prompt
+    assert response.output == proposal
+    assert response.finish_reason == "tool_use"
+    assert response.safety_result == "bedrock-forced-tool-input-untrusted"
+    assert response.evidence[0].content_digest == hashlib.sha256(
+        json.dumps(proposal, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+    ).hexdigest()
+
+
+def test_terraform_generation_rejects_text_only_response_even_with_valid_json():
+    document = {"task": "propose an API"}
+    client = FakeBedrockRuntime(output={"resources": []})
+    gateway = BedrockNovaGateway(nova_config(), client)
+
+    with pytest.raises(ModelGatewayUnavailable):
+        gateway.generate_structured(
+            nova_request(
+                document,
+                purpose=ModelPurpose.TERRAFORM_GENERATION,
+                prompt_version="terraform-nova2-contract-v66",
+            ),
+            document,
+            GeneratedDeploymentProposal.model_json_schema(),
+        )
+    assert client.calls[0]["toolConfig"]["toolChoice"] == {
+        "tool": {"name": "submit_terraform_proposal"}
+    }
 
 
 def test_nova_gateway_shares_request_timeout_across_json_repair_calls(monkeypatch):
