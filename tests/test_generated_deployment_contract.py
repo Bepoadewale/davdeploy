@@ -637,6 +637,41 @@ def test_api_gateway_route_target_compiles_with_fixed_integration_prefix() -> No
     )
 
 
+def test_api_gateway_stage_deployment_id_compiles_to_declared_deployment() -> None:
+    from davdeploy.generated_deployment_contract import terraform_resource_blocks
+
+    generated = GeneratedDeploymentProposal.model_validate(
+        proposal(
+            [
+                resource(
+                    "deployment",
+                    "deployment",
+                    resource_type="aws_apigatewayv2_deployment",
+                    outputs=({"name": "id", "value_type": "resource_name"},),
+                ),
+                resource(
+                    "stage",
+                    "stage",
+                    resource_type="aws_apigatewayv2_stage",
+                    arguments={
+                        "deployment_id": {
+                            "kind": "resource_reference",
+                            "resource_id": "deployment",
+                            "output_name": "id",
+                            "value_type": "resource_name",
+                        }
+                    },
+                ),
+            ]
+        )
+    )
+
+    blocks = terraform_resource_blocks(generated)
+    assert blocks["aws_apigatewayv2_stage"]["stage"]["deployment_id"] == (
+        "${aws_apigatewayv2_deployment.deployment.id}"
+    )
+
+
 @pytest.mark.parametrize(
     "target",
     [

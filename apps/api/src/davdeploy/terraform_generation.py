@@ -49,6 +49,7 @@ from davdeploy.nova_contract_generation import (
     bind_generation_context,
     normalize_api_gateway_id_reference,
     normalize_api_gateway_integration_target,
+    normalize_api_gateway_stage_deployment_reference,
     normalize_generated_resource_ids,
     normalize_generated_resource_names,
     normalize_lambda_http_response_target,
@@ -311,6 +312,14 @@ _API_GATEWAY_ROUTE_TARGET_GUIDANCE = (
     "interpolation or the `integrations/` prefix in the proposal, and do not "
     "use a literal or undeclared integration."
 )
+_API_GATEWAY_STAGE_DEPLOYMENT_GUIDANCE = (
+    "If an `aws_apigatewayv2_stage` sets `arguments.deployment_id`, use a typed "
+    "`resource_reference` to the declared `aws_apigatewayv2_deployment` resource's "
+    "`id` output with `value_type: resource_name`, and declare that exact output. "
+    "Do not use an undeclared output, literal deployment identifier, or Terraform "
+    "expression. If HTTP API auto deployment meets the requested behavior, the "
+    "optional deployment resource and `deployment_id` may be omitted together."
+)
 _API_GATEWAY_UNKNOWN_REFERENCE_OUTPUT_PRIORITY = (
     "When validation_feedback reports `unknown_reference_output`, first inspect its exact "
     "`target_resource_type`, `consumer_resource_type`, and `reference_field_category`. Apply the "
@@ -397,6 +406,8 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     + " "
     + _API_GATEWAY_ROUTE_TARGET_GUIDANCE
     + " "
+    + _API_GATEWAY_STAGE_DEPLOYMENT_GUIDANCE
+    + " "
     + _HEALTH_TARGET_COMPATIBILITY_GUIDANCE
     + " "
     "Use only the fixed fixture IDs allowed by the schema; "
@@ -477,7 +488,7 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "service. If unsupported_resource_types is present, those labels identify rejected proposal "
     "types; use a supported type only when it meets the same explicit requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v57"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v58"
 
 _REFERENCE_VALUE_TYPE_CATEGORIES = frozenset(
     {"resource_name", "aws_arn", "aws_queue_url", "https_url", "secret_reference", "other"}
@@ -871,6 +882,14 @@ _PLAN_ACCESS_GUIDANCE = {
     ),
 }
 _PLAN_ACCESS_FIELD_GUIDANCE = {
+    ("aws_lambda_function", "function_name"): (
+        "For this aws_lambda_function, set arguments.function_name to one exact literal string, "
+        "such as application-handler. arguments.function_name must not be a resource_reference, "
+        "expression, wildcard, ARN, or name_prefix. If another declared resource refers to this "
+        "function, use that resource's typed reference to a provider-supported computed Lambda "
+        "output such as arn or invoke_arn; never put a reference in the function's own name. "
+        "Preserve the function's runtime, behavior, and permissions; do not broaden planner access."
+    ),
     ("aws_iam_role", "name"): (
         "For this aws_iam_role, set arguments.name to one exact literal string, such as "
         "application-execution. arguments.name must not be a resource_reference, expression, "
@@ -1290,6 +1309,9 @@ class NovaTerraformGenerator:
                 normalized_output = normalize_generated_resource_names(normalized_output)
                 normalized_output = normalize_api_gateway_id_reference(normalized_output)
                 normalized_output = normalize_api_gateway_integration_target(normalized_output)
+                normalized_output = normalize_api_gateway_stage_deployment_reference(
+                    normalized_output
+                )
                 normalized_output = normalize_managed_lambda_secret_reference(normalized_output)
                 normalized_output = normalize_lambda_http_response_target(normalized_output)
                 proposal = GeneratedDeploymentProposal.model_validate(
