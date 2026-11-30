@@ -14,7 +14,7 @@ not retrieved.
 Deployed baseline: PR #589 merge
 `34f1f69146922017624c802ce439e0c34a9bb9bc`.
 
-Commit: Implementation commit will be recorded after PR creation.
+Commit: `ae879e1d` — `fix(nova): explain empty resource-list failures`.
 
 AWS account: `654654474502`
 
