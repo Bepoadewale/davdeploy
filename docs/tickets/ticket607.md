@@ -28,40 +28,51 @@ weakening plan policy or inventing secret values.
 - `generated_deployment_contract.py` currently allows secret references only
   in Lambda secret-ARN environment variables.
 - `generated_plan_policy.py` denies secret-value reads in IAM identity policies.
-- [AWS Secrets Manager resource-based policies](https://docs.aws.amazon.com/secretsmanager/latest/userguide/auth-and-access_resource-policies.html)
-  support granting a specific role access to a specific secret.
-- [Terraform AWS provider `aws_secretsmanager_secret_policy`](https://registry.terraform.io/providers/hashicorp/aws/5.100.0/docs/resources/secretsmanager_secret_policy)
-  documents the managed secret policy resource and its `secret_arn`, `policy`,
-  and `block_public_policy` arguments.
+- AWS rejects `PutResourcePolicy` updates to secrets managed by another service;
+  RDS-managed master secrets must be controlled through RDS. See [AWS
+  `PutResourcePolicy`](https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_PutResourcePolicy.html)
+  and the [RDS-managed secrets guide](https://docs.aws.amazon.com/secretsmanager/latest/userguide/service-linked-secrets.html).
+- AWS documents `GetSecretValue` authorization and its customer-managed KMS
+  `kms:Decrypt` requirement in the [API reference](https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_GetSecretValue.html).
+- AWS documents the RDS secret ownership and cluster identity tags in its
+  [Secrets Manager CLI examples](https://docs.aws.amazon.com/cli/latest/userguide/cli_secrets-manager_code_examples.html)
+  and tag-based IAM conditions in the [IAM user guide](https://docs.aws.amazon.com/IAM/latest/UserGuide/access_tags.html).
 
 ## Work planned for the PR
 
-- [ ] Decide and document a typed, deterministic secret-grant representation
-      that binds one RDS-managed master secret to only its declared Lambda role.
-- [ ] Enforce that representation in proposal validation, provider validation,
-      saved-plan policy, and any access profile it needs.
-- [ ] Keep secret-value reads denied for arbitrary principals, resources,
+- [x] Use a strict typed representation compiled by trusted code into an
+      identity policy on the declared Lambda execution role. No resource policy
+      is created for the RDS-managed secret.
+- [x] Scope `secretsmanager:GetSecretValue` to the RDS-managed cluster-secret
+      ARN family and require exact RDS owning-service and cluster-ARN resource
+      tags. Require a newly created dedicated Lambda role and reject managed
+      policy attachments or customer-managed KMS keys on that role.
+- [x] Enforce the representation in proposal validation, provider validation,
+      and saved-plan policy; the existing plan permission profile remains
+      read-only and unchanged.
+- [x] Keep secret-value reads denied for arbitrary principals, resources,
       actions, and secret outputs; fail closed on unknown or mismatched links.
-- [ ] Add positive and negative regression tests, including unbound grants,
-      extra statements/actions, cross-resource references, and unknown policy
-      bindings.
-- [ ] Bump Nova guidance only after the deterministic contract is implemented.
+- [x] Add positive and negative regression tests, including unbound grants,
+      extra actions, shared roles, customer-managed keys, and missing trusted
+      account/region context.
+- [x] Bump Nova guidance to v63 after the deterministic contract was added.
 - [ ] Record the next fresh same-digest plan-only run after deployment; do not
       approve or apply a customer workload.
 
 ## Acceptance criteria
 
-- [ ] A valid supported database-secret grant is typed, exact, and tied to the
+- [x] A valid supported database-secret grant is typed, exact, and tied to the
       same declared RDS secret and Lambda execution role.
-- [ ] Forged, broad, cross-project, unknown, or resource-mismatched grants fail
+- [x] Forged, broad, cross-project, unknown, or resource-mismatched grants fail
       before credentialed execution or are denied by saved-plan policy.
-- [ ] No secret value, raw proposal, Terraform state, or plan bytes are exposed.
+- [x] No secret value, raw proposal, Terraform state, or plan bytes are exposed
+      by this source change or its regression coverage.
 - [ ] Focused and full checks, required CI, review, protected release, and one
       fresh hosted plan-only result are recorded.
 
 ## Acceptance status
 
-- [ ] Implementation and regression tests pass.
+- [x] Implementation and regression tests pass locally.
 - [ ] Required CI passes and automated review has no unresolved findings.
 - [ ] PR merges through GitHub.
 - [ ] Exact merged release is protected-plan/apply verified.
@@ -70,11 +81,16 @@ weakening plan policy or inventing secret values.
 
 ## Tests / validation performed
 
-- No implementation tests run yet; scope and acceptance evidence are pending.
+- Focused tests: 941 passed across generated contract, provider validation,
+  saved-plan policy, generation, plan-run, and customer-review suites.
+- Full `make verify`: 2,213 passed; Ruff, Actions configuration, OpenAPI, and
+  Compose syntax passed. Documentation conventions and `git diff --check`
+  passed. Required PR CI, code review, protected release, and one fresh v63
+  hosted plan-only result remain pending.
 
 ## Evidence files produced
 
-- `docs/test/test607.md` will record the sanitized v62 failure, implementation,
+- `docs/test/test607.md` records the sanitized v62 failure and will record the implementation,
   release identity, and any new plan-only result.
 
 ## Boundaries

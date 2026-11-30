@@ -5,6 +5,8 @@ This contract does not authorize Terraform execution.
 
 from __future__ import annotations
 
+import json
+import re
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -60,7 +62,7 @@ class InvalidSecretReferenceLocationError(ValueError):
 
     def __init__(self, resource_type: str, location: str) -> None:
         super().__init__(
-            "secret_reference values may only populate a Lambda secret ARN environment variable"
+            "secret_reference values may only populate a Lambda secret ARN environment variable or a validated RDS secret grant"
         )
         self.resource_type = resource_type
         self.location = location
@@ -77,6 +79,13 @@ class GeneratedOutput(StrictContract):
     name: str = Field(pattern=GENERATED_OUTPUT_PATH_PATTERN)
     value_type: str = Field(pattern=r"^[a-z][a-z0-9_]{0,63}$")
     sensitive: bool = False
+
+
+class RdsManagedSecretAccess(StrictContract):
+    """One supported, model-inexpressible grant for an RDS-managed secret."""
+
+    kind: Literal["rds_managed_secret_access"]
+    secret_reference: ResourceReference
 
 
 class GeneratedResource(StrictContract):
@@ -101,7 +110,7 @@ class GeneratedResource(StrictContract):
                     "secret_reference outputs must identify an RDS-managed master secret ARN"
                 )
         for path, _reference in _secret_reference_paths(self.arguments):
-            if not _is_supported_secret_reference_location(self.resource_type, path):
+            if not _is_supported_secret_reference_location(self.resource_type, path, self.arguments):
                 raise InvalidSecretReferenceLocationError(
                     self.resource_type,
                     _secret_reference_location_category(self.resource_type, path),
@@ -466,7 +475,9 @@ class GeneratedDeploymentProposal(StrictContract):
                 ):
                     raise ValueError("API Gateway v2 route targets must reference a declared integration")
             for path, _reference in _secret_reference_paths(resource.arguments):
-                if not _is_supported_secret_reference_location(resource.resource_type, path):
+                if not _is_supported_secret_reference_location(
+                    resource.resource_type, path, resource.arguments
+                ):
                     raise InvalidSecretReferenceLocationError(
                         resource.resource_type,
                         _secret_reference_location_category(resource.resource_type, path),
@@ -496,6 +507,7 @@ class GeneratedDeploymentProposal(StrictContract):
         for resource_id in graph:
             visit(resource_id)
         ids = set(by_id)
+        _validate_rds_managed_secret_access(self.resources, by_id)
         for item in self.health_assertions:
             target = by_id.get(item.target_resource_id)
             if target is None:
@@ -557,15 +569,84 @@ def _secret_reference_paths(
 
 
 def _is_supported_secret_reference_location(
-    resource_type: str, path: tuple[str | int, ...]
+    resource_type: str,
+    path: tuple[str | int, ...],
+    arguments: dict[str, Any] | None = None,
 ) -> bool:
-    return (
+    lambda_secret_environment = (
         resource_type == "aws_lambda_function"
         and len(path) == 4
         and path[0:3] == ("environment", 0, "variables")
         and isinstance(path[3], str)
         and path[3].endswith("_SECRET_ARN")
     )
+    role_policy_grant = (
+        resource_type == "aws_iam_role_policy"
+        and path == ("policy", "secret_reference")
+        and isinstance(arguments, dict)
+        and isinstance(arguments.get("policy"), dict)
+        and arguments["policy"].get("kind") == "rds_managed_secret_access"
+    )
+    return lambda_secret_environment or role_policy_grant
+
+
+def _validate_rds_managed_secret_access(
+    resources: tuple[GeneratedResource, ...], by_id: dict[str, GeneratedResource]
+) -> None:
+    grants = [
+        resource
+        for resource in resources
+        if resource.resource_type == "aws_iam_role_policy"
+        and isinstance(resource.arguments.get("policy"), dict)
+        and resource.arguments["policy"].get("kind") == "rds_managed_secret_access"
+    ]
+    if len(grants) > 1:
+        raise ValueError("only one RDS-managed secret access grant is supported")
+    for grant_resource in grants:
+        if set(grant_resource.arguments) != {"role", "policy"}:
+            raise ValueError("RDS-managed secret access grants have a fixed argument shape")
+        grant = RdsManagedSecretAccess.model_validate(grant_resource.arguments["policy"])
+        role_reference = grant_resource.arguments.get("role")
+        if not isinstance(role_reference, dict) or role_reference.get("kind") != "resource_reference":
+            raise ValueError("RDS-managed secret access must target one declared Lambda role")
+        role_reference = ResourceReference.model_validate(role_reference)
+        role = by_id.get(role_reference.resource_id)
+        if (
+            role is None
+            or role.resource_type != "aws_iam_role"
+            or role_reference.output_name != "arn"
+            or role_reference.value_type != "aws_arn"
+        ):
+            raise ValueError("RDS-managed secret access must target one declared Lambda role")
+        secret_reference = grant.secret_reference
+        database = by_id.get(secret_reference.resource_id)
+        if (
+            database is None
+            or database.resource_type != "aws_rds_cluster"
+            or secret_reference.output_name != "master_user_secret[0].secret_arn"
+            or secret_reference.value_type != "secret_reference"
+            or database.arguments.get("manage_master_user_password") is not True
+            or database.arguments.get("master_user_secret_kms_key_id") not in (None, "")
+        ):
+            raise ValueError("secret grant must target a default-key RDS-managed cluster secret")
+        consumers = []
+        for resource in resources:
+            if resource.resource_type != "aws_lambda_function":
+                continue
+            role_refs = _references(resource.arguments.get("role"))
+            secret_refs = _secret_reference_paths(resource.arguments)
+            if any(reference.resource_id == role.resource_id for reference in role_refs):
+                consumers.append((resource, secret_refs))
+        if len(consumers) != 1:
+            raise ValueError("RDS-managed secret role must be used by exactly one Lambda")
+        lambda_resource, secret_refs = consumers[0]
+        if len(secret_refs) != 1 or secret_refs[0][1] != secret_reference:
+            raise ValueError("RDS-managed secret grant must match the Lambda secret reference")
+        environment_path = secret_refs[0][0]
+        if not _is_supported_secret_reference_location(
+            lambda_resource.resource_type, environment_path, lambda_resource.arguments
+        ):
+            raise ValueError("RDS-managed secret grant requires a Lambda secret ARN variable")
 
 
 def _secret_reference_location_category(
@@ -593,9 +674,51 @@ def _is_supported_secret_output(resource: GeneratedResource, path: str) -> bool:
 
 def terraform_resource_blocks(
     proposal: GeneratedDeploymentProposal,
+    *,
+    expected_account_id: str | None = None,
+    region: str | None = None,
 ) -> dict[str, dict[str, dict[str, Any]]]:
     """Translate validated references into Terraform resource expressions."""
     by_id = {resource.resource_id: resource for resource in proposal.resources}
+
+    def encode_secret_grant(resource: GeneratedResource) -> str | None:
+        policy = resource.arguments.get("policy")
+        if not isinstance(policy, dict) or policy.get("kind") != "rds_managed_secret_access":
+            return None
+        if (
+            expected_account_id is None
+            or not re.fullmatch(r"[0-9]{12}", expected_account_id)
+            or region is None
+            or not re.fullmatch(r"[a-z]{2}(?:-gov)?-[a-z]+-[0-9]", region)
+        ):
+            raise ValueError("trusted account and region are required to compile an RDS secret grant")
+        grant = RdsManagedSecretAccess.model_validate(policy)
+        database = by_id[grant.secret_reference.resource_id]
+        cluster_identifier = database.arguments.get("cluster_identifier")
+        if not isinstance(cluster_identifier, str) or not re.fullmatch(
+            r"[a-z][a-z0-9-]{0,62}", cluster_identifier
+        ):
+            raise ValueError("RDS-managed secret grant requires a literal cluster identifier")
+        cluster_arn = f"arn:aws:rds:{region}:{expected_account_id}:cluster:{cluster_identifier}"
+        document = {
+            "Version": "2012-10-17",
+            "Statement": [
+                {
+                    "Effect": "Allow",
+                    "Action": "secretsmanager:GetSecretValue",
+                    "Resource": (
+                        f"arn:aws:secretsmanager:{region}:{expected_account_id}:secret:rds!cluster-*"
+                    ),
+                    "Condition": {
+                        "StringEquals": {
+                            "aws:ResourceTag/aws:secretsmanager:owningService": "rds",
+                            "aws:ResourceTag/aws:rds:primaryDBClusterArn": cluster_arn,
+                        }
+                    },
+                }
+            ],
+        }
+        return json.dumps(document, sort_keys=True, separators=(",", ":"))
 
     def encode(value: Any) -> Any:
         if isinstance(value, dict) and value.get("kind") == "resource_reference":
@@ -611,6 +734,10 @@ def terraform_resource_blocks(
     result: dict[str, dict[str, dict[str, Any]]] = {}
     for resource in proposal.resources:
         block = encode(resource.arguments)
+        compiled_grant = encode_secret_grant(resource)
+        if compiled_grant is not None:
+            block["policy"] = compiled_grant
+            block["name"] = resource.name
         if resource.resource_type == "aws_apigatewayv2_route":
             target_reference = resource.arguments.get("target")
             if (

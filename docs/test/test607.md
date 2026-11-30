@@ -25,7 +25,19 @@ part of this test.
 
 ## Commands executed
 
-- Pending implementation and validation.
+- Focused generated contract/provider/policy/generation/plan-run/review suites:
+  941 passed; one existing Starlette deprecation warning.
+- Contract tests verify one declared Lambda role, one RDS cluster secret,
+  default AWS-managed key use, and exact resource-tag-bound IAM compilation.
+- Provider validation tests verify the grant compiles only with trusted account
+  and region context.
+- Saved-plan policy tests verify only the exact compiled policy bypasses the
+  generic secret-read denial; changed actions, uninspected managed-policy
+  attachments, and pre-existing role updates are denied.
+- Full `make verify`: 2,213 passed; Ruff, Actions configuration, OpenAPI, and
+  Compose syntax passed. Documentation conventions and diff checks passed.
+  Required CI, code review, protected release, and the next hosted plan-only
+  run remain pending.
 
 ## Observed result
 
@@ -44,3 +56,9 @@ No customer resources were created; no teardown is required.
 This source change and any plan-only result do not establish customer workload
 deployment, lifecycle certification, or GPU readiness. The customer review
 remains unapproved unless separately authorized at the actual plan gate.
+
+The grant uses the AWS-managed RDS master secret and allows the Lambda role to
+retrieve that master credential. IAM resource and tag conditions are bound to
+the declared cluster, but the credential retains RDS master-user privileges.
+That is an explicit limitation, not database-level least privilege.
+Customer-managed master-secret KMS keys are rejected by this implementation.

@@ -12,7 +12,10 @@ from enum import StrEnum
 from fnmatch import fnmatchcase
 from typing import Any
 
-from davdeploy.generated_deployment_contract import GeneratedDeploymentProposal
+from davdeploy.generated_deployment_contract import (
+    GeneratedDeploymentProposal,
+    terraform_resource_blocks,
+)
 from davdeploy.generated_plan_inspection import (
     TerraformPlanInspectionError,
     inspect_terraform_plan,
@@ -464,7 +467,7 @@ def _evaluate(
     )
     _check_lambda_permissions(resources, findings)
     _check_api_gateway_routes(document, resources, proposal, findings)
-    _check_iam(resources, findings, expected_account_id)
+    _check_iam(resources, findings, expected_account_id, expected_region, proposal, document)
     _check_network(resources, findings)
     _check_databases(resources, findings)
     _check_dynamodb_table_safety(resources, findings)
@@ -1676,7 +1679,73 @@ def _check_iam(
     resources: tuple[dict[str, Any], ...],
     findings: list[PlanPolicyFinding],
     expected_account_id: str,
+    expected_region: str,
+    proposal: GeneratedDeploymentProposal,
+    document: dict[str, Any],
 ) -> None:
+    expected_secret_grants: dict[str, dict[str, Any]] = {}
+    grant_role_ids: set[str] = set()
+    grant_role_policy_addresses: dict[str, str] = {}
+    compiled = terraform_resource_blocks(
+        proposal, expected_account_id=expected_account_id, region=expected_region
+    )
+    for resource in proposal.resources:
+        if resource.resource_type != "aws_iam_role_policy":
+            continue
+        original_policy = resource.arguments.get("policy")
+        if isinstance(original_policy, dict) and original_policy.get("kind") == "rds_managed_secret_access":
+            role_reference = resource.arguments.get("role")
+            if isinstance(role_reference, dict) and isinstance(role_reference.get("resource_id"), str):
+                grant_role_ids.add(role_reference["resource_id"])
+                grant_role_policy_addresses[role_reference["resource_id"]] = (
+                    f"aws_iam_role_policy.{resource.name}"
+                )
+            expected_secret_grants[f"aws_iam_role_policy.{resource.name}"] = json.loads(
+                compiled[resource.resource_type][resource.name]["policy"]
+            )
+    grant_role_names: set[str] = set()
+    unknown_grant_role_identity = False
+    role_changes = {
+        item.get("address"): item
+        for item in document.get("resource_changes", [])
+        if isinstance(item, dict) and isinstance(item.get("address"), str)
+    }
+    proposal_roles = {
+        resource.resource_id: resource
+        for resource in proposal.resources
+        if resource.resource_type == "aws_iam_role"
+    }
+    for role_id in grant_role_ids:
+        role = proposal_roles.get(role_id)
+        role_address = f"aws_iam_role.{role.name}" if role is not None else None
+        role_change = role_changes.get(role_address)
+        change = role_change.get("change") if isinstance(role_change, dict) else None
+        actions = change.get("actions") if isinstance(change, dict) else None
+        if actions != ["create"]:
+            _deny(
+                findings,
+                "iam_secret_grant_role_must_be_new",
+                grant_role_policy_addresses.get(role_id),
+                "Database-secret access requires a newly created, workload-scoped Lambda role.",
+            )
+        role_name = role.arguments.get("name") if role is not None else None
+        if isinstance(role_name, str) and role_name:
+            grant_role_names.add(role_name)
+            continue
+        planned_role = next(
+            (
+                item
+                for item in resources
+                if isinstance(item, dict) and item.get("address") == role_address
+            ),
+            None,
+        )
+        planned_values = planned_role.get("values") if isinstance(planned_role, dict) else None
+        planned_name = planned_values.get("name") if isinstance(planned_values, dict) else None
+        if isinstance(planned_name, str) and planned_name:
+            grant_role_names.add(planned_name)
+        else:
+            unknown_grant_role_identity = True
     for item in resources:
         kind = item.get("type")
         values = item.get("values", {})
@@ -1686,12 +1755,43 @@ def _check_iam(
         if kind in {"aws_iam_policy", "aws_iam_role_policy"}:
             policy = _json_document(values.get("policy"), findings, address)
             if policy is not None:
-                _check_iam_permissions(policy, address, expected_account_id, findings)
+                _check_iam_permissions(
+                    policy,
+                    address,
+                    expected_account_id,
+                    findings,
+                    allow_exact_rds_secret_grant=(
+                        kind == "aws_iam_role_policy"
+                        and address in expected_secret_grants
+                        and policy == expected_secret_grants[address]
+                    ),
+                )
         if kind == "aws_iam_role":
             trust = _json_document(values.get("assume_role_policy"), findings, address)
             if trust is not None:
                 _check_role_trust(trust, address, expected_account_id, findings)
         if kind in {"aws_iam_role_policy_attachment", "aws_iam_policy_attachment"}:
+            attachment_roles = (
+                [values.get("role")]
+                if kind == "aws_iam_role_policy_attachment"
+                else values.get("roles")
+            )
+            if expected_secret_grants and (
+                unknown_grant_role_identity
+                or not isinstance(attachment_roles, (list, tuple))
+                and kind == "aws_iam_policy_attachment"
+                or isinstance(attachment_roles, list)
+                and any(not isinstance(role_name, str) for role_name in attachment_roles)
+                or isinstance(attachment_roles, list)
+                and bool(set(attachment_roles) & grant_role_names)
+            ):
+                _deny(
+                    findings,
+                    "iam_secret_grant_role_managed_attachment_denied",
+                    address,
+                    "The Lambda role with direct database-secret access also receives an uninspected managed policy.",
+                )
+                continue
             policy_arn = values.get("policy_arn")
             if not isinstance(policy_arn, str) or not policy_arn:
                 _deny(
@@ -8247,6 +8347,8 @@ def _check_iam_permissions(
     address: Any,
     expected_account_id: str,
     findings: list[PlanPolicyFinding],
+    *,
+    allow_exact_rds_secret_grant: bool = False,
 ) -> None:
     for statement in _statements(policy, require_resource=True):
         if str(statement.get("Effect", "")).lower() != "allow":
@@ -8270,7 +8372,7 @@ def _check_iam_permissions(
         actions = _string_list(statement.get("Action"))
         resources = _string_list(statement.get("Resource"))
         normalized_actions = {item.lower() for item in actions}
-        if any(
+        if not allow_exact_rds_secret_grant and any(
             fnmatchcase(secret_action.lower(), action.lower())
             for action in actions
             for secret_action in SECRET_VALUE_READ_ACTIONS
