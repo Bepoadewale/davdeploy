@@ -7,8 +7,9 @@ validation. No customer workload apply was requested.
 
 Repository: `Bepoadewale/davdeploy`
 
-Commit: `fceaac2b4ee49f055011ceda128addc961aaf2e2` (implementation commit on
-PR #597).
+Commit: corrected source
+`dcb34e1093ca1d04a16e0a868603f8f6275971d6` on PR #597 (initial implementation
+`fceaac2b4ee49f055011ceda128addc961aaf2e2`).
 
 Customer repository: Synthetic Nova validation repository; source contents
 were not retrieved.
@@ -83,9 +84,11 @@ packages and release artifact.
 - Documentation convention checks and `git diff --check` passed.
 - Earlier PR CI runs `46379512861` and `46380212864` passed all seven checks.
   Review identified API Gateway `ANY` route precedence; the correction now
-  accepts only an exact method/path route, with a regression test. CI/review
-  for this final code revision, exact protected deployment, and one fresh
-  hosted v55 plan-only result remain pending.
+  accepts only an exact method/path route and adds a precedence regression
+  test. Corrected-head CI run `46381559774` passed all seven checks. Follow-up
+  review of the corrected source found no major issues, and its comment thread
+  is resolved. Exact protected deployment and one fresh hosted v55 plan-only
+  result remain pending.
 - No raw proposal, saved-plan values, state, credentials, or signed artifact
   references were retrieved.
 

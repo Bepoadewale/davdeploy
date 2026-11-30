@@ -75,8 +75,11 @@ synthetic customer plan.
       and no-stage tests plus generation integration coverage.
 - [x] Bump prompt telemetry to v55 and retain the existing bounded Nova repair.
 - [x] Focused tests, full `make verify`, docs conventions, and diff checks pass.
-- [ ] Current-head GitHub Actions CI and review pass after the route-precedence
-      correction.
+- [x] Corrected source commit
+      `dcb34e1093ca1d04a16e0a868603f8f6275971d6` passes all seven GitHub
+      Actions checks in run `46381559774`.
+- [x] Follow-up review of the corrected source found no major issues; the
+      API Gateway precedence thread is resolved.
 - [ ] Protected exact-SHA deployment, release identity, and fresh hosted
       plan-only evidence pass.
 - [x] Keep the generated plan unapproved and unapplied; do not claim workload
@@ -92,8 +95,9 @@ synthetic customer plan.
       configuration, OpenAPI, Compose syntax, docs conventions, and diff checks
       pass.
 - [x] Automated review's `ANY`-route precedence finding is addressed by
-      accepting exact method/path routes only; follow-up review is pending.
-- [ ] Final-head CI and follow-up review pass.
+      accepting exact method/path routes only; follow-up review found no major
+      issues and the thread is resolved.
+- [x] Corrected source commit CI passes all seven checks.
 - [ ] Exact protected deployment and fresh hosted plan-only result pass.
 - [x] No customer plan is approved or applied by this PR.
 
@@ -107,9 +111,11 @@ synthetic customer plan.
 - `GITHUB_PR_NUMBER=597 python3 scripts/check_doc_conventions.py` and
   `git diff --check`: passed.
 - PR #597 CI runs `46379512861` and `46380212864` passed all seven checks on
-  prior heads. New code and review-fix CI: pending.
-- Follow-up automated review, protected deployment, and hosted v55 plan-only
-  result: pending.
+  prior heads; corrected source commit
+  `dcb34e1093ca1d04a16e0a868603f8f6275971d6` passed all seven checks in
+  `46381559774`.
+- Follow-up review of the corrected source found no major issues. Protected
+  deployment and hosted v55 plan-only result remain pending.
 
 ## Evidence files produced
 
