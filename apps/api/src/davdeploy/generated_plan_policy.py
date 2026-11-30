@@ -392,6 +392,157 @@ def evaluate_generated_plan_policy(
         )
 
 
+def _true_unknown_paths(value: Any, path: tuple[str | int, ...] = ()) -> frozenset[tuple[str | int, ...]]:
+    if value is True:
+        return frozenset({path})
+    if isinstance(value, dict):
+        return frozenset(
+            unknown_path
+            for key, child in value.items()
+            for unknown_path in _true_unknown_paths(child, (*path, key))
+        )
+    if isinstance(value, list):
+        return frozenset(
+            unknown_path
+            for index, child in enumerate(value)
+            for unknown_path in _true_unknown_paths(child, (*path, index))
+        )
+    return frozenset()
+
+
+def _rds_managed_secret_lambda_unknown_paths(
+    proposal: GeneratedDeploymentProposal, document: dict[str, Any]
+) -> dict[str, frozenset[tuple[str | int, ...]]]:
+    """Allow only the two computed values proven by the typed RDS grant."""
+    grants = [
+        resource for resource in proposal.resources
+        if resource.resource_type == "aws_iam_role_policy"
+        and isinstance(resource.arguments.get("policy"), dict)
+        and resource.arguments["policy"].get("kind") == "rds_managed_secret_access"
+    ]
+    if len(grants) != 1:
+        return {}
+    grant = grants[0]
+    role_ref = grant.arguments.get("role")
+    policy = grant.arguments.get("policy")
+    secret_ref = policy.get("secret_reference") if isinstance(policy, dict) else None
+    if (
+        not isinstance(role_ref, dict)
+        or role_ref.get("kind") != "resource_reference"
+        or role_ref.get("output_name") != "arn"
+        or role_ref.get("value_type") != "aws_arn"
+        or not isinstance(secret_ref, dict)
+        or secret_ref.get("kind") != "resource_reference"
+        or secret_ref.get("output_name") != "master_user_secret[0].secret_arn"
+        or secret_ref.get("value_type") != "secret_reference"
+    ):
+        return {}
+    role = next(
+        (item for item in proposal.resources if item.resource_id == role_ref.get("resource_id")),
+        None,
+    )
+    database = next(
+        (item for item in proposal.resources if item.resource_id == secret_ref.get("resource_id")),
+        None,
+    )
+    if (
+        role is None or role.resource_type != "aws_iam_role"
+        or not isinstance(role.arguments.get("name"), str)
+        or not role.arguments.get("name")
+        or "name_prefix" in role.arguments
+        or database is None or database.resource_type != "aws_rds_cluster"
+        or database.arguments.get("manage_master_user_password") is not True
+        or database.arguments.get("master_user_secret_kms_key_id") not in (None, "")
+    ):
+        return {}
+    consumers = []
+    for item in proposal.resources:
+        if item.resource_type != "aws_lambda_function":
+            continue
+        function_role = item.arguments.get("role")
+        if (
+            not isinstance(function_role, dict)
+            or function_role.get("kind") != "resource_reference"
+            or function_role.get("resource_id") != role.resource_id
+            or function_role.get("output_name") != "arn"
+            or function_role.get("value_type") != "aws_arn"
+        ):
+            continue
+        secret_refs = [
+            (path, ref)
+            for path, ref in _proposal_secret_reference_paths(item.arguments)
+        ]
+        consumers.append((item, secret_refs))
+    if len(consumers) != 1:
+        return {}
+    function, secret_refs = consumers[0]
+    if len(secret_refs) != 1 or secret_refs[0][1] != secret_ref:
+        return {}
+    secret_path = secret_refs[0][0]
+    if (
+        len(secret_path) != 4
+        or secret_path[:3] != ("environment", 0, "variables")
+        or not isinstance(secret_path[3], str)
+        or not secret_path[3].endswith("_SECRET_ARN")
+    ):
+        return {}
+    function_address = f"aws_lambda_function.{function.name}"
+    role_address = f"aws_iam_role.{role.name}"
+    database_address = f"aws_rds_cluster.{database.name}"
+    configured = _configured_resources(document)
+    configured_function = configured.get(function_address)
+    expressions = configured_function.get("expressions") if isinstance(configured_function, dict) else None
+    role_expression = expressions.get("role") if isinstance(expressions, dict) else None
+    environment_expression = expressions.get("environment") if isinstance(expressions, dict) else None
+    role_references = _expression_references(role_expression)
+    environment_references = _expression_references(environment_expression)
+    if role_references != (f"{role_address}.arn",) or environment_references not in (
+        (f"{database_address}.master_user_secret",),
+        (f"{database_address}.master_user_secret[0].secret_arn",),
+    ):
+        return {}
+    changes = document.get("resource_changes", [])
+    function_change = next(
+        (
+            item for item in changes
+            if isinstance(item, dict) and item.get("address") == function_address
+        ),
+        None,
+    ) if isinstance(changes, list) else None
+    change = function_change.get("change") if isinstance(function_change, dict) else None
+    unknown = change.get("after_unknown") if isinstance(change, dict) else None
+    actual_unknowns = _true_unknown_paths(unknown)
+    allowed = frozenset(
+        path for path in (("role",), secret_path) if path in actual_unknowns
+    )
+    if any(
+        path and path[0] in {"role", "environment"} and path not in allowed
+        for path in actual_unknowns
+    ):
+        return {}
+    return {function_address: allowed} if allowed else {}
+
+
+def _proposal_secret_reference_paths(
+    value: Any, path: tuple[str | int, ...] = ()
+) -> list[tuple[tuple[str | int, ...], dict[str, Any]]]:
+    if isinstance(value, dict):
+        if value.get("kind") == "resource_reference" and value.get("value_type") == "secret_reference":
+            return [(path, value)]
+        return [
+            match
+            for key, child in value.items()
+            for match in _proposal_secret_reference_paths(child, (*path, key))
+        ]
+    if isinstance(value, list):
+        return [
+            match
+            for index, child in enumerate(value)
+            for match in _proposal_secret_reference_paths(child, (*path, index))
+        ]
+    return []
+
+
 def _evaluate(
     document: dict[str, Any],
     proposal: GeneratedDeploymentProposal,
@@ -430,7 +581,7 @@ def _evaluate(
     _check_resource_ownership(
         document, resources, ownership_scope, findings, untagged_resource_ownership
     )
-    _check_policy_critical_unknowns(document, findings)
+    _check_policy_critical_unknowns(document, findings, proposal)
     _check_s3(document, resources, expected_region, findings, expected_account_id)
     _check_cloudfront_viewer_tls(resources, findings)
     _check_cloudfront_origin_tls(resources, findings)
@@ -463,7 +614,7 @@ def _evaluate(
         document, resources, findings, expected_account_id, expected_region
     )
     _check_lambda_functions(
-        document, resources, findings, expected_account_id, expected_region
+        document, resources, findings, expected_account_id, expected_region, proposal
     )
     _check_lambda_permissions(resources, findings)
     _check_api_gateway_routes(document, resources, proposal, findings)
@@ -732,7 +883,9 @@ def _check_resource_tag_values(
 
 
 def _check_policy_critical_unknowns(
-    document: dict[str, Any], findings: list[PlanPolicyFinding]
+    document: dict[str, Any],
+    findings: list[PlanPolicyFinding],
+    proposal: GeneratedDeploymentProposal,
 ) -> None:
     changes = document.get("resource_changes", [])
     if not isinstance(changes, list):
@@ -757,7 +910,26 @@ def _check_policy_critical_unknowns(
                 "DavDeploy could not verify safety-critical values in this plan.",
             )
             continue
-        if any(_path_contains_unknown(after_unknown, path) for path in paths):
+        allowed_lambda_unknowns = _rds_managed_secret_lambda_unknown_paths(
+            proposal, document
+        ).get(address, frozenset()) if kind == "aws_lambda_function" else frozenset()
+        unknown_paths = _true_unknown_paths(after_unknown)
+        if any(
+            _path_contains_unknown(after_unknown, path)
+            and not any(
+                unknown_path[: len(path)] == path
+                and unknown_path in allowed_lambda_unknowns
+                for unknown_path in unknown_paths
+            )
+            for path in paths
+        ) or (
+            kind == "aws_lambda_function"
+            and any(
+                path and path[0] in {"role", "environment"}
+                and path not in allowed_lambda_unknowns
+                for path in unknown_paths
+            )
+        ):
             _deny(
                 findings,
                 "policy_critical_value_unknown",
@@ -7873,6 +8045,7 @@ def _check_lambda_functions(
     findings: list[PlanPolicyFinding],
     expected_account_id: str,
     expected_region: str,
+    proposal: GeneratedDeploymentProposal,
 ) -> None:
     """Bound the ZIP Lambda configuration priced by the generated-plan evaluator."""
     changes = document.get("resource_changes", [])
@@ -7886,6 +8059,7 @@ def _check_lambda_functions(
         for item in resources
         if item.get("type") == "aws_iam_role" and isinstance(item.get("values"), dict)
     ]
+    allowed_unknowns = _rds_managed_secret_lambda_unknown_paths(proposal, document)
 
     required_fields = (
         "function_name",
@@ -7919,6 +8093,8 @@ def _check_lambda_functions(
         change = change_item.get("change") if isinstance(change_item, dict) else None
         after = change.get("after") if isinstance(change, dict) else None
         after_unknown = change.get("after_unknown") if isinstance(change, dict) else None
+        bound_unknown_paths = allowed_unknowns.get(address, frozenset())
+        unknown_paths = _true_unknown_paths(after_unknown)
         if (
             not isinstance(address, str)
             or not isinstance(values, dict)
@@ -7926,10 +8102,21 @@ def _check_lambda_functions(
             or not isinstance(after_unknown, dict)
             or not _valid_unknown_tree(after_unknown)
             or any(
+                path and path[0] in required_fields and path not in bound_unknown_paths
+                for path in unknown_paths
+            )
+            or any(
                 field not in values
                 or field not in after
                 or values[field] != after[field]
-                or _path_contains_unknown(after_unknown, (field,))
+                or (
+                    _path_contains_unknown(after_unknown, (field,))
+                    and (field,) not in bound_unknown_paths
+                    and not (
+                        field == "environment"
+                        and any(path[0] == "environment" for path in bound_unknown_paths)
+                    )
+                )
                 for field in required_fields
             )
         ):
@@ -8008,7 +8195,52 @@ def _check_lambda_functions(
             )
 
         role_arn = values.get("role")
-        if not _aws_arn_matches(role_arn, "iam", "", expected_account_id, "role/"):
+        bound_role = next(
+            (
+                path for path in bound_unknown_paths
+                if path == ("role",)
+            ),
+            None,
+        )
+        proposal_function = next(
+            (
+                resource for resource in proposal.resources
+                if resource.resource_type == "aws_lambda_function"
+                and f"aws_lambda_function.{resource.name}" == address
+            ),
+            None,
+        )
+        role_reference = (
+            proposal_function.arguments.get("role")
+            if proposal_function is not None
+            else None
+        )
+        referenced_role = (
+            next(
+                (
+                    resource for resource in proposal.resources
+                    if resource.resource_id == role_reference.get("resource_id")
+                    and resource.resource_type == "aws_iam_role"
+                ),
+                None,
+            )
+            if isinstance(role_reference, dict)
+            else None
+        )
+        if bound_role:
+            roles = [
+                role for role in planned_roles
+                if role.get("address") == f"aws_iam_role.{referenced_role.name}"
+                and role["values"].get("name") == referenced_role.arguments.get("name")
+            ] if referenced_role is not None else []
+            if len(roles) != 1:
+                _deny(
+                    findings,
+                    "lambda_execution_role_binding_invalid",
+                    address,
+                    "The unknown Lambda role is not bound to its one declared, planned execution role.",
+                )
+        elif not _aws_arn_matches(role_arn, "iam", "", expected_account_id, "role/"):
             _deny(
                 findings,
                 "lambda_execution_role_scope_invalid",
@@ -8169,6 +8401,11 @@ def _check_lambda_functions(
         raw_environment = values.get("environment")
         environment = _single_nested_plan_block(raw_environment)
         variables = environment.get("variables", {}) if isinstance(environment, dict) else {}
+        bound_secret_keys = {
+            path[3]
+            for path in bound_unknown_paths
+            if len(path) == 4 and path[:3] == ("environment", 0, "variables")
+        }
         if raw_environment not in (None, [], {}) and not isinstance(environment, dict):
             _deny(
                 findings,
@@ -8177,7 +8414,8 @@ def _check_lambda_functions(
                 "Lambda environment configuration must be absent or one known variables block.",
             )
         elif not isinstance(variables, dict) or any(
-            not isinstance(key, str) or not isinstance(value, str)
+            not isinstance(key, str)
+            or (not isinstance(value, str) and not (key in bound_secret_keys and value is None))
             for key, value in variables.items()
         ):
             _deny(
@@ -8186,7 +8424,11 @@ def _check_lambda_functions(
                 address,
                 "Lambda environment variables must be known string key/value pairs.",
             )
-        elif sum(len(key.encode("utf-8")) + len(value.encode("utf-8")) for key, value in variables.items()) > 4096:
+        elif sum(
+            len(key.encode("utf-8"))
+            + (len(value.encode("utf-8")) if isinstance(value, str) else 2048)
+            for key, value in variables.items()
+        ) > 4096:
             _deny(
                 findings,
                 "lambda_environment_too_large",
@@ -8195,8 +8437,11 @@ def _check_lambda_functions(
             )
         elif any(
             _lambda_environment_key_is_secret_like(key)
-            and not _lambda_environment_secret_arn_is_scoped(
-                key, value, expected_account_id, expected_region
+            and not (
+                key in bound_secret_keys
+                or _lambda_environment_secret_arn_is_scoped(
+                    key, value, expected_account_id, expected_region
+                )
             )
             for key, value in variables.items()
         ):
