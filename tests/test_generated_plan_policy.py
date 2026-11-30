@@ -13,6 +13,7 @@ from davdeploy.generated_plan_policy import (
     _check_ecr_repositories,
     _check_ecs_express_pilot,
     _check_iam,
+    _check_policy_critical_unknowns,
     _check_rds_final_snapshot_changes,
     _check_region,
     _check_vpc_topology,
@@ -1539,6 +1540,27 @@ def test_lambda_function_denies_unknown_safety_critical_settings(path):
 
     assert result.verdict == PlanPolicyVerdict.DENY
     assert "policy_critical_value_unknown" in {item.code for item in result.findings}
+
+
+def test_ordinary_inline_role_policy_may_use_provider_generated_name():
+    findings = []
+    _check_policy_critical_unknowns(
+        {
+            "resource_changes": [
+                {
+                    "type": "aws_iam_role_policy",
+                    "address": "aws_iam_role_policy.application",
+                    "change": {
+                        "after_unknown": {"name": True, "role": False, "policy": False}
+                    },
+                }
+            ]
+        },
+        findings,
+        proposal(),
+    )
+
+    assert "policy_critical_value_unknown" not in {item.code for item in findings}
 
 
 @pytest.mark.parametrize("environment_key", ["DB_PASSWORD", "API_KEY", "CLIENT_SECRET", "AUTH_TOKEN"])
@@ -7683,8 +7705,17 @@ def rds_managed_secret_lambda_plan(proposal_value):
         {
             "address": "aws_lambda_function.api",
             "expressions": {
-                "role": {"references": ["aws_iam_role.role.arn"]},
-                "environment": {"references": ["aws_rds_cluster.database.master_user_secret"]},
+                "role": {
+                    "references": ["aws_iam_role.role.arn", "aws_iam_role.role"]
+                },
+                "environment": {
+                    "references": [
+                        "aws_rds_cluster.database.master_user_secret[0].secret_arn",
+                        "aws_rds_cluster.database.master_user_secret[0]",
+                        "aws_rds_cluster.database.master_user_secret",
+                        "aws_rds_cluster.database",
+                    ]
+                },
             },
         },
         {

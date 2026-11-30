@@ -120,7 +120,7 @@ POLICY_CRITICAL_UNKNOWN_PATHS: dict[str, tuple[tuple[str, ...], ...]] = {
     ),
     "aws_iam_policy": (("policy",),),
     "aws_iam_role": (("assume_role_policy",),),
-    "aws_iam_role_policy": (("name",), ("role",), ("policy",)),
+    "aws_iam_role_policy": (("role",), ("policy",)),
     "aws_ecr_repository": (
         ("image_tag_mutability",),
         ("image_scanning_configuration", "scan_on_push"),
@@ -410,6 +410,16 @@ def _true_unknown_paths(value: Any, path: tuple[str | int, ...] = ()) -> frozens
     return frozenset()
 
 
+def _expected_reference_traversal(address: str, output_name: str) -> frozenset[str]:
+    """Return Terraform's full traversal and every significant implied prefix."""
+    result = {address}
+    current = address
+    for step in re.findall(r"[^.\[\]]+|\[\d+\]", output_name):
+        current = f"{current}{step}" if step.startswith("[") else f"{current}.{step}"
+        result.add(current)
+    return frozenset(result)
+
+
 def _rds_managed_secret_lambda_unknown_paths(
     proposal: GeneratedDeploymentProposal, document: dict[str, Any]
 ) -> dict[str, frozenset[tuple[str | int, ...]]]:
@@ -496,9 +506,12 @@ def _rds_managed_secret_lambda_unknown_paths(
     environment_expression = expressions.get("environment") if isinstance(expressions, dict) else None
     role_references = _expression_references(role_expression)
     environment_references = _expression_references(environment_expression)
-    if role_references != (f"{role_address}.arn",) or environment_references not in (
-        (f"{database_address}.master_user_secret",),
-        (f"{database_address}.master_user_secret[0].secret_arn",),
+    if (
+        set(role_references) != _expected_reference_traversal(role_address, "arn")
+        or set(environment_references)
+        != _expected_reference_traversal(
+            database_address, "master_user_secret[0].secret_arn"
+        )
     ):
         return {}
     changes = document.get("resource_changes", [])
