@@ -52,6 +52,15 @@ produce a valid plan until the hosted v49 request is observed.
 - The exception sanitizer accepts this text only with the matching
   `resources` / `resource_count` context; unrelated fields and error codes
   continue to fail closed.
+- PR #590 merged as `7c95fdab0b4cf85af9d36497ad310c4891a6b88b`; current-head
+  CI `46331176146` passed all seven checks and automated review had no findings.
+- Protected plan/apply `46332149133` / `46332726422` passed. The apply changed
+  eight resources, added/destroyed none, completed migrations, and
+  `/healthz` returned healthy. All six Lambda packages match the exact-merge
+  artifact SHA.
+- The hosted v49 attempt is pending PR #591 because the version constant still
+  labels the new feedback as v48. Do not claim v49 was run on the deployed
+  prompt until the version correction is released.
 
 ## Commands executed
 
@@ -69,7 +78,8 @@ produce a valid plan until the hosted v49 request is observed.
 - `GITHUB_PR_NUMBER=590 make verify PYTHON=/Users/adewale/Projects/davdeploy/.venv-pr399/bin/python VENV=/Users/adewale/Projects/davdeploy/.venv-pr399`: 2,147 passed; Ruff, Actions configuration, OpenAPI, and Compose syntax passed.
 - `GITHUB_PR_NUMBER=590 /Users/adewale/Projects/davdeploy/.venv-pr399/bin/python scripts/check_doc_conventions.py` and `git diff --check`: passed.
 - Current-head GitHub CI and review: pending.
-- Protected deployment and one fresh v49 plan-only run: pending.
+- Protected deployment is complete. One fresh v49 plan-only run: pending PR
+  #591's prompt-version correction.
 
 ## Teardown
 
