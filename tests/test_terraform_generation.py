@@ -219,6 +219,13 @@ def test_nova_generation_uses_typed_contract_and_stays_plan_only():
         SUPPORTED_PLAN_RESOURCE_TYPES
     )
     assert resource_properties["arguments"]["additionalProperties"] is True
+    health_item_properties = schema["properties"]["health_assertions"]["items"]["properties"]
+    assert health_item_properties["fixture_case_id"]["enum"] == [
+        "synthetic-inference-smoke-v1",
+        "synthetic-rag-smoke-v1",
+    ]
+    assert "synthetic-rag-smoke-v1" in document["task"]
+    assert "synthetic-inference-smoke-v1" in document["task"]
     assert len(json.dumps(schema, separators=(",", ":"))) < 5_000
     assert "$defs" not in schema and "$ref" not in json.dumps(schema)
     assert document["task"].startswith(

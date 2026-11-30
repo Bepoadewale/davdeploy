@@ -508,7 +508,9 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     + " "
     + _HEALTH_TARGET_COMPATIBILITY_GUIDANCE
     + " "
-    "Use only the fixed fixture IDs allowed by the schema; "
+    "For retrieval_groundedness use fixture_case_id "
+    "synthetic-rag-smoke-v1; for inference_response use "
+    "synthetic-inference-smoke-v1. Use only those exact fixture IDs; "
     "never invent URLs, hostnames, commands, headers, secrets or fixture IDs. "
     "Copy the trusted provenance and region below. The approved_plan may contain planner-generated "
     "architecture components, internal modules, observability choices, and cost estimates. Treat "
@@ -667,7 +669,28 @@ def _nova_terraform_tool_schema(context: dict[str, str], digest: str) -> dict[st
             "description": "Complete nonempty Terraform resource graph.",
         },
         "requirements": requirements_schema,
-        "health_assertions": {"type": "array", "items": {"type": "object"}},
+        "health_assertions": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "kind": {
+                        "type": "string",
+                        "enum": sorted(_HEALTH_ASSERTION_DISCRIMINATORS),
+                    },
+                    "target_resource_id": {"type": "string"},
+                    "description": {"type": "string"},
+                    "fixture_case_id": {
+                        "type": "string",
+                        "enum": [
+                            "synthetic-inference-smoke-v1",
+                            "synthetic-rag-smoke-v1",
+                        ],
+                    },
+                },
+                "additionalProperties": True,
+            },
+        },
         "recovery": recovery_schema,
         "cost_assumptions": {"type": "array", "items": cost_assumption_schema},
         "assumptions": {"type": "array", "items": {"type": "string"}},

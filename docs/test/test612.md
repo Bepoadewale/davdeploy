@@ -50,10 +50,13 @@ aligns with the failure; the raw response is unavailable, so the causal link to
 each individual field error remains unproven.
 
 The compact schema constrains required top-level fields, trusted context, and
-allowed resource types. Full `GeneratedDeploymentProposal` and deterministic
-security/provider checks remain authoritative after parsing. Full `make
-verify` passed: 2,224 tests plus lint, configuration, OpenAPI, and Compose
-checks. Documentation conventions passed. Hosted v67 verification remains
+allowed resource types. It also lists the exact RAG and inference fixture IDs;
+the prompt maps each ID to its assertion kind. An automated review caught the
+omission before merge, and the compact schema was corrected. Full
+`GeneratedDeploymentProposal` and deterministic security/provider checks
+remain authoritative after parsing. Full `make verify` passed again: 2,224
+tests plus lint, configuration, OpenAPI, and Compose checks. Documentation
+conventions passed. Corrected-head CI/review and hosted v67 verification remain
 pending. No valid saved plan is evidenced.
 
 ## Teardown

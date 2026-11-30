@@ -70,7 +70,9 @@ provider schema checks, and policy as deterministic authority.
       provider-schema and security validators.
 - [x] Other model purposes retain their current structured-output behavior.
 - [x] Focused tests, `make verify`, and documentation conventions pass.
-- [x] Final-head CI passes all seven checks; automated review is pending.
+- [x] Prior head passed all seven checks; review caught missing health fixture
+      IDs, which are now constrained and mapped in the prompt. Re-run CI and
+      automated review on the corrected head.
 - [ ] After protected deployment, one new unapproved hosted v67 run is
       inspected using safe diagnostics and value-free saved-plan evidence only.
 - [ ] No customer approval, apply, or destroy occurs as part of this PR.
@@ -79,8 +81,9 @@ provider schema checks, and policy as deterministic authority.
 
 The compact Nova-specific schema is implemented. Focused tests pass (227
 tests), full `make verify` passes (2,224 tests plus lint, configuration,
-OpenAPI, and Compose checks), and documentation conventions pass. Final-head
-CI, review, deployment, and one post-deployment v67 hosted attempt remain. The
+OpenAPI, and Compose checks), and documentation conventions pass. Corrected
+head CI and review, deployment, and one post-deployment v67 hosted attempt
+remain. The
 schema is substantially smaller and avoids unsupported root keys and
 references, while generic resource arguments still permit nested JSON; the
 hosted result will determine whether that trade-off is sufficient. The v66 run
@@ -103,6 +106,11 @@ Final-head GitHub Actions run `46536225203` passed all seven checks.
   current request. Dynamic `arguments` remain open for provider-specific input.
 - Focused verification passed: 227 tests across gateway, generator, customer
   review, and plan-run suites.
+- Automated review found the compact health assertion schema omitted the two
+  required fixture identifiers. The schema now lists the exact RAG and
+  inference fixture IDs, the prompt maps each to its assertion kind, and the
+  generator regression checks both. Focused tests and full verification pass
+  again at this correction.
 - No new model request or AWS operation was made for this package.
 
 ## Evidence files produced
