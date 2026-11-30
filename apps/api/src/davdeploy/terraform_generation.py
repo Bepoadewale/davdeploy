@@ -477,7 +477,7 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "service. If unsupported_resource_types is present, those labels identify rejected proposal "
     "types; use a supported type only when it meets the same explicit requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v56"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v57"
 
 _REFERENCE_VALUE_TYPE_CATEGORIES = frozenset(
     {"resource_name", "aws_arn", "aws_queue_url", "https_url", "secret_reference", "other"}
@@ -872,11 +872,13 @@ _PLAN_ACCESS_GUIDANCE = {
 }
 _PLAN_ACCESS_FIELD_GUIDANCE = {
     ("aws_iam_role", "name"): (
-        "For this aws_iam_role, set arguments.name to one exact literal role name, such as "
-        "app-worker. Do not use name_prefix, an expression, wildcard, or ARN. If a declared "
-        "role policy refers to this role, use a typed resource_reference to this role's declared "
-        "name or id output with value_type resource_name. Preserve the role trust and permissions; "
-        "do not broaden planner access."
+        "For this aws_iam_role, set arguments.name to one exact literal string, such as "
+        "application-execution. arguments.name must not be a resource_reference, expression, "
+        "wildcard, ARN, or name_prefix. If an aws_iam_role_policy or "
+        "aws_iam_role_policy_attachment refers to this role, declare this role's name output as "
+        "{'name':'name','value_type':'resource_name'} and place the typed resource_reference "
+        "on that policy resource's role argument; never put a reference in the role's own name. "
+        "Keep the role trust, permissions, and path unchanged; do not broaden planner access."
     ),
 }
 _PLAN_ACCESS_VALIDATION_FEEDBACK = {

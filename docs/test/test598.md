@@ -69,11 +69,30 @@ references. No customer workload resource was created.
   OpenAPI snapshot, and Compose syntax checks passed. Documentation conventions
   and `git diff --check` passed.
 - PR #598 implementation commit, CI/review, protected exact-SHA deployment,
-  and post-deployment hosted v56 plan-only run are pending. Commit
+  and post-deployment hosted v56 plan-only run completed. Commit
   `bf181b5c4d5b917208b361d104c7ef99c3489037` passed all seven checks in GitHub
   Actions run `46389138003`; automated code review completed with no findings.
-  This evidence update will receive its own CI run. Do not claim a customer
-  workload was applied or certified.
+  The required evidence commit passed all seven checks in run `46389910441`;
+  PR #598 merged as `f856e1f8e7869cd78a968ca7bf410e7f1d9a5251`. Protected
+  plan `46391404202` and exact saved-plan apply `46392526412` succeeded; the
+  `terraform-apply` environment review was approved under standing
+  authorization, and migration verification succeeded. `/healthz` returned
+  HTTP 200. All six Lambda hashes matched the exact versioned S3 release ZIP
+  (`9490q2fU99072vwM1iy++6iVOE8ywTgGPi9T5kmPo9c=`).
+- Fresh unapproved review revision `90d1e301-d584-478e-8275-641b19a72d09`
+  preserves source-plan content digest
+  `fd5fe3df754750cbb62ab06c4d41c125d0aa3c12bb7304917f5ed3905f272d14`; its
+  state is `SUBMITTED`, `decision=null`, `UNEXECUTED_APPROVAL_ONLY`.
+- v56 plan-only run `2d5d0e48-8cb7-47ef-9b90-75ee15541cf9` failed before
+  CodeBuild/Terraform with `NOVA_GENERATION_FAILED` / `proposal_invalid`, two
+  attempts/one repair, 18,673 input tokens, 4,673 output tokens, 29,344 ms;
+  estimated cost unavailable. Sanitized feedback: `plan_access_profile_mismatch`,
+  `unsafe_resource_scope`, `aws_iam_role.arguments.name`. No raw proposal was
+  retrieved; no artifact or customer resources resulted. PR #599 addresses the
+  next bounded prompt repair; see `test599.md`.
+- No customer plan was approved or applied. This release and run do not prove
+  a valid composed plan, customer deployment, GPU readiness, or lifecycle
+  certification.
 
 ## Teardown
 
