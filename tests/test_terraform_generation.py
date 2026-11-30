@@ -18,6 +18,7 @@ from davdeploy.terraform_generation import (
     _API_GATEWAY_UNKNOWN_REFERENCE_OUTPUT_GUIDANCE,
     _API_GATEWAY_UNKNOWN_REFERENCE_OUTPUT_PRIORITY,
     _CREDENTIAL_LOCATION_GUIDANCE,
+    _EMPTY_RESOURCE_LIST_GUIDANCE,
     _GRAPH_VALIDATION_FEEDBACK,
     _HEALTH_PAYLOAD_SIZE_GUIDANCE,
     _HEALTH_TARGET_COMPATIBILITY_GUIDANCE,
@@ -1452,9 +1453,15 @@ def test_top_level_resources_shape_feedback_is_actionable_and_value_free():
     assert _validation_guidance("invalid", "resources") == _RESOURCE_LIST_GUIDANCE
 
 
-@pytest.mark.parametrize(("resource_count", "expected_code"), [(0, "too_short"), (201, "too_long")])
+@pytest.mark.parametrize(
+    ("resource_count", "expected_code", "expected_guidance"),
+    [
+        (0, "too_short", _EMPTY_RESOURCE_LIST_GUIDANCE),
+        (201, "too_long", _RESOURCE_LIST_GUIDANCE),
+    ],
+)
 def test_top_level_resources_count_feedback_exposes_only_contract_bound(
-    resource_count, expected_code
+    resource_count, expected_code, expected_guidance
 ):
     document = {
         "trusted_generation_context": {
@@ -1475,10 +1482,14 @@ def test_top_level_resources_count_feedback_exposes_only_contract_bound(
             "code": expected_code,
             "field": "resources",
             "issue": "resource_count",
-            "guidance": _RESOURCE_LIST_GUIDANCE,
+            "guidance": expected_guidance,
         }
     ]
-    assert "1 to 200" in str(feedback[0]["guidance"])
+    assert "1 to 200" in feedback[0]["guidance"]
+    if resource_count == 0:
+        assert "cannot be empty" in feedback[0]["guidance"]
+        assert "placeholder resource" in feedback[0]["guidance"]
+        assert "do not repeat an empty list" in NOVA_TERRAFORM_GENERATION_TASK
     failure = NovaTerraformGenerationFailed(
         "safe failure",
         attempt_count=1,
@@ -1497,6 +1508,17 @@ def test_top_level_resources_count_feedback_exposes_only_contract_bound(
         ),
     )
     assert wrong_field.validation_feedback == ()
+    wrong_guidance = NovaTerraformGenerationFailed(
+        "safe failure",
+        attempt_count=1,
+        usage=ModelUsage(),
+        evidence=(),
+        validation_feedback=(
+            {**feedback[0], "guidance": _RESOURCE_LIST_GUIDANCE},
+        ),
+    )
+    if resource_count == 0:
+        assert wrong_guidance.validation_feedback == ()
 
 
 def test_pydantic_list_length_codes_stay_generic_outside_resources():
