@@ -454,6 +454,7 @@ def rds_secret_grant_proposal(*, extra_lambda: bool = False, kms_key: str | None
             "role",
             "role",
             resource_type="aws_iam_role",
+            arguments={"name": "app-role"},
             outputs=({"name": "arn", "value_type": "aws_arn"},),
         ),
         resource(
@@ -502,6 +503,11 @@ def test_contract_accepts_typed_rds_secret_grant_and_compiles_exact_policy():
         '"Version":"2012-10-17"}'
     )
     assert blocks["aws_iam_role_policy"]["secret_access"]["name"] == "secret_access"
+    assert blocks["aws_iam_role_policy"]["secret_access"]["role"] == "app-role"
+    assert blocks["aws_iam_role_policy"]["secret_access"]["depends_on"] == [
+        "aws_iam_role.role",
+        "aws_rds_cluster.database",
+    ]
 
 
 @pytest.mark.parametrize(

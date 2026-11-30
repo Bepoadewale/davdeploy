@@ -30,10 +30,13 @@ part of this test.
 - Contract tests verify one declared Lambda role, one RDS cluster secret,
   default AWS-managed key use, and exact resource-tag-bound IAM compilation.
 - Provider validation tests verify the grant compiles only with trusted account
-  and region context.
+  and region context, and compiles the inline policy's `role` field to the
+  provider-required role name.
 - Saved-plan policy tests verify only the exact compiled policy bypasses the
   generic secret-read denial; changed actions, uninspected managed-policy
   attachments, and pre-existing role updates are denied.
+- The saved plan must show the newly created role as the policy recipient;
+  wrong recipients are denied.
 - Full `make verify`: 2,213 passed; Ruff, Actions configuration, OpenAPI, and
   Compose syntax passed. Documentation conventions and diff checks passed.
   Required CI, code review, protected release, and the next hosted plan-only

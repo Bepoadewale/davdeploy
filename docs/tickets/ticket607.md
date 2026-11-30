@@ -53,8 +53,8 @@ weakening plan policy or inventing secret values.
 - [x] Keep secret-value reads denied for arbitrary principals, resources,
       actions, and secret outputs; fail closed on unknown or mismatched links.
 - [x] Add positive and negative regression tests, including unbound grants,
-      extra actions, shared roles, customer-managed keys, and missing trusted
-      account/region context.
+      extra actions, wrong recipients, shared roles, managed-policy attachments,
+      pre-existing roles, customer-managed keys, and missing trusted context.
 - [x] Bump Nova guidance to v63 after the deterministic contract was added.
 - [ ] Record the next fresh same-digest plan-only run after deployment; do not
       approve or apply a customer workload.
@@ -85,7 +85,9 @@ weakening plan policy or inventing secret values.
   saved-plan policy, generation, plan-run, and customer-review suites.
 - Full `make verify`: 2,213 passed; Ruff, Actions configuration, OpenAPI, and
   Compose syntax passed. Documentation conventions and `git diff --check`
-  passed. Required PR CI, code review, protected release, and one fresh v63
+  passed. Automated review found two P1 issues (role-name compilation and
+  saved-plan recipient binding); both are addressed with regression coverage.
+  Required PR CI, follow-up review, protected release, and one fresh v63
   hosted plan-only result remain pending.
 
 ## Evidence files produced

@@ -616,6 +616,9 @@ def _validate_rds_managed_secret_access(
             or role.resource_type != "aws_iam_role"
             or role_reference.output_name != "arn"
             or role_reference.value_type != "aws_arn"
+            or not isinstance(role.arguments.get("name"), str)
+            or not role.arguments.get("name")
+            or "name_prefix" in role.arguments
         ):
             raise ValueError("RDS-managed secret access must target one declared Lambda role")
         secret_reference = grant.secret_reference
@@ -738,6 +741,24 @@ def terraform_resource_blocks(
         if compiled_grant is not None:
             block["policy"] = compiled_grant
             block["name"] = resource.name
+            policy_object = RdsManagedSecretAccess.model_validate(
+                resource.arguments["policy"]
+            )
+            role_reference = ResourceReference.model_validate(resource.arguments["role"])
+            role = by_id[role_reference.resource_id]
+            database = by_id[policy_object.secret_reference.resource_id]
+            block["role"] = role.arguments["name"]
+            dependencies = [
+                f"{by_id[resource_id].resource_type}.{by_id[resource_id].name}"
+                for resource_id in dict.fromkeys(
+                    (
+                        *resource.depends_on,
+                        role.resource_id,
+                        database.resource_id,
+                    )
+                )
+            ]
+            block["depends_on"] = dependencies
         if resource.resource_type == "aws_apigatewayv2_route":
             target_reference = resource.arguments.get("target")
             if (

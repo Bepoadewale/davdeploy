@@ -120,7 +120,7 @@ POLICY_CRITICAL_UNKNOWN_PATHS: dict[str, tuple[tuple[str, ...], ...]] = {
     ),
     "aws_iam_policy": (("policy",),),
     "aws_iam_role": (("assume_role_policy",),),
-    "aws_iam_role_policy": (("policy",),),
+    "aws_iam_role_policy": (("name",), ("role",), ("policy",)),
     "aws_ecr_repository": (
         ("image_tag_mutability",),
         ("image_scanning_configuration", "scan_on_push"),
@@ -1684,6 +1684,7 @@ def _check_iam(
     document: dict[str, Any],
 ) -> None:
     expected_secret_grants: dict[str, dict[str, Any]] = {}
+    expected_secret_grant_roles: dict[str, str] = {}
     grant_role_ids: set[str] = set()
     grant_role_policy_addresses: dict[str, str] = {}
     compiled = terraform_resource_blocks(
@@ -1700,6 +1701,18 @@ def _check_iam(
                 grant_role_policy_addresses[role_reference["resource_id"]] = (
                     f"aws_iam_role_policy.{resource.name}"
                 )
+                role_resource = next(
+                    (
+                        item
+                        for item in proposal.resources
+                        if item.resource_id == role_reference["resource_id"]
+                        and item.resource_type == "aws_iam_role"
+                    ),
+                    None,
+                )
+                role_name = role_resource.arguments.get("name") if role_resource else None
+                if isinstance(role_name, str) and role_name:
+                    expected_secret_grant_roles[f"aws_iam_role_policy.{resource.name}"] = role_name
             expected_secret_grants[f"aws_iam_role_policy.{resource.name}"] = json.loads(
                 compiled[resource.resource_type][resource.name]["policy"]
             )
@@ -1764,6 +1777,7 @@ def _check_iam(
                         kind == "aws_iam_role_policy"
                         and address in expected_secret_grants
                         and policy == expected_secret_grants[address]
+                        and values.get("role") == expected_secret_grant_roles.get(address)
                     ),
                 )
         if kind == "aws_iam_role":
