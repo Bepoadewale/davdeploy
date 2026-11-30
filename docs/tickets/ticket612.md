@@ -70,9 +70,8 @@ provider schema checks, and policy as deterministic authority.
       provider-schema and security validators.
 - [x] Other model purposes retain their current structured-output behavior.
 - [x] Focused tests, `make verify`, and documentation conventions pass.
-- [x] Prior head passed all seven checks; review caught missing health fixture
-      IDs, which are now constrained and mapped in the prompt. Re-run CI and
-      automated review on the corrected head.
+- [x] Corrected head passes all seven CI checks and automated review has no
+      findings. The earlier fixture-ID finding is fixed.
 - [ ] After protected deployment, one new unapproved hosted v67 run is
       inspected using safe diagnostics and value-free saved-plan evidence only.
 - [ ] No customer approval, apply, or destroy occurs as part of this PR.
@@ -82,15 +81,16 @@ provider schema checks, and policy as deterministic authority.
 The compact Nova-specific schema is implemented. Focused tests pass (227
 tests), full `make verify` passes (2,224 tests plus lint, configuration,
 OpenAPI, and Compose checks), and documentation conventions pass. Corrected
-head CI and review, deployment, and one post-deployment v67 hosted attempt
-remain. The
-schema is substantially smaller and avoids unsupported root keys and
+head CI and review pass. Protected deployment and one post-deployment v67
+hosted attempt remain. The schema is substantially smaller and avoids
+unsupported root keys and
 references, while generic resource arguments still permit nested JSON; the
 hosted result will determine whether that trade-off is sufficient. The v66 run
 remains failed and will not be retried. No valid customer saved plan is
 currently verified.
 
-Final-head GitHub Actions run `46536225203` passed all seven checks.
+Corrected final-head GitHub Actions run `46537836588` passed all seven checks;
+automated review on commit `b0712d56` completed with no findings.
 
 ## Tests / validation performed
 

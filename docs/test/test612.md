@@ -56,8 +56,9 @@ omission before merge, and the compact schema was corrected. Full
 `GeneratedDeploymentProposal` and deterministic security/provider checks
 remain authoritative after parsing. Full `make verify` passed again: 2,224
 tests plus lint, configuration, OpenAPI, and Compose checks. Documentation
-conventions passed. Corrected-head CI/review and hosted v67 verification remain
-pending. No valid saved plan is evidenced.
+conventions passed. Corrected-head CI run `46537836588` passed all seven
+checks, and automated review on `b0712d56` completed with no findings. Hosted
+v67 verification remains pending. No valid saved plan is evidenced.
 
 ## Teardown
 
