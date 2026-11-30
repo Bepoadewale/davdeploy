@@ -38,9 +38,10 @@ version-only correction is deployed, so the run can be attributed to v49.
 
 ## Validation
 
-- Focused tests: pending.
-- Full `make verify`: pending.
-- Docs conventions and diff checks: pending.
+- Focused generation/plan-run/review tests: 186 passed.
+- Full `make verify`: 2,147 passed; Ruff, Actions configuration, OpenAPI
+  snapshot, and Compose syntax passed.
+- Docs conventions and `git diff --check`: passed.
 - Final-head GitHub CI and review: pending.
 - Protected deployment and one fresh unapproved v49 plan-only attempt:
   pending.

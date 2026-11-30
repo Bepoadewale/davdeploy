@@ -40,9 +40,9 @@ so telemetry identifies the exact prompt that ran.
 
 ## Acceptance criteria
 
-- [ ] Prompt version is v49 and all relevant tests assert the same value.
-- [ ] Focused tests, full `make verify`, docs conventions, diff checks, all
-  seven GitHub checks, and current-head review pass.
+- [x] Prompt version is v49 and all relevant tests assert the same value.
+- [x] Focused tests, full `make verify`, docs conventions, and diff checks pass.
+- [ ] All seven GitHub checks and current-head review pass.
 - [ ] PR merges and its exact control-plane SHA is protected-plan applied;
   health, migrations, and exact artifact/Lambda identity are verified.
 - [ ] One fresh v49 plan-only attempt is recorded. It remains unapproved and
@@ -51,7 +51,8 @@ so telemetry identifies the exact prompt that ran.
 
 ## Acceptance status
 
-- [ ] Implementation, local verification, CI, and review.
+- [x] Implementation and local verification.
+- [ ] CI and current-head review.
 - [ ] Protected deployment and v49 hosted result.
 
 ## Validation / evidence
@@ -60,7 +61,9 @@ See `docs/test/test591.md`.
 
 ## Tests / validation performed
 
-Pending implementation verification.
+Focused generation/plan-run/review tests: 186 passed. Full `make verify`:
+2,147 passed; Ruff, Actions configuration, OpenAPI, Compose syntax, docs
+conventions, and diff checks passed.
 
 ## Evidence files produced
 
