@@ -85,9 +85,9 @@ weakening plan policy or inventing secret values.
   saved-plan policy, generation, plan-run, and customer-review suites.
 - Full `make verify`: 2,213 passed; Ruff, Actions configuration, OpenAPI, and
   Compose syntax passed. Documentation conventions and `git diff --check`
-  passed. Automated review found two P1 issues (role-name compilation and
-  saved-plan recipient binding); both are addressed with regression coverage.
-  Required PR CI, follow-up review, protected release, and one fresh v63
+  passed. Automated review found P1 issues in role-name compilation and
+  saved-plan recipient/configuration binding; fixes and regression coverage
+  are pushed. Required PR CI, follow-up review, protected release, and one fresh v63
   hosted plan-only result remain pending.
 
 ## Evidence files produced

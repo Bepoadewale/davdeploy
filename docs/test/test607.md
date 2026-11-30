@@ -10,7 +10,7 @@ Repository: `Bepoadewale/davdeploy`
 Customer repository: Synthetic Nova validation scenario; source contents were
 not retrieved.
 
-Commit: `e48948642aa8c37303ab3e2cebcca7a1ae92e653` (implementation); based on
+Commit: `f86a70642534d230583e57f902ac4a77ec713e51` (implementation); based on
 `219bd57e968a7e46019947bc408d62ac801fa55e` (merged PR #606).
 
 AWS account: `654654474502`
@@ -36,7 +36,8 @@ part of this test.
   generic secret-read denial; changed actions, uninspected managed-policy
   attachments, and pre-existing role updates are denied.
 - The saved plan must show the newly created role as the policy recipient;
-  wrong recipients are denied.
+  both a wrong resolved recipient and a mismatched Terraform configuration
+  expression are denied.
 - Full `make verify`: 2,213 passed; Ruff, Actions configuration, OpenAPI, and
   Compose syntax passed. Documentation conventions and diff checks passed.
   Required CI, code review, protected release, and the next hosted plan-only
