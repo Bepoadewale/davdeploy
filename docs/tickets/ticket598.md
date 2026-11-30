@@ -91,8 +91,10 @@ generated references.
       syntax), documentation conventions, and `git diff --check` pass.
 - [x] PR #598 final implementation commit `bf181b5c` passed all seven checks
       in run `46389138003`; automated code review completed with no findings.
-- [ ] Protected release verification.
-- [ ] Hosted v56 plan-only evidence and follow-up acceptance status.
+- [x] Protected release verification.
+- [x] Hosted v56 plan-only result recorded with no customer decision, apply,
+      destroy, or workload claim; a separate safe policy-profile failure led to
+      PR #599.
 
 ## Tests / validation performed
 
@@ -101,8 +103,21 @@ generated references.
   configuration parsed. Documentation conventions and diff checks passed.
 - GitHub Actions CI/review passed for `bf181b5c`; run `46389138003`, all
   seven checks. Automated review completed with no findings. The required
-  evidence update is a separate documentation commit and will receive its own
-  CI run. Hosted v56 plan-only result remains pending deployment.
+  evidence update passed all seven checks in run `46389910441`; PR #598 merged
+  as `f856e1f8e7869cd78a968ca7bf410e7f1d9a5251`. Protected plan
+  `46391404202` and exact saved-plan apply `46392526412` succeeded; the
+  `terraform-apply` environment review was approved under standing
+  authorization. Migration verification succeeded, `/healthz` returned HTTP
+  200, and all six control-plane Lambda hashes matched the exact merged-SHA
+  release ZIP (`9490q2fU99072vwM1iy++6iVOE8ywTgGPi9T5kmPo9c=`).
+- Hosted v56 plan-only run `2d5d0e48-8cb7-47ef-9b90-75ee15541cf9` failed
+  before CodeBuild/Terraform after two attempts/one semantic repair (18,673
+  input tokens, 4,673 output tokens, 29,344 ms; estimated cost unavailable).
+  Sanitized feedback is `plan_access_profile_mismatch`, category
+  `unsafe_resource_scope`, resource `aws_iam_role`, field `name`. No raw
+  proposal was retrieved; no artifact, plan, apply, or workload resources
+  resulted. The revision remains submitted with no decision. PR #599 records
+  the next bounded prompt repair.
 
 ## Evidence files produced
 
