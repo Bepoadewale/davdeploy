@@ -74,9 +74,11 @@ Record final CI/review, protected release evidence, and one v59 plan-only
 result here. No customer workload is approved, applied, or certified.
 
 PR #601 implementation head `6e3837f6d36a955bdb307364a8f90c10c398f80d`
-passed all seven checks in run `46412575563`, including hosted `local-e2e` and
-cloud-contract checks. Automated review found no issues. The PR evidence-file
-update and merged-main run remain pending.
+passed all seven checks in run `46412575563`; automated review found no issues.
+The final evidence head `56f54f514ef372eb54f7cc762315586fc68d7453` also passed
+all seven checks in `46413515199`, including hosted `local-e2e` and
+cloud-contract checks. Final automated review found no issues. Merge and
+merged-main CI remain pending.
 
 ## Teardown
 
