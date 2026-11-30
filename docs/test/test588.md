@@ -59,7 +59,19 @@ behavior are unchanged.
 - Documentation conventions and `git diff --check`: passed.
 - GitHub Actions run `46322408366` passed all seven checks on head `a524aa70`;
   automated review completed with no findings.
-- Protected deployment and one fresh v47 hosted plan-only result: pending.
+- Protected apply `46324375735` deployed exact merge
+  `570a132e668ae6d200d21c801a97ea141315101e`; saved-plan apply and migrations
+  passed. `/healthz` returned `{"status":"ok","product":"davdeploy"}`.
+  Six Lambdas are Active/Successful with code hash
+  `fzTUlhd4qPYq9LuxXYC32hEmqTzWKbnB8/WWV0jfPWI=`, matching the exact-SHA
+  45,519,648-byte S3 release ZIP streamed and hashed without local persistence.
+- A fresh v47 revision `131b0777-92f9-4089-b1b6-72c80d86a678` kept the same
+  digest, decision null, `UNEXECUTED_APPROVAL_ONLY`, and target account/region.
+  One run `14c518db-f5c0-48d4-bc55-9e22bccb50d3` failed before CodeBuild or
+  Terraform with only bounded `invalid` / `resources` guidance after two
+  attempts and one repair. It used 18,087 input tokens, 1,852 output tokens,
+  10,252 ms; cost unavailable. No artifact, plan, approval, apply, destroy, or
+  customer resources resulted. This is recorded as the trigger for PR #589.
 
 Never include raw proposals, plan/state values, credentials, or signed artifact
 URLs.
@@ -67,20 +79,21 @@ URLs.
 ## Commands executed
 
 - Authenticated, read-only CLI check of the workspace administrator, source plan
-  state, and fixed digest; created and submitted one fresh unapproved review
-  revision and queued one v46 plan-only request.
-- Retrieved only the bounded safe run status and generation diagnostics.
+  state, and fixed digest; created/submitted one fresh unapproved revision and
+  queued one v46 then one fresh v47 plan-only request.
+- Retrieved only bounded safe run status and generation diagnostics.
 - `PYTHONPATH=apps/api/src GITHUB_PR_NUMBER=588 /Users/adewale/Projects/davdeploy/.venv-pr399/bin/python -m pytest tests/test_terraform_generation.py -q`: 99 passed.
 - `GITHUB_PR_NUMBER=588 make verify PYTHON=/Users/adewale/Projects/davdeploy/.venv-pr399/bin/python VENV=/Users/adewale/Projects/davdeploy/.venv-pr399`: 2,143 passed; lint, configuration, OpenAPI, and Compose syntax passed.
 
 ## Teardown and boundary
 
-No teardown is needed. The v46 request did not create workload resources. This
-evidence does not claim a valid costed plan, customer deployment, operation,
-recovery, destroy, or certification.
+No teardown is needed. Neither v46 nor v47 created workload resources. The
+control plane release is deployed, but the hosted customer workflow still has
+no valid generated Terraform plan. This evidence does not claim a customer
+deployment, operation, recovery, destroy, or certification.
 
 ## Final boundary
 
-The new PR changes proposal repair feedback only. The v46 result remains a
+The PR changed proposal repair feedback only. The v47 result remains a
 generation failure and does not prove a hosted Terraform plan or customer
 workload behavior.

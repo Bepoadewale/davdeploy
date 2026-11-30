@@ -105,6 +105,13 @@ _UNKNOWN_RESOURCE_FIELD_GUIDANCE = (
     "Correct the indicated resources[*] field to match the typed deployment contract. Use the exact "
     "JSON type and allowed value for that field; preserve the declared resource IDs and trusted context."
 )
+_RESOURCE_LIST_GUIDANCE = (
+    "`resources` must be a JSON array containing 1 to 200 complete resource objects. Every object "
+    "requires `resource_id`, `resource_type`, `name`, `arguments`, and `rationale`; only `depends_on` "
+    "and `outputs` are optional. Do not wrap the array in another object or add undeclared fields. "
+    "Keep resource IDs and Terraform addresses unique, preserve every customer requirement, and use "
+    "literal JSON arguments with typed resource_reference objects for links."
+)
 _RESOURCE_OBJECT_SHAPE_GUIDANCE = {
     "missing": (
         "Each resources[*] item must be a complete object with required fields "
@@ -314,6 +321,9 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "resources or outputs. Apply this repair before other proposal changes. "
     + _API_GATEWAY_UNKNOWN_REFERENCE_OUTPUT_PRIORITY
     + " "
+    "When validation_feedback identifies the top-level `resources` field, return a JSON array of "
+    "1 to 200 complete resource objects using the exact required fields and optional fields "
+    "described below. Do not wrap the array or discard required customer behavior. "
     "Generate the smallest complete typed deployment proposal that satisfies the customer's "
     "explicit workload requirements, and set "
     "contract_version to 1.1. Use only "
@@ -429,7 +439,7 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "service. If unsupported_resource_types is present, those labels identify rejected proposal "
     "types; use a supported type only when it meets the same explicit requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v47"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v48"
 
 _REFERENCE_VALUE_TYPE_CATEGORIES = frozenset(
     {"resource_name", "aws_arn", "aws_queue_url", "https_url", "secret_reference", "other"}
@@ -877,6 +887,7 @@ _ALLOWED_FEEDBACK_GUIDANCE = frozenset(
         *_SECRET_REFERENCE_LOCATION_GUIDANCE.values(),
         _HEALTH_PAYLOAD_SIZE_GUIDANCE,
         _UNKNOWN_RESOURCE_FIELD_GUIDANCE,
+        _RESOURCE_LIST_GUIDANCE,
         *_RESOURCE_OBJECT_SHAPE_GUIDANCE.values(),
         _UNKNOWN_ARGUMENTS_FIELD_GUIDANCE,
         _UNKNOWN_OUTPUT_FIELD_GUIDANCE,
@@ -894,6 +905,8 @@ _ALLOWED_FEEDBACK_GUIDANCE = frozenset(
 )
 _ALLOWED_VALIDATION_ISSUES = frozenset(
     {
+        "resource_list_shape",
+        "resource_count",
         "forbidden_argument_key",
         "terraform_expression",
         "credential_value",
@@ -947,6 +960,13 @@ class NovaTerraformGenerationFailed(ModelGatewayUnavailable):
                 and isinstance(item.get("guidance"), str)
                 and item.get("guidance") in _ALLOWED_FEEDBACK_GUIDANCE
             )
+            safe_resource_count = (
+                isinstance(item, dict)
+                and item.get("code") in {"too_long", "too_short"}
+                and item.get("field") == "resources"
+                and item.get("issue") == "resource_count"
+                and item.get("guidance") == _RESOURCE_LIST_GUIDANCE
+            )
             if (
                 not isinstance(item, dict)
                 or not isinstance(item.get("code"), str)
@@ -954,6 +974,7 @@ class NovaTerraformGenerationFailed(ModelGatewayUnavailable):
                     item.get("code") in _ALLOWED_PYDANTIC_ERROR_CODES
                     or item.get("code") == "trusted_context_mismatch"
                     or safe_invalid
+                    or safe_resource_count
                 )
                 or not isinstance(item.get("field"), str)
                 or not _SAFE_FEEDBACK_FIELD.fullmatch(item["field"])
@@ -1342,9 +1363,14 @@ def _sanitize_pydantic_feedback(
         include_url=False, include_context=True, include_input=False
     )[:_MAX_VALIDATION_FEEDBACK]:
         code = str(item.get("type") or "invalid")
-        safe_code = code if code in _ALLOWED_PYDANTIC_ERROR_CODES else "invalid"
         safe_field = (
             _canonical_field_path(item.get("loc") or ())
+        )
+        resource_count_error = safe_field == "resources" and code in {"too_long", "too_short"}
+        safe_code = (
+            code
+            if code in _ALLOWED_PYDANTIC_ERROR_CODES or resource_count_error
+            else "invalid"
         )
         entry = {"code": safe_code, "field": safe_field}
         context = item.get("ctx") or {}
@@ -1738,6 +1764,11 @@ def _resource_feedback(code: str, field: str, cause: Any = None) -> tuple[str, s
 
 
 def _validation_issue(code: str, field: str, cause: Any = None) -> str | None:
+    if field == "resources":
+        if code in {"too_long", "too_short"}:
+            return "resource_count"
+        if code in {"invalid", "list_type", "tuple_type"}:
+            return "resource_list_shape"
     result = _resource_feedback(code, field, cause)
     if result:
         return result[0]
@@ -1754,6 +1785,8 @@ def _graph_feedback(code: str, field: str, cause: Any = None) -> tuple[str, str]
 def _validation_guidance(code: str, field: str, cause: Any = None) -> str | None:
     if code == "invalid":
         return _unknown_validation_guidance(field)
+    if field == "resources":
+        return _RESOURCE_LIST_GUIDANCE
     if field == "resources[*]" and code in _RESOURCE_OBJECT_SHAPE_GUIDANCE:
         return _RESOURCE_OBJECT_SHAPE_GUIDANCE[code]
     if code == "string_pattern_mismatch" and field == "resources[*].name":
@@ -1787,6 +1820,8 @@ def _validation_guidance(code: str, field: str, cause: Any = None) -> str | None
 def _unknown_validation_guidance(field: str) -> str:
     """Choose fixed guidance using only a canonical contract field path."""
 
+    if field == "resources":
+        return _RESOURCE_LIST_GUIDANCE
     if field == "resources[*].name":
         return _RESOURCE_NAME_GUIDANCE
     if field in {
