@@ -596,7 +596,7 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "service. If unsupported_resource_types is present, those labels identify rejected proposal "
     "types; use a supported type only when it meets the same explicit requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v65"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v66"
 
 _REFERENCE_VALUE_TYPE_CATEGORIES = frozenset(
     {"resource_name", "aws_arn", "aws_queue_url", "https_url", "secret_reference", "other"}
