@@ -74,3 +74,41 @@ failed run and submitted unapproved review as audit evidence.
 
 This failed plan-only generation does not prove a valid saved plan, customer
 deployment, GPU readiness, or lifecycle certification.
+
+## PR #603 release and v60 hosted follow-up
+
+- PR #603 merged as `e7d1cfb011bf161f9f07988d844391890ccd2bea`; merged-main
+  CI run `46431505699` passed all seven checks.
+- Protected Terraform plan `46432464366` succeeded for the exact merge SHA.
+  Its bounded summary showed seven in-place updates, no creates/deletes, and
+  one drift item on the Nova plan-only role's `inline_policy`. The reviewed
+  runner permissions remained scoped to plan artifacts/bootstrap endpoints;
+  the hosted certification flag remained false.
+- Protected exact-saved-plan apply `46433609133` succeeded after the required
+  `terraform-apply` environment reviewer gate was approved under standing
+  control-plane release authorization. Database migration verification
+  succeeded. `/healthz` returned HTTP 200.
+- Exact versioned release ZIP
+  `releases/serverless-control-plane/e7d1cfb011bf161f9f07988d844391890ccd2bea/davdeploy-control-plane.zip`
+  (version `Ck9XzoSDpKGNkw67Rtt5.AVqWkB7eI08`) has base64 SHA-256
+  `chFBz9chL7flZlhjEuchM8H8SNHBryzhNDPZJC5nTHw=`. All six control-plane
+  Lambda functions are Active/Successful and report that same code hash.
+- Authenticated workspace-admin CLI created and submitted fresh revision
+  `a0b450de-e904-4d09-ac12-3547b3f63953` from the same source plan. It has the
+  expected content digest
+  `fd5fe3df754750cbb62ab06c4d41c125d0aa3c12bb7304917f5ed3905f272d14`, state
+  `SUBMITTED`, no decision, and `UNEXECUTED_APPROVAL_ONLY` execution boundary.
+- Exactly one new hosted v60 plan-only run,
+  `a0b481ae-d8d8-4667-b7ca-61639d27d429`, failed during proposal validation
+  before CodeBuild/Terraform. It used two attempts/one repair, 20,554 input
+  tokens, 5,837 output tokens, 27,604 ms; model-cost estimate is unavailable.
+  Safe feedback reports `invalid_secret_reference_location` for a Lambda
+  `secret_reference` outside its allowed environment-variable location and an
+  `extra_forbidden` resource-object field. Fixed guidance directs the existing
+  typed reference to `environment[0].variables.DATABASE_SECRET_ARN`. The exact
+  rejected argument/object key was not exposed and is not inferred here.
+- No raw proposal, model response, plan artifact, Terraform plan, state,
+  CodeBuild build, or customer workload was retrieved or created. Preserve the
+  failed run and submitted unapproved revision as audit evidence. This result
+  does not demonstrate a valid saved plan, customer deployment, GPU readiness,
+  or lifecycle certification.
