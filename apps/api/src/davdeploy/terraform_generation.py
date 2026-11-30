@@ -112,6 +112,15 @@ _RESOURCE_LIST_GUIDANCE = (
     "Keep resource IDs and Terraform addresses unique, preserve every customer requirement, and use "
     "literal JSON arguments with typed resource_reference objects for links."
 )
+_EMPTY_RESOURCE_LIST_GUIDANCE = (
+    "`resources` cannot be empty; valid counts are 1 to 200, and the previous candidate contained "
+    "zero resource objects. Rebuild the "
+    "complete typed resource graph from the original customer requirements and include at least one "
+    "real supported resource that contributes to the requested behavior. Do not return `[]`, add a "
+    "placeholder resource, or drop a hard requirement. Preserve the trusted revision, account, "
+    "region, and context exactly. Each object requires `resource_id`, `resource_type`, `name`, "
+    "`arguments`, and `rationale`; only `depends_on` and `outputs` are optional."
+)
 _RESOURCE_OBJECT_SHAPE_GUIDANCE = {
     "missing": (
         "Each resources[*] item must be a complete object with required fields "
@@ -324,6 +333,9 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "When validation_feedback identifies the top-level `resources` field, return a JSON array of "
     "1 to 200 complete resource objects using the exact required fields and optional fields "
     "described below. Do not wrap the array or discard required customer behavior. "
+    "If the feedback code is `too_short` for `resources`, the prior candidate had no resource objects. "
+    "Rebuild the complete graph from the original customer requirements; do not repeat an empty list, "
+    "invent a placeholder, or omit a hard requirement. "
     "Generate the smallest complete typed deployment proposal that satisfies the customer's "
     "explicit workload requirements, and set "
     "contract_version to 1.1. Use only "
@@ -888,6 +900,7 @@ _ALLOWED_FEEDBACK_GUIDANCE = frozenset(
         _HEALTH_PAYLOAD_SIZE_GUIDANCE,
         _UNKNOWN_RESOURCE_FIELD_GUIDANCE,
         _RESOURCE_LIST_GUIDANCE,
+        _EMPTY_RESOURCE_LIST_GUIDANCE,
         *_RESOURCE_OBJECT_SHAPE_GUIDANCE.values(),
         _UNKNOWN_ARGUMENTS_FIELD_GUIDANCE,
         _UNKNOWN_OUTPUT_FIELD_GUIDANCE,
@@ -965,7 +978,12 @@ class NovaTerraformGenerationFailed(ModelGatewayUnavailable):
                 and item.get("code") in {"too_long", "too_short"}
                 and item.get("field") == "resources"
                 and item.get("issue") == "resource_count"
-                and item.get("guidance") == _RESOURCE_LIST_GUIDANCE
+                and item.get("guidance")
+                == (
+                    _EMPTY_RESOURCE_LIST_GUIDANCE
+                    if item.get("code") == "too_short"
+                    else _RESOURCE_LIST_GUIDANCE
+                )
             )
             if (
                 not isinstance(item, dict)
@@ -1786,6 +1804,8 @@ def _validation_guidance(code: str, field: str, cause: Any = None) -> str | None
     if code == "invalid":
         return _unknown_validation_guidance(field)
     if field == "resources":
+        if code == "too_short":
+            return _EMPTY_RESOURCE_LIST_GUIDANCE
         return _RESOURCE_LIST_GUIDANCE
     if field == "resources[*]" and code in _RESOURCE_OBJECT_SHAPE_GUIDANCE:
         return _RESOURCE_OBJECT_SHAPE_GUIDANCE[code]
