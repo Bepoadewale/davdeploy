@@ -127,12 +127,19 @@ _RESOURCE_LIST_GUIDANCE = (
 )
 _EMPTY_RESOURCE_LIST_GUIDANCE = (
     "`resources` cannot be empty; valid counts are 1 to 200, and the previous candidate contained "
-    "zero resource objects. Rebuild the "
-    "complete typed resource graph from the original customer requirements and include at least one "
-    "real supported resource that contributes to the requested behavior. Do not return `[]`, add a "
-    "placeholder resource, or drop a hard requirement. Preserve the trusted revision, account, "
-    "region, and context exactly. Each object requires `resource_id`, `resource_type`, `name`, "
-    "`arguments`, and `rationale`; only `depends_on` and `outputs` are optional."
+    "zero resource objects. Rebuild the complete typed resource graph from the original customer "
+    "requirements. For a workload that explicitly requires asynchronous processing, this is one "
+    "valid resource object shape: "
+    '`{"resource_id":"queue","resource_type":"aws_sqs_queue","name":"work_queue",'
+    '"arguments":{"name":"nova-example-work-queue"},'
+    '"rationale":"Provides the required asynchronous work queue."}`. '
+    "Use this example only when an asynchronous queue is an approved requirement; otherwise choose "
+    "the first real supported resource that contributes to the approved workload. Adapt the IDs, "
+    "names, and arguments to that plan and include every resource needed for the full behavior. Do "
+    "not return `[]`, add a placeholder resource, copy an unrelated example resource, or drop a hard "
+    "requirement. Preserve the trusted revision, account, region, and context exactly. Each object "
+    "requires `resource_id`, `resource_type`, `name`, `arguments`, and `rationale`; only `depends_on` "
+    "and `outputs` are optional."
 )
 _RESOURCE_OBJECT_SHAPE_GUIDANCE = {
     "missing": (
@@ -580,7 +587,7 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "service. If unsupported_resource_types is present, those labels identify rejected proposal "
     "types; use a supported type only when it meets the same explicit requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v63"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v64"
 
 _REFERENCE_VALUE_TYPE_CATEGORIES = frozenset(
     {"resource_name", "aws_arn", "aws_queue_url", "https_url", "secret_reference", "other"}
