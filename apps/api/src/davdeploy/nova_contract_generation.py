@@ -14,6 +14,8 @@ from davdeploy.generated_deployment_contract import (
 from davdeploy.model_gateway import ModelGatewayUnavailable, model_input_digest
 
 _RESOURCE_ID = re.compile(r"^[a-z][a-z0-9-]{0,23}$")
+_TERRAFORM_RESOURCE_NAME = re.compile(r"^[a-z][a-z0-9_]{0,62}$")
+_SAFE_SOURCE_RESOURCE_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,125}$")
 _OUTPUT_PATH = re.compile(GENERATED_OUTPUT_PATH_PATTERN)
 _LAMBDA_SECRET_ARN_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,62}_SECRET_ARN$")
 _SAFE_SOURCE_ID = re.compile(r"^[A-Za-z][A-Za-z0-9 _.-]{0,63}$")
@@ -94,6 +96,101 @@ def normalize_generated_resource_ids(output: Any) -> Any:
         if isinstance(assumption, dict) and isinstance(assumption.get("resource_id"), str):
             value = assumption["resource_id"]
             assumption["resource_id"] = mapping.get(value, value)
+    return normalized
+
+
+def normalize_generated_resource_names(output: Any) -> Any:
+    """Repair safe Terraform local-name spelling without touching graph IDs.
+
+    Resource names are local Terraform labels; typed references, dependencies,
+    health targets, and cost assumptions use ``resource_id`` instead. Normalize
+    only simple ASCII case/hyphen spelling and resolve repaired-name collisions
+    deterministically. Malformed or sensitive-like values remain for strict
+    contract validation.
+    """
+    if not isinstance(output, dict) or not isinstance(output.get("resources"), list):
+        return output
+
+    resources = output["resources"]
+    resource_ids: list[str] = []
+    source_names: list[str] = []
+    resource_types: list[str] = []
+    for resource in resources:
+        if not isinstance(resource, dict):
+            return output
+        resource_id = resource.get("resource_id")
+        resource_type = resource.get("resource_type")
+        name = resource.get("name")
+        if (
+            not isinstance(resource_id, str)
+            or not _RESOURCE_ID.fullmatch(resource_id)
+            or not isinstance(resource_type, str)
+            or not re.fullmatch(r"aws_[a-z0-9_]{2,120}", resource_type)
+            or not isinstance(name, str)
+        ):
+            return output
+        resource_ids.append(resource_id)
+        resource_types.append(resource_type)
+        source_names.append(name)
+    if len(resource_ids) != len(set(resource_ids)):
+        return output
+
+    invalid_indexes = [
+        index
+        for index, name in enumerate(source_names)
+        if not _TERRAFORM_RESOURCE_NAME.fullmatch(name)
+    ]
+    if not invalid_indexes:
+        return output
+
+    normalized_names: dict[int, str] = {}
+    for index in invalid_indexes:
+        name = source_names[index]
+        if (
+            not _SAFE_SOURCE_RESOURCE_NAME.fullmatch(name)
+            or _SENSITIVE_SOURCE_ID.search(name)
+            or _ACCOUNT_NUMBER.search(name)
+        ):
+            return output
+        slug = re.sub(r"_+", "_", name.lower().replace("-", "_")).strip("_")
+        if not slug or not slug[0].isalpha():
+            return output
+        normalized_names[index] = slug[:63].rstrip("_")
+
+    occupied: dict[str, set[str]] = {}
+    for index, name in enumerate(source_names):
+        if index in normalized_names:
+            continue
+        occupied.setdefault(resource_types[index], set()).add(name)
+
+    for index in sorted(
+        invalid_indexes,
+        key=lambda item: (resource_types[item], resource_ids[item]),
+    ):
+        resource_type = resource_types[index]
+        name = normalized_names[index]
+        used = occupied.setdefault(resource_type, set())
+        if name in used:
+            suffix_source = hashlib.sha256(resource_ids[index].encode("utf-8")).hexdigest()
+            candidate = None
+            for suffix_length in range(6, len(suffix_source) + 1, 2):
+                suffix = "_" + suffix_source[:suffix_length]
+                prefix = name[: 63 - len(suffix)].rstrip("_")
+                if not prefix:
+                    break
+                candidate = prefix + suffix
+                if candidate not in used:
+                    break
+                candidate = None
+            if candidate is None:
+                return output
+            name = candidate
+        normalized_names[index] = name
+        used.add(name)
+
+    normalized = copy.deepcopy(output)
+    for index, name in normalized_names.items():
+        normalized["resources"][index]["name"] = name
     return normalized
 
 
