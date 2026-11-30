@@ -53,10 +53,10 @@ terminal diagnostics so Nova and operators receive actionable, safe feedback.
 
 ## Acceptance criteria
 
-- [ ] Terminal diagnostics retain fixed field-specific guidance from the
+- [x] Terminal diagnostics retain fixed field-specific guidance from the
   allowlist without exposing raw proposal values.
-- [ ] Generic fallback and unsupported resource feedback remain unchanged.
-- [ ] Focused tests, full `make verify`, docs conventions, and diff checks pass.
+- [x] Generic fallback and unsupported resource feedback remain unchanged.
+- [x] Focused tests, full `make verify`, docs conventions, and diff checks pass.
 - [ ] Final-head CI/review pass; exact merged-SHA deployment is verified; one
   fresh unapproved hosted v54 plan-only result is recorded.
 - [ ] No customer workload is approved, applied, or certified by this package.
@@ -69,15 +69,19 @@ records and protected local files.
 
 ## Acceptance status
 
-- [ ] Implementation and local validation complete.
+- [x] Implementation and local validation complete.
 - [ ] Final-head CI and review pass.
 - [ ] Protected deployment and exact release identity verified.
 - [ ] Fresh hosted v54 plan-only result recorded.
 
 ## Tests / validation performed
 
-- Bootstrap documentation conventions and diff checks: pending.
-- Focused tests, full verification, and hosted checks: pending implementation.
+- Focused generation/run/review suites: 191 passed, one existing Starlette
+  deprecation warning.
+- Full `make verify`: 2,172 passed; Ruff, Actions configuration, OpenAPI
+  snapshot, and Compose configuration passed. No Compose services were
+  started.
+- Documentation conventions and `git diff --check`: passed.
 
 ## Evidence files produced
 
