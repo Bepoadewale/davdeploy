@@ -64,14 +64,17 @@ and all six Lambda package hashes match the exact merged-SHA artifact.
   sensitivity, and type before a plan can be produced.
 - [x] Generation versioning and tests accurately identify the changed behavior
   as v50.
-- [ ] Focused tests, full verification, documentation checks, CI, and review pass.
+- [x] Focused tests, full verification, and documentation checks pass.
+- [ ] Final-head CI and review pass.
 - [ ] A fresh post-deployment plan-only run is recorded; no customer approval or
   apply occurs in this PR.
 
 ## Acceptance status
 
 - [x] Narrow normalization and negative cases are implemented; focused and full local verification pass.
-- [ ] Current-head CI/review and protected v50 deployment are verified.
+- [x] Implementation-head CI `46338202731` passed all seven checks on
+  `1b29f291bef14da9ba3a56c968169df4e7da323e`.
+- [ ] Final-head CI/review and protected v50 deployment are verified.
 - [ ] Hosted v50 plan-only outcome is recorded.
 
 ## Tests / validation performed

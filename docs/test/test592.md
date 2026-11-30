@@ -52,8 +52,10 @@ relational data, and jobs, so it is not an acceptable customer plan.
 - Full `make verify`: 2,156 passed; Ruff, Actions configuration, OpenAPI, and
   Compose syntax passed.
 - `GITHUB_PR_NUMBER=592 /Users/adewale/Projects/davdeploy/.venv-pr399/bin/python scripts/check_doc_conventions.py` and `git diff --check`: passed.
-- Current-head GitHub CI/review, protected v50 deployment, and a fresh v50
-  plan-only run: pending.
+- Implementation-head CI run `46338202731` passed all seven checks on commit
+  `1b29f291`; automated review is pending.
+- Final-head CI/review, protected v50 deployment, and a fresh v50 plan-only
+  run: pending.
 
 ## Teardown
 
