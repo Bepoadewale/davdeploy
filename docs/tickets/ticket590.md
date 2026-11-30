@@ -28,6 +28,9 @@ unchanged.
   plan, approval, apply, destroy, or customer resources resulted. Do not retry
   v48.
 - There are no active generated-plan runs in the synthetic validation project.
+- PR #590 has merged as `7c95fdab0b4cf85af9d36497ad310c4891a6b88b` and
+  deployed successfully. The follow-up v49 attempt is held because the prompt
+  version constant still reports v48; PR #591 corrects that telemetry label.
 
 ## Research / references used
 
@@ -60,15 +63,16 @@ unchanged.
   unchanged.
 - [x] Focused tests, full `make verify`, docs conventions, and diff checks
   pass. GitHub checks and current-head review remain pending.
-- [ ] After merge and protected deployment, one fresh unapproved v49
-  plan-only result is recorded. No customer plan decision or apply is made
-  without presenting the exact costed plan to the user.
+- [ ] After the prompt-version correction is merged and deployed, one fresh
+  unapproved v49 plan-only result is recorded. No customer plan decision or
+  apply is made without presenting the exact costed plan to the user.
 
 ## Acceptance status
 
 - [x] Implementation and local verification.
 - [ ] CI and current-head review.
-- [ ] Protected deployment and v49 hosted plan-only result.
+- [x] PR #590 protected deployment completed. The v49 hosted run remains
+  pending the version correction in PR #591.
 
 ## Validation / evidence
 
