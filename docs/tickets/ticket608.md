@@ -45,34 +45,34 @@ formally documented completion of the existing Nova goal.
 
 ## Work planned for the PR
 
-- [ ] Replace the queued goal's title, vision, roadmap, and acceptance criteria
+- [x] Replace the queued goal's title, vision, roadmap, and acceptance criteria
       with the unified cloud platform engineering, governance, and operations
       framing requested by the user.
-- [ ] Add an evidence-aware current-state baseline without promoting source,
+- [x] Add an evidence-aware current-state baseline without promoting source,
       fixtures, plans, or narrow direct tests into hosted customer capability.
-- [ ] Define the eight integrated future phases and their acceptance criteria;
+- [x] Define the eight integrated future phases and their acceptance criteria;
       make advanced distributed GPU specialization conditional rather than a
       universal completion gate.
-- [ ] Preserve existing workload categories, security, authorization,
+- [x] Preserve existing workload categories, security, authorization,
       financial, lifecycle, evidence, and commercial requirements.
-- [ ] Preserve Nova as sole active priority and add a transition contract,
+- [x] Preserve Nova as sole active priority and add a transition contract,
       capability ledger, separate L4 project boundary, and learning/reporting
       requirements.
-- [ ] Validate docs conventions, references, scope, and diff; obtain required
+- [x] Validate docs conventions, references, scope, and diff; obtain required
       GitHub CI and review.
 
 ## Acceptance criteria
 
-- [ ] Existing file path and inbound references remain valid; requested title
+- [x] Existing file path and inbound references remain valid; requested title
       and exact queued status appear in the document.
-- [ ] DavDeploy remains one general-purpose composed platform, with AI as a
+- [x] DavDeploy remains one general-purpose composed platform, with AI as a
       native optional workload capability.
-- [ ] Eight revised phases include specific, evidence-based acceptance criteria.
-- [ ] Existing architecture/service coverage and useful technical requirements
+- [x] Eight revised phases include specific, evidence-based acceptance criteria.
+- [x] Existing architecture/service coverage and useful technical requirements
       remain preserved; advanced distributed GPU requirements are conditional.
-- [ ] Nova scope, handoff, code, branches, pull requests, workers, and operations
+- [x] Nova scope, handoff, code, branches, pull requests, workers, and operations
       are untouched by this documentation change.
-- [ ] Only the queued goal and this PR's documentation ticket change; no
+- [x] Only the queued goal and this PR's documentation ticket change; no
       application, infrastructure, frontend, hosted, or customer resources are
       changed.
 - [ ] Documentation validation and required PR CI pass; PR remains unmerged
@@ -80,10 +80,10 @@ formally documented completion of the existing Nova goal.
 
 ## Acceptance status
 
-- [ ] Documentation revision and evidence-aware capability audit complete.
-- [ ] Local documentation checks pass.
+- [x] Documentation revision and evidence-aware capability audit complete.
+- [x] Local documentation checks pass.
 - [ ] Required GitHub CI and review pass.
-- [ ] PR submitted; merge remains subject to the repository's review rules.
+- [x] Draft PR submitted; merge remains subject to the repository's review rules.
 
 ## Tests / validation performed
 
