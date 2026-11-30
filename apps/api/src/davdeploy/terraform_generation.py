@@ -48,6 +48,7 @@ from davdeploy.nova_contract_generation import (
     _API_GATEWAY_ID_CONSUMERS,
     bind_generation_context,
     normalize_api_gateway_id_reference,
+    normalize_api_gateway_integration_target,
     normalize_generated_resource_ids,
     normalize_generated_resource_names,
     normalize_lambda_http_response_target,
@@ -301,6 +302,15 @@ _API_GATEWAY_UNKNOWN_REFERENCE_OUTPUT_GUIDANCE = (
     "requirements. If this exact provider-supported shape cannot be established, report the "
     "limitation instead of inventing an output, changing the architecture, or weakening validation."
 )
+_API_GATEWAY_ROUTE_TARGET_GUIDANCE = (
+    "For an `aws_apigatewayv2_route`, set `arguments.target` to a typed "
+    "`resource_reference` to the declared `aws_apigatewayv2_integration` "
+    "resource's `id` output with `value_type: resource_name`, and declare that "
+    "output as `{'name':'id','value_type':'resource_name'}`. The trusted "
+    "compiler adds the fixed `integrations/` prefix. Do not put Terraform "
+    "interpolation or the `integrations/` prefix in the proposal, and do not "
+    "use a literal or undeclared integration."
+)
 _API_GATEWAY_UNKNOWN_REFERENCE_OUTPUT_PRIORITY = (
     "When validation_feedback reports `unknown_reference_output`, first inspect its exact "
     "`target_resource_type`, `consumer_resource_type`, and `reference_field_category`. Apply the "
@@ -385,6 +395,8 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "For http_response use max_response_bytes; for inference_response use minimum_response_bytes. "
     + _LAMBDA_HEALTH_ASSERTION_EXAMPLES
     + " "
+    + _API_GATEWAY_ROUTE_TARGET_GUIDANCE
+    + " "
     + _HEALTH_TARGET_COMPATIBILITY_GUIDANCE
     + " "
     "Use only the fixed fixture IDs allowed by the schema; "
@@ -465,7 +477,7 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "service. If unsupported_resource_types is present, those labels identify rejected proposal "
     "types; use a supported type only when it meets the same explicit requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v55"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v56"
 
 _REFERENCE_VALUE_TYPE_CATEGORIES = frozenset(
     {"resource_name", "aws_arn", "aws_queue_url", "https_url", "secret_reference", "other"}
@@ -1275,6 +1287,7 @@ class NovaTerraformGenerator:
                 normalized_output = normalize_generated_resource_ids(response.output)
                 normalized_output = normalize_generated_resource_names(normalized_output)
                 normalized_output = normalize_api_gateway_id_reference(normalized_output)
+                normalized_output = normalize_api_gateway_integration_target(normalized_output)
                 normalized_output = normalize_managed_lambda_secret_reference(normalized_output)
                 normalized_output = normalize_lambda_http_response_target(normalized_output)
                 proposal = GeneratedDeploymentProposal.model_validate(

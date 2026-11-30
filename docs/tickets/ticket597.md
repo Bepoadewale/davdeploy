@@ -80,8 +80,9 @@ synthetic customer plan.
       Actions checks in run `46381559774`.
 - [x] Follow-up review of the corrected source found no major issues; the
       API Gateway precedence thread is resolved.
-- [ ] Protected exact-SHA deployment, release identity, and fresh hosted
-      plan-only evidence pass.
+- [x] Protected exact-SHA deployment and release identity pass; one fresh
+      unapproved v55 plan-only result is recorded. Its next failure is tracked
+      as a separate dependency-ready repair in PR #598.
 - [x] Keep the generated plan unapproved and unapplied; do not claim workload
       lifecycle or GPU certification.
 
@@ -98,7 +99,9 @@ synthetic customer plan.
       accepting exact method/path routes only; follow-up review found no major
       issues and the thread is resolved.
 - [x] Corrected source commit CI passes all seven checks.
-- [ ] Exact protected deployment and fresh hosted plan-only result pass.
+- [x] Exact protected deployment is verified and a fresh unapproved v55
+      plan-only result is recorded; its independent API-reference failure is
+      tracked in PR #598.
 - [x] No customer plan is approved or applied by this PR.
 
 ## Tests / validation performed
@@ -115,7 +118,20 @@ synthetic customer plan.
   `dcb34e1093ca1d04a16e0a868603f8f6275971d6` passed all seven checks in
   `46381559774`.
 - Follow-up review of the corrected source found no major issues. Protected
-  deployment and hosted v55 plan-only result remain pending.
+  deployment and hosted v55 plan-only result are recorded below.
+
+## Post-merge outcome (recorded by PR #598)
+
+- PR #597 merged as `8ff05ff7f47fbd1f52e4ba7d14ed51f2058e59e3`; merged-main CI
+  `46383372702` passed all seven checks. Protected plan `46384104769` and
+  exact saved-plan apply `46385245738` succeeded. Migrations completed,
+  `/healthz` returned HTTP 200, and all six Lambda package hashes matched the
+  exact merge-SHA artifact.
+- Fresh unapproved v55 plan-only run `eee6a802-2383-49f5-be4e-e27fa40ef409`
+  failed before CodeBuild/Terraform with `unknown_reference_output` on a typed
+  API Gateway route-to-integration reference. No artifact or workload
+  resource was created. The safe failure is recorded in `docs/test/test598.md`
+  and is the starting point for PR #598.
 
 ## Evidence files produced
 

@@ -1,0 +1,85 @@
+# test598 — API Gateway integration target reference
+
+Date: 2026-11-30
+
+Execution type: Real hosted AWS plan-only generation failure followed by local
+validation. No customer workload apply was attempted.
+
+Repository: `Bepoadewale/davdeploy`
+
+Commit: implementation pending on draft PR #598.
+
+Customer repository: Synthetic Nova validation repository; source contents
+were not retrieved.
+
+Deployed baseline: PR #597 merge
+`8ff05ff7f47fbd1f52e4ba7d14ed51f2058e59e3`.
+
+AWS account: `654654474502`
+
+AWS region: `us-east-1`
+
+## Resources created
+
+None by the hosted v55 plan-only run. The control-plane release changed only
+the previously reviewed control-plane Lambda packages and scoped artifact
+references. No customer workload resource was created.
+
+## Commands executed
+
+- Protected workflow: verify the exact PR #597 merge-SHA plan/apply and exact
+  AWS release package identity; verify DB migration result and `/healthz`.
+- AWS read-only CLI: verify account identity, six control-plane Lambda hashes,
+  local Terraform monitor, and hosted Terraform-run concurrency.
+- Authenticated DavDeploy CLI: verify administrator role, same-account
+  connection setup, source-plan approval-required state, and prior run
+  history; create and submit one same-digest unapproved review revision and
+  queue one hosted v55 plan-only run.
+- Authenticated read-only CLI: retrieve only allowlisted validation
+  diagnostics. No raw proposal, saved plan, Terraform state, credentials, or
+  signed artifact reference was retrieved.
+
+## Observed result
+
+### PR #597 release and v55 baseline
+
+- Protected apply `46385245738` succeeded for exact merge SHA
+  `8ff05ff7f47fbd1f52e4ba7d14ed51f2058e59e3`; the saved plan was verified and
+  applied, and the DB migration step completed.
+- AWS caller was account `654654474502`. `/healthz` returned HTTP 200. All six
+  Lambda package hashes matched the versioned exact-commit artifact:
+  `AhNQErJiV2vEKsQqURrPdsJ0hBfDq0v+P5BvUd9bYDs=`.
+- Source plan `17caa57d-a5f1-4ab9-9f30-9eb1179789cb` remains
+  `APPROVAL_REQUIRED`, with no decision. Fresh same-digest review revision
+  `aa377e9c-8a07-4e73-9513-f21aa32c37f2` remains `SUBMITTED`,
+  `decision=null`, `UNEXECUTED_APPROVAL_ONLY`.
+- v55 run `eee6a802-2383-49f5-be4e-e27fa40ef409` failed before CodeBuild or
+  Terraform with `NOVA_GENERATION_FAILED` / `proposal_invalid`, prompt v55,
+  two attempts/one repair, 18,435 input tokens, 4,395 output tokens, 19,049
+  ms; estimated cost unavailable. Sanitized issue `unknown_reference_output`
+  identifies target category `api`, consumer category `api`, target type
+  `aws_apigatewayv2_integration`, consumer type `aws_apigatewayv2_route`, and
+  reference type `resource_name`. No artifact, plan, or workload resources
+  resulted.
+
+### PR #598 implementation and validation
+
+- Focused API Gateway normalization/compiler/generation/policy/run suites:
+  261 passed. Full `make verify`: 2,192 passed; Ruff, Actions configuration,
+  OpenAPI snapshot, and Compose syntax checks passed. Documentation conventions
+  and `git diff --check` passed.
+- PR #598 implementation commit, CI/review, protected exact-SHA deployment,
+  and post-deployment hosted v56 plan-only run are pending. Record those exact
+  results here. Do not claim a customer workload was applied or certified.
+
+## Teardown
+
+The v55 run created no workload resources or plan artifact; no workload
+teardown was needed. Keep its failed run and submitted unapproved revision as
+audit evidence.
+
+## Final boundary
+
+No customer plan was approved or applied. This evidence is not proof of a
+valid composed plan, customer deployment, GPU readiness, or lifecycle
+certification.

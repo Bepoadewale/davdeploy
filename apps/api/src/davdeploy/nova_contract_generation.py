@@ -300,6 +300,100 @@ def normalize_api_gateway_id_reference(output: Any) -> Any:
     return normalized
 
 
+def normalize_api_gateway_integration_target(output: Any) -> Any:
+    """Bind typed API Gateway v2 route targets to an integration's computed id.
+
+    A route target has fixed provider syntax around the integration identifier.
+    This normalizer repairs only a typed ``aws_apigatewayv2_route.target`` edge
+    to a declared ``aws_apigatewayv2_integration``. The provider schema later
+    validates the computed ``id`` output. Ambiguous or malformed graph shapes
+    are left unchanged for strict validation.
+    """
+    if not isinstance(output, dict) or not isinstance(output.get("resources"), list):
+        return output
+    resources = output["resources"]
+    resource_ids = [
+        resource.get("resource_id")
+        for resource in resources
+        if isinstance(resource, dict) and isinstance(resource.get("resource_id"), str)
+    ]
+    if (
+        len(resource_ids) != len(resources)
+        or len(resource_ids) != len(set(resource_ids))
+        or any(not _RESOURCE_ID.fullmatch(value) for value in resource_ids)
+    ):
+        return output
+    by_id = {resource["resource_id"]: resource for resource in resources}
+    route_targets: list[tuple[str, dict[str, Any]]] = []
+    output_targets: set[str] = set()
+    for route in resources:
+        if not isinstance(route, dict) or route.get("resource_type") != "aws_apigatewayv2_route":
+            continue
+        arguments = route.get("arguments")
+        reference = arguments.get("target") if isinstance(arguments, dict) else None
+        if (
+            not isinstance(reference, dict)
+            or set(reference) != {"kind", "resource_id", "output_name", "value_type"}
+            or reference.get("kind") != "resource_reference"
+            or reference.get("value_type") != "resource_name"
+            or not isinstance(reference.get("resource_id"), str)
+            or not isinstance(reference.get("output_name"), str)
+            or not _OUTPUT_PATH.fullmatch(reference["output_name"])
+        ):
+            continue
+        target_id = reference["resource_id"]
+        integration = by_id.get(target_id)
+        if not isinstance(integration, dict) or integration.get("resource_type") != "aws_apigatewayv2_integration":
+            continue
+        outputs = integration.get("outputs", [])
+        if not isinstance(outputs, list) or any(not isinstance(item, dict) for item in outputs):
+            continue
+        output_names = [item.get("name") for item in outputs]
+        if any(not isinstance(name, str) for name in output_names) or len(output_names) != len(
+            set(output_names)
+        ):
+            continue
+        id_outputs = [item for item in outputs if item.get("name") == "id"]
+        if id_outputs and (
+            len(id_outputs) != 1
+            or id_outputs[0].get("value_type") != "resource_name"
+            or id_outputs[0].get("sensitive", False) is not False
+        ):
+            continue
+        route_targets.append((target_id, reference))
+        if not id_outputs:
+            output_targets.add(target_id)
+
+    if not route_targets:
+        return output
+    if all(reference.get("output_name") == "id" for _, reference in route_targets) and not output_targets:
+        return output
+
+    normalized = copy.deepcopy(output)
+    normalized_by_id = {resource["resource_id"]: resource for resource in normalized["resources"]}
+    for target_id in output_targets:
+        target_outputs = normalized_by_id[target_id].setdefault("outputs", [])
+        target_outputs.append({"name": "id", "value_type": "resource_name"})
+    for route in normalized["resources"]:
+        if not isinstance(route, dict) or route.get("resource_type") != "aws_apigatewayv2_route":
+            continue
+        arguments = route.get("arguments")
+        reference = arguments.get("target") if isinstance(arguments, dict) else None
+        if (
+            isinstance(reference, dict)
+            and set(reference) == {"kind", "resource_id", "output_name", "value_type"}
+            and reference.get("kind") == "resource_reference"
+            and reference.get("resource_id") in output_targets | {
+                target_id for target_id, _ in route_targets
+            }
+            and isinstance(reference.get("output_name"), str)
+            and _OUTPUT_PATH.fullmatch(reference["output_name"])
+            and reference.get("value_type") == "resource_name"
+        ):
+            reference["output_name"] = "id"
+    return normalized
+
+
 def normalize_lambda_http_response_target(output: Any) -> Any:
     """Retarget a Lambda HTTP probe only through one exact declared API graph.
 
