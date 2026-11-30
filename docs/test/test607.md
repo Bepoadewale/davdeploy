@@ -10,7 +10,7 @@ Repository: `Bepoadewale/davdeploy`
 Customer repository: Synthetic Nova validation scenario; source contents were
 not retrieved.
 
-Commit: `f86a70642534d230583e57f902ac4a77ec713e51` (implementation); based on
+Commit: `959ce626c977747bcc755f27fe65c6e6a43fc553` (implementation); based on
 `219bd57e968a7e46019947bc408d62ac801fa55e` (merged PR #606).
 
 AWS account: `654654474502`
@@ -26,19 +26,22 @@ part of this test.
 ## Commands executed
 
 - Focused generated contract/provider/policy/generation/plan-run/review suites:
-  941 passed; one existing Starlette deprecation warning.
+  942 passed; one existing Starlette deprecation warning.
 - Contract tests verify one declared Lambda role, one RDS cluster secret,
   default AWS-managed key use, and exact resource-tag-bound IAM compilation.
 - Provider validation tests verify the grant compiles only with trusted account
   and region context, and compiles the inline policy's `role` field to the
-  provider-required role name.
+  provider-required role name. Ordinary typed numeric references remain typed
+  during schema validation.
 - Saved-plan policy tests verify only the exact compiled policy bypasses the
   generic secret-read denial; changed actions, uninspected managed-policy
   attachments, and pre-existing role updates are denied.
 - The saved plan must show the newly created role as the policy recipient;
   both a wrong resolved recipient and a mismatched Terraform configuration
   expression are denied.
-- Full `make verify`: 2,213 passed; Ruff, Actions configuration, OpenAPI, and
+- Explicit resource dependencies are merged with the grant's role/database
+  dependencies, so none can be overwritten.
+- Full `make verify`: 2,214 passed; Ruff, Actions configuration, OpenAPI, and
   Compose syntax passed. Documentation conventions and diff checks passed.
   Required CI, code review, protected release, and the next hosted plan-only
   run remain pending.

@@ -81,13 +81,14 @@ weakening plan policy or inventing secret values.
 
 ## Tests / validation performed
 
-- Focused tests: 941 passed across generated contract, provider validation,
+- Focused tests: 942 passed across generated contract, provider validation,
   saved-plan policy, generation, plan-run, and customer-review suites.
-- Full `make verify`: 2,213 passed; Ruff, Actions configuration, OpenAPI, and
+- Full `make verify`: 2,214 passed; Ruff, Actions configuration, OpenAPI, and
   Compose syntax passed. Documentation conventions and `git diff --check`
   passed. Automated review found P1 issues in role-name compilation and
-  saved-plan recipient/configuration binding; fixes and regression coverage
-  are pushed. Required PR CI, follow-up review, protected release, and one fresh v63
+  saved-plan recipient/configuration binding, plus P2 issues in dependency
+  merging and typed-reference provider validation. Fixes and regression
+  coverage are pushed. Required PR CI, follow-up review, protected release, and one fresh v63
   hosted plan-only result remain pending.
 
 ## Evidence files produced
