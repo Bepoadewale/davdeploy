@@ -48,6 +48,7 @@ from davdeploy.nova_contract_generation import (
     bind_generation_context,
     normalize_api_gateway_id_reference,
     normalize_generated_resource_ids,
+    normalize_generated_resource_names,
     normalize_managed_lambda_secret_reference,
     trusted_context,
     validate_generation_context,
@@ -459,7 +460,7 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "service. If unsupported_resource_types is present, those labels identify rejected proposal "
     "types; use a supported type only when it meets the same explicit requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v51"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v52"
 
 _REFERENCE_VALUE_TYPE_CATEGORIES = frozenset(
     {"resource_name", "aws_arn", "aws_queue_url", "https_url", "secret_reference", "other"}
@@ -1252,6 +1253,7 @@ class NovaTerraformGenerator:
 
             try:
                 normalized_output = normalize_generated_resource_ids(response.output)
+                normalized_output = normalize_generated_resource_names(normalized_output)
                 normalized_output = normalize_api_gateway_id_reference(normalized_output)
                 normalized_output = normalize_managed_lambda_secret_reference(normalized_output)
                 proposal = GeneratedDeploymentProposal.model_validate(
