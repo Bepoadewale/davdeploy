@@ -45,6 +45,7 @@ from davdeploy.model_gateway import (
     model_input_digest,
 )
 from davdeploy.nova_contract_generation import (
+    _API_GATEWAY_ID_CONSUMERS,
     bind_generation_context,
     normalize_api_gateway_id_reference,
     normalize_generated_resource_ids,
@@ -300,9 +301,12 @@ _API_GATEWAY_UNKNOWN_REFERENCE_OUTPUT_GUIDANCE = (
     "limitation instead of inventing an output, changing the architecture, or weakening validation."
 )
 _API_GATEWAY_UNKNOWN_REFERENCE_OUTPUT_PRIORITY = (
-    "When validation_feedback reports `unknown_reference_output` with both "
-    "`target_resource_category` and `consumer_resource_category` equal to `api`, first apply this "
-    "exact API Gateway v2 repair before changing other proposal fields: "
+    "When validation_feedback reports `unknown_reference_output`, first inspect its exact "
+    "`target_resource_type`, `consumer_resource_type`, and `reference_field_category`. Apply the "
+    "following API Gateway v2 repair only when the target is `aws_apigatewayv2_api`, the "
+    "consumer is a listed API Gateway v2 consumer, and the reference field is `api_id`. For all "
+    "other pairs, use only an output declared by that exact target resource and do not substitute "
+    "a different resource or guess an output: "
     + _API_GATEWAY_UNKNOWN_REFERENCE_OUTPUT_GUIDANCE
 )
 _HEALTH_TARGET_PAIR_GUIDANCE = {
@@ -460,7 +464,7 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "service. If unsupported_resource_types is present, those labels identify rejected proposal "
     "types; use a supported type only when it meets the same explicit requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v52"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v53"
 
 _REFERENCE_VALUE_TYPE_CATEGORIES = frozenset(
     {"resource_name", "aws_arn", "aws_queue_url", "https_url", "secret_reference", "other"}
@@ -1070,6 +1074,20 @@ class NovaTerraformGenerationFailed(ModelGatewayUnavailable):
                 category = item.get(category_field)
                 if isinstance(category, str) and category in _REFERENCE_RESOURCE_CATEGORIES:
                     sanitized[category_field] = category
+            for type_field in ("target_resource_type", "consumer_resource_type"):
+                resource_type = item.get(type_field)
+                if (
+                    isinstance(resource_type, str)
+                    and resource_type in _REFERENCE_RESOURCE_CATEGORY_BY_TYPE
+                ):
+                    sanitized[type_field] = resource_type
+            reference_field = item.get("reference_field_category")
+            if isinstance(reference_field, str) and reference_field in {
+                "api_id",
+                "rest_api_id",
+                "other",
+            }:
+                sanitized["reference_field_category"] = reference_field
             output_categories = item.get("declared_output_type_categories")
             if isinstance(output_categories, str):
                 categories = output_categories.split(",")
@@ -1425,8 +1443,10 @@ def _sanitize_pydantic_feedback(
             reference_categories = _unknown_reference_output_categories(normalized_output)
             entry.update(reference_categories)
             if (
-                reference_categories.get("target_resource_category") == "api"
-                and reference_categories.get("consumer_resource_category") == "api"
+                reference_categories.get("target_resource_type") == "aws_apigatewayv2_api"
+                and reference_categories.get("consumer_resource_type")
+                in _API_GATEWAY_ID_CONSUMERS
+                and reference_categories.get("reference_field_category") == "api_id"
             ):
                 entry["guidance"] = _API_GATEWAY_UNKNOWN_REFERENCE_OUTPUT_GUIDANCE
             elif "target_resource_category" in reference_categories and (
@@ -1752,6 +1772,16 @@ def _unknown_reference_output_categories(output: Any) -> dict[str, str]:
                     reference.get("value_type"), "other"
                 ),
             }
+            if target_type in _REFERENCE_RESOURCE_CATEGORY_BY_TYPE:
+                categories["target_resource_type"] = target_type
+            if consumer_type in _REFERENCE_RESOURCE_CATEGORY_BY_TYPE:
+                categories["consumer_resource_type"] = consumer_type
+            if isinstance(arguments, dict) and arguments.get("api_id") is reference:
+                categories["reference_field_category"] = "api_id"
+            elif isinstance(arguments, dict) and arguments.get("rest_api_id") is reference:
+                categories["reference_field_category"] = "rest_api_id"
+            else:
+                categories["reference_field_category"] = "other"
             if output_categories:
                 categories["declared_output_type_categories"] = ",".join(output_categories)
             return categories
