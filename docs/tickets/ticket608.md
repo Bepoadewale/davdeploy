@@ -58,8 +58,8 @@ formally documented completion of the existing Nova goal.
 - [x] Preserve Nova as sole active priority and add a transition contract,
       capability ledger, separate L4 project boundary, and learning/reporting
       requirements.
-- [x] Validate docs conventions, references, scope, and diff; obtain required
-      GitHub CI and review.
+- [x] Validate docs conventions, references, scope, and diff; submit the focused
+      PR for required CI and review.
 
 ## Acceptance criteria
 
@@ -75,15 +75,18 @@ formally documented completion of the existing Nova goal.
 - [x] Only the queued goal and this PR's documentation ticket change; no
       application, infrastructure, frontend, hosted, or customer resources are
       changed.
-- [ ] Documentation validation and required PR CI pass; PR remains unmerged
-      pending applicable human review/merge authorization.
+- [x] Documentation validation and all seven required GitHub Actions checks
+      pass. Automated Codex review found no issues. PR remains open and unmerged
+      pending any required human review/merge authorization.
 
 ## Acceptance status
 
 - [x] Documentation revision and evidence-aware capability audit complete.
 - [x] Local documentation checks pass.
-- [ ] Required GitHub CI and review pass.
-- [x] Draft PR submitted; merge remains subject to the repository's review rules.
+- [x] Required GitHub CI passed; automated review found no issues. Any required
+      human review/merge authorization remains pending.
+- [x] PR #608 is ready for review and remains unmerged subject to the
+      repository's review rules.
 
 ## Tests / validation performed
 
