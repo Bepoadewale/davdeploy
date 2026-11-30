@@ -8102,7 +8102,11 @@ class ProductService:
                 {
                     "path": "main.tf.json",
                     "purpose": "Nova-generated, typed AWS resource graph for review and offline validation.",
-                    "content": self.terraform_generator.terraform_json(generated.proposal),
+                    "content": self.terraform_generator.terraform_json(
+                        generated.proposal,
+                        expected_account_id=target.get("account_id"),
+                        region=target.get("region") or generated.proposal.requirements.region,
+                    ),
                 },
                 {
                     "path": "README.md",

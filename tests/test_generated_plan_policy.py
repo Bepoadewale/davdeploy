@@ -12,6 +12,8 @@ from davdeploy.generated_plan_policy import (
     _check_appconfig_bindings,
     _check_ecr_repositories,
     _check_ecs_express_pilot,
+    _check_iam,
+    _check_policy_critical_unknowns,
     _check_rds_final_snapshot_changes,
     _check_region,
     _check_vpc_topology,
@@ -1538,6 +1540,27 @@ def test_lambda_function_denies_unknown_safety_critical_settings(path):
 
     assert result.verdict == PlanPolicyVerdict.DENY
     assert "policy_critical_value_unknown" in {item.code for item in result.findings}
+
+
+def test_ordinary_inline_role_policy_may_use_provider_generated_name():
+    findings = []
+    _check_policy_critical_unknowns(
+        {
+            "resource_changes": [
+                {
+                    "type": "aws_iam_role_policy",
+                    "address": "aws_iam_role_policy.application",
+                    "change": {
+                        "after_unknown": {"name": True, "role": False, "policy": False}
+                    },
+                }
+            ]
+        },
+        findings,
+        proposal(),
+    )
+
+    assert "policy_critical_value_unknown" not in {item.code for item in findings}
 
 
 @pytest.mark.parametrize("environment_key", ["DB_PASSWORD", "API_KEY", "CLIENT_SECRET", "AUTH_TOKEN"])
@@ -7390,6 +7413,384 @@ def test_unbound_secrets_manager_value_reads_are_denied(action, resource_arn):
     )
     assert resource_arn not in finding.message
     assert "SecretValue" not in finding.message
+
+
+def test_only_exact_compiled_rds_secret_grant_avoids_generic_secret_read_denial():
+    from davdeploy.generated_deployment_contract import terraform_resource_blocks
+
+    secret = {
+        "kind": "resource_reference",
+        "resource_id": "database",
+        "output_name": "master_user_secret[0].secret_arn",
+        "value_type": "secret_reference",
+    }
+    role = {
+        "kind": "resource_reference",
+        "resource_id": "role",
+        "output_name": "arn",
+        "value_type": "aws_arn",
+    }
+    generated = GeneratedDeploymentProposal.model_validate(
+        {
+            "contract_version": "1.1",
+            "source_revision": "test-revision",
+            "context_digest": "a" * 64,
+            "requirements": {"region": REGION},
+            "resources": [
+                {
+                    "resource_id": "database",
+                    "resource_type": "aws_rds_cluster",
+                    "name": "database",
+                    "arguments": {"cluster_identifier": "app-database", "manage_master_user_password": True},
+                    "outputs": [{"name": "master_user_secret[0].secret_arn", "value_type": "secret_reference", "sensitive": True}],
+                    "rationale": "Stores application records.",
+                },
+                {
+                    "resource_id": "role",
+                    "resource_type": "aws_iam_role",
+                    "name": "role",
+                    "arguments": {"name": "app-role"},
+                    "outputs": [{"name": "arn", "value_type": "aws_arn"}],
+                    "rationale": "Runs the application.",
+                },
+                {
+                    "resource_id": "api",
+                    "resource_type": "aws_lambda_function",
+                    "name": "api",
+                    "arguments": {"role": role, "environment": [{"variables": {"DATABASE_SECRET_ARN": secret}}]},
+                    "rationale": "Reads its database credential.",
+                },
+                {
+                    "resource_id": "secret-access",
+                    "resource_type": "aws_iam_role_policy",
+                    "name": "secret_access",
+                    "arguments": {"role": role, "policy": {"kind": "rds_managed_secret_access", "secret_reference": secret}},
+                    "rationale": "Allows the API to retrieve its database credential.",
+                },
+            ],
+        }
+    )
+    compiled = terraform_resource_blocks(
+        generated, expected_account_id=ACCOUNT, region=REGION
+    )["aws_iam_role_policy"]["secret_access"]["policy"]
+    plan_resource = {
+        "address": "aws_iam_role_policy.secret_access",
+        "type": "aws_iam_role_policy",
+        "values": {"policy": compiled, "role": "app-role"},
+    }
+    role_resource = {
+        "address": "aws_iam_role.role",
+        "type": "aws_iam_role",
+        "values": {"name": "app-role"},
+    }
+    findings = []
+    new_role_plan = {
+        "resource_changes": [
+            {"address": "aws_iam_role.role", "change": {"actions": ["create"]}}
+        ],
+        "configuration": {
+            "root_module": {
+                "resources": [
+                    {
+                        "address": "aws_iam_role_policy.secret_access",
+                        "expressions": {"role": {"constant_value": "app-role"}},
+                    }
+                ]
+            }
+        },
+    }
+    _check_iam(
+        (role_resource, plan_resource), findings, ACCOUNT, REGION, generated, new_role_plan
+    )
+    assert "iam_secret_value_read_unbound" not in {item.code for item in findings}
+
+    plan_resource["values"]["role"] = "different-role"
+    findings = []
+    _check_iam(
+        (role_resource, plan_resource), findings, ACCOUNT, REGION, generated, new_role_plan
+    )
+    assert "iam_secret_value_read_unbound" in {item.code for item in findings}
+    plan_resource["values"]["role"] = "app-role"
+
+    wrong_configuration = json.loads(json.dumps(new_role_plan))
+    wrong_configuration["configuration"]["root_module"]["resources"][0]["expressions"]["role"]["constant_value"] = "different-role"
+    findings = []
+    _check_iam(
+        (role_resource, plan_resource),
+        findings,
+        ACCOUNT,
+        REGION,
+        generated,
+        wrong_configuration,
+    )
+    assert "iam_secret_value_read_unbound" in {item.code for item in findings}
+
+    changed_policy = json.loads(compiled)
+    changed_policy["Statement"][0]["Action"] = [
+        "secretsmanager:GetSecretValue",
+        "secretsmanager:BatchGetSecretValue",
+    ]
+    plan_resource["values"]["policy"] = json.dumps(changed_policy)
+    findings = []
+    _check_iam(
+        (role_resource, plan_resource), findings, ACCOUNT, REGION, generated, new_role_plan
+    )
+    assert "iam_secret_value_read_unbound" in {item.code for item in findings}
+
+    findings = []
+    _check_iam(
+        (
+            role_resource,
+            {
+                "address": "aws_iam_role_policy_attachment.extra",
+                "type": "aws_iam_role_policy_attachment",
+                "values": {
+                    "role": "app-role",
+                    "policy_arn": "arn:aws:iam::aws:policy/SecretsManagerReadWrite",
+                },
+            },
+        ),
+        findings,
+        ACCOUNT,
+        REGION,
+        generated,
+        new_role_plan,
+    )
+    assert "iam_secret_grant_role_managed_attachment_denied" in {
+        item.code for item in findings
+    }
+
+    findings = []
+    _check_iam(
+        (role_resource, plan_resource),
+        findings,
+        ACCOUNT,
+        REGION,
+        generated,
+        {
+            "resource_changes": [
+                {"address": "aws_iam_role.role", "change": {"actions": ["update"]}}
+            ]
+        },
+    )
+    assert "iam_secret_grant_role_must_be_new" in {item.code for item in findings}
+
+
+def rds_managed_secret_lambda_proposal():
+    role = {
+        "kind": "resource_reference",
+        "resource_id": "role",
+        "output_name": "arn",
+        "value_type": "aws_arn",
+    }
+    secret = {
+        "kind": "resource_reference",
+        "resource_id": "database",
+        "output_name": "master_user_secret[0].secret_arn",
+        "value_type": "secret_reference",
+    }
+    trust = json.dumps(
+        {
+            "Version": "2012-10-17",
+            "Statement": [{
+                "Effect": "Allow",
+                "Principal": {"Service": "lambda.amazonaws.com"},
+                "Action": "sts:AssumeRole",
+            }],
+        }
+    )
+    return GeneratedDeploymentProposal.model_validate(
+        {
+            "contract_version": "1.1",
+            "source_revision": "test-revision",
+            "context_digest": "a" * 64,
+            "requirements": {"region": REGION},
+            "resources": [
+                {
+                    "resource_id": "database",
+                    "resource_type": "aws_rds_cluster",
+                    "name": "database",
+                    "arguments": {
+                        "cluster_identifier": "app-database",
+                        "manage_master_user_password": True,
+                        "publicly_accessible": False,
+                        "storage_encrypted": True,
+                        "backup_retention_period": 7,
+                    },
+                    "outputs": [{
+                        "name": "master_user_secret[0].secret_arn",
+                        "value_type": "secret_reference",
+                        "sensitive": True,
+                    }],
+                    "rationale": "Stores application records.",
+                },
+                {
+                    "resource_id": "role",
+                    "resource_type": "aws_iam_role",
+                    "name": "role",
+                    "arguments": {"name": "app-role", "assume_role_policy": trust},
+                    "outputs": [{"name": "arn", "value_type": "aws_arn"}],
+                    "rationale": "Runs the application.",
+                },
+                {
+                    "resource_id": "api",
+                    "resource_type": "aws_lambda_function",
+                    "name": "api",
+                    "arguments": {
+                        **lambda_function_values(role=role),
+                        "environment": [{"variables": {"DATABASE_SECRET_ARN": secret}}],
+                    },
+                    "rationale": "Reads its database credential.",
+                },
+                {
+                    "resource_id": "secret-access",
+                    "resource_type": "aws_iam_role_policy",
+                    "name": "secret_access",
+                    "arguments": {
+                        "role": role,
+                        "policy": {"kind": "rds_managed_secret_access", "secret_reference": secret},
+                    },
+                    "rationale": "Allows the API to retrieve its database credential.",
+                },
+            ],
+        }
+    )
+
+
+def rds_managed_secret_lambda_plan(proposal_value):
+    from davdeploy.generated_deployment_contract import terraform_resource_blocks
+
+    role_trust = proposal_value.resources[1].arguments["assume_role_policy"]
+    compiled_policy = terraform_resource_blocks(
+        proposal_value, expected_account_id=ACCOUNT, region=REGION
+    )["aws_iam_role_policy"]["secret_access"]["policy"]
+    lambda_values = lambda_function_values(
+        role=None,
+        environment=[{"variables": {"DATABASE_SECRET_ARN": None}}],
+    )
+    resources = [
+        resource(
+            "aws_rds_cluster.database",
+            "aws_rds_cluster",
+            {
+                "cluster_identifier": "app-database",
+                "publicly_accessible": False,
+                "storage_encrypted": True,
+                "backup_retention_period": 7,
+                "master_user_secret": None,
+            },
+        ),
+        resource(
+            "aws_iam_role.role",
+            "aws_iam_role",
+            {"name": "app-role", "arn": None, "assume_role_policy": role_trust},
+        ),
+        resource("aws_lambda_function.api", "aws_lambda_function", lambda_values),
+        {
+            "address": "aws_iam_role_policy.secret_access",
+            "mode": "managed",
+            "type": "aws_iam_role_policy",
+            "values": {"name": "secret_access", "role": "app-role", "policy": compiled_policy},
+        },
+    ]
+    changes = [
+        change("aws_rds_cluster.database", "aws_rds_cluster"),
+        change("aws_iam_role.role", "aws_iam_role"),
+        change("aws_lambda_function.api", "aws_lambda_function", after=lambda_values,
+               after_unknown={"role": True, "environment": [{"variables": {"DATABASE_SECRET_ARN": True}}]}),
+        change("aws_iam_role_policy.secret_access", "aws_iam_role_policy"),
+    ]
+    document = plan(resources=resources, changes=changes)
+    document["configuration"].setdefault("root_module", {})["resources"] = [
+        {
+            "address": "aws_lambda_function.api",
+            "expressions": {
+                "role": {
+                    "references": ["aws_iam_role.role.arn", "aws_iam_role.role"]
+                },
+                "environment": {
+                    "references": [
+                        "aws_rds_cluster.database.master_user_secret[0].secret_arn",
+                        "aws_rds_cluster.database.master_user_secret[0]",
+                        "aws_rds_cluster.database.master_user_secret",
+                        "aws_rds_cluster.database",
+                    ]
+                },
+            },
+        },
+        {
+            "address": "aws_iam_role_policy.secret_access",
+            "expressions": {"role": {"constant_value": "app-role"}},
+        },
+    ]
+    return document
+
+
+def test_full_plan_evaluator_accepts_only_typed_new_role_and_rds_secret_unknowns():
+    proposal_value = rds_managed_secret_lambda_proposal()
+    document = rds_managed_secret_lambda_plan(proposal_value)
+
+    result = evaluate(document, proposal_value)
+
+    assert not {
+        "lambda_configuration_unknown",
+        "lambda_execution_role_scope_invalid",
+        "lambda_execution_role_binding_invalid",
+        "lambda_execution_role_trust_invalid",
+        "lambda_environment_unknown",
+        "lambda_environment_secret_key_denied",
+        "iam_secret_value_read_unbound",
+        "iam_secret_grant_role_must_be_new",
+    } & codes(result)
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    ["wrong_role_reference", "wrong_secret_reference", "extra_unknown_environment"],
+)
+def test_full_plan_evaluator_rejects_unbound_lambda_unknowns(mutation):
+    proposal_value = rds_managed_secret_lambda_proposal()
+    document = rds_managed_secret_lambda_plan(proposal_value)
+    lambda_config = document["configuration"]["root_module"]["resources"][0]
+    unknown = next(
+        item for item in document["resource_changes"]
+        if item["address"] == "aws_lambda_function.api"
+    )["change"]["after_unknown"]
+    if mutation == "wrong_role_reference":
+        lambda_config["expressions"]["role"]["references"] = ["aws_iam_role.other.arn"]
+    elif mutation == "wrong_secret_reference":
+        lambda_config["expressions"]["environment"]["references"] = [
+            "aws_rds_cluster.other.master_user_secret"
+        ]
+    else:
+        unknown["environment"][0]["variables"]["UNRELATED_TOKEN"] = True
+
+    result = evaluate(document, proposal_value)
+
+    assert "lambda_configuration_unknown" in codes(result)
+
+
+def test_full_plan_evaluator_rejects_bound_role_trusted_by_another_service():
+    proposal_value = rds_managed_secret_lambda_proposal()
+    document = rds_managed_secret_lambda_plan(proposal_value)
+    role = next(
+        item for item in document["planned_values"]["root_module"]["resources"]
+        if item["address"] == "aws_iam_role.role"
+    )
+    role["values"]["assume_role_policy"] = json.dumps(
+        {
+            "Version": "2012-10-17",
+            "Statement": [{
+                "Effect": "Allow",
+                "Principal": {"Service": ["lambda.amazonaws.com", "ec2.amazonaws.com"]},
+                "Action": "sts:AssumeRole",
+            }],
+        }
+    )
+
+    result = evaluate(document, proposal_value)
+
+    assert "lambda_execution_role_trust_invalid" in codes(result)
 
 
 def test_secrets_manager_metadata_read_remains_eligible():

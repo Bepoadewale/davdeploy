@@ -68,7 +68,8 @@ _RESOURCE_CREDENTIAL_EXAMPLE = (
     '`"manage_master_user_password":true`, declare the sensitive '
     '`"master_user_secret[0].secret_arn"` output with type `secret_reference`, and do not include '
     "`password` or `master_password` arguments. A Lambda may receive only the secret ARN through "
-    "an environment variable ending in `_SECRET_ARN`; do not embed a username/password in "
+    "an environment variable ending in `_SECRET_ARN`; a matching inline role policy may retrieve "
+    "that RDS-managed cluster secret through the exact typed grant below. do not embed a username/password in "
     "`DATABASE_URL`. If the required application cannot consume this safe reference, report the "
     "limitation instead of inventing a value or changing requirements. Exact reference shape "
     "(example only; include the provider's full required fields): "
@@ -81,7 +82,13 @@ _RESOURCE_CREDENTIAL_EXAMPLE = (
     '{"kind":"resource_reference","resource_id":"db",'
     '"output_name":"master_user_secret[0].secret_arn",'
     '"value_type":"secret_reference"}}}]}. The referenced resource ID '
-    "must be declared, and the output path and type must match exactly. "
+    "must be declared, and the output path and type must match exactly. For exactly one Lambda "
+    "consumer, also declare an aws_iam_role_policy whose `role` is a typed reference to that "
+    "Lambda execution role ARN and whose `policy` is exactly "
+    '{"kind":"rds_managed_secret_access","secret_reference":'
+    '{"kind":"resource_reference","resource_id":"db",'
+    '"output_name":"master_user_secret[0].secret_arn",'
+    '"value_type":"secret_reference"}}. DavDeploy compiles only this fixed grant; do not author policy statements. '
     "Use this only for database credentials; omit secret outputs and variables "
     "when the application does not need them. Never put a secret value or ARN string in the proposal. "
 )
@@ -275,7 +282,8 @@ _TYPED_REFERENCE_REPAIR_GUIDANCE = (
     "output arn/aws_arn -> function_name reference/aws_arn; SQS output queue_url/aws_queue_url "
     "-> QUEUE_URL reference/aws_queue_url; RDS output "
     "master_user_secret[0].secret_arn/secret_reference -> Lambda "
-    "<NAME>_SECRET_ARN reference/secret_reference. Never infer a type from the consuming field. "
+    "<NAME>_SECRET_ARN reference/secret_reference and its exact "
+    "rds_managed_secret_access grant. Never infer a type from the consuming field. "
     "When validation feedback includes target_resource_category, consumer_resource_category, "
     "output_value_type_category, or reference_value_type_category, those labels are bounded "
     "categories only; they contain no resource IDs, output names, argument paths, or values. "
@@ -416,7 +424,8 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "environment[0].variables.DATABASE_SECRET_ARN; preserve resource_id, output_name, "
     "value_type, outputs, and the complete resource graph. Do not leave copies in unsupported "
     "arguments. Then scan every Lambda again and confirm no secret_reference remains outside an "
-    "environment variable ending in _SECRET_ARN. For each terraform_expression issue, remove "
+    "environment variable ending in _SECRET_ARN, except the matching typed reference inside its "
+    "one exact aws_iam_role_policy grant. For each terraform_expression issue, remove "
     "the expression instead of converting it to a string; keep resource links as typed "
     "resource_reference objects and keep every other argument a literal JSON value. If a "
     "different reference would collide with "
@@ -450,8 +459,16 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "provisioner, connection, backend, required_providers, access_key, secret_key, "
     "session_token, private_key, password, or user_data fields. Never author Terraform "
     "interpolation/directives, file reads, shell commands, credentials or secret values. "
-    "Use a typed resource_reference for credentials only in a Lambda environment variable "
-    "whose name ends with _SECRET_ARN. Its exact object shape is `kind=resource_reference`, "
+    "Put the typed secret_reference in the existing Lambda environment variable whose name ends "
+    "with _SECRET_ARN. When that Lambda must retrieve an RDS-managed cluster master secret, also "
+    "declare exactly one aws_iam_role_policy whose role is a typed reference to the same Lambda's "
+    "execution role ARN and whose policy is exactly "
+    '`{"kind":"rds_managed_secret_access","secret_reference":<same typed secret_reference>}`. '
+    "DavDeploy compiles that object into one fixed GetSecretValue policy scoped to the RDS-managed "
+    "cluster-secret ARN family and exact RDS ownership and cluster tags. Do not use a resource "
+    "policy, add any other action or statement, use a customer-managed master-secret KMS key, or "
+    "share that role with another Lambda. Every other secret read remains denied. The secret "
+    "reference exact object shape is `kind=resource_reference`, "
     "`resource_id=<declared ID>`, `output_name=<declared secret output>`, and "
     "`value_type=secret_reference`; place it only at "
     "`environment[0].variables.<NAME>_SECRET_ARN`. Do not use a string ARN or secret value "
@@ -563,7 +580,7 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "service. If unsupported_resource_types is present, those labels identify rejected proposal "
     "types; use a supported type only when it meets the same explicit requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v62"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v63"
 
 _REFERENCE_VALUE_TYPE_CATEGORIES = frozenset(
     {"resource_name", "aws_arn", "aws_queue_url", "https_url", "secret_reference", "other"}
@@ -781,11 +798,12 @@ _GRAPH_VALIDATION_FEEDBACK = {
         "invalid_assumption_text",
         "Keep every assumption and limitation as plain text of at most 500 characters.",
     ),
-    "secret_reference values may only populate a Lambda secret ARN environment variable": (
+    "secret_reference values may only populate a Lambda secret ARN environment variable or a validated RDS secret grant": (
         "invalid_secret_reference_location",
         (
             "Use secret_reference values only in a Lambda environment variable whose name ends "
-            "with _SECRET_ARN; use the declared resource ID and output name."
+            "with _SECRET_ARN, or in the exact rds_managed_secret_access policy object for that "
+            "same Lambda role and RDS cluster; use declared resource IDs and outputs."
         ),
     ),
     "health assertion target resource type is incompatible": (
@@ -821,7 +839,8 @@ _RESOURCE_EXPRESSION_GUIDANCE = (
 _RESOURCE_CREDENTIAL_GUIDANCE = (
     "Never include a credential, plaintext secret, or string ARN. Use the exact typed "
     "resource_reference shape only at environment[0].variables.<NAME>_SECRET_ARN on a Lambda "
-    "resource. For database credentials, enable the AWS-managed master secret and reference "
+    "resource or inside its exact typed RDS-managed secret grant. For database credentials, "
+    "enable the AWS-managed master secret and reference "
     "its declared secret_reference output; never set a password argument. "
     + _RESOURCE_CREDENTIAL_EXAMPLE
 )
@@ -829,12 +848,14 @@ _RESOURCE_CREDENTIAL_CATEGORY_GUIDANCE = {
     "password_field": (
         "The rejected field is password-like. Remove its literal value and do not set a password "
         "argument. For RDS, enable the AWS-managed master secret and use its declared typed "
-        "secret_reference only in a Lambda `_SECRET_ARN` environment variable. Report a limitation "
+        "secret_reference only in a Lambda `_SECRET_ARN` environment variable and its exact "
+        "matching role grant for an RDS cluster. Report a limitation "
         "if the application requirement cannot be met through that supported reference."
     ),
     "secret_field": (
         "The rejected field is secret-like. Do not keep or copy its literal value. Use a typed "
-        "secret_reference only at a supported Lambda `_SECRET_ARN` environment variable; for RDS, "
+        "secret_reference only at a supported Lambda `_SECRET_ARN` environment variable and its "
+        "exact role grant; for RDS, "
         "use the declared AWS-managed master secret output. Report a limitation if no supported "
         "reference preserves the requirement."
     ),
@@ -992,8 +1013,10 @@ _PLAN_ACCESS_VALIDATION_FEEDBACK = {
 _SECRET_REFERENCE_LOCATION_GUIDANCE = {
     "non_lambda_resource": (
         "The secret reference is on a non-Lambda resource. Preserve the selected architecture; "
-        "do not add a Lambda solely to pass validation or remove a customer requirement. Use the "
-        "supported secret location only when an existing declared Lambda needs the credential."
+        "do not add a Lambda solely to pass validation or remove a customer requirement. For an "
+        "RDS cluster master secret used by exactly one Lambda, the sole supported non-Lambda "
+        "location is a typed aws_iam_role_policy grant compiled by DavDeploy. Use no resource "
+        "policy or other secret action; otherwise report the unsupported requirement."
     ),
     "lambda_environment_variable_name": (
         "Keep the declared Lambda and typed secret reference; rename only its environment variable "
@@ -1513,13 +1536,20 @@ class NovaTerraformGenerator:
         ) from None
 
     @staticmethod
-    def terraform_json(proposal: GeneratedDeploymentProposal) -> dict[str, Any]:
+    def terraform_json(
+        proposal: GeneratedDeploymentProposal,
+        *,
+        expected_account_id: str | None = None,
+        region: str | None = None,
+    ) -> dict[str, Any]:
         return {
             "terraform": {
                 "required_version": ">= 1.6.0",
                 "required_providers": {"aws": {"source": "hashicorp/aws", "version": "~> 5.0"}},
             },
-            "resource": terraform_resource_blocks(proposal),
+            "resource": terraform_resource_blocks(
+                proposal, expected_account_id=expected_account_id, region=region
+            ),
         }
 
 
