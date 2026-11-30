@@ -7465,7 +7465,17 @@ def test_only_exact_compiled_rds_secret_grant_avoids_generic_secret_read_denial(
     new_role_plan = {
         "resource_changes": [
             {"address": "aws_iam_role.role", "change": {"actions": ["create"]}}
-        ]
+        ],
+        "configuration": {
+            "root_module": {
+                "resources": [
+                    {
+                        "address": "aws_iam_role_policy.secret_access",
+                        "expressions": {"role": {"constant_value": "app-role"}},
+                    }
+                ]
+            }
+        },
     }
     _check_iam(
         (role_resource, plan_resource), findings, ACCOUNT, REGION, generated, new_role_plan
@@ -7479,6 +7489,19 @@ def test_only_exact_compiled_rds_secret_grant_avoids_generic_secret_read_denial(
     )
     assert "iam_secret_value_read_unbound" in {item.code for item in findings}
     plan_resource["values"]["role"] = "app-role"
+
+    wrong_configuration = json.loads(json.dumps(new_role_plan))
+    wrong_configuration["configuration"]["root_module"]["resources"][0]["expressions"]["role"]["constant_value"] = "different-role"
+    findings = []
+    _check_iam(
+        (role_resource, plan_resource),
+        findings,
+        ACCOUNT,
+        REGION,
+        generated,
+        wrong_configuration,
+    )
+    assert "iam_secret_value_read_unbound" in {item.code for item in findings}
 
     changed_policy = json.loads(compiled)
     changed_policy["Statement"][0]["Action"] = [

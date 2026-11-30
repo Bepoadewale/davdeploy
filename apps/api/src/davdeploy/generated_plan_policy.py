@@ -1778,6 +1778,12 @@ def _check_iam(
                         and address in expected_secret_grants
                         and policy == expected_secret_grants[address]
                         and values.get("role") == expected_secret_grant_roles.get(address)
+                        and _configured_resource_literal_matches(
+                            document,
+                            address,
+                            "role",
+                            expected_secret_grant_roles.get(address),
+                        )
                     ),
                 )
         if kind == "aws_iam_role":
@@ -3589,6 +3595,21 @@ def _configured_resource_references(document: dict[str, Any]) -> dict[str, tuple
                 references.extend(item for item in expression["references"] if isinstance(item, str))
         result[resource["address"]] = tuple(references)
     return result
+
+
+def _configured_resource_literal_matches(
+    document: dict[str, Any], address: Any, field: str, expected: Any
+) -> bool:
+    if not isinstance(address, str) or not isinstance(expected, str):
+        return False
+    resource = _configured_resources(document).get(address)
+    expressions = resource.get("expressions") if isinstance(resource, dict) else None
+    expression = expressions.get(field) if isinstance(expressions, dict) else None
+    return (
+        isinstance(expression, dict)
+        and expression.get("constant_value") == expected
+        and not expression.get("references")
+    )
 
 
 def _configured_resources(document: dict[str, Any]) -> dict[str, dict[str, Any]]:
