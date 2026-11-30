@@ -70,8 +70,10 @@ synthetic customer plan.
       tests plus generation integration coverage.
 - [x] Bump prompt telemetry to v55 and retain the existing bounded Nova repair.
 - [x] Focused tests, full `make verify`, docs conventions, and diff checks pass.
-- [ ] GitHub Actions CI, review, protected exact-SHA deployment, release
-      identity and fresh hosted plan-only evidence pass.
+- [x] Implementation commit `fceaac2b4ee49f055011ceda128addc961aaf2e2`
+      passes all seven GitHub Actions checks in run `46379512861`.
+- [ ] Automated review, protected exact-SHA deployment, release identity, and
+      fresh hosted plan-only evidence pass.
 - [x] Keep the generated plan unapproved and unapplied; do not claim workload
       lifecycle or GPU certification.
 
@@ -97,7 +99,9 @@ synthetic customer plan.
   no containers were started.
 - `GITHUB_PR_NUMBER=597 python3 scripts/check_doc_conventions.py` and
   `git diff --check`: passed.
-- GitHub Actions CI and hosted v55 plan-only result: pending.
+- PR #597 CI run `46379512861` passed all seven required checks.
+- Automated review, protected deployment, and hosted v55 plan-only result:
+  pending.
 
 ## Evidence files produced
 

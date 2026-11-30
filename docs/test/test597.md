@@ -7,7 +7,8 @@ validation. No customer workload apply was requested.
 
 Repository: `Bepoadewale/davdeploy`
 
-Commit: implementation pending on draft PR #597.
+Commit: `fceaac2b4ee49f055011ceda128addc961aaf2e2` (implementation commit on
+PR #597).
 
 Customer repository: Synthetic Nova validation repository; source contents
 were not retrieved.
@@ -80,8 +81,9 @@ packages and release artifact.
   snapshot, and Compose configuration checks passed. Compose syntax only; no
   local stack was started.
 - Documentation convention checks and `git diff --check` passed.
-- GitHub CI/review, exact protected deployment, and one fresh hosted v55
-  plan-only result remain pending.
+- PR CI run `46379512861` passed all seven required checks. Automated review,
+  exact protected deployment, and one fresh hosted v55 plan-only result remain
+  pending.
 - No raw proposal, saved-plan values, state, credentials, or signed artifact
   references were retrieved.
 
