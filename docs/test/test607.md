@@ -10,7 +10,7 @@ Repository: `Bepoadewale/davdeploy`
 Customer repository: Synthetic Nova validation scenario; source contents were
 not retrieved.
 
-Commit: Implementation pending; based on
+Commit: `e48948642aa8c37303ab3e2cebcca7a1ae92e653` (implementation); based on
 `219bd57e968a7e46019947bc408d62ac801fa55e` (merged PR #606).
 
 AWS account: `654654474502`
