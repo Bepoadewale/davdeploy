@@ -825,6 +825,18 @@ def test_api_gateway_route_http_response_target_is_normalized_from_one_exact_dec
         )
         return output
 
+    def duplicate_route_graph(request, document):
+        output = graph_with_lambda_health_target(request, document)
+        duplicate = next(
+            resource
+            for resource in output["resources"]
+            if resource["resource_type"] == "aws_apigatewayv2_route"
+        ).copy()
+        duplicate["resource_id"] = "second-exact-route"
+        duplicate["name"] = "second_exact_route"
+        output["resources"].append(duplicate)
+        return output
+
     def missing_stage(request, document):
         output = graph_with_lambda_health_target(request, document)
         output["resources"] = [
@@ -832,7 +844,7 @@ def test_api_gateway_route_http_response_target_is_normalized_from_one_exact_dec
         ]
         return output
 
-    for output_factory in (ambiguous_graph, missing_stage):
+    for output_factory in (ambiguous_graph, duplicate_route_graph, missing_stage):
         gateway.output = output_factory
         with pytest.raises(NovaTerraformGenerationFailed) as failure:
             instance.generate(
@@ -854,7 +866,7 @@ def test_api_gateway_route_http_response_target_is_normalized_from_one_exact_dec
         }
         assert not any(
             secret in str(feedback)
-            for secret in ("second-stage", "GET /health")
+            for secret in ("second-stage", "second-exact-route", "GET /health")
         )
 
 

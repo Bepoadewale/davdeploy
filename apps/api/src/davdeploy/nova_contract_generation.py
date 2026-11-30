@@ -581,6 +581,23 @@ def normalize_lambda_http_response_target(output: Any) -> Any:
             if api is None:
                 continue
             api_id = api["resource_id"]
+            exact_route_ids: set[str] = set()
+            for route in resources:
+                if not isinstance(route, dict) or route.get("resource_type") != "aws_apigatewayv2_route":
+                    continue
+                route_api = reference_target(
+                    argument(route, "api_id"),
+                    resource_type="aws_apigatewayv2_api",
+                    value_type="resource_name",
+                )
+                if (
+                    route_api is not None
+                    and route_api["resource_id"] == api_id
+                    and argument(route, "route_key") == f"{method} {path}"
+                ):
+                    exact_route_ids.add(route["resource_id"])
+            if len(exact_route_ids) != 1:
+                continue
             for route in resources:
                 if not isinstance(route, dict) or route.get("resource_type") != "aws_apigatewayv2_route":
                     continue
@@ -595,6 +612,7 @@ def normalize_lambda_http_response_target(output: Any) -> Any:
                     or route_api["resource_id"] != api_id
                     or not isinstance(route_key, str)
                     or route_key != f"{method} {path}"
+                    or route["resource_id"] not in exact_route_ids
                 ):
                     continue
                 if target_type == "aws_apigatewayv2_route" and route["resource_id"] != target_id:

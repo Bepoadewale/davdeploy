@@ -32,6 +32,10 @@ created no plan artifact or customer workload.
 - Full `make verify`: 2,207 passed; Ruff, Actions configuration, OpenAPI, and
   Compose syntax checks passed.
 - Documentation conventions and `git diff --check`: passed.
+- Automated review found that a second resource with the same API route key
+  could be filtered before uniqueness checking. The normalizer now counts all
+  matching routes on that API first; the duplicate-route regression and full
+  `make verify` passed after the fix.
 - Required GitHub CI and code review: pending.
 - Protected merge-SHA deployment and a fresh v62 plan-only run: pending.
 

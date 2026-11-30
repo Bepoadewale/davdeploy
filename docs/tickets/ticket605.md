@@ -86,6 +86,9 @@ actionable feedback.
 - Full `make verify`: 2,207 passed; Ruff, Actions configuration, OpenAPI, and
   Compose syntax checks passed.
 - Documentation conventions and `git diff --check`: passed.
+- Automated review caught duplicate exact API route ambiguity; normalization
+  now counts all same-API exact routes before selecting a target. Regression
+  test and full verification passed again.
 - Required GitHub CI and code review: pending.
 
 ## Evidence files produced
