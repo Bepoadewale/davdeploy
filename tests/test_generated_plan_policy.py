@@ -7705,6 +7705,7 @@ def test_full_plan_evaluator_accepts_only_typed_new_role_and_rds_secret_unknowns
         "lambda_configuration_unknown",
         "lambda_execution_role_scope_invalid",
         "lambda_execution_role_binding_invalid",
+        "lambda_execution_role_trust_invalid",
         "lambda_environment_unknown",
         "lambda_environment_secret_key_denied",
         "iam_secret_value_read_unbound",
@@ -7736,6 +7737,29 @@ def test_full_plan_evaluator_rejects_unbound_lambda_unknowns(mutation):
     result = evaluate(document, proposal_value)
 
     assert "lambda_configuration_unknown" in codes(result)
+
+
+def test_full_plan_evaluator_rejects_bound_role_trusted_by_another_service():
+    proposal_value = rds_managed_secret_lambda_proposal()
+    document = rds_managed_secret_lambda_plan(proposal_value)
+    role = next(
+        item for item in document["planned_values"]["root_module"]["resources"]
+        if item["address"] == "aws_iam_role.role"
+    )
+    role["values"]["assume_role_policy"] = json.dumps(
+        {
+            "Version": "2012-10-17",
+            "Statement": [{
+                "Effect": "Allow",
+                "Principal": {"Service": ["lambda.amazonaws.com", "ec2.amazonaws.com"]},
+                "Action": "sts:AssumeRole",
+            }],
+        }
+    )
+
+    result = evaluate(document, proposal_value)
+
+    assert "lambda_execution_role_trust_invalid" in codes(result)
 
 
 def test_secrets_manager_metadata_read_remains_eligible():

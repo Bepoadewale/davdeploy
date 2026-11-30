@@ -8240,6 +8240,19 @@ def _check_lambda_functions(
                     address,
                     "The unknown Lambda role is not bound to its one declared, planned execution role.",
                 )
+            else:
+                trust = _json_document(
+                    roles[0]["values"].get("assume_role_policy"),
+                    findings,
+                    roles[0].get("address"),
+                )
+                if trust is None or not _lambda_execution_role_trust_is_exact(trust):
+                    _deny(
+                        findings,
+                        "lambda_execution_role_trust_invalid",
+                        roles[0].get("address"),
+                        "A planned Lambda execution role must trust only the Lambda service.",
+                    )
         elif not _aws_arn_matches(role_arn, "iam", "", expected_account_id, "role/"):
             _deny(
                 findings,
