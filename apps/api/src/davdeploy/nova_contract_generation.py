@@ -97,6 +97,112 @@ def normalize_generated_resource_ids(output: Any) -> Any:
     return normalized
 
 
+_API_GATEWAY_ID_CONSUMERS = frozenset(
+    {
+        "aws_apigatewayv2_authorizer",
+        "aws_apigatewayv2_deployment",
+        "aws_apigatewayv2_integration",
+        "aws_apigatewayv2_route",
+        "aws_apigatewayv2_stage",
+    }
+)
+
+
+def normalize_api_gateway_id_reference(output: Any) -> Any:
+    """Bind an API Gateway ``api_id`` reference to the provider's computed ``id``.
+
+    Only an undeclared reference on the exact API Gateway v2 ``api_id`` field is
+    normalized. The provider-schema validator still proves that ``id`` is a
+    computed, non-sensitive output with a compatible value type before use.
+    Malformed or ambiguous resource graphs are left unchanged for strict
+    contract validation.
+    """
+    if not isinstance(output, dict) or not isinstance(output.get("resources"), list):
+        return output
+    resources = output["resources"]
+    by_id: dict[str, dict[str, Any]] = {}
+    for resource in resources:
+        if not isinstance(resource, dict):
+            return output
+        resource_id = resource.get("resource_id")
+        if not isinstance(resource_id, str) or resource_id in by_id:
+            return output
+        by_id[resource_id] = resource
+
+    repairs: list[tuple[str, dict[str, Any]]] = []
+    for consumer in resources:
+        consumer_type = consumer.get("resource_type")
+        if not isinstance(consumer_type, str) or consumer_type not in _API_GATEWAY_ID_CONSUMERS:
+            continue
+        arguments = consumer.get("arguments")
+        if not isinstance(arguments, dict):
+            continue
+        reference = arguments.get("api_id")
+        if (
+            not isinstance(reference, dict)
+            or reference.get("kind") != "resource_reference"
+            or reference.get("value_type") != "resource_name"
+        ):
+            continue
+        resource_id = reference.get("resource_id")
+        target = by_id.get(resource_id) if isinstance(resource_id, str) else None
+        if not isinstance(target, dict) or target.get("resource_type") != "aws_apigatewayv2_api":
+            continue
+        output_name = reference.get("output_name")
+        if not isinstance(output_name, str) or not _OUTPUT_PATH.fullmatch(output_name):
+            continue
+        outputs = target.get("outputs", [])
+        if not isinstance(outputs, list) or any(not isinstance(item, dict) for item in outputs):
+            continue
+        names = [item.get("name") for item in outputs]
+        if any(not isinstance(name, str) for name in names) or len(names) != len(set(names)):
+            continue
+        declared = set(names)
+        if output_name in declared:
+            continue
+        id_outputs = [item for item in outputs if item.get("name") == "id"]
+        if id_outputs and (
+            len(id_outputs) != 1
+            or id_outputs[0].get("value_type") != "resource_name"
+            or id_outputs[0].get("sensitive", False) is not False
+        ):
+            continue
+        repairs.append((resource_id, reference))
+
+    if not repairs:
+        return output
+
+    normalized = copy.deepcopy(output)
+    normalized_by_id = {
+        resource["resource_id"]: resource for resource in normalized["resources"]
+    }
+    for resource_id, _reference in repairs:
+        target = normalized_by_id[resource_id]
+        outputs = target.setdefault("outputs", [])
+        if not any(item.get("name") == "id" for item in outputs):
+            outputs.append({"name": "id", "value_type": "resource_name"})
+
+    for resource_id, original_reference in repairs:
+        for consumer in normalized["resources"]:
+            consumer_type = consumer.get("resource_type")
+            if not isinstance(consumer_type, str) or consumer_type not in _API_GATEWAY_ID_CONSUMERS:
+                continue
+            arguments = consumer.get("arguments")
+            if not isinstance(arguments, dict):
+                continue
+            reference = arguments.get("api_id")
+            if (
+                isinstance(reference, dict)
+                and reference.get("kind") == "resource_reference"
+                and reference.get("resource_id") == resource_id
+                and reference.get("value_type") == "resource_name"
+                and reference.get("output_name") == original_reference.get("output_name")
+                and reference.get("output_name") != "id"
+            ):
+                reference["output_name"] = "id"
+    return normalized
+
+
 def _resource_id_slug(value: str) -> str:
     slug = re.sub(r"[^a-z0-9]+", "-", value.casefold()).strip("-")
     if not slug:

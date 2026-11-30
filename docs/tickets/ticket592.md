@@ -31,7 +31,7 @@ and all six Lambda package hashes match the exact merged-SHA artifact.
   S3, relational database, and queue resources; this remains a separate
   acceptance gap and must not be called a valid customer plan.
 
-## Research / references
+## Research / references used
 
 - `nova_contract_generation.py` already performs a narrowly bounded
   provider-specific normalization for the RDS managed-secret output; use the
@@ -42,38 +42,50 @@ and all six Lambda package hashes match the exact merged-SHA artifact.
 - Terraform AWS provider schema for `aws_apigatewayv2_api` exposes computed `id`;
   its string value is typed as `resource_name` for `api_id` references.
 
-## Work to be done
+## Work planned for the PR
 
 - Add a deterministic normalizer that declares `id/resource_name` only when a
   typed `api_id` reference already targets an existing `aws_apigatewayv2_api`
   resource and names that exact `id` output/type.
-- Do not rewrite resource IDs, reference targets, other output names/types, or
-  arbitrary fields. Ambiguous, malformed, mismatched, and unsupported cases
-  remain untouched and fail existing strict validation.
+- Do not rewrite resource IDs, reference targets, other references, declared
+  outputs, or arbitrary fields. Change only an undeclared API `api_id` reference
+  to the schema-backed `id` output. Ambiguous, malformed, mismatched, and
+  unsupported cases remain untouched and fail existing strict validation.
 - Add positive and negative tests, run focused/full verification and document
   the hosted v50 attempt after merge/deployment.
 
 ## Acceptance criteria
 
-- [ ] Exact API Gateway `api_id` references gain only the schema-backed
+- [x] Exact API Gateway `api_id` references gain only the schema-backed
   `id/resource_name` declaration when missing.
-- [ ] All unrelated, mismatched, ambiguous, malformed, and non-API references
+- [x] All unrelated, mismatched, ambiguous, malformed, and non-API references
   remain unchanged and fail closed where invalid.
-- [ ] Pinned provider-schema validation still confirms the computed output path,
+- [x] Pinned provider-schema validation still confirms the computed output path,
   sensitivity, and type before a plan can be produced.
-- [ ] Prompt/normalization versioning and tests accurately identify the changed
-  behavior.
+- [x] Generation versioning and tests accurately identify the changed behavior
+  as v50.
 - [ ] Focused tests, full verification, documentation checks, CI, and review pass.
 - [ ] A fresh post-deployment plan-only run is recorded; no customer approval or
   apply occurs in this PR.
 
-## Validation and evidence
+## Acceptance status
 
-- Pending implementation.
-- Hosted v49 safe run diagnostics are in the private goal ledger; this public
-  ticket records only sanitized categories and outcome.
+- [x] Narrow normalization and negative cases are implemented; focused and full local verification pass.
+- [ ] Current-head CI/review and protected v50 deployment are verified.
+- [ ] Hosted v50 plan-only outcome is recorded.
 
-## Boundaries and follow-up
+## Tests / validation performed
+
+- Focused generation/plan-run/review tests: 195 passed.
+- Full `make verify`: 2,156 passed; Ruff, Actions configuration, OpenAPI, and Compose syntax passed.
+- Docs conventions and `git diff --check`: passed.
+- Hosted v49 diagnostics recorded in `docs/test/test592.md`.
+
+## Evidence files produced
+
+- `docs/test/test592.md` — hosted v49 failure and PR validation evidence.
+
+## Boundaries
 
 - Do not relax provider schema, graph, plan-access, policy, account, ownership,
   approval, IAM, or execution checks.
@@ -82,3 +94,10 @@ and all six Lambda package hashes match the exact merged-SHA artifact.
   approval or workload apply.
 - The architecture omission and fixture-price estimate remain separate blockers
   even if v50 can generate a syntactically valid Terraform plan.
+
+## Follow-up work
+
+- Complete full verification, docs checks, current-head CI and review.
+- Deploy the merged v50 release through the protected saved-plan workflow, then
+  run one fresh unapproved plan-only request and continue with the earliest
+  unmet architecture, pricing, or generated-plan blocker.
