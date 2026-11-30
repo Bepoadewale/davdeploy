@@ -63,9 +63,12 @@ graph checks, policy, and plan access.
 
 ## Acceptance status
 
-- [x] Implementation commit `a3458bb2`, 102 focused tests, full verification,
+- [x] Implementation commit `55d23e4c`, 103 focused tests, full verification,
   docs conventions, and diff checks.
-- [ ] GitHub CI and automated review.
+- [ ] GitHub CI and automated review on the review-fix head. Initial run
+  `46326201349` passed seven checks; automated review found that the exception
+  sanitizer dropped safe resource-count codes. The constructor now accepts
+  them only for `field=resources` with the fixed count issue/guidance.
 - [ ] Protected deployment and hosted v48 result.
 
 ## Validation / evidence
@@ -74,7 +77,7 @@ See `docs/test/test589.md` and the updated `docs/test/test588.md`.
 
 ## Tests / validation performed
 
-Focused generation suite: 102 passed. Full `make verify`: 2,146 passed; Ruff,
+Focused generation suite: 103 passed. Full `make verify`: 2,147 passed; Ruff,
 Actions configuration, OpenAPI snapshot, and Compose syntax passed. Docs
 conventions and diff checks passed.
 

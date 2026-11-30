@@ -10,7 +10,7 @@ Repository: `Bepoadewale/davdeploy`
 Customer repository: Synthetic Nova validation workspace; source contents were
 not retrieved.
 
-Commit: PR #589 implementation head `a3458bb2`.
+Commit: PR #589 review-fix implementation head `55d23e4c`.
 
 Deployed baseline: PR #588 merge
 `570a132e668ae6d200d21c801a97ea141315101e`.
@@ -48,11 +48,18 @@ The implementation adds fixed top-level resource-array guidance and preserves
 safe Pydantic list-length codes. It does not relax the contract or change
 provider-schema, graph, plan-access, or approval checks.
 
-- Focused generation suite: 102 passed.
-- Full `make verify`: 2,146 passed; Ruff, Actions configuration, OpenAPI
+- Focused generation suite: 103 passed.
+- Full `make verify`: 2,147 passed; Ruff, Actions configuration, OpenAPI
   snapshot, and Compose syntax passed.
-- Docs conventions and `git diff --check`: passed.
-- Final-head GitHub CI and automated review: pending.
+- Docs conventions and `git diff --check`: pass for the prior evidence head;
+  rerun after this update.
+- Initial CI run `46326201349` passed all seven checks. Automated review found
+  that `NovaTerraformGenerationFailed` discarded the newly allowed
+  `too_long`/`too_short` resource-count entries. The review-fix constructor
+  permits them only for `field=resources`, issue `resource_count`, and the
+  exact allowlisted guidance, with a regression test for the valid and invalid
+  field cases. New-head CI and review are pending.
+- Protected deployment and one fresh v48 hosted plan-only result: pending.
 - Protected deployment and one fresh v48 hosted plan-only result: pending.
 
 Never include raw proposal content, plan/state values, credentials, or signed
