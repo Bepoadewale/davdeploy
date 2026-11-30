@@ -88,9 +88,10 @@ customer requirements.
 - [x] PR #599 release and both v57 failures reconciled; duplicate request
       disclosed and no infrastructure resources created.
 - [ ] Implementation/local verification.
-- [ ] CI/review and protected release verification. Initial review finding
-      about malformed reference IDs is fixed with regression coverage; the
-      updated head still needs review.
+- [x] Final-head CI run `46405674769` passed all seven checks. Automated
+      review on `f8b86e02af3947a4f7dd49824a5f592b8f5d42ac` found no issues;
+      its initial P2 malformed-ID finding is fixed with regression coverage.
+- [ ] Protected release verification.
 - [ ] Hosted v58 plan-only result and next safe diagnostics.
 
 ## Tests / validation performed

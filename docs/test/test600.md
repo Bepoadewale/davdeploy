@@ -79,7 +79,11 @@ Automated review identified a malformed typed reference ID that could raise a
 `TypeError` while a valid peer reference was normalized. The normalizer now
 checks the ID type before membership testing; a regression test proves the
 malformed peer is preserved for strict validation while the valid peer follows
-the bounded normalization path. The fix and updated-head review remain pending.
+the bounded normalization path. The final implementation head
+`f8b86e02af3947a4f7dd49824a5f592b8f5d42ac` passed all seven checks in CI run
+`46405674769`, including GitHub-hosted `local-e2e`; automated review of that
+head completed without findings. This does not require or start a local
+Compose stack.
 
 ## Teardown
 
