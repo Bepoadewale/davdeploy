@@ -272,6 +272,13 @@ _UNKNOWN_REFERENCE_OUTPUT_GUIDANCE = (
     "If the schema does not establish a safe output for the required behavior, report the limitation "
     "instead of inventing an output or changing the architecture."
 )
+_UNKNOWN_REFERENCE_OUTPUT_NO_DECLARATIONS_GUIDANCE = (
+    "The reference target declares no outputs. Preserve the same target, consumer, and customer "
+    "requirement. Add only an output path confirmed by the initialized provider schema for that "
+    "target resource, then make the reference's output_name match it exactly and copy its value_type. "
+    "Do not invent an output, substitute a different resource, or weaken the requirement. If the "
+    "provider schema does not expose a suitable output, report the limitation."
+)
 _API_GATEWAY_UNKNOWN_REFERENCE_OUTPUT_GUIDANCE = (
     "Exact API Gateway v2 repair: add an output entry with `name: id` and "
     "`value_type: resource_name` to the existing `aws_apigatewayv2_api`. For every "
@@ -452,7 +459,7 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "service. If unsupported_resource_types is present, those labels identify rejected proposal "
     "types; use a supported type only when it meets the same explicit requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v50"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v51"
 
 _REFERENCE_VALUE_TYPE_CATEGORIES = frozenset(
     {"resource_name", "aws_arn", "aws_queue_url", "https_url", "secret_reference", "other"}
@@ -913,6 +920,7 @@ _ALLOWED_FEEDBACK_GUIDANCE = frozenset(
         _LAMBDA_HTTP_RESPONSE_GUIDANCE,
         _LAMBDA_EVENT_BINDING_GUIDANCE,
         _API_GATEWAY_UNKNOWN_REFERENCE_OUTPUT_GUIDANCE,
+        _UNKNOWN_REFERENCE_OUTPUT_NO_DECLARATIONS_GUIDANCE,
         *(guidance for _, guidance in _GRAPH_VALIDATION_FEEDBACK.values()),
         *_PLAN_ACCESS_GUIDANCE.values(),
     }
@@ -1419,6 +1427,10 @@ def _sanitize_pydantic_feedback(
                 and reference_categories.get("consumer_resource_category") == "api"
             ):
                 entry["guidance"] = _API_GATEWAY_UNKNOWN_REFERENCE_OUTPUT_GUIDANCE
+            elif "target_resource_category" in reference_categories and (
+                "declared_output_type_categories" not in reference_categories
+            ):
+                entry["guidance"] = _UNKNOWN_REFERENCE_OUTPUT_NO_DECLARATIONS_GUIDANCE
         feedback_field = safe_field
         if (
             safe_code == "value_error"
@@ -1708,7 +1720,10 @@ def _unknown_reference_output_categories(output: Any) -> dict[str, str]:
             resource_id = reference.get("resource_id")
             output_name = reference.get("output_name")
             target = by_id.get(resource_id) if isinstance(resource_id, str) else None
-            outputs = target.get("outputs") if isinstance(target, dict) else None
+            # GeneratedResource defaults an omitted outputs field to an empty
+            # tuple. Preserve the valid empty-output shape in sanitized repair
+            # feedback instead of dropping all useful categories.
+            outputs = target.get("outputs", []) if isinstance(target, dict) else None
             if not isinstance(outputs, list) or not isinstance(output_name, str):
                 continue
             if any(isinstance(item, dict) and item.get("name") == output_name for item in outputs):
