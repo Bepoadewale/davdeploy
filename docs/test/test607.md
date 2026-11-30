@@ -57,9 +57,11 @@ part of this test.
 - Focused latest-review regression selection: 11 passed.
 - Full `make verify`: 2,220 passed; Ruff, Actions configuration, OpenAPI, and
   Compose syntax passed. Documentation conventions and diff checks passed.
-  The current follow-up findings are addressed; final-head CI/review, protected
-  release, and the
-  next hosted plan-only run remain pending.
+  Automated review on source head `632f3c0764677ac46f3841d7f4cb3cb7c40811b1`
+  found no major issues; all eight historical review threads are resolved.
+  CI run `46495526492` passed all seven checks. The final evidence-only commit
+  still requires its own CI run; protected release and the next hosted plan-only
+  run remain pending.
 
 ## Observed result
 

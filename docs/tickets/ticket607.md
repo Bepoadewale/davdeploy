@@ -83,7 +83,7 @@ weakening plan policy or inventing secret values.
 ## Acceptance status
 
 - [x] Implementation and regression tests pass locally.
-- [ ] Required CI passes and automated review has no unresolved findings.
+- [x] Required CI passes and automated review has no unresolved findings.
 - [ ] PR merges through GitHub.
 - [ ] Exact merged release is protected-plan/apply verified.
 - [ ] One fresh hosted plan-only result is recorded; customer approval and apply
@@ -122,8 +122,13 @@ weakening plan policy or inventing secret values.
   for role and RDS secret references; the unknown-name policy rule is scoped
   back to role and policy. Regression tests cover both behaviors. The focused
   selection passed 11 tests; full `make verify` passed 2,220 tests, Ruff,
-  Actions configuration, OpenAPI, and Compose syntax. Fresh-head CI and review
-  remain pending.
+  Actions configuration, OpenAPI, and Compose syntax. At that point, fresh-head
+  CI and review were pending.
+- Exact-head automated review on source commit `632f3c0764677ac46f3841d7f4cb3cb7c40811b1`
+  reported no major issues. All eight historical inline threads are resolved.
+  CI run `46495526492` passed all seven checks, including hosted `local-e2e`.
+  A final evidence-only commit will need its own required CI run. Protected
+  release and the fresh v63 hosted plan-only result remain pending.
 
 ## Evidence files produced
 
