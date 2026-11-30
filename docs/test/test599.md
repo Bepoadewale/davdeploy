@@ -60,9 +60,12 @@ or generated plan artifact was created.
   `make verify`: 2,192 passed; Ruff, Actions configuration, OpenAPI snapshot,
   and Compose syntax checks passed. Docs conventions and `git diff --check`
   passed.
-- Source commit, CI/review, protected exact-SHA deployment, and one v57 hosted
-  plan-only outcome remain pending. Do not claim that any customer workload
-  was applied or certified.
+- Source commit, protected exact-SHA deployment, and one v57 hosted plan-only
+  outcome remain pending. Implementation commit
+  `ca48e07e15a4ca251c550f7a256f9d4d5574c17d` passed all seven checks in run
+  `46398414117`; automated code review completed with no findings. This
+  evidence update will receive its own CI run. Do not claim that any customer
+  workload was applied or certified.
 
 ## Teardown
 

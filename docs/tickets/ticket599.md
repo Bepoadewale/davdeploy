@@ -62,9 +62,10 @@ weaken the fixed plan-access validator or expose generated values.
 - [ ] Fixed feedback clearly rules out reference objects in the role's own
       `name` and provides a valid role name/output/reference shape.
 - [ ] The repair does not broaden planner IAM or alter role trust/permissions.
-- [ ] Focused tests, full verification, docs conventions, and diff checks pass.
-- [ ] Required CI/review and exact protected deployment/migration/identity
-      checks pass.
+- [x] Focused tests, full verification, docs conventions, and diff checks pass.
+- [x] Implementation commit `ca48e07e` passed all seven checks in run
+      `46398414117`; automated code review completed with no findings.
+- [ ] Exact protected deployment/migration/identity checks pass.
 - [ ] One hosted v57 plan-only outcome is recorded with no approval/apply or
       customer workload claim; follow-up is chosen from safe diagnostics.
 
@@ -75,7 +76,9 @@ weaken the fixed plan-access validator or expose generated values.
 - [x] Prompt guidance and focused/full local verification pass: 192 focused
       tests; full `make verify` has 2,192 passing tests, Ruff, Actions config,
       OpenAPI, Compose syntax, docs conventions, and diff checks.
-- [ ] CI/review and protected deployment.
+- [x] Implementation commit `ca48e07e` passed all seven required checks in
+      run `46398414117`; automated code review completed with no findings.
+- [ ] Protected deployment.
 - [ ] Hosted v57 plan-only outcome.
 
 ## Evidence status
@@ -90,8 +93,11 @@ weaken the fixed plan-access validator or expose generated values.
 
 Focused tests: 192 passed. Full `make verify`: 2,192 passed; Ruff, Actions
 configuration, OpenAPI snapshot, and Compose syntax passed. Documentation
-conventions and `git diff --check` passed. PR CI/review, protected deployment,
-and hosted v57 plan-only outcome are pending.
+conventions and `git diff --check` passed. PR implementation commit
+`ca48e07e15a4ca251c550f7a256f9d4d5574c17d` passed all seven checks in
+`46398414117`, and automated review found no issues. The evidence update will
+receive its own CI run. Protected deployment and hosted v57 plan-only outcome
+are pending.
 
 ## Evidence files produced
 
