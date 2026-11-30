@@ -297,7 +297,7 @@ def test_terraform_generation_forces_the_named_proposal_tool_and_hashes_input():
         nova_request(
             document,
             purpose=ModelPurpose.TERRAFORM_GENERATION,
-            prompt_version="terraform-nova2-contract-v66",
+            prompt_version="terraform-nova2-contract-v67",
         ),
         document,
         GeneratedDeploymentProposal.model_json_schema(),
@@ -309,7 +309,9 @@ def test_terraform_generation_forces_the_named_proposal_tool_and_hashes_input():
     assert tool_config["toolChoice"] == {"tool": {"name": "submit_terraform_proposal"}}
     assert len(tool_config["tools"]) == 1
     assert tool_config["tools"][0]["toolSpec"]["inputSchema"]["json"] == (
-        _bedrock_compatible_schema(GeneratedDeploymentProposal.model_json_schema())
+        _bedrock_compatible_schema(
+            GeneratedDeploymentProposal.model_json_schema(), close_objects=False
+        )
     )
     assert "required_output_schema" not in prompt
     assert response.output == proposal
@@ -330,7 +332,7 @@ def test_terraform_generation_rejects_text_only_response_even_with_valid_json():
             nova_request(
                 document,
                 purpose=ModelPurpose.TERRAFORM_GENERATION,
-                prompt_version="terraform-nova2-contract-v66",
+                prompt_version="terraform-nova2-contract-v67",
             ),
             document,
             GeneratedDeploymentProposal.model_json_schema(),

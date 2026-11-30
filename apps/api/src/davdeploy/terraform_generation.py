@@ -596,7 +596,88 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "service. If unsupported_resource_types is present, those labels identify rejected proposal "
     "types; use a supported type only when it meets the same explicit requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v66"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v67"
+
+
+def _nova_terraform_tool_schema(context: dict[str, str], digest: str) -> dict[str, Any]:
+    """Build a compact Nova tool schema; the Pydantic contract remains authoritative."""
+    resource_schema = {
+        "type": "object",
+        "properties": {
+            "resource_id": {"type": "string"},
+            "resource_type": {
+                "type": "string",
+                "enum": sorted(SUPPORTED_PLAN_RESOURCE_TYPES),
+                "description": "Allowlisted AWS Terraform resource type.",
+            },
+            "name": {"type": "string"},
+            "arguments": {
+                "type": "object",
+                "additionalProperties": True,
+                "description": "Literal AWS resource arguments; provider-validated locally.",
+            },
+            "depends_on": {"type": "array", "items": {"type": "string"}},
+            "outputs": {"type": "array", "items": {"type": "object"}},
+            "rationale": {"type": "string"},
+        },
+        "required": ["resource_id", "resource_type", "name", "arguments", "rationale"],
+        "additionalProperties": False,
+    }
+    requirements_schema = {
+        "type": "object",
+        "properties": {
+            "region": {"type": "string", "enum": [context["region"]]},
+            "monthly_budget_minor": {"type": ["integer", "null"]},
+            "currency": {"type": "string"},
+            "data_residency": {"type": "array", "items": {"type": "string"}},
+            "availability": {"type": ["string", "null"]},
+            "downtime_tolerance": {"type": ["string", "null"]},
+        },
+        "required": ["region"],
+        "additionalProperties": False,
+    }
+    recovery_schema = {
+        "type": "object",
+        "properties": {
+            "backup_required": {"type": "boolean"},
+            "recovery_point_objective_minutes": {"type": ["integer", "null"]},
+            "recovery_time_objective_minutes": {"type": ["integer", "null"]},
+            "destructive_change_notes": {"type": ["string", "null"]},
+        },
+        "additionalProperties": False,
+    }
+    cost_assumption_schema = {
+        "type": "object",
+        "properties": {
+            "resource_id": {"type": "string"},
+            "description": {"type": "string"},
+            "source": {"type": "string"},
+            "captured_at": {"type": "string"},
+        },
+        "required": ["resource_id", "description", "source", "captured_at"],
+        "additionalProperties": False,
+    }
+    properties = {
+        "contract_version": {"type": "string", "enum": ["1.1"]},
+        "source_revision": {"type": "string", "enum": [context["source_revision"]]},
+        "context_digest": {"type": "string", "enum": [digest]},
+        "resources": {
+            "type": "array",
+            "items": resource_schema,
+            "description": "Complete nonempty Terraform resource graph.",
+        },
+        "requirements": requirements_schema,
+        "health_assertions": {"type": "array", "items": {"type": "object"}},
+        "recovery": recovery_schema,
+        "cost_assumptions": {"type": "array", "items": cost_assumption_schema},
+        "assumptions": {"type": "array", "items": {"type": "string"}},
+        "limitations": {"type": "array", "items": {"type": "string"}},
+    }
+    return {
+        "type": "object",
+        "properties": properties,
+        "required": list(properties),
+    }
 
 _REFERENCE_VALUE_TYPE_CATEGORIES = frozenset(
     {"resource_name", "aws_arn", "aws_queue_url", "https_url", "secret_reference", "other"}
@@ -1358,7 +1439,7 @@ class NovaTerraformGenerator:
             max_output_tokens=self.max_output_tokens,
             data_policy=self.data_policy,
         )
-        schema = GeneratedDeploymentProposal.model_json_schema()
+        schema = _nova_terraform_tool_schema(context, trusted_context_digest)
         deadline = time.monotonic() + self.total_timeout_seconds
         responses: list[ModelResponse] = []
         feedback: list[dict[str, str]] | None = None

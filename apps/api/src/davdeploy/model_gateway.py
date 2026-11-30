@@ -245,8 +245,8 @@ class BedrockNovaGateway:
         if hashlib.sha256(serialized.encode()).hexdigest() != request.input_digest:
             raise ModelGatewayUnavailable("model input digest does not match the supplied document")
 
-        schema = _bedrock_compatible_schema(output_schema)
         terraform_tool = request.purpose.value == "terraform_generation"
+        schema = _bedrock_compatible_schema(output_schema, close_objects=not terraform_tool)
         tool_name = "submit_terraform_proposal"
         prompt = _canonical_json(
             {
@@ -830,7 +830,9 @@ def _fixture_request(request: ModelRequest) -> ModelRequest:
     return request.model_copy(update={"provider": "fixture", "model": "deterministic-fixture"})
 
 
-def _bedrock_compatible_schema(schema: dict[str, Any]) -> dict[str, Any]:
+def _bedrock_compatible_schema(
+    schema: dict[str, Any], *, close_objects: bool = True
+) -> dict[str, Any]:
     """Remove unsupported validation keywords while retaining local validation."""
 
     unsupported = {
@@ -851,7 +853,8 @@ def _bedrock_compatible_schema(schema: dict[str, Any]) -> dict[str, Any]:
             return value
         result = {key: clean(item) for key, item in value.items() if key not in unsupported}
         if (
-            (result.get("type") == "object" or "properties" in result)
+            close_objects
+            and (result.get("type") == "object" or "properties" in result)
             and "additionalProperties" not in result
         ):
             result["additionalProperties"] = False
