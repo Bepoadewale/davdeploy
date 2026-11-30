@@ -52,6 +52,9 @@ weakening plan policy or inventing secret values.
       read-only and unchanged.
 - [x] Keep secret-value reads denied for arbitrary principals, resources,
       actions, and secret outputs; fail closed on unknown or mismatched links.
+- [x] Permit only the correctly typed new Lambda role ARN and matching RDS
+      master-secret ARN to remain unknown in a first-deployment plan; reject
+      unrelated unknown values and mismatched configuration references.
 - [x] Add positive and negative regression tests, including unbound grants,
       extra actions, wrong recipients, shared roles, managed-policy attachments,
       pre-existing roles, customer-managed keys, and missing trusted context.
@@ -90,11 +93,23 @@ weakening plan policy or inventing secret values.
   merging and typed-reference provider validation. Fixes and regression
   coverage are pushed. Required PR CI, follow-up review, protected release, and one fresh v63
   hosted plan-only result remain pending.
+- Follow-up review found that first-deployment plans cannot resolve a new role
+  ARN or RDS-managed secret ARN before apply. The Lambda saved-plan gate now
+  allows those two unknown values only when Terraform configuration references
+  match the proposal's exact typed bindings. Full-evaluator regression tests
+  reject a wrong role reference, wrong secret reference, and unrelated unknown
+  environment value. The focused selection passed 5 tests. Full `make verify`
+  passed 2,218 tests plus lint, Actions configuration, OpenAPI, and Compose
+  syntax; docs conventions and `git diff --check` passed. Fresh PR CI/review,
+  protected release, and the hosted v63 plan-only result remain pending.
 
 ## Evidence files produced
 
 - `docs/test/test607.md` records the sanitized v62 failure and will record the implementation,
   release identity, and any new plan-only result.
+- The Lambda plan gate accepts unknown role/environment values only when
+  configuration references prove the declared role and its one typed RDS
+  secret binding; full-evaluator tests reject mismatches and extra unknowns.
 
 ## Boundaries
 

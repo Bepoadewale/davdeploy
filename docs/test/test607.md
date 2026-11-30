@@ -10,7 +10,8 @@ Repository: `Bepoadewale/davdeploy`
 Customer repository: Synthetic Nova validation scenario; source contents were
 not retrieved.
 
-Commit: `959ce626c977747bcc755f27fe65c6e6a43fc553` (implementation); based on
+Commit: `e1fc42b3ab02a55d3a0ca659ade268c6155b4ca1` (latest policy fix); prior
+implementation `959ce626c977747bcc755f27fe65c6e6a43fc553`; based on
 `219bd57e968a7e46019947bc408d62ac801fa55e` (merged PR #606).
 
 AWS account: `654654474502`
@@ -41,10 +42,17 @@ part of this test.
   expression are denied.
 - Explicit resource dependencies are merged with the grant's role/database
   dependencies, so none can be overwritten.
-- Full `make verify`: 2,214 passed; Ruff, Actions configuration, OpenAPI, and
+- Full-evaluator regression tests cover a first deployment where the Lambda
+  role ARN and matching RDS secret ARN are unknown until apply. The gate accepts
+  them only when configuration references match the exact typed proposal;
+  wrong role references, wrong secret references, and unrelated unknown
+  environment values remain denied.
+- Focused latest-review regression selection: 5 passed.
+- Full `make verify`: 2,218 passed; Ruff, Actions configuration, OpenAPI, and
   Compose syntax passed. Documentation conventions and diff checks passed.
-  Required CI, code review, protected release, and the next hosted plan-only
-  run remain pending.
+  The latest automated review finding is addressed in the current change;
+  fresh-head CI/review, protected release, and the next hosted plan-only run
+  remain pending.
 
 ## Observed result
 
