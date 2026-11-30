@@ -284,6 +284,29 @@ _UNKNOWN_REFERENCE_OUTPUT_NO_DECLARATIONS_GUIDANCE = (
     "Do not invent an output, substitute a different resource, or weaken the requirement. If the "
     "provider schema does not expose a suitable output, report the limitation."
 )
+_SECURITY_GROUP_RDS_UNKNOWN_REFERENCE_OUTPUT_GUIDANCE = (
+    "Exact security-group-to-RDS repair: for the existing aws_security_group target and an "
+    "aws_rds_cluster reference under arguments.vpc_security_group_ids, declare the target's "
+    "provider-confirmed computed id output as "
+    "{'name':'id','value_type':'resource_name'}. Keep the target resource_id unchanged. Put "
+    "a typed resource_reference to that same target in the RDS cluster's "
+    "vpc_security_group_ids list, with output_name=id and value_type=resource_name; for "
+    "example shape only: "
+    "{'kind':'resource_reference','resource_id':'<existing security-group resource_id>',"
+    "'output_name':'id','value_type':'resource_name'}. Keep all other required arguments and "
+    "security behavior. Do not use the security-group name or ARN, invent an output, or place "
+    "this reference in another RDS argument. Apply this only to the exact feedback pair "
+    "aws_security_group -> aws_rds_cluster with reference_field_category "
+    "rds_vpc_security_group_ids. If the initialized provider schema does not confirm this "
+    "shape, preserve the requirement and report the limitation."
+)
+_SECURITY_GROUP_RDS_UNKNOWN_REFERENCE_OUTPUT_PRIORITY = (
+    "For unknown_reference_output feedback, apply the security-group-to-RDS repair only when "
+    "target_resource_type is aws_security_group, consumer_resource_type is aws_rds_cluster, "
+    "and reference_field_category is rds_vpc_security_group_ids. Do not apply it to other "
+    "pairs or fields. "
+    + _SECURITY_GROUP_RDS_UNKNOWN_REFERENCE_OUTPUT_GUIDANCE
+)
 _API_GATEWAY_UNKNOWN_REFERENCE_OUTPUT_GUIDANCE = (
     "Exact API Gateway v2 repair: add an output entry with `name: id` and "
     "`value_type: resource_name` to the existing `aws_apigatewayv2_api`. For every "
@@ -377,6 +400,8 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "different reference would collide with "
     "an existing variable or the repair is ambiguous, report the limitation without changing "
     "resources or outputs. Apply this repair before other proposal changes. "
+    + _SECURITY_GROUP_RDS_UNKNOWN_REFERENCE_OUTPUT_PRIORITY
+    + " "
     + _API_GATEWAY_UNKNOWN_REFERENCE_OUTPUT_PRIORITY
     + " "
     "When validation_feedback identifies the top-level `resources` field, return a JSON array of "
@@ -488,6 +513,8 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     + " "
     + _UNKNOWN_REFERENCE_OUTPUT_GUIDANCE
     + " "
+    + _SECURITY_GROUP_RDS_UNKNOWN_REFERENCE_OUTPUT_PRIORITY
+    + " "
     "Correct the stated graph, reference, health, event-binding, or cost-target issue without "
     "weakening customer requirements or inventing resource IDs. Correct those issues using the "
     "original approved_plan and trusted generation "
@@ -506,7 +533,7 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "service. If unsupported_resource_types is present, those labels identify rejected proposal "
     "types; use a supported type only when it meets the same explicit requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v59"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v60"
 
 _REFERENCE_VALUE_TYPE_CATEGORIES = frozenset(
     {"resource_name", "aws_arn", "aws_queue_url", "https_url", "secret_reference", "other"}
@@ -971,6 +998,7 @@ _ALLOWED_FEEDBACK_GUIDANCE = frozenset(
         _LAMBDA_HTTP_RESPONSE_GUIDANCE,
         _LAMBDA_EVENT_BINDING_GUIDANCE,
         _API_GATEWAY_UNKNOWN_REFERENCE_OUTPUT_GUIDANCE,
+        _SECURITY_GROUP_RDS_UNKNOWN_REFERENCE_OUTPUT_GUIDANCE,
         _UNKNOWN_REFERENCE_OUTPUT_NO_DECLARATIONS_GUIDANCE,
         *(guidance for _, guidance in _GRAPH_VALIDATION_FEEDBACK.values()),
         *_PLAN_ACCESS_GUIDANCE.values(),
@@ -1132,6 +1160,7 @@ class NovaTerraformGenerationFailed(ModelGatewayUnavailable):
             if isinstance(reference_field, str) and reference_field in {
                 "api_id",
                 "rest_api_id",
+                "rds_vpc_security_group_ids",
                 "other",
             }:
                 sanitized["reference_field_category"] = reference_field
@@ -1495,6 +1524,13 @@ def _sanitize_pydantic_feedback(
             reference_categories = _unknown_reference_output_categories(normalized_output)
             entry.update(reference_categories)
             if (
+                reference_categories.get("target_resource_type") == "aws_security_group"
+                and reference_categories.get("consumer_resource_type") == "aws_rds_cluster"
+                and reference_categories.get("reference_field_category")
+                == "rds_vpc_security_group_ids"
+            ):
+                entry["guidance"] = _SECURITY_GROUP_RDS_UNKNOWN_REFERENCE_OUTPUT_GUIDANCE
+            elif (
                 reference_categories.get("target_resource_type") == "aws_apigatewayv2_api"
                 and reference_categories.get("consumer_resource_type")
                 in _API_GATEWAY_ID_CONSUMERS
@@ -1772,25 +1808,31 @@ def _unknown_reference_output_categories(output: Any) -> dict[str, str]:
             return {}
         by_id[resource_id] = resource
 
-    def references(value: Any):
-        pending = [value]
+    def references(value: Any, path: tuple[str | int, ...] = ()):
+        pending = [(value, path)]
         visited = 0
         while pending and visited < 2048:
-            current = pending.pop()
+            current, current_path = pending.pop()
             visited += 1
             if isinstance(current, dict):
                 if current.get("kind") == "resource_reference":
-                    yield current
+                    yield current, current_path
                 else:
-                    pending.extend(reversed(tuple(current.values())))
+                    pending.extend(
+                        (child, (*current_path, key))
+                        for key, child in reversed(tuple(current.items()))
+                    )
             elif isinstance(current, list):
-                pending.extend(reversed(current))
+                pending.extend(
+                    (child, (*current_path, index))
+                    for index, child in reversed(tuple(enumerate(current)))
+                )
 
     for consumer in resources:
         arguments = consumer.get("arguments")
         if not isinstance(arguments, (dict, list)):
             continue
-        for reference in references(arguments):
+        for reference, reference_path in references(arguments):
             resource_id = reference.get("resource_id")
             output_name = reference.get("output_name")
             target = by_id.get(resource_id) if isinstance(resource_id, str) else None
@@ -1828,7 +1870,13 @@ def _unknown_reference_output_categories(output: Any) -> dict[str, str]:
                 categories["target_resource_type"] = target_type
             if consumer_type in _REFERENCE_RESOURCE_CATEGORY_BY_TYPE:
                 categories["consumer_resource_type"] = consumer_type
-            if isinstance(arguments, dict) and arguments.get("api_id") is reference:
+            if (
+                target_type == "aws_security_group"
+                and consumer_type == "aws_rds_cluster"
+                and reference_path[:1] == ("vpc_security_group_ids",)
+            ):
+                categories["reference_field_category"] = "rds_vpc_security_group_ids"
+            elif isinstance(arguments, dict) and arguments.get("api_id") is reference:
                 categories["reference_field_category"] = "api_id"
             elif isinstance(arguments, dict) and arguments.get("rest_api_id") is reference:
                 categories["reference_field_category"] = "rest_api_id"
