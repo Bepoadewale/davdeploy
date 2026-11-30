@@ -67,7 +67,8 @@ keep local schema, provider, security, pricing, and execution gates unchanged.
 - [x] Add focused regressions for contract propagation and preserve the
       existing empty-proposal fail-closed regression before staging.
 - [x] No canned resource graph is added, no customer resources are auto-inserted,
-      weaken the non-empty proposal contract, or widen supported execution.
+      the non-empty proposal contract is not weakened, and supported execution
+      is not widened.
 - [ ] Do not make another hosted Nova request until this corrective change is
       merged and deployed.
 - [ ] Preserve the source plan's fixture-price and architecture omissions as
@@ -84,18 +85,18 @@ keep local schema, provider, security, pricing, and execution gates unchanged.
       staging, CodeBuild, or Terraform.
 - [ ] Strict schema, provider, ownership, security, cost, approval, and execution
       behavior is not weakened or bypassed.
-- [x] Focused tests, `make verify`, and documentation conventions pass locally;
-      required CI
-      pass on the final PR head.
+- [x] Focused tests, `make verify`, documentation conventions, and required
+      final-head CI pass.
 - [ ] After release, at most one fresh, unapproved hosted plan-only attempt is
       used to evaluate the changed generation contract; any result is reported
       with safe diagnostics and actual pricing evidence.
 
 ## Acceptance status
 
-Implementation, focused tests, full verification, and documentation checks
-are locally verified. Final-head CI, review, release, and post-release hosted
-verification are pending. No valid saved plan is currently evidenced.
+Implementation, focused tests, full verification, documentation checks, and
+final-head CI are verified. Automated code review completed with no findings.
+Protected release and post-release hosted verification are pending. No valid
+saved plan is currently evidenced.
 
 ## Tests / validation performed
 
@@ -105,7 +106,8 @@ The initial full run found one stale task-prefix assertion after composition
 context was prepended; the assertion now verifies that the repair rule remains
 present, and the complete rerun passed. The pre-existing
 `StarletteDeprecationWarning` from `httpx` remains. Documentation conventions
-and `git diff --check` pass. No cloud operations ran.
+and `git diff --check` pass. PR #610 final-head CI run `46519226462` passed all
+seven checks. Automated code review found no issues. No cloud operations ran.
 
 ## Evidence files produced
 
