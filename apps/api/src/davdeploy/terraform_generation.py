@@ -464,7 +464,7 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "service. If unsupported_resource_types is present, those labels identify rejected proposal "
     "types; use a supported type only when it meets the same explicit requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v53"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v54"
 
 _REFERENCE_VALUE_TYPE_CATEGORIES = frozenset(
     {"resource_name", "aws_arn", "aws_queue_url", "https_url", "secret_reference", "other"}
@@ -928,6 +928,7 @@ _ALLOWED_FEEDBACK_GUIDANCE = frozenset(
         _UNKNOWN_REFERENCE_OUTPUT_NO_DECLARATIONS_GUIDANCE,
         *(guidance for _, guidance in _GRAPH_VALIDATION_FEEDBACK.values()),
         *_PLAN_ACCESS_GUIDANCE.values(),
+        *_PLAN_ACCESS_FIELD_GUIDANCE.values(),
     }
 )
 _ALLOWED_VALIDATION_ISSUES = frozenset(
