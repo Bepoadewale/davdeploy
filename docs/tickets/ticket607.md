@@ -55,6 +55,8 @@ weakening plan policy or inventing secret values.
 - [x] Permit only the correctly typed new Lambda role ARN and matching RDS
       master-secret ARN to remain unknown in a first-deployment plan; reject
       unrelated unknown values and mismatched configuration references.
+- [x] Require the bound new execution role to trust only Lambda, including
+      when its ARN is unknown in the first plan.
 - [x] Add positive and negative regression tests, including unbound grants,
       extra actions, wrong recipients, shared roles, managed-policy attachments,
       pre-existing roles, customer-managed keys, and missing trusted context.
@@ -102,6 +104,13 @@ weakening plan policy or inventing secret values.
   passed 2,218 tests plus lint, Actions configuration, OpenAPI, and Compose
   syntax; docs conventions and `git diff --check` passed. Fresh PR CI/review,
   protected release, and the hosted v63 plan-only result remain pending.
+- The exact-head follow-up review found that the bound-role path also needed
+  the Lambda-only trust check. That check is now applied to the bound planned
+  role, with a full-evaluator test proving an added EC2 trust principal is
+  denied. The focused selection passed 6 tests. Final full `make verify`
+  passed 2,219 tests, Ruff, Actions configuration, OpenAPI, Compose syntax,
+  documentation conventions, and diff checks. Fresh-head CI/review, protected
+  release, and the hosted v63 plan-only result remain pending.
 
 ## Evidence files produced
 

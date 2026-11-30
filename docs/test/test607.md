@@ -10,8 +10,9 @@ Repository: `Bepoadewale/davdeploy`
 Customer repository: Synthetic Nova validation scenario; source contents were
 not retrieved.
 
-Commit: `e1fc42b3ab02a55d3a0ca659ade268c6155b4ca1` (latest policy fix); prior
-implementation `959ce626c977747bcc755f27fe65c6e6a43fc553`; based on
+Commit: `705a2a16be65a7a3f4ad24a509f854d83abbe95d` (latest policy fix); prior
+binding fix `e1fc42b3ab02a55d3a0ca659ade268c6155b4ca1` and implementation
+`959ce626c977747bcc755f27fe65c6e6a43fc553`; based on
 `219bd57e968a7e46019947bc408d62ac801fa55e` (merged PR #606).
 
 AWS account: `654654474502`
@@ -47,12 +48,14 @@ part of this test.
   them only when configuration references match the exact typed proposal;
   wrong role references, wrong secret references, and unrelated unknown
   environment values remain denied.
-- Focused latest-review regression selection: 5 passed.
-- Full `make verify`: 2,218 passed; Ruff, Actions configuration, OpenAPI, and
+- The same evaluator requires that bound role to trust only Lambda; an extra
+  EC2 trust principal is rejected.
+- Focused latest-review regression selection: 6 passed.
+- Full `make verify`: 2,219 passed; Ruff, Actions configuration, OpenAPI, and
   Compose syntax passed. Documentation conventions and diff checks passed.
-  The latest automated review finding is addressed in the current change;
-  fresh-head CI/review, protected release, and the next hosted plan-only run
-  remain pending.
+  A newly posted trust-policy finding is addressed in the current change;
+  final-head CI/review, protected release, and the
+  next hosted plan-only run remain pending.
 
 ## Observed result
 
