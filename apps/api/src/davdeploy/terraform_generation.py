@@ -141,6 +141,18 @@ _RESOURCE_OBJECT_SHAPE_GUIDANCE = {
         "typed references, and trusted context."
     ),
 }
+_COMBINED_SECRET_RESOURCE_REPAIR_GUIDANCE = (
+    "When one repair attempt reports both `invalid_secret_reference_location` and "
+    "`extra_forbidden` for a resource, fix both in that same complete proposal. "
+    "For `lambda_other_argument`, move the unchanged typed secret reference only to "
+    "`aws_lambda_function.arguments.environment[0].variables.DATABASE_SECRET_ARN`; "
+    "keep the resource's AWS attributes inside `arguments`. Rebuild that resource object "
+    "with exactly `resource_id`, `resource_type`, `name`, `arguments`, `depends_on`, "
+    "`outputs`, and `rationale`; remove every wrapper or undeclared key. Keep the "
+    "resource, outputs, IDs, and customer behavior unchanged, and do not copy a secret "
+    "reference or add another resource. Before returning, check both constraints across "
+    "the entire proposal."
+)
 _UNKNOWN_ARGUMENTS_FIELD_GUIDANCE = (
     "Correct resources[*].arguments to match the selected AWS provider resource schema. Use literal "
     "JSON values only; never add Terraform expressions, credentials, provider/backend settings, "
@@ -386,7 +398,9 @@ _HEALTH_TARGET_COMPATIBILITY_GUIDANCE = (
 
 NOVA_TERRAFORM_GENERATION_TASK = (
     "Highest-priority repair rule: when validation_feedback contains multiple issues, correct "
-    "every listed issue in the same regenerated proposal. If it reports "
+    "every listed issue in the same regenerated proposal. "
+    + _COMBINED_SECRET_RESOURCE_REPAIR_GUIDANCE
+    + " If it reports "
     "invalid_secret_reference_location with secret_reference_location "
     "lambda_other_argument, resolve that exact location error before generic "
     "terraform_expression feedback. First scan every aws_lambda_function arguments object. Remove each "
@@ -533,7 +547,7 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "service. If unsupported_resource_types is present, those labels identify rejected proposal "
     "types; use a supported type only when it meets the same explicit requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v60"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v61"
 
 _REFERENCE_VALUE_TYPE_CATEGORIES = frozenset(
     {"resource_name", "aws_arn", "aws_queue_url", "https_url", "secret_reference", "other"}
