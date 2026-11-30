@@ -39,6 +39,7 @@ from davdeploy.terraform_generation import (
     _RESOURCE_OBJECT_SHAPE_GUIDANCE,
     _RESOURCE_TYPE_GUIDANCE,
     _SECRET_REFERENCE_LOCATION_GUIDANCE,
+    _SECURITY_GROUP_RDS_UNKNOWN_REFERENCE_OUTPUT_GUIDANCE,
     _UNKNOWN_ARGUMENTS_FIELD_GUIDANCE,
     NOVA_TERRAFORM_GENERATION_TASK,
     NOVA_TERRAFORM_PROMPT_VERSION,
@@ -216,7 +217,7 @@ def test_nova_generation_uses_typed_contract_and_stays_plan_only():
     assert "append a numeric suffix such as -2 or -3" in document["task"]
     assert "stay within 24 characters" in document["task"]
     assert "without weakening customer requirements or inventing resource IDs" in document["task"]
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v59"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v60"
     assert "master_user_secret[0].secret_arn" in document["task"]
     assert _HEALTH_TARGET_COMPATIBILITY_GUIDANCE in document["task"]
     assert _LAMBDA_HEALTH_ASSERTION_EXAMPLES in document["task"]
@@ -226,6 +227,10 @@ def test_nova_generation_uses_typed_contract_and_stays_plan_only():
     assert "every `http_response` target is an `aws_apigatewayv2_stage`" in document["task"]
     assert _API_GATEWAY_ROUTE_TARGET_GUIDANCE in document["task"]
     assert _API_GATEWAY_STAGE_DEPLOYMENT_GUIDANCE in document["task"]
+    assert "aws_security_group -> aws_rds_cluster" in document["task"]
+    assert "rds_vpc_security_group_ids" in document["task"]
+    assert "'name':'id','value_type':'resource_name'" in document["task"]
+    assert "vpc_security_group_ids list" in document["task"]
     assert _IAM_ROLE_REFERENCE_GUIDANCE in document["task"]
     assert "the optional deployment resource and `deployment_id` may be omitted together" in document["task"]
     assert "compiler adds the fixed `integrations/` prefix" in document["task"]
@@ -1543,7 +1548,7 @@ def test_secret_location_feedback_precedes_expression_error_without_dropping_fee
         NOVA_TERRAFORM_GENERATION_TASK
     )
     assert "keep every other argument a literal JSON value" in NOVA_TERRAFORM_GENERATION_TASK
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v59"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v60"
 
 
 def test_top_level_resources_shape_feedback_is_actionable_and_value_free():
@@ -1831,7 +1836,7 @@ def test_nova_moves_misplaced_secret_reference_to_lambda_environment():
     assert result.proposal.resources[1].arguments == {
         "environment": [{"variables": {"DATABASE_SECRET_ARN": secret_reference}}]
     }
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v59"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v60"
 
 
 def test_nova_repairs_literal_credential_with_managed_database_secret_reference():
@@ -2203,8 +2208,8 @@ def test_api_gateway_integration_credential_feedback_guides_bounded_repair():
     assert "aws_apigatewayv2_integration" == feedback[0]["observed_resource_type"]
     assert private_key not in str(repair)
     assert private_value not in str(repair)
-    assert gateway.calls[0][0].prompt_version == "terraform-nova2-contract-v59"
-    assert gateway.calls[1][0].prompt_version == "terraform-nova2-contract-v59"
+    assert gateway.calls[0][0].prompt_version == "terraform-nova2-contract-v60"
+    assert gateway.calls[1][0].prompt_version == "terraform-nova2-contract-v60"
     assert "api_gateway_integration_argument" in gateway.calls[1][1]["task"]
 
 
@@ -2330,7 +2335,7 @@ def test_generation_normalizes_safe_local_name_before_strict_contract_validation
     assert result.proposal.resources[0].name == "application_api"
     assert result.proposal.resources[0].resource_id == "application"
     assert result.proposal.resources[0].arguments["name"] == "customer-application"
-    assert instance.gateway.calls[0][0].prompt_version == "terraform-nova2-contract-v59"
+    assert instance.gateway.calls[0][0].prompt_version == "terraform-nova2-contract-v60"
 
 
 def _invalid_with_untrusted_extra(request, document):
@@ -2476,7 +2481,7 @@ def test_reference_type_mismatch_stays_strict_and_gets_actionable_bounded_repair
     assert "value_type must exactly equal that output's value_type" in task
     assert "SQS output queue_url/aws_queue_url" in task
     assert "Lambda output arn/aws_arn" in task
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v59"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v60"
 
     rejecting_gateway = SequenceGateway([invalid, invalid])
     with pytest.raises(NovaTerraformGenerationFailed) as failure:
@@ -2610,6 +2615,104 @@ def test_unknown_reference_output_with_omitted_outputs_gets_safe_categories_and_
         assert private_marker not in str(gateway.calls[1][1])
 
 
+def _security_group_rds_reference_proposal(request, document, *, repair, field="vpc_security_group_ids"):
+    result = _valid_proposal(request, document)
+    target_id = "db-security-group-603"
+    reference = {
+        "kind": "resource_reference",
+        "resource_id": target_id,
+        "output_name": "id" if repair else "private_missing_output_xyz",
+        "value_type": "resource_name",
+    }
+    result["resources"] = [
+        {
+            "resource_id": target_id,
+            "resource_type": "aws_security_group",
+            "name": "database_security_group",
+            "arguments": {"name": "database-security-group", "vpc_id": "vpc-12345678"},
+            "outputs": (
+                [{"name": "id", "value_type": "resource_name", "sensitive": False}]
+                if repair
+                else []
+            ),
+            "rationale": "Restricts access to the relational database.",
+        },
+        {
+            "resource_id": "primary-database",
+            "resource_type": "aws_rds_cluster",
+            "name": "primary_database",
+            "arguments": {field: [reference]},
+            "rationale": "Stores required application records privately.",
+        },
+    ]
+    return result
+
+
+def test_security_group_to_rds_unknown_output_gets_exact_safe_guidance_and_repairs():
+    gateway = SequenceGateway(
+        [
+            lambda request, document: _security_group_rds_reference_proposal(
+                request, document, repair=False
+            ),
+            lambda request, document: _security_group_rds_reference_proposal(
+                request, document, repair=True
+            ),
+        ]
+    )
+    instance = NovaTerraformGenerator(gateway=gateway, max_output_tokens=800, timeout_seconds=30)
+    result = instance.generate(
+        approved_plan={"target": {"region": "us-east-1"}},
+        tenant=scope(),
+        source_revision="rds-security-group-reference-1",
+    )
+
+    feedback = gateway.calls[1][1]["validation_feedback"][0]
+    assert feedback["issue"] == "unknown_reference_output"
+    assert feedback["target_resource_type"] == "aws_security_group"
+    assert feedback["consumer_resource_type"] == "aws_rds_cluster"
+    assert feedback["reference_field_category"] == "rds_vpc_security_group_ids"
+    assert feedback["guidance"] == _SECURITY_GROUP_RDS_UNKNOWN_REFERENCE_OUTPUT_GUIDANCE
+    assert "db-security-group-603" not in str(feedback)
+    assert "private_missing_output_xyz" not in str(feedback)
+    assert "db-security-group-603" not in str(gateway.calls[1][1])
+
+    database = result.proposal.resources[1]
+    assert database.arguments["vpc_security_group_ids"][0] == {
+        "kind": "resource_reference",
+        "resource_id": "db-security-group-603",
+        "output_name": "id",
+        "value_type": "resource_name",
+    }
+    assert result.proposal.resources[0].outputs[0].name == "id"
+    rendered = instance.terraform_json(result.proposal)
+    assert rendered["resource"]["aws_rds_cluster"]["primary_database"][
+        "vpc_security_group_ids"
+    ] == ["${aws_security_group.database_security_group.id}"]
+
+
+def test_security_group_rds_guidance_does_not_apply_to_other_consumer_fields():
+    def wrong_field(request, document):
+        return _security_group_rds_reference_proposal(
+            request, document, repair=False, field="kms_key_id"
+        )
+
+    gateway = SequenceGateway([wrong_field, wrong_field])
+    with pytest.raises(NovaTerraformGenerationFailed) as failure:
+        NovaTerraformGenerator(
+            gateway=gateway, max_output_tokens=800, timeout_seconds=30
+        ).generate(
+            approved_plan={"target": {"region": "us-east-1"}},
+            tenant=scope(),
+            source_revision="rds-security-group-reference-wrong-field",
+        )
+
+    feedback = failure.value.validation_feedback[0]
+    assert feedback["issue"] == "unknown_reference_output"
+    assert feedback["reference_field_category"] == "other"
+    assert feedback["guidance"] != _SECURITY_GROUP_RDS_UNKNOWN_REFERENCE_OUTPUT_GUIDANCE
+    assert "db-security-group-603" not in str(feedback)
+
+
 def test_unknown_reference_output_categories_map_unrecognized_types_to_other():
     def unknown_output(request, document):
         result = _typed_reference_proposal(request, document, "private_reference_type_xyz")
@@ -2710,7 +2813,7 @@ def test_api_gateway_unknown_output_feedback_repairs_only_schema_bound_pairs():
     ):
         assert private_marker not in str(feedback)
         assert private_marker not in str(gateway.calls[1][1])
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v59"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v60"
 
     rejecting_gateway = SequenceGateway(
         [
@@ -2939,7 +3042,7 @@ def test_iam_role_name_feedback_uses_exact_literal_guidance():
 
     request, document, _ = gateway.calls[1]
     feedback = document["validation_feedback"][0]
-    assert request.prompt_version == "terraform-nova2-contract-v59"
+    assert request.prompt_version == "terraform-nova2-contract-v60"
     assert feedback["plan_access_resource_type"] == "aws_iam_role"
     assert feedback["plan_access_argument_field"] == "name"
     assert "arguments.name" in feedback["guidance"]
@@ -2974,7 +3077,7 @@ def test_lambda_function_name_feedback_uses_exact_literal_guidance():
 
     request, document, _ = gateway.calls[1]
     feedback = document["validation_feedback"][0]
-    assert request.prompt_version == "terraform-nova2-contract-v59"
+    assert request.prompt_version == "terraform-nova2-contract-v60"
     assert feedback["plan_access_resource_type"] == "aws_lambda_function"
     assert feedback["plan_access_argument_field"] == "function_name"
     assert "arguments.function_name" in feedback["guidance"]
@@ -3152,7 +3255,7 @@ def test_terminal_plan_access_feedback_preserves_field_specific_static_guidance(
     )
     assert private_marker not in str(failure.value.validation_feedback)
     assert private_marker not in str(gateway.calls[1][1]["validation_feedback"])
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v59"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v60"
 
 
 def test_optional_monitoring_repair_preserves_all_required_application_behaviors():
