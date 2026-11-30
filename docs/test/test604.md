@@ -63,8 +63,21 @@ before CodeBuild/Terraform and created no plan artifact or workload.
 - Required GitHub CI run `46445609233` passed all seven checks on head
   `6b41ad4fd7d6faf868214c1fce2f906afa325be6`, including hosted `local-e2e`.
   Automated code review on that head completed with no findings.
-- Protected merge-SHA deployment and one fresh post-deployment v61 hosted
-  plan-only run: pending.
+- Final PR-head CI run `46447125308` passed all seven checks, including hosted
+  `local-e2e`. PR #604 merged as `23debef0706f683bb5a31caa95943b4edb85cebe`;
+  merged-main CI `46448222383` passed all seven checks.
+- Protected plan `46449293402` for the exact merge SHA was applyable and
+  complete: 0 adds, 8 in-place updates, 0 destroys/replacements, one runner-role
+  inline-policy drift item, no output changes, and no certification flag change.
+  Protected exact-plan apply `46450480336` succeeded, migration verification
+  passed, and `/healthz` returned HTTP 200. All six Lambda package hashes match
+  the versioned exact-commit release ZIP.
+- One post-deployment v61 plan-only run
+  `e55ab3aa-8c95-4280-88ac-2870fb18be77` failed during proposal validation
+  before CodeBuild/Terraform. Safe feedback identifies an `http_response`
+  health assertion targeting `aws_apigatewayv2_route`; it must target a
+  compatible declared stage. No artifact or workload was created; preserve the
+  failure and do not retry.
 
 ## Teardown
 

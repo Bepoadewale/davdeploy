@@ -489,13 +489,16 @@ def normalize_api_gateway_stage_deployment_reference(output: Any) -> Any:
 
 
 def normalize_lambda_http_response_target(output: Any) -> Any:
-    """Retarget a Lambda HTTP probe only through one exact declared API graph.
+    """Retarget an HTTP probe only through one exact declared API graph.
 
     The proposal must already declare a uniquely connected API Gateway v2
-    stage, exact-method route, integration, and Lambda. ``ANY``, wildcard, and
-    fallback routes are not accepted because API Gateway route precedence can
-    send the request elsewhere. Missing, malformed, or ambiguous graphs are
-    left unchanged for the strict contract validator to reject.
+    stage, exact-method route, and integration. Lambda-targeted assertions
+    additionally require that the integration targets that Lambda. Route-
+    targeted assertions additionally require that the route is the unique
+    exact route for the assertion. ``ANY``, wildcard, and fallback routes are
+    not accepted because API Gateway route precedence can send the request
+    elsewhere. Missing, malformed, or ambiguous graphs are left unchanged for
+    the strict contract validator to reject.
     """
     if (
         not isinstance(output, dict)
@@ -553,9 +556,12 @@ def normalize_lambda_http_response_target(output: Any) -> Any:
     for index, assertion in enumerate(output["health_assertions"]):
         if not isinstance(assertion, dict) or assertion.get("kind") != "http_response":
             continue
-        lambda_id = assertion.get("target_resource_id")
-        function = by_id.get(lambda_id) if isinstance(lambda_id, str) else None
-        if not isinstance(function, dict) or function.get("resource_type") != "aws_lambda_function":
+        target_id = assertion.get("target_resource_id")
+        target = by_id.get(target_id) if isinstance(target_id, str) else None
+        if not isinstance(target, dict):
+            continue
+        target_type = target.get("resource_type")
+        if target_type not in {"aws_lambda_function", "aws_apigatewayv2_route"}:
             continue
         method = assertion.get("method")
         path = assertion.get("path")
@@ -563,6 +569,7 @@ def normalize_lambda_http_response_target(output: Any) -> Any:
             continue
 
         candidate_stages: set[str] = set()
+        matching_routes: set[str] = set()
         for stage in resources:
             if not isinstance(stage, dict) or stage.get("resource_type") != "aws_apigatewayv2_stage":
                 continue
@@ -574,6 +581,23 @@ def normalize_lambda_http_response_target(output: Any) -> Any:
             if api is None:
                 continue
             api_id = api["resource_id"]
+            exact_route_ids: set[str] = set()
+            for route in resources:
+                if not isinstance(route, dict) or route.get("resource_type") != "aws_apigatewayv2_route":
+                    continue
+                route_api = reference_target(
+                    argument(route, "api_id"),
+                    resource_type="aws_apigatewayv2_api",
+                    value_type="resource_name",
+                )
+                if (
+                    route_api is not None
+                    and route_api["resource_id"] == api_id
+                    and argument(route, "route_key") == f"{method} {path}"
+                ):
+                    exact_route_ids.add(route["resource_id"])
+            if len(exact_route_ids) != 1:
+                continue
             for route in resources:
                 if not isinstance(route, dict) or route.get("resource_type") != "aws_apigatewayv2_route":
                     continue
@@ -588,7 +612,10 @@ def normalize_lambda_http_response_target(output: Any) -> Any:
                     or route_api["resource_id"] != api_id
                     or not isinstance(route_key, str)
                     or route_key != f"{method} {path}"
+                    or route["resource_id"] not in exact_route_ids
                 ):
+                    continue
+                if target_type == "aws_apigatewayv2_route" and route["resource_id"] != target_id:
                     continue
                 integration = reference_target(
                     argument(route, "target"),
@@ -610,12 +637,18 @@ def normalize_lambda_http_response_target(output: Any) -> Any:
                 if (
                     integration_api is not None
                     and integration_api["resource_id"] == api_id
-                    and integration_function is not None
-                    and integration_function["resource_id"] == lambda_id
+                    and (
+                        target_type == "aws_apigatewayv2_route"
+                        or (
+                            integration_function is not None
+                            and integration_function["resource_id"] == target_id
+                        )
+                    )
                 ):
+                    matching_routes.add(route["resource_id"])
                     candidate_stages.add(stage["resource_id"])
 
-        if len(candidate_stages) == 1:
+        if len(matching_routes) == 1 and len(candidate_stages) == 1:
             repaired[index] = next(iter(candidate_stages))
 
     if not repaired:

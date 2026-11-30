@@ -15,6 +15,7 @@ from davdeploy.model_gateway import (
 )
 from davdeploy.nova_plan_access import SUPPORTED_PLAN_RESOURCE_TYPES
 from davdeploy.terraform_generation import (
+    _API_GATEWAY_ROUTE_HTTP_RESPONSE_GUIDANCE,
     _API_GATEWAY_ROUTE_TARGET_GUIDANCE,
     _API_GATEWAY_STAGE_DEPLOYMENT_GUIDANCE,
     _API_GATEWAY_UNKNOWN_REFERENCE_OUTPUT_GUIDANCE,
@@ -671,8 +672,8 @@ def test_lambda_http_response_feedback_targets_the_declared_api_gateway_stage():
     assert len(gateway.calls) == 2
 
 
-def test_lambda_http_response_target_is_normalized_from_one_exact_declared_api_graph():
-    def graph_with_lambda_health_target(request, document):
+def test_api_gateway_route_http_response_target_is_normalized_from_one_exact_declared_graph():
+    def graph_with_lambda_health_target(request, document, health_target="route"):
         output = proposal(request, document)
         output["resources"] = [
             {
@@ -751,7 +752,7 @@ def test_lambda_http_response_target_is_normalized_from_one_exact_declared_api_g
         output["health_assertions"] = [
             {
                 "kind": "http_response",
-                "target_resource_id": "function",
+                "target_resource_id": health_target,
                 "path": "/health",
                 "method": "GET",
                 "expected_status_code": 200,
@@ -790,6 +791,83 @@ def test_lambda_http_response_target_is_normalized_from_one_exact_declared_api_g
         "integrations/${aws_apigatewayv2_integration.integration.id}"
     )
     assert len(gateway.calls) == 1
+
+    gateway.output = lambda request, document: graph_with_lambda_health_target(
+        request, document, "function"
+    )
+    lambda_result = instance.generate(
+        approved_plan={
+            "summary": {"selected_profile": "aws-lambda-api"},
+            "target": {"region": "us-east-1"},
+        },
+        tenant=scope(),
+        source_revision="revision-123",
+    )
+    assert lambda_result.proposal.health_assertions[0].target_resource_id == "stage"
+
+    def ambiguous_graph(request, document):
+        output = graph_with_lambda_health_target(request, document)
+        output["resources"].append(
+            {
+                "resource_id": "second-stage",
+                "resource_type": "aws_apigatewayv2_stage",
+                "name": "second_stage",
+                "arguments": {
+                    "api_id": {
+                        "kind": "resource_reference",
+                        "resource_id": "api",
+                        "output_name": "id",
+                        "value_type": "resource_name",
+                    }
+                },
+                "rationale": "Adds an ambiguous second stage.",
+            }
+        )
+        return output
+
+    def duplicate_route_graph(request, document):
+        output = graph_with_lambda_health_target(request, document)
+        duplicate = next(
+            resource
+            for resource in output["resources"]
+            if resource["resource_type"] == "aws_apigatewayv2_route"
+        ).copy()
+        duplicate["resource_id"] = "second-exact-route"
+        duplicate["name"] = "second_exact_route"
+        output["resources"].append(duplicate)
+        return output
+
+    def missing_stage(request, document):
+        output = graph_with_lambda_health_target(request, document)
+        output["resources"] = [
+            resource for resource in output["resources"] if resource["resource_id"] != "stage"
+        ]
+        return output
+
+    for output_factory in (ambiguous_graph, duplicate_route_graph, missing_stage):
+        gateway.output = output_factory
+        with pytest.raises(NovaTerraformGenerationFailed) as failure:
+            instance.generate(
+                approved_plan={
+                    "summary": {"selected_profile": "aws-lambda-api"},
+                    "target": {"region": "us-east-1"},
+                },
+                tenant=scope(),
+                source_revision="revision-123",
+            )
+        feedback = failure.value.validation_feedback[0]
+        assert feedback == {
+            "code": "value_error",
+            "field": "health_assertions[*].target_resource_id",
+            "issue": "incompatible_health_target",
+            "guidance": _API_GATEWAY_ROUTE_HTTP_RESPONSE_GUIDANCE,
+            "assertion_kind": "http_response",
+            "observed_resource_type": "aws_apigatewayv2_route",
+        }
+        assert not any(
+            secret in str(feedback)
+            for secret in ("second-stage", "second-exact-route", "GET /health")
+        )
 
 
 def test_lambda_http_response_without_declared_api_stage_fails_with_actionable_feedback():

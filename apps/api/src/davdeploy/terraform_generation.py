@@ -243,6 +243,13 @@ _LAMBDA_HTTP_RESPONSE_GUIDANCE = (
     "kind, remove the assertion, or weaken the customer requirement. If the approved architecture "
     "does not include a compatible HTTP path, report that limitation."
 )
+_API_GATEWAY_ROUTE_HTTP_RESPONSE_GUIDANCE = (
+    "`http_response` cannot target an `aws_apigatewayv2_route` directly. Preserve the assertion "
+    "kind, method, and path, and target the unique declared `aws_apigatewayv2_stage` whose API "
+    "matches that exact route and its declared integration. Do not target a route or integration, "
+    "invent a stage or route, or change or weaken the customer requirement. If the exact route, "
+    "integration, or unique stage is absent or ambiguous, report that limitation."
+)
 _LAMBDA_EVENT_BINDING_GUIDANCE = (
     "Add an `aws_lambda_event_source_mapping` to the declared resources. Set "
     "`arguments.event_source_arn` to a typed `resource_reference` to the declared SQS "
@@ -383,6 +390,7 @@ _API_GATEWAY_UNKNOWN_REFERENCE_OUTPUT_PRIORITY = (
 _HEALTH_TARGET_PAIR_GUIDANCE = {
     ("container_readiness", "aws_lambda_function"): _LAMBDA_CONTAINER_READINESS_GUIDANCE,
     ("http_response", "aws_lambda_function"): _LAMBDA_HTTP_RESPONSE_GUIDANCE,
+    ("http_response", "aws_apigatewayv2_route"): _API_GATEWAY_ROUTE_HTTP_RESPONSE_GUIDANCE,
 }
 _HEALTH_TARGET_COMPATIBILITY_GUIDANCE = (
     "Use a declared target resource type compatible with the assertion kind. Allowed types: "
@@ -1010,6 +1018,7 @@ _ALLOWED_FEEDBACK_GUIDANCE = frozenset(
         _UNKNOWN_CONTRACT_FIELD_GUIDANCE,
         _LAMBDA_CONTAINER_READINESS_GUIDANCE,
         _LAMBDA_HTTP_RESPONSE_GUIDANCE,
+        _API_GATEWAY_ROUTE_HTTP_RESPONSE_GUIDANCE,
         _LAMBDA_EVENT_BINDING_GUIDANCE,
         _API_GATEWAY_UNKNOWN_REFERENCE_OUTPUT_GUIDANCE,
         _SECURITY_GROUP_RDS_UNKNOWN_REFERENCE_OUTPUT_GUIDANCE,
