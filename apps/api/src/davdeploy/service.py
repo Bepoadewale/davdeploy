@@ -155,6 +155,7 @@ from davdeploy.models import (
     WorkspaceInvitation,
     WorkspaceSubscription,
 )
+from davdeploy.module_catalogue import known_capabilities
 from davdeploy.module_ports import (
     normalize_renderer_outputs,
     validate_module_inputs,
@@ -11739,6 +11740,16 @@ class ProductService:
                     "resources": snapshot.snapshot.get("approved_resources", []),
                     "pricing_evidence": snapshot.snapshot.get("pricing_evidence"),
                 }
+        capability_allowlist = known_capabilities()
+        required_capabilities = sorted(
+            {
+                capability
+                for capability in deployment.payload["spec"].get(
+                    "capability_requirements", []
+                )
+                if isinstance(capability, str) and capability in capability_allowlist
+            }
+        )
         content = {
             "kind": "davdeploy.aws.infrastructure-plan.review.v1",
             "source_deployment_plan_id": deployment.id,
@@ -11766,6 +11777,12 @@ class ProductService:
                 # so an execution request can compile the exact approved
                 # module set against that revision's digest.
                 "modules": architecture.get("modules", []),
+                # Nova needs the selected module contracts to translate an
+                # explicitly requested composition into resources and controls.
+                # They are implementation guidance, not authority to deploy
+                # every resource listed by a module.
+                "module_contracts": architecture.get("module_contracts", []),
+                "required_capabilities": required_capabilities,
                 "dependencies": architecture["dependencies"],
                 "capacity": architecture["estimated_capacity"],
                 "operational_characteristics": architecture["operational_characteristics"],

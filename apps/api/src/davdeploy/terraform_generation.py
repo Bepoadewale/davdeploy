@@ -420,6 +420,15 @@ _HEALTH_TARGET_COMPATIBILITY_GUIDANCE = (
 )
 
 NOVA_TERRAFORM_GENERATION_TASK = (
+    "The approved_plan.architecture.required_capabilities list is the allowlisted normalized set "
+    "of capability requirements from the trusted workload specification. For each listed "
+    "capability, use its selected entry in "
+    "architecture.module_contracts to identify compatible resource types and required security "
+    "controls. Generate resources that implement every listed capability and preserve all required "
+    "application behavior. Do not treat an unlisted module or optional planner suggestion as a "
+    "customer requirement, and do not add every possible resource from a module contract. If a "
+    "required capability cannot be represented by a safe supported graph, retain it and report the "
+    "limitation; never return an empty or partial graph as complete. "
     "Highest-priority repair rule: when validation_feedback contains multiple issues, correct "
     "every listed issue in the same regenerated proposal. "
     + _COMBINED_SECRET_RESOURCE_REPAIR_GUIDANCE
@@ -587,7 +596,7 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "service. If unsupported_resource_types is present, those labels identify rejected proposal "
     "types; use a supported type only when it meets the same explicit requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v64"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v65"
 
 _REFERENCE_VALUE_TYPE_CATEGORIES = frozenset(
     {"resource_name", "aws_arn", "aws_queue_url", "https_url", "secret_reference", "other"}
