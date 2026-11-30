@@ -2,8 +2,8 @@
 
 Date: 2026-11-30
 
-Execution type: Hosted AWS plan-only generation failed before CodeBuild; local
-validation only. No customer workload apply was attempted.
+Execution type: Hosted AWS plan-only generation failures before CodeBuild;
+local validation only. No customer workload apply was attempted.
 
 Repository: `Bepoadewale/davdeploy`
 
@@ -60,18 +60,38 @@ or generated plan artifact was created.
   `make verify`: 2,192 passed; Ruff, Actions configuration, OpenAPI snapshot,
   and Compose syntax checks passed. Docs conventions and `git diff --check`
   passed.
-- Source commit, protected exact-SHA deployment, and one v57 hosted plan-only
-  outcome remain pending. Implementation commit
-  `ca48e07e15a4ca251c550f7a256f9d4d5574c17d` passed all seven checks in run
-  `46398414117`; automated code review completed with no findings. This
-  evidence update will receive its own CI run. Do not claim that any customer
-  workload was applied or certified.
+- Implementation commit `ca48e07e15a4ca251c550f7a256f9d4d5574c17d` passed all
+  seven checks in run `46398414117`; automated review found no issues. Evidence
+  commit `78d6ab0155ee08104f9fabc2d7886be248ecb9c0` passed all seven checks in
+  `46399296802`. PR #599 merged as `c077efe7c432a364e6bf4d8672b343a290694b84`;
+  merged-main CI `46399986615` passed. Protected plan `46400730105` and apply
+  `46401617736` succeeded; migrations passed. `/healthz` returned HTTP 200,
+  and six Lambda hashes matched the exact release ZIP
+  (`LM05s2wqQIDRXKh/KkeXfCHIIDK6nxP0pVLK9qjh8X4=`).
+- Same-digest revisions `30fd2d22-285f-48fc-82ba-7026d91a5a02` and
+  `3cb3253d-f68f-49bd-be99-4fe95fd73ed4` remain submitted and unapproved.
+- v57 run `87f16461-6acf-47a5-82ee-7c0592f4fca6` failed before CodeBuild or
+  Terraform with `NOVA_GENERATION_FAILED` / `proposal_invalid`, two attempts/
+  one repair, 18,688 input tokens, 3,572 output tokens, 18,353 ms; cost
+  unavailable. Safe issue: `unsafe_resource_scope`,
+  `aws_lambda_function.function_name`.
+- v57 run `47a7fada-cc21-4623-8558-2afe55b2f44a` failed before CodeBuild or
+  Terraform with `NOVA_GENERATION_FAILED` / `proposal_invalid`, two attempts/
+  one repair, 18,684 input tokens, 4,641 output tokens, 23,159 ms; cost
+  unavailable. Safe issue: `unknown_reference_output`,
+  `aws_apigatewayv2_deployment` -> `aws_apigatewayv2_stage`,
+  `resource_name` reference.
+- The second run was an accidental duplicate after the first tool response
+  returned no visible output. Both reviews remain `decision=null` and
+  `UNEXECUTED_APPROVAL_ONLY`. No raw proposal, artifact, plan, or workload
+  resource was retrieved or created. PR #600 addresses both shapes; see
+  `test600.md`.
 
 ## Teardown
 
-No workload resources or plan artifact were created by the v56 run; no
-workload teardown was needed. Keep the failed run and submitted review revision
-as audit evidence.
+No workload resources or plan artifact were created by the v56 or either v57
+run; no workload teardown was needed. Keep all failed runs and submitted
+review revisions as audit evidence.
 
 ## Final boundary
 
