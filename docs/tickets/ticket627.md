@@ -36,12 +36,12 @@ The first hosted acceptance gate remains a valid, costed, policy-checked saved p
 - [x] Proposal wrappers are removed only when there are no sibling fields or every sibling exactly duplicates an inner field/value; no mismatched content is discarded.
 - [x] The maximum depth is explicit and bounded; exceeding it and mismatched siblings produce distinct fixed, value-free diagnostic categories.
 - [x] The normalized inner proposal still passes the unchanged strict typed contract; no authorization, policy, approval, or execution behavior changes.
-- [ ] Focused/full verification, Ruff, documentation conventions, diff checks, and required final-head CI pass.
+- [x] Focused/full verification, Ruff, documentation conventions, diff checks, and required final-head CI pass.
 - [ ] The post-deploy v81 request yields a valid safe artifact with cost/policy evidence or a safe terminal failure without customer approval or execution.
 
 ## Acceptance status
 
-Draft PR #627 is open from a bootstrap commit; implementation and regression coverage are complete locally. Focused verification passes 248 tests, documentation conventions pass, and `git diff --check` is clean. Full verification, final-head CI/review, merge, exact-SHA deployment, and the single v81 hosted result remain pending.
+Draft PR #627 is open at implementation head `3029b59857d7b6533320c8ec8e45cf824cbf2f62`; implementation and regression coverage are complete. Focused verification passes 248 tests, full verification passes 2,245 tests, documentation conventions pass, and `git diff --check` is clean. All seven final-head CI checks passed in run `46667783078`. Merge, exact-SHA deployment, and the single v81 hosted result remain pending.
 
 ## Tests / validation performed
 
@@ -49,7 +49,7 @@ Draft PR #627 is open from a bootstrap commit; implementation and regression cov
 - `python3 scripts/check_doc_conventions.py` — passed.
 - `git diff --check` — passed.
 - `make VENV=/Users/adewale/Projects/davdeploy/.venv verify` — 2,245 tests passed; Ruff, Actions configuration, OpenAPI, and Compose checks passed (one existing Starlette/httpx deprecation warning).
-- Final-head CI remains pending.
+- Final-head CI run `46667783078` passed all seven required checks on implementation head `3029b59857d7b6533320c8ec8e45cf824cbf2f62`; the final ticket-only update will receive its own required CI run.
 - `docs/test/test626.md` records the v80 safe terminal failure.
 
 ## Evidence files produced
