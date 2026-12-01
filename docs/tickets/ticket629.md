@@ -26,8 +26,9 @@ locations in one complete proposal. Preserve strict typed validation, the truste
   or destroy occurred.
 - PR #628 is merged and exactly deployed. Its control-plane plan/apply runs were `46680998618` /
   `46682609935`; deployed SHA `09b13d869c3888a646e185f42a482f0e204660f8`.
-- Draft PR #629 is open at ticket head `c6859d07`; all seven checks passed in CI run
-  `46690562977` for the current head.
+- Draft PR #629 is open at ticket head `322b268f6479eb8840dc8688cd075240f33bae09`; all seven
+  checks passed in CI run `46691912943` for this head. The current ticket update will get a fresh
+  required CI run.
 
 ## Research / references used
 
@@ -47,7 +48,7 @@ locations in one complete proposal. Preserve strict typed validation, the truste
   redaction.
 - [x] Record v82 evidence in `docs/test/test628.md` and close the prior ticket’s run status.
 - [x] Run focused/full verification, documentation conventions, and diff checks; all seven checks
-  passed in CI run `46690562977` for the current head.
+  passed in CI run `46691912943` for head `322b268f6479eb8840dc8688cd075240f33bae09`.
 - [ ] After merge and exact-SHA deployment, issue exactly one fresh same-digest v83 plan-only
   request and record only safe evidence.
 
@@ -66,11 +67,11 @@ locations in one complete proposal. Preserve strict typed validation, the truste
 
 ## Acceptance status
 
-Draft PR #629 is open at ticket head `c6859d07`. Focused generation tests pass 137 tests;
+Draft PR #629 is open at ticket head `322b268f6479eb8840dc8688cd075240f33bae09`. Focused generation tests pass 137 tests;
 full `make verify` passes 2,249 tests, Ruff, Actions configuration, OpenAPI, and Compose.
-Documentation conventions and diff checks pass. All seven CI checks passed in run `46690562977`;
-the final ticket-only commit will receive a fresh CI run. Merge, exact-SHA deployment, and hosted
-v83 remain pending.
+Documentation conventions and diff checks pass. All seven CI checks passed in run `46691912943`;
+this ticket-only update will receive a fresh CI run. Merge, exact-SHA deployment, and hosted v83
+remain pending.
 
 ## Tests / validation performed
 
@@ -79,6 +80,7 @@ v83 remain pending.
   configuration, OpenAPI, and Compose passed (one existing Starlette/httpx deprecation warning).
 - `python3 scripts/check_doc_conventions.py` and `git diff --check` — passed.
 - All seven required CI checks passed in run `46690562977` for head `c6859d072e0c04c4fb34d4a140a7af4897775c98`.
+- All seven required CI checks passed in run `46691912943` for head `322b268f6479eb8840dc8688cd075240f33bae09`.
 
 ## Evidence files produced
 
