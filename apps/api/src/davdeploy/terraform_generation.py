@@ -174,7 +174,11 @@ _RESOURCE_REQUIRED_FIELD_GUIDANCE = {
 }
 _COMBINED_SECRET_RESOURCE_REPAIR_GUIDANCE = (
     "When one repair attempt reports both `invalid_secret_reference_location` and "
-    "`extra_forbidden` for a resource, fix both in that same complete proposal. "
+    "an extra-field issue at the root `proposal` or on a resource, fix both in that same "
+    "complete proposal. If the typed proposal fields are already at the root and the root also "
+    "has an unrecognized `proposal` child, remove only that extra child and keep the root fields. "
+    "For `lambda_other_argument`, remove misplaced typed secret references from Lambda arguments; "
+    "for `non_lambda_resource` on `aws_iam_role_policy`, omit `arguments.policy` entirely. "
     "Remove misplaced typed secret references from resource arguments. When the workload "
     "requires an RDS-managed secret, express the relationship once in "
     "`managed_rds_secret_consumers` with the declared database, Lambda, role-policy IDs, "
@@ -207,6 +211,12 @@ _TOP_LEVEL_PROPOSAL_WRAPPER_GUIDANCE = (
     "`proposal_wrapper_sibling_mismatch`, or `proposal_wrapper_inner_shape_unrecognized` means "
     "return exactly one tool envelope containing one complete typed proposal; put its typed fields "
     "directly inside the `proposal` property, without another wrapper or mismatched siblings."
+)
+_PROPOSAL_EXTRA_CHILD_GUIDANCE = (
+    "The typed proposal fields are already at the response root. Remove the extra root-level "
+    "`proposal` child and preserve the complete typed fields at the root. Do not wrap the root "
+    "again, merge unrecognized child data, or drop any valid typed fields. Correct every other "
+    "reported issue in the same complete proposal."
 )
 _UNKNOWN_ARGUMENTS_FIELD_GUIDANCE = (
     "Correct resources[*].arguments to match the selected AWS provider resource schema. Use literal "
@@ -663,7 +673,7 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "service. If unsupported_resource_types is present, those labels identify rejected proposal "
     "types; use a supported type only when it meets the same explicit requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v82"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v83"
 
 
 _NOVA_HEALTH_ASSERTION_SCHEMA_FIELDS: dict[str, dict[str, dict[str, Any]]] = {
@@ -808,11 +818,10 @@ def _proposal_envelope_failure_issue(output: Any) -> str | None:
         "limitations",
     }
     if not any(field in inner for field in proposal_fields):
-        # A typed proposal root with an unrelated extra `proposal` field still
-        # receives ordinary field-level feedback. Only classify an unrecognized
-        # child as an envelope when the root itself has no typed proposal fields.
+        # A typed proposal root with an unrecognized `proposal` child needs a
+        # distinct instruction: preserve the typed root and remove that child.
         if any(field in output for field in proposal_fields):
-            return None
+            return "proposal_wrapper_extra_child_on_typed_root"
         siblings = {key: value for key, value in output.items() if key != "proposal"}
         if any(key not in inner or inner[key] != value for key, value in siblings.items()):
             return "proposal_wrapper_sibling_mismatch"
@@ -1572,6 +1581,7 @@ _ALLOWED_FEEDBACK_GUIDANCE = frozenset(
         _RESOURCE_OUTPUT_GUIDANCE,
         *_SECRET_REFERENCE_LOCATION_GUIDANCE.values(),
         _TOP_LEVEL_PROPOSAL_WRAPPER_GUIDANCE,
+        _PROPOSAL_EXTRA_CHILD_GUIDANCE,
         _HEALTH_PAYLOAD_SIZE_GUIDANCE,
         _UNKNOWN_RESOURCE_FIELD_GUIDANCE,
         _RESOURCE_LIST_GUIDANCE,
@@ -1610,6 +1620,7 @@ _ALLOWED_VALIDATION_ISSUES = frozenset(
         "proposal_wrapper_depth_exceeded",
         "proposal_wrapper_sibling_mismatch",
         "proposal_wrapper_inner_shape_unrecognized",
+        "proposal_wrapper_extra_child_on_typed_root",
         "unknown_dependency",
         "dependency_cycle",
         "duplicate_resource_id",
@@ -2098,19 +2109,28 @@ def _sanitize_pydantic_feedback(
     """Expose stable error codes, canonical schema paths, and fixed guidance."""
 
     wrapper_issue = _proposal_envelope_failure_issue(normalized_output)
-    if wrapper_issue and any(
+    if wrapper_issue in {
+        "proposal_wrapper_depth_exceeded",
+        "proposal_wrapper_sibling_mismatch",
+        "proposal_wrapper_inner_shape_unrecognized",
+    } and any(
         item.get("type") == "extra_forbidden"
         and _canonical_field_path(item.get("loc") or ()) == "proposal"
         for item in error.errors(
             include_url=False, include_context=True, include_input=False
         )
     ):
+        guidance = (
+            _PROPOSAL_EXTRA_CHILD_GUIDANCE
+            if wrapper_issue == "proposal_wrapper_extra_child_on_typed_root"
+            else _TOP_LEVEL_PROPOSAL_WRAPPER_GUIDANCE
+        )
         return [
             {
                 "code": "extra_forbidden",
                 "field": "proposal",
                 "issue": wrapper_issue,
-                "guidance": _TOP_LEVEL_PROPOSAL_WRAPPER_GUIDANCE,
+                "guidance": guidance,
             }
         ]
 
@@ -2137,6 +2157,8 @@ def _sanitize_pydantic_feedback(
         if issue:
             entry["issue"] = issue
         guidance = _validation_guidance(safe_code, safe_field, cause)
+        if issue == "proposal_wrapper_extra_child_on_typed_root":
+            guidance = _PROPOSAL_EXTRA_CHILD_GUIDANCE
         if guidance:
             entry["guidance"] = guidance
         if (
