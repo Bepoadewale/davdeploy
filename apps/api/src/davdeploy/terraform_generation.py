@@ -161,9 +161,12 @@ _COMBINED_SECRET_RESOURCE_REPAIR_GUIDANCE = (
     "the entire proposal."
 )
 _TOP_LEVEL_PROPOSAL_WRAPPER_GUIDANCE = (
-    "Call the structured proposal tool with exactly one top-level `proposal` field whose value "
-    "is the complete typed proposal object. Do not add sibling fields or nest another `proposal` "
-    "inside it. Preserve every required proposal field and trusted value."
+    "The tool input root must contain exactly one property: `proposal`. Put every typed proposal "
+    "field—including `contract_version`, `source_revision`, `context_digest`, `resources`, "
+    "`requirements`, `recovery`, `cost_assumptions`, `health_assertions`, `assumptions`, and "
+    "`limitations`—inside that `proposal` object. Do not put any of those fields beside it at "
+    "the root, add sibling fields, or nest another `proposal`. Preserve every required field "
+    "and trusted value."
 )
 _UNKNOWN_ARGUMENTS_FIELD_GUIDANCE = (
     "Correct resources[*].arguments to match the selected AWS provider resource schema. Use literal "
@@ -603,7 +606,7 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "service. If unsupported_resource_types is present, those labels identify rejected proposal "
     "types; use a supported type only when it meets the same explicit requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v74"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v75"
 
 
 _NOVA_HEALTH_ASSERTION_SCHEMA_FIELDS: dict[str, dict[str, dict[str, Any]]] = {
