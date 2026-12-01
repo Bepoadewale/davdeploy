@@ -26,7 +26,8 @@ No AWS customer workload resources were created. The hosted run failed during pr
 - `PYTHONPATH=apps/api/src /Users/adewale/Projects/davdeploy/.venv/bin/python -m pytest -q tests/test_terraform_generation.py tests/test_customer_plan_review.py tests/test_nova_plan_runs.py` — 208 passed.
 - `make verify PY=/Users/adewale/Projects/davdeploy/.venv/bin/python VENV=/Users/adewale/Projects/davdeploy/.venv` — 2,235 passed; Ruff, Actions configuration, OpenAPI snapshot, and Compose syntax passed.
 - `GITHUB_PR_NUMBER=618 python3 scripts/check_doc_conventions.py` and `git diff --check` — passed.
-- Initial implementation-head CI run `46601879999` passed all seven jobs. A docs-only evidence update follows, so final-head checks remain pending.
+- Bootstrap CI run `46601541356` failed only `docs-conventions` because the initial placeholder ticket lacked required sections; the documentation was completed before implementation.
+- Implementation-head CI run `46601879999` and evidence-head CI run `46602590118` each passed all seven jobs. This final note update is docs-only and still needs final-head CI.
 
 ## Observed result
 

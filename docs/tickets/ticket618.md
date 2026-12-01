@@ -35,7 +35,7 @@ Backend `origin/main` is `4800da860250f2f2f21b609899c9ed022068cce6` (PR #617). H
 
 ## Acceptance status
 
-Implementation and local verification are complete; CI and automated review remain pending. No hosted v73 run will be queued until this PR is merged and its exact release is verified.
+Implementation and local verification are complete. The bootstrap CI failure was limited to the incomplete placeholder ticket; after completing the ticket and test record, both implementation and evidence heads passed all seven jobs. This final note update still needs CI and automated review. No hosted v73 run will be queued until this PR is merged and its exact release is verified.
 
 ## Tests / validation performed
 
@@ -46,7 +46,9 @@ Implementation and local verification are complete; CI and automated review rema
 - `make verify PY=/Users/adewale/Projects/davdeploy/.venv/bin/python VENV=/Users/adewale/Projects/davdeploy/.venv` — 2,235 passed; Ruff, Actions configuration, OpenAPI snapshot, and Compose syntax passed.
 - `GITHUB_PR_NUMBER=618 python3 scripts/check_doc_conventions.py` — passed.
 - `git diff --check` — passed.
-- Initial implementation-head CI run `46601879999` passed all seven checks. A docs-only evidence update follows; checks for that new head and automated review remain pending.
+- Bootstrap CI run `46601541356` failed only `docs-conventions` because the initial placeholder ticket lacked required sections; the ticket and test evidence were completed before implementation.
+- Implementation-head CI run `46601879999` and evidence-head CI run `46602590118` each passed all seven checks.
+- This final note update is docs-only; its final-head checks and automated review remain pending.
 
 ## Evidence files produced
 
