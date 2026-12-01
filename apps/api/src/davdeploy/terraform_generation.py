@@ -604,7 +604,7 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "service. If unsupported_resource_types is present, those labels identify rejected proposal "
     "types; use a supported type only when it meets the same explicit requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v72"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v73"
 
 
 _NOVA_HEALTH_ASSERTION_SCHEMA_FIELDS: dict[str, dict[str, dict[str, Any]]] = {
@@ -714,15 +714,15 @@ def _normalize_nova_health_assertion_groups(output: Any) -> Any:
 
 
 def _unwrap_nova_proposal_envelope(output: Any) -> Any:
-    """Remove at most three exact, single-field proposal envelopes."""
+    """Remove bounded proposal envelopes without discarding distinct fields."""
     for _ in range(3):
-        if not (
-            isinstance(output, dict)
-            and set(output) == {"proposal"}
-            and isinstance(output.get("proposal"), dict)
-        ):
+        if not isinstance(output, dict) or not isinstance(output.get("proposal"), dict):
             break
-        output = output["proposal"]
+        inner = output["proposal"]
+        siblings = {key: value for key, value in output.items() if key != "proposal"}
+        if any(key not in inner or inner[key] != value for key, value in siblings.items()):
+            break
+        output = inner
     return output
 
 
