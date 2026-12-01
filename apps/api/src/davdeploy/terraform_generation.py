@@ -67,30 +67,16 @@ _RESOURCE_CREDENTIAL_EXAMPLE = (
     "secret on either `aws_db_instance` or `aws_rds_cluster`: set "
     '`"manage_master_user_password":true`, declare the sensitive '
     '`"master_user_secret[0].secret_arn"` output with type `secret_reference`, and do not include '
-    "`password` or `master_password` arguments. A Lambda may receive only the secret ARN through "
-    "an environment variable ending in `_SECRET_ARN`; a matching inline role policy may retrieve "
-    "that RDS-managed cluster secret through the exact typed grant below. do not embed a username/password in "
-    "`DATABASE_URL`. If the required application cannot consume this safe reference, report the "
-    "limitation instead of inventing a value or changing requirements. Exact reference shape "
-    "(example only; include the provider's full required fields): "
-    'declare an aws_rds_cluster resource with '
-    '"arguments":{"manage_master_user_password":true} and '
-    '"outputs":[{"name":"master_user_secret[0].secret_arn",'
-    '"value_type":"secret_reference","sensitive":true}]. In an '
-    'aws_lambda_function resource, put exactly this object at '
-    '"arguments":{"environment":[{"variables":{"DATABASE_SECRET_ARN":'
-    '{"kind":"resource_reference","resource_id":"db",'
-    '"output_name":"master_user_secret[0].secret_arn",'
-    '"value_type":"secret_reference"}}}]}. The referenced resource ID '
-    "must be declared, and the output path and type must match exactly. For exactly one Lambda "
-    "consumer, also declare an aws_iam_role_policy whose `role` is a typed reference to that "
-    "Lambda execution role ARN and whose `policy` is exactly "
-    '{"kind":"rds_managed_secret_access","secret_reference":'
-    '{"kind":"resource_reference","resource_id":"db",'
-    '"output_name":"master_user_secret[0].secret_arn",'
-    '"value_type":"secret_reference"}}. DavDeploy compiles only this fixed grant; do not author policy statements. '
-    "Use this only for database credentials; omit secret outputs and variables "
-    "when the application does not need them. Never put a secret value or ARN string in the proposal. "
+    "`password` or `master_password` arguments. When a Lambda needs the secret, express the "
+    "relationship only in `managed_rds_secret_consumers`, using the declared database, Lambda, "
+    "and matching `aws_iam_role_policy` resource IDs plus an environment variable ending in "
+    "`_SECRET_ARN`. Trusted code inserts the fixed typed reference into the Lambda environment "
+    "and the fixed RDS-managed secret grant into that role policy. Do not author the reference "
+    "or IAM policy inside `arguments`; do not embed a username/password in `DATABASE_URL`. "
+    "If the required application cannot consume this safe reference, report the limitation "
+    "instead of inventing a value or changing requirements. Use this only for database "
+    "credentials; omit the relationship when the application does not need it. Never put a "
+    "secret value or ARN string in the proposal. "
 )
 
 _RESOURCE_NAME_GUIDANCE = (
@@ -158,13 +144,15 @@ _RESOURCE_OBJECT_SHAPE_GUIDANCE = {
 _COMBINED_SECRET_RESOURCE_REPAIR_GUIDANCE = (
     "When one repair attempt reports both `invalid_secret_reference_location` and "
     "`extra_forbidden` for a resource, fix both in that same complete proposal. "
-    "For `lambda_other_argument`, move the unchanged typed secret reference only to "
-    "`aws_lambda_function.arguments.environment[0].variables.DATABASE_SECRET_ARN`; "
-    "keep the resource's AWS attributes inside `arguments`. Rebuild that resource object "
+    "Remove misplaced typed secret references from resource arguments. When the workload "
+    "requires an RDS-managed secret, express the relationship once in "
+    "`managed_rds_secret_consumers` with the declared database, Lambda, role-policy IDs, "
+    "and a `_SECRET_ARN` environment variable name; trusted code creates the fixed paths. "
+    "Keep the resource's AWS attributes inside `arguments`. Rebuild that resource object "
     "with exactly `resource_id`, `resource_type`, `name`, `arguments`, `depends_on`, "
     "`outputs`, and `rationale`; remove every wrapper or undeclared key. Keep the "
-    "resource, outputs, IDs, and customer behavior unchanged, and do not copy a secret "
-    "reference or add another resource. Before returning, check both constraints across "
+    "resource, outputs, IDs, and customer behavior unchanged; do not add another resource. "
+    "Before returning, check both constraints across "
     "the entire proposal."
 )
 _UNKNOWN_ARGUMENTS_FIELD_GUIDANCE = (
@@ -433,15 +421,12 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "every listed issue in the same regenerated proposal. "
     + _COMBINED_SECRET_RESOURCE_REPAIR_GUIDANCE
     + " If it reports "
-    "invalid_secret_reference_location with secret_reference_location "
-    "lambda_other_argument, resolve that exact location error before generic "
-    "terraform_expression feedback. First scan every aws_lambda_function arguments object. Remove each "
-    "misplaced typed secret_reference and move the unchanged object to "
-    "environment[0].variables.DATABASE_SECRET_ARN; preserve resource_id, output_name, "
-    "value_type, outputs, and the complete resource graph. Do not leave copies in unsupported "
-    "arguments. Then scan every Lambda again and confirm no secret_reference remains outside an "
-    "environment variable ending in _SECRET_ARN, except the matching typed reference inside its "
-    "one exact aws_iam_role_policy grant. For each terraform_expression issue, remove "
+    "invalid_secret_reference_location, resolve that exact issue before generic "
+    "terraform_expression feedback. Remove every model-authored secret_reference from all "
+    "resource arguments and express each required RDS-managed secret consumer in "
+    "managed_rds_secret_consumers using declared resource IDs and an environment variable "
+    "ending in _SECRET_ARN. Preserve the complete resource graph and output declarations. "
+    "Do not leave copies in arguments or author the fixed role grant. For each terraform_expression issue, remove "
     "the expression instead of converting it to a string; keep resource links as typed "
     "resource_reference objects and keep every other argument a literal JSON value. If a "
     "different reference would collide with "
@@ -467,7 +452,17 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "resource_id=db-primary with name=primary_database and resource_id=job-queue with "
     "name=job_queue. Never copy a hyphenated resource_id into resources[].name. "
     + _ID_PATTERN_GUIDANCE
-    + " Use target_resource_id in every "
+    + " Return general health checks (http_response, tls_certificate, storage_roundtrip, "
+    "database_roundtrip, queue_roundtrip, container_readiness, dns_resolution) in "
+    "health_assertions. Put event_processing only in event_processing_assertions, "
+    "retrieval_groundedness only in retrieval_groundedness_assertions, inference_response "
+    "only in inference_response_assertions, and network_connectivity only in "
+    "network_connectivity_assertions. These dedicated arrays have kind-specific fields: "
+    "event_processing_assertions requires source_resource_id; only retrieval and inference "
+    "arrays accept their respective fixed fixture_case_id; network_connectivity requires port. "
+    "Do not mix fields between assertion kinds. The adapter converts them to the shared "
+    "health_assertions contract. "
+    "Use target_resource_id in every "
     "health assertion and source_resource_id only for event_processing; both must "
     "reference declared resources. Use typed resource_reference objects for links. Each "
     "resource arguments object may contain "
@@ -475,21 +470,16 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "provisioner, connection, backend, required_providers, access_key, secret_key, "
     "session_token, private_key, password, or user_data fields. Never author Terraform "
     "interpolation/directives, file reads, shell commands, credentials or secret values. "
-    "Put the typed secret_reference in the existing Lambda environment variable whose name ends "
-    "with _SECRET_ARN. When that Lambda must retrieve an RDS-managed cluster master secret, also "
-    "declare exactly one aws_iam_role_policy whose role is a typed reference to the same Lambda's "
-    "execution role ARN and whose policy is exactly "
-    '`{"kind":"rds_managed_secret_access","secret_reference":<same typed secret_reference>}`. '
+    "For an RDS-managed secret consumer, use `managed_rds_secret_consumers` to name the declared "
+    "database, Lambda, matching role-policy resource IDs, and environment variable. Trusted code "
+    "places the typed reference only in the Lambda `_SECRET_ARN` variable and constructs the "
+    "fixed role-policy grant; do not author these nested reference objects in `arguments`. "
     "DavDeploy compiles that object into one fixed GetSecretValue policy scoped to the RDS-managed "
     "cluster-secret ARN family and exact RDS ownership and cluster tags. Do not use a resource "
     "policy, add any other action or statement, use a customer-managed master-secret KMS key, or "
-    "share that role with another Lambda. Every other secret read remains denied. The secret "
-    "reference exact object shape is `kind=resource_reference`, "
-    "`resource_id=<declared ID>`, `output_name=<declared secret output>`, and "
-    "`value_type=secret_reference`; place it only at "
-    "`environment[0].variables.<NAME>_SECRET_ARN`. Do not use a string ARN or secret value "
-    "there. For database credentials, enable the AWS-managed master secret and expose its "
-    "declared secret_reference output; never set password arguments. "
+    "share that role with another Lambda. Every other secret read remains denied. "
+    "For database credentials, enable the AWS-managed master secret and expose its declared "
+    "secret_reference output; never set password arguments. "
     + _RESOURCE_CREDENTIAL_EXAMPLE
     + "Omit all DavDeploy-"
     "prefixed tags because trusted code injects them. "
@@ -553,15 +543,11 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "using its fixed guidance without asking for or echoing the field name or value. If "
     "credential_location_category is present, use its fixed location guidance; the category "
     "contains no argument key or value. "
-    "secret_reference_location is "
-    "lambda_environment_variable_name, rename only the environment variable to end in "
-    "_SECRET_ARN. If it is lambda_other_argument, remove the same typed reference from its "
-    "current Lambda argument and place the unchanged object at "
-    "arguments.environment[0].variables.DATABASE_SECRET_ARN. Create the environment block and "
-    "variables map if absent. Do not leave a copy in the original argument or put it in any "
-    "other Lambda argument. Preserve the resource ID, output name, and value type already "
-    "declared in the proposal. If it is non_lambda_resource, preserve the selected architecture and do "
-    "not add a Lambda solely to pass validation; do not remove or weaken a customer requirement. "
+    "secret_reference_location indicates a model-authored reference in an unsupported argument. "
+    "Remove that object from resource arguments. If the existing architecture needs the RDS "
+    "secret, express its source database, existing Lambda, matching role policy, and `_SECRET_ARN` "
+    "variable name in managed_rds_secret_consumers. Preserve the resource IDs and output. Do not "
+    "add a Lambda solely to pass validation or weaken a customer requirement. "
     "If no supported location preserves that architecture and requirement, report the limitation "
     "instead of inventing a resource. "
     "Before returning the complete proposal, reconcile every resource_reference with its target's "
@@ -598,7 +584,211 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "service. If unsupported_resource_types is present, those labels identify rejected proposal "
     "types; use a supported type only when it meets the same explicit requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v67"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v68"
+
+
+_NOVA_HEALTH_ASSERTION_SCHEMA_FIELDS: dict[str, dict[str, dict[str, Any]]] = {
+    "http_response": {
+        "path": {"type": "string"},
+        "method": {"type": "string", "enum": ["GET", "HEAD"]},
+        "expected_status_code": {"type": "integer"},
+        "max_response_bytes": {"type": "integer"},
+        "timeout_seconds": {"type": "integer"},
+    },
+    "tls_certificate": {
+        "minimum_validity_days": {"type": "integer"},
+        "timeout_seconds": {"type": "integer"},
+        "hostname_verification": {"type": "boolean"},
+        "certificate_chain_validation": {"type": "boolean"},
+    },
+    "storage_roundtrip": {
+        "payload_size_bytes": {"type": "integer"},
+        "timeout_seconds": {"type": "integer"},
+        "cleanup_required": {"type": "boolean"},
+    },
+    "database_roundtrip": {
+        "operation": {"type": "string", "enum": ["write_read_delete"]},
+        "timeout_seconds": {"type": "integer"},
+        "cleanup_required": {"type": "boolean"},
+    },
+    "queue_roundtrip": {
+        "payload_size_bytes": {"type": "integer"},
+        "timeout_seconds": {"type": "integer"},
+        "maximum_attempts": {"type": "integer"},
+        "cleanup_required": {"type": "boolean"},
+    },
+    "event_processing": {
+        "source_resource_id": {"type": "string"},
+        "minimum_processed_events": {"type": "integer"},
+        "timeout_seconds": {"type": "integer"},
+        "maximum_attempts": {"type": "integer"},
+        "cleanup_required": {"type": "boolean"},
+    },
+    "container_readiness": {
+        "minimum_healthy_replicas": {"type": "integer"},
+        "timeout_seconds": {"type": "integer"},
+    },
+    "retrieval_groundedness": {
+        "fixture_case_id": {
+            "type": "string",
+            "enum": ["synthetic-rag-smoke-v1"],
+        },
+        "minimum_grounded_matches": {"type": "integer"},
+        "timeout_seconds": {"type": "integer"},
+    },
+    "inference_response": {
+        "fixture_case_id": {
+            "type": "string",
+            "enum": ["synthetic-inference-smoke-v1"],
+        },
+        "minimum_response_bytes": {"type": "integer"},
+        "timeout_seconds": {"type": "integer"},
+        "response_format": {"type": "string", "enum": ["nonempty_json"]},
+    },
+    "network_connectivity": {
+        "protocol": {"type": "string", "enum": ["tcp"]},
+        "port": {"type": "integer"},
+        "timeout_seconds": {"type": "integer"},
+    },
+    "dns_resolution": {
+        "record_type": {"type": "string", "enum": ["A", "AAAA", "CNAME"]},
+        "minimum_answers": {"type": "integer"},
+        "timeout_seconds": {"type": "integer"},
+    },
+}
+_NOVA_HEALTH_ASSERTION_REQUIRED_FIELDS = {
+    "event_processing": ("source_resource_id",),
+    "retrieval_groundedness": ("fixture_case_id",),
+    "inference_response": ("fixture_case_id",),
+    "network_connectivity": ("port",),
+}
+_NOVA_SPECIAL_HEALTH_ASSERTION_KINDS = (
+    "event_processing",
+    "retrieval_groundedness",
+    "inference_response",
+    "network_connectivity",
+)
+_NOVA_GENERIC_HEALTH_ASSERTION_KINDS = tuple(
+    kind
+    for kind in _NOVA_HEALTH_ASSERTION_SCHEMA_FIELDS
+    if kind not in _NOVA_SPECIAL_HEALTH_ASSERTION_KINDS
+)
+
+
+def _normalize_nova_health_assertion_groups(output: Any) -> Any:
+    """Convert schema-specific assertion arrays to the shared typed contract."""
+    if not isinstance(output, dict):
+        return output
+    groups = {f"{kind}_assertions": kind for kind in _NOVA_SPECIAL_HEALTH_ASSERTION_KINDS}
+    normalized = dict(output)
+    existing = normalized.get("health_assertions", [])
+    if not isinstance(existing, list):
+        return output
+    assertions = list(existing)
+    for field, kind in groups.items():
+        entries = normalized.pop(field, [])
+        if not isinstance(entries, list):
+            return output
+        for entry in entries:
+            if not isinstance(entry, dict) or "kind" in entry:
+                return output
+            assertions.append({"kind": kind, **entry})
+    normalized["health_assertions"] = assertions
+    return normalized
+
+
+def _normalize_nova_managed_rds_secret_consumers(output: Any) -> Any:
+    """Compile typed RDS secret-consumer links to the two fixed argument locations."""
+    if not isinstance(output, dict) or "managed_rds_secret_consumers" not in output:
+        return output
+    consumers = output.get("managed_rds_secret_consumers")
+    resources = output.get("resources")
+    if not isinstance(consumers, list) or not isinstance(resources, list):
+        return output
+    normalized = dict(output)
+    cloned_resources = [dict(resource) if isinstance(resource, dict) else resource for resource in resources]
+    by_id = {
+        resource.get("resource_id"): index
+        for index, resource in enumerate(cloned_resources)
+        if isinstance(resource, dict) and isinstance(resource.get("resource_id"), str)
+    }
+    seen_targets: set[tuple[str, str]] = set()
+    for consumer in consumers:
+        required = {
+            "database_resource_id",
+            "lambda_resource_id",
+            "role_policy_resource_id",
+            "environment_variable_name",
+        }
+        if not isinstance(consumer, dict) or set(consumer) != required:
+            return output
+        database_id = consumer["database_resource_id"]
+        lambda_id = consumer["lambda_resource_id"]
+        policy_id = consumer["role_policy_resource_id"]
+        variable_name = consumer["environment_variable_name"]
+        if not all(isinstance(value, str) for value in (database_id, lambda_id, policy_id)):
+            return output
+        if not isinstance(variable_name, str) or not re.fullmatch(
+            r"[A-Za-z_][A-Za-z0-9_]*_SECRET_ARN", variable_name
+        ):
+            return output
+        indices = (by_id.get(database_id), by_id.get(lambda_id), by_id.get(policy_id))
+        if any(index is None for index in indices):
+            return output
+        database, lambda_resource, policy_resource = (
+            cloned_resources[index] for index in indices if index is not None
+        )
+        # The only supported typed secret output is the cluster-managed
+        # master_user_secret output enforced by GeneratedDeploymentProposal.
+        if database.get("resource_type") != "aws_rds_cluster":
+            return output
+        if lambda_resource.get("resource_type") != "aws_lambda_function":
+            return output
+        if policy_resource.get("resource_type") != "aws_iam_role_policy":
+            return output
+        target = (lambda_id, variable_name)
+        if target in seen_targets:
+            return output
+        seen_targets.add(target)
+        secret_reference = {
+            "kind": "resource_reference",
+            "resource_id": database_id,
+            "output_name": "master_user_secret[0].secret_arn",
+            "value_type": "secret_reference",
+        }
+
+        lambda_arguments = lambda_resource.get("arguments")
+        policy_arguments = policy_resource.get("arguments")
+        if not isinstance(lambda_arguments, dict) or not isinstance(policy_arguments, dict):
+            return output
+        if "policy" in policy_arguments:
+            return output
+        environment = lambda_arguments.get("environment", [])
+        if not isinstance(environment, list) or len(environment) > 1:
+            return output
+        cloned_environment = [dict(block) for block in environment if isinstance(block, dict)]
+        if len(cloned_environment) != len(environment):
+            return output
+        block = cloned_environment[0] if cloned_environment else {}
+        variables = block.get("variables", {})
+        if not isinstance(variables, dict) or variable_name in variables:
+            return output
+        block["variables"] = {**variables, variable_name: secret_reference}
+        if cloned_environment:
+            cloned_environment[0] = block
+        else:
+            cloned_environment = [{"variables": block["variables"]}]
+        lambda_resource["arguments"] = {**lambda_arguments, "environment": cloned_environment}
+        policy_resource["arguments"] = {
+            **policy_arguments,
+            "policy": {
+                "kind": "rds_managed_secret_access",
+                "secret_reference": secret_reference,
+            },
+        }
+    normalized.pop("managed_rds_secret_consumers")
+    normalized["resources"] = cloned_resources
+    return normalized
 
 
 def _nova_terraform_tool_schema(context: dict[str, str], digest: str) -> dict[str, Any]:
@@ -616,7 +806,12 @@ def _nova_terraform_tool_schema(context: dict[str, str], digest: str) -> dict[st
             "arguments": {
                 "type": "object",
                 "additionalProperties": True,
-                "description": "Literal AWS resource arguments; provider-validated locally.",
+                "description": (
+                    "Literal AWS resource arguments; provider-validated locally. Do not put "
+                    "secret references or secret IAM policy objects here. Express supported "
+                    "RDS secret consumers in managed_rds_secret_consumers; trusted code inserts "
+                    "only the fixed Lambda environment reference and role-policy grant."
+                ),
             },
             "depends_on": {"type": "array", "items": {"type": "string"}},
             "outputs": {"type": "array", "items": {"type": "object"}},
@@ -669,37 +864,96 @@ def _nova_terraform_tool_schema(context: dict[str, str], digest: str) -> dict[st
             "description": "Complete nonempty Terraform resource graph.",
         },
         "requirements": requirements_schema,
-        "health_assertions": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "properties": {
-                    "kind": {
-                        "type": "string",
-                        "enum": sorted(_HEALTH_ASSERTION_DISCRIMINATORS),
-                    },
-                    "target_resource_id": {"type": "string"},
-                    "description": {"type": "string"},
-                    "fixture_case_id": {
-                        "type": "string",
-                        "enum": [
-                            "synthetic-inference-smoke-v1",
-                            "synthetic-rag-smoke-v1",
-                        ],
-                    },
-                },
-                "additionalProperties": True,
-            },
-        },
         "recovery": recovery_schema,
         "cost_assumptions": {"type": "array", "items": cost_assumption_schema},
         "assumptions": {"type": "array", "items": {"type": "string"}},
         "limitations": {"type": "array", "items": {"type": "string"}},
+        "managed_rds_secret_consumers": {
+            "type": "array",
+            "description": (
+                "Optional typed links for an AWS-managed RDS cluster secret. Name one declared database, "
+                "Lambda, matching aws_iam_role_policy, and environment variable ending in "
+                "_SECRET_ARN. DavDeploy constructs the fixed typed references; do not place them "
+                "in resource arguments."
+            ),
+            "items": {
+                "type": "object",
+                "properties": {
+                    "database_resource_id": {"type": "string"},
+                    "lambda_resource_id": {"type": "string"},
+                    "role_policy_resource_id": {"type": "string"},
+                    "environment_variable_name": {"type": "string"},
+                },
+                "required": [
+                    "database_resource_id",
+                    "lambda_resource_id",
+                    "role_policy_resource_id",
+                    "environment_variable_name",
+                ],
+                "additionalProperties": False,
+            },
+        },
     }
+    generic_assertion_fields: dict[str, dict[str, Any]] = {}
+    for kind in _NOVA_GENERIC_HEALTH_ASSERTION_KINDS:
+        generic_assertion_fields.update(_NOVA_HEALTH_ASSERTION_SCHEMA_FIELDS[kind])
+    properties["health_assertions"] = {
+        "type": "array",
+        "description": (
+            "Use for http_response, tls_certificate, storage_roundtrip, database_roundtrip, "
+            "queue_roundtrip, container_readiness, or dns_resolution only. Do not include "
+            "source_resource_id or fixture_case_id here."
+        ),
+        "items": {
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "type": "string",
+                    "enum": list(_NOVA_GENERIC_HEALTH_ASSERTION_KINDS),
+                },
+                "target_resource_id": {"type": "string"},
+                "description": {"type": "string"},
+                **generic_assertion_fields,
+            },
+            "required": ["kind", "target_resource_id", "description"],
+            "additionalProperties": False,
+        },
+    }
+    for kind in _NOVA_SPECIAL_HEALTH_ASSERTION_KINDS:
+        fields = _NOVA_HEALTH_ASSERTION_SCHEMA_FIELDS[kind]
+        assertion_properties = {
+            "target_resource_id": {"type": "string"},
+            "description": {"type": "string"},
+            **fields,
+        }
+        properties[f"{kind}_assertions"] = {
+            "type": "array",
+            "description": (
+                f"Assertions of kind {kind} only. Do not put fields from another assertion kind here."
+            ),
+            "items": {
+                "type": "object",
+                "properties": assertion_properties,
+                "required": [
+                    "target_resource_id",
+                    "description",
+                    *_NOVA_HEALTH_ASSERTION_REQUIRED_FIELDS.get(kind, ()),
+                ],
+                "additionalProperties": False,
+            },
+        }
     return {
         "type": "object",
         "properties": properties,
-        "required": list(properties),
+        "required": [
+            name
+            for name in properties
+            if name
+            not in {
+                "managed_rds_secret_consumers",
+                *(f"{kind}_assertions" for kind in _NOVA_SPECIAL_HEALTH_ASSERTION_KINDS),
+            }
+        ],
     }
 
 _REFERENCE_VALUE_TYPE_CATEGORIES = frozenset(
@@ -921,9 +1175,9 @@ _GRAPH_VALIDATION_FEEDBACK = {
     "secret_reference values may only populate a Lambda secret ARN environment variable or a validated RDS secret grant": (
         "invalid_secret_reference_location",
         (
-            "Use secret_reference values only in a Lambda environment variable whose name ends "
-            "with _SECRET_ARN, or in the exact rds_managed_secret_access policy object for that "
-            "same Lambda role and RDS cluster; use declared resource IDs and outputs."
+            "Do not author secret_reference objects in resource arguments. When an RDS-managed "
+            "secret is required, use managed_rds_secret_consumers with the declared database, "
+            "Lambda, role-policy resource IDs and an environment variable ending in _SECRET_ARN."
         ),
     ),
     "health assertion target resource type is incompatible": (
@@ -957,19 +1211,19 @@ _RESOURCE_EXPRESSION_GUIDANCE = (
     "template functions, and other expressions. Use typed resource_reference objects for links."
 )
 _RESOURCE_CREDENTIAL_GUIDANCE = (
-    "Never include a credential, plaintext secret, or string ARN. Use the exact typed "
-    "resource_reference shape only at environment[0].variables.<NAME>_SECRET_ARN on a Lambda "
-    "resource or inside its exact typed RDS-managed secret grant. For database credentials, "
-    "enable the AWS-managed master secret and reference "
-    "its declared secret_reference output; never set a password argument. "
+    "Never include a credential, plaintext secret, string ARN, or model-authored "
+    "secret_reference inside resource arguments. For database credentials, enable the "
+    "AWS-managed master secret, declare its secret_reference output, and use "
+    "managed_rds_secret_consumers to connect the database, Lambda and exact role-policy resource; "
+    "never set a password argument. "
     + _RESOURCE_CREDENTIAL_EXAMPLE
 )
 _RESOURCE_CREDENTIAL_CATEGORY_GUIDANCE = {
     "password_field": (
         "The rejected field is password-like. Remove its literal value and do not set a password "
-        "argument. For RDS, enable the AWS-managed master secret and use its declared typed "
-        "secret_reference only in a Lambda `_SECRET_ARN` environment variable and its exact "
-        "matching role grant for an RDS cluster. Report a limitation "
+        "argument. For RDS, enable the AWS-managed master secret, declare its secret_reference "
+        "output, and use managed_rds_secret_consumers for its exact Lambda and role-policy links. "
+        "Report a limitation "
         "if the application requirement cannot be met through that supported reference."
     ),
     "secret_field": (
@@ -1134,21 +1388,20 @@ _SECRET_REFERENCE_LOCATION_GUIDANCE = {
     "non_lambda_resource": (
         "The secret reference is on a non-Lambda resource. Preserve the selected architecture; "
         "do not add a Lambda solely to pass validation or remove a customer requirement. For an "
-        "RDS cluster master secret used by exactly one Lambda, the sole supported non-Lambda "
-        "location is a typed aws_iam_role_policy grant compiled by DavDeploy. Use no resource "
-        "policy or other secret action; otherwise report the unsupported requirement."
+        "RDS cluster master secret used by exactly one Lambda, describe that link in "
+        "managed_rds_secret_consumers with the declared database, Lambda and role-policy IDs. "
+        "Trusted code creates the fixed role grant. Use no resource policy or other secret action; "
+        "otherwise report the unsupported requirement."
     ),
     "lambda_environment_variable_name": (
-        "Keep the declared Lambda and typed secret reference; rename only its environment variable "
-        "so the name ends with _SECRET_ARN. Do not change the secret output or add a resource."
+        "Keep the declared resources and outputs; set the binding's environment_variable_name "
+        "to a name ending in _SECRET_ARN. Do not change the secret output or add a resource."
     ),
     "lambda_other_argument": (
-        "Keep the declared Lambda and secret output. Remove the same typed reference from its "
-        "current Lambda argument and move the unchanged object to "
-        "environment[0].variables.DATABASE_SECRET_ARN, creating the environment block and "
-        "variables map if absent. Do not leave a copy in the original argument or put the "
-        "reference in any other Lambda argument. Preserve its existing resource_id, output_name, "
-        "and value_type; do not change outputs or add a resource."
+        "Keep the declared Lambda, database and role-policy resources. Remove the model-authored "
+        "typed reference from its current argument and describe the consumer once in "
+        "managed_rds_secret_consumers. Trusted code places the reference in the fixed Lambda "
+        "environment and role-policy locations. Do not change outputs or add resources."
     ),
 }
 _ALLOWED_FEEDBACK_GUIDANCE = frozenset(
@@ -1530,8 +1783,12 @@ class NovaTerraformGenerator:
                 break
 
             try:
-                normalized_output = normalize_generated_resource_ids(response.output)
+                normalized_output = _normalize_nova_health_assertion_groups(response.output)
+                normalized_output = normalize_generated_resource_ids(normalized_output)
                 normalized_output = normalize_generated_resource_names(normalized_output)
+                normalized_output = _normalize_nova_managed_rds_secret_consumers(
+                    normalized_output
+                )
                 normalized_output = normalize_api_gateway_id_reference(normalized_output)
                 normalized_output = normalize_api_gateway_integration_target(normalized_output)
                 normalized_output = normalize_api_gateway_stage_deployment_reference(

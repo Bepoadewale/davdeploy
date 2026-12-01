@@ -50,6 +50,8 @@ from davdeploy.terraform_generation import (
     ProposalValidationFeedback,
     _canonical_field_path,
     _is_canonical_feedback_path,
+    _normalize_nova_health_assertion_groups,
+    _normalize_nova_managed_rds_secret_consumers,
     _prioritize_secret_reference_location_feedback,
     _sanitize_pydantic_feedback,
     _validation_guidance,
@@ -201,7 +203,6 @@ def test_nova_generation_uses_typed_contract_and_stays_plan_only():
         "context_digest",
         "resources",
         "requirements",
-        "health_assertions",
         "recovery",
         "cost_assumptions",
         "assumptions",
@@ -219,14 +220,47 @@ def test_nova_generation_uses_typed_contract_and_stays_plan_only():
         SUPPORTED_PLAN_RESOURCE_TYPES
     )
     assert resource_properties["arguments"]["additionalProperties"] is True
-    health_item_properties = schema["properties"]["health_assertions"]["items"]["properties"]
-    assert health_item_properties["fixture_case_id"]["enum"] == [
-        "synthetic-inference-smoke-v1",
-        "synthetic-rag-smoke-v1",
-    ]
+    assert "Do not put secret references" in resource_properties["arguments"]["description"]
+    secret_binding = schema["properties"]["managed_rds_secret_consumers"]["items"]
+    assert set(secret_binding["required"]) == {
+        "database_resource_id",
+        "lambda_resource_id",
+        "role_policy_resource_id",
+        "environment_variable_name",
+    }
+    assert "managed_rds_secret_consumers" not in schema["required"]
+    assert "health_assertions" in schema["properties"]
+    assert schema["properties"]["health_assertions"]["items"]["additionalProperties"] is False
+    generic_kinds = {
+        "http_response",
+        "tls_certificate",
+        "storage_roundtrip",
+        "database_roundtrip",
+        "queue_roundtrip",
+        "container_readiness",
+        "dns_resolution",
+    }
+    assert set(schema["properties"]["health_assertions"]["items"]["properties"]["kind"]["enum"]) == generic_kinds
+    special_kinds = {
+        "event_processing",
+        "retrieval_groundedness",
+        "inference_response",
+        "network_connectivity",
+    }
+    assert all(f"{kind}_assertions" in schema["properties"] for kind in special_kinds)
+    event_schema = schema["properties"]["event_processing_assertions"]["items"]
+    assert "source_resource_id" in event_schema["required"]
+    assert "fixture_case_id" not in event_schema["properties"]
+    assert "fixture_case_id" in schema["properties"]["retrieval_groundedness_assertions"][
+        "items"
+    ]["required"]
+    assert "fixture_case_id" in schema["properties"]["inference_response_assertions"][
+        "items"
+    ]["required"]
+    assert schema["properties"]["event_processing_assertions"]["items"]["additionalProperties"] is False
     assert "synthetic-rag-smoke-v1" in document["task"]
     assert "synthetic-inference-smoke-v1" in document["task"]
-    assert len(json.dumps(schema, separators=(",", ":"))) < 5_000
+    assert len(json.dumps(schema, separators=(",", ":"))) < 7_500
     assert "$defs" not in schema and "$ref" not in json.dumps(schema)
     assert document["task"].startswith(
         "The approved_plan.architecture.required_capabilities list is the allowlisted normalized set"
@@ -245,13 +279,14 @@ def test_nova_generation_uses_typed_contract_and_stays_plan_only():
     assert "resource_id=db-primary with name=primary_database" in document["task"]
     assert "Never copy a hyphenated resource_id" in document["task"]
     assert "source_resource_id only for event_processing" in document["task"]
+    assert "network_connectivity_assertions" in document["task"]
+    assert "Do not mix fields between assertion kinds" in document["task"]
     assert "copy every reference exactly from its declared resource_id" in document["task"]
     assert "Never use underscores, uppercase, spaces, dots, slashes" in document["task"]
-    assert "environment[0].variables.<NAME>_SECRET_ARN" in document["task"]
-    assert "value_type=secret_reference" in document["task"]
+    assert "managed_rds_secret_consumers" in document["task"]
+    assert "declared secret_reference output" in document["task"]
     assert '"manage_master_user_password":true' in document["task"]
-    assert '"output_name":"master_user_secret[0].secret_arn"' in document["task"]
-    assert '"kind":"resource_reference"' in document["task"]
+    assert "database, Lambda, matching role-policy resource IDs" in document["task"]
     assert "payload_size_bytes only for storage_roundtrip or queue_roundtrip" in document["task"]
     assert "integer from 1 to 4096 inclusive" in document["task"]
     assert "http_response use max_response_bytes" in document["task"]
@@ -261,7 +296,7 @@ def test_nova_generation_uses_typed_contract_and_stays_plan_only():
     assert "append a numeric suffix such as -2 or -3" in document["task"]
     assert "stay within 24 characters" in document["task"]
     assert "without weakening customer requirements or inventing resource IDs" in document["task"]
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v67"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v68"
     assert "master_user_secret[0].secret_arn" in document["task"]
     assert _HEALTH_TARGET_COMPATIBILITY_GUIDANCE in document["task"]
     assert _LAMBDA_HEALTH_ASSERTION_EXAMPLES in document["task"]
@@ -279,18 +314,19 @@ def test_nova_generation_uses_typed_contract_and_stays_plan_only():
     assert "the optional deployment resource and `deployment_id` may be omitted together" in document["task"]
     assert "compiler adds the fixed `integrations/` prefix" in document["task"]
     assert "database_roundtrip: aws_db_instance, aws_dynamodb_table, aws_rds_cluster" in document["task"]
+
     assert "target the declared aws_db_instance or aws_rds_cluster resource itself" in document["task"]
     assert _LAMBDA_CONTAINER_READINESS_GUIDANCE in document["task"]
     assert "credential-bearing connection string" in document["task"]
     assert "do not embed a username/password in `DATABASE_URL`" in document["task"]
-    assert '"kind":"rds_managed_secret_access"' in document["task"]
+    assert "fixed role-policy grant" in document["task"]
     assert "exact RDS ownership and cluster tags" in document["task"]
     assert "report the limitation instead of inventing a value" in document["task"]
     assert "secret_reference_location" in document["task"]
-    assert "scan every aws_lambda_function arguments object" in document["task"]
-    assert "scan every Lambda again" in document["task"]
-    assert "place the unchanged object at arguments.environment[0].variables.DATABASE_SECRET_ARN" in document["task"]
-    assert "Do not leave a copy in the original argument" in document["task"]
+    assert "Remove every model-authored secret_reference from all" in document["task"]
+    assert "Preserve the complete resource graph and output declarations" in document["task"]
+    assert "Remove misplaced typed secret references from resource arguments" in document["task"]
+    assert "Do not leave copies in arguments or author the fixed role grant" in document["task"]
     assert "credential_value_category" in document["task"]
     assert "do not repeat either" in document["task"]
     assert "SQS queue output arn/aws_arn" in document["task"]
@@ -312,6 +348,133 @@ def test_nova_generation_uses_typed_contract_and_stays_plan_only():
     assert result.proposal.resources[0].resource_type == "aws_ecs_cluster"
     rendered = instance.terraform_json(result.proposal)
     assert rendered["resource"]["aws_ecs_cluster"]["application"]["name"] == "customer-application"
+
+
+def test_nova_health_assertion_groups_normalize_to_the_shared_typed_contract():
+    raw = queue_lambda_event_proposal(None, {
+        "trusted_generation_context": {"context_digest": "a" * 64, "region": "us-east-1"}
+    }, include_binding=True)
+    event = raw.pop("health_assertions")[0]
+    event.pop("kind")
+    raw["event_processing_assertions"] = [event]
+
+    normalized = _normalize_nova_health_assertion_groups(raw)
+    proposal_result = GeneratedDeploymentProposal.model_validate(normalized)
+
+    assert proposal_result.health_assertions[0].kind == "event_processing"
+    assert proposal_result.health_assertions[0].source_resource_id == "work-queue"
+    assert "event_processing_assertions" not in normalized
+
+
+def test_nova_health_assertion_group_does_not_accept_foreign_fixture_field():
+    context = {
+        "trusted_generation_context": {"context_digest": "a" * 64, "region": "us-east-1"}
+    }
+    raw = queue_lambda_event_proposal(None, context, include_binding=True)
+    event = raw.pop("health_assertions")[0]
+    event.pop("kind")
+    event["fixture_case_id"] = "synthetic-rag-smoke-v1"
+    raw["event_processing_assertions"] = [event]
+    normalized = _normalize_nova_health_assertion_groups(raw)
+
+    with pytest.raises(ValidationError):
+        GeneratedDeploymentProposal.model_validate(normalized)
+
+
+def test_nova_managed_secret_consumer_compiles_to_only_fixed_argument_paths():
+    secret_consumer = {
+        "database_resource_id": "db",
+        "lambda_resource_id": "api",
+        "role_policy_resource_id": "api-secret-access",
+        "environment_variable_name": "DATABASE_SECRET_ARN",
+    }
+    output = {
+        "resources": [
+            {"resource_id": "db", "resource_type": "aws_rds_cluster", "arguments": {}},
+            {"resource_id": "api", "resource_type": "aws_lambda_function", "arguments": {}},
+            {
+                "resource_id": "api-secret-access",
+                "resource_type": "aws_iam_role_policy",
+                "arguments": {"role": "api-execution-role"},
+            },
+        ],
+        "managed_rds_secret_consumers": [secret_consumer],
+    }
+
+    normalized = _normalize_nova_managed_rds_secret_consumers(output)
+
+    assert "managed_rds_secret_consumers" not in normalized
+    assert normalized["resources"][1]["arguments"]["environment"][0]["variables"][
+        "DATABASE_SECRET_ARN"
+    ] == {
+        "kind": "resource_reference",
+        "resource_id": "db",
+        "output_name": "master_user_secret[0].secret_arn",
+        "value_type": "secret_reference",
+    }
+    assert normalized["resources"][2]["arguments"]["policy"] == {
+        "kind": "rds_managed_secret_access",
+        "secret_reference": {
+            "kind": "resource_reference",
+            "resource_id": "db",
+            "output_name": "master_user_secret[0].secret_arn",
+            "value_type": "secret_reference",
+        },
+    }
+    assert "environment" not in output["resources"][1]["arguments"]
+    assert "policy" not in output["resources"][2]["arguments"]
+
+
+def test_nova_managed_secret_consumer_never_overwrites_model_policy():
+    output = {
+        "resources": [
+            {"resource_id": "db", "resource_type": "aws_rds_cluster", "arguments": {}},
+            {"resource_id": "api", "resource_type": "aws_lambda_function", "arguments": {}},
+            {
+                "resource_id": "api-secret-access",
+                "resource_type": "aws_iam_role_policy",
+                "arguments": {"policy": {"Version": "2012-10-17", "Statement": []}},
+            },
+        ],
+        "managed_rds_secret_consumers": [
+            {
+                "database_resource_id": "db",
+                "lambda_resource_id": "api",
+                "role_policy_resource_id": "api-secret-access",
+                "environment_variable_name": "DATABASE_SECRET_ARN",
+            }
+        ],
+    }
+
+    assert _normalize_nova_managed_rds_secret_consumers(output) is output
+    assert output["resources"][2]["arguments"]["policy"] == {
+        "Version": "2012-10-17",
+        "Statement": [],
+    }
+
+
+def test_nova_managed_secret_consumer_rejects_instance_secret_output():
+    output = {
+        "resources": [
+            {"resource_id": "db", "resource_type": "aws_db_instance", "arguments": {}},
+            {"resource_id": "api", "resource_type": "aws_lambda_function", "arguments": {}},
+            {
+                "resource_id": "api-secret-access",
+                "resource_type": "aws_iam_role_policy",
+                "arguments": {"role": "api-execution-role"},
+            },
+        ],
+        "managed_rds_secret_consumers": [
+            {
+                "database_resource_id": "db",
+                "lambda_resource_id": "api",
+                "role_policy_resource_id": "api-secret-access",
+                "environment_variable_name": "DATABASE_SECRET_ARN",
+            }
+        ],
+    }
+
+    assert _normalize_nova_managed_rds_secret_consumers(output) is output
 
 
 def test_nova_generation_normalizes_a_bounded_resource_id_before_strict_validation():
@@ -1667,11 +1830,11 @@ def test_secret_location_feedback_precedes_expression_error_without_dropping_fee
     assert "correct every listed issue in the same regenerated proposal" in (
         NOVA_TERRAFORM_GENERATION_TASK
     )
-    assert "resolve that exact location error before generic terraform_expression feedback" in (
+    assert "resolve that exact issue before generic terraform_expression feedback" in (
         NOVA_TERRAFORM_GENERATION_TASK
     )
     assert "keep every other argument a literal JSON value" in NOVA_TERRAFORM_GENERATION_TASK
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v67"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v68"
 
 
 def test_top_level_resources_shape_feedback_is_actionable_and_value_free():
@@ -1951,18 +2114,14 @@ def test_nova_moves_misplaced_secret_reference_to_lambda_environment():
     assert "Highest-priority repair rule:" in gateway.calls[1][1]["task"]
     assert feedback["issue"] == "invalid_secret_reference_location"
     assert feedback["secret_reference_location"] == "lambda_other_argument"
-    assert "Remove the same typed reference" in feedback["guidance"]
-    assert "variables.DATABASE_SECRET_ARN" in feedback["guidance"]
-    assert "Preserve its existing resource_id, output_name, and value_type" in feedback[
-        "guidance"
-    ]
+    assert "managed_rds_secret_consumers" in feedback["guidance"]
     assert "kms_key_arn" not in str(feedback)
     assert "master_user_secret[0].secret_arn" not in str(feedback)
     assert '"resource_id":"database"' not in str(feedback)
     assert result.proposal.resources[1].arguments == {
         "environment": [{"variables": {"DATABASE_SECRET_ARN": secret_reference}}]
     }
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v67"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v68"
 
 
 def test_nova_repairs_secret_location_and_extra_resource_key_together():
@@ -2055,7 +2214,7 @@ def test_nova_repairs_secret_location_and_extra_resource_key_together():
     assert result.proposal.resources[1].arguments == {
         "environment": [{"variables": {"DATABASE_SECRET_ARN": secret_reference}}]
     }
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v67"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v68"
 
 
 def test_nova_repairs_literal_credential_with_managed_database_secret_reference():
@@ -2427,8 +2586,8 @@ def test_api_gateway_integration_credential_feedback_guides_bounded_repair():
     assert "aws_apigatewayv2_integration" == feedback[0]["observed_resource_type"]
     assert private_key not in str(repair)
     assert private_value not in str(repair)
-    assert gateway.calls[0][0].prompt_version == "terraform-nova2-contract-v67"
-    assert gateway.calls[1][0].prompt_version == "terraform-nova2-contract-v67"
+    assert gateway.calls[0][0].prompt_version == "terraform-nova2-contract-v68"
+    assert gateway.calls[1][0].prompt_version == "terraform-nova2-contract-v68"
     assert "api_gateway_integration_argument" in gateway.calls[1][1]["task"]
 
 
@@ -2554,7 +2713,7 @@ def test_generation_normalizes_safe_local_name_before_strict_contract_validation
     assert result.proposal.resources[0].name == "application_api"
     assert result.proposal.resources[0].resource_id == "application"
     assert result.proposal.resources[0].arguments["name"] == "customer-application"
-    assert instance.gateway.calls[0][0].prompt_version == "terraform-nova2-contract-v67"
+    assert instance.gateway.calls[0][0].prompt_version == "terraform-nova2-contract-v68"
 
 
 def _invalid_with_untrusted_extra(request, document):
@@ -2700,7 +2859,7 @@ def test_reference_type_mismatch_stays_strict_and_gets_actionable_bounded_repair
     assert "value_type must exactly equal that output's value_type" in task
     assert "SQS output queue_url/aws_queue_url" in task
     assert "Lambda output arn/aws_arn" in task
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v67"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v68"
 
     rejecting_gateway = SequenceGateway([invalid, invalid])
     with pytest.raises(NovaTerraformGenerationFailed) as failure:
@@ -3032,7 +3191,7 @@ def test_api_gateway_unknown_output_feedback_repairs_only_schema_bound_pairs():
     ):
         assert private_marker not in str(feedback)
         assert private_marker not in str(gateway.calls[1][1])
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v67"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v68"
 
     rejecting_gateway = SequenceGateway(
         [
@@ -3261,7 +3420,7 @@ def test_iam_role_name_feedback_uses_exact_literal_guidance():
 
     request, document, _ = gateway.calls[1]
     feedback = document["validation_feedback"][0]
-    assert request.prompt_version == "terraform-nova2-contract-v67"
+    assert request.prompt_version == "terraform-nova2-contract-v68"
     assert feedback["plan_access_resource_type"] == "aws_iam_role"
     assert feedback["plan_access_argument_field"] == "name"
     assert "arguments.name" in feedback["guidance"]
@@ -3296,7 +3455,7 @@ def test_lambda_function_name_feedback_uses_exact_literal_guidance():
 
     request, document, _ = gateway.calls[1]
     feedback = document["validation_feedback"][0]
-    assert request.prompt_version == "terraform-nova2-contract-v67"
+    assert request.prompt_version == "terraform-nova2-contract-v68"
     assert feedback["plan_access_resource_type"] == "aws_lambda_function"
     assert feedback["plan_access_argument_field"] == "function_name"
     assert "arguments.function_name" in feedback["guidance"]
@@ -3474,7 +3633,7 @@ def test_terminal_plan_access_feedback_preserves_field_specific_static_guidance(
     )
     assert private_marker not in str(failure.value.validation_feedback)
     assert private_marker not in str(gateway.calls[1][1]["validation_feedback"])
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v67"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v68"
 
 
 def test_optional_monitoring_repair_preserves_all_required_application_behaviors():
