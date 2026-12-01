@@ -25,7 +25,8 @@ No cloud resources were created or modified. No customer plan was approved, appl
 - `PYTHONPATH=apps/api/src /Users/adewale/Projects/davdeploy/.venv-pr399/bin/python -m pytest -q tests/test_terraform_generation.py` — 124 passed.
 - `GITHUB_PR_NUMBER=615 make verify PYTHON=/Users/adewale/Projects/davdeploy/.venv-pr399/bin/python VENV=/Users/adewale/Projects/davdeploy/.venv-pr399` — 2,235 passed; Ruff, Actions configuration, OpenAPI snapshot, and Compose syntax passed. One existing Starlette/httpx deprecation warning remains.
 - `GITHUB_PR_NUMBER=615 python3 scripts/check_doc_conventions.py` and `git diff --check` — passed.
-- GitHub CI/review — pending.
+- Implementation-head PR CI run `46565272929` on `31a60ab560be72057a64aee2fd16e474fbb5b8e7` — all seven checks passed; automated review completed with no findings on that head.
+- This documentation-only evidence update requires a fresh final-head CI run; pending.
 
 ## Observed result
 

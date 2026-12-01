@@ -29,12 +29,13 @@ Backend main includes the PR #614 prompt/schema guidance. Hosted run `e19340d2-0
 - [x] RDS secret binding compilation handles only a precisely recognized safe placeholder; arbitrary role policies remain rejected.
 - [x] Regression tests cover both observed failure categories.
 - [x] Focused tests, full verification, documentation conventions, and diff checks pass.
+- [x] All seven required GitHub checks pass on implementation head `31a60ab560be72057a64aee2fd16e474fbb5b8e7`; automated review completed with no findings on that head.
 - [x] No authorization, policy, provider, or execution safety gate is weakened.
 - [x] No customer workload approval, apply, or destroy occurs.
 
 ## Acceptance status
 
-Local implementation and validation are complete. GitHub CI/review, protected release, and a fresh v70 hosted plan-only run remain pending.
+Local implementation and validation are complete. Implementation-head CI and automated review passed; a documentation-only evidence update follows, so its required checks remain pending. Protected release and a fresh v70 hosted plan-only run remain pending.
 
 ## Tests / validation performed
 
