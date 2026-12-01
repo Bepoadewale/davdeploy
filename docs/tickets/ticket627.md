@@ -37,11 +37,11 @@ The first hosted acceptance gate remains a valid, costed, policy-checked saved p
 - [x] The maximum depth is explicit and bounded; exceeding it and mismatched siblings produce distinct fixed, value-free diagnostic categories.
 - [x] The normalized inner proposal still passes the unchanged strict typed contract; no authorization, policy, approval, or execution behavior changes.
 - [x] Focused/full verification, Ruff, documentation conventions, diff checks, and required final-head CI pass.
-- [ ] The post-deploy v81 request yields a valid safe artifact with cost/policy evidence or a safe terminal failure without customer approval or execution.
+- [x] The post-deploy v81 request ended in a safe terminal failure without customer approval or execution; the valid saved-plan gate remains unmet.
 
 ## Acceptance status
 
-Draft PR #627 is open at implementation head `3029b59857d7b6533320c8ec8e45cf824cbf2f62`; implementation and regression coverage are complete. Focused verification passes 248 tests, full verification passes 2,245 tests, documentation conventions pass, and `git diff --check` is clean. All seven final-head CI checks passed in run `46667783078`. Merge, exact-SHA deployment, and the single v81 hosted result remain pending.
+PR #627 merged as `b2231f0a904e1842d0d0846fbae2b46006b1de02` after all seven final-head checks passed in run `46668721132`; merged-main CI `46669705686`, protected plan `46670726143`, and exact-plan apply `46672282692` succeeded. The single v81 hosted request failed safely before artifact creation as recorded in `docs/test/test627.md`. Follow-up PR #628 handles the residual wrapper shape that v81's safe diagnostics did not classify; the saved-plan gate remains unmet.
 
 ## Tests / validation performed
 
@@ -49,13 +49,14 @@ Draft PR #627 is open at implementation head `3029b59857d7b6533320c8ec8e45cf824c
 - `python3 scripts/check_doc_conventions.py` — passed.
 - `git diff --check` — passed.
 - `make VENV=/Users/adewale/Projects/davdeploy/.venv verify` — 2,245 tests passed; Ruff, Actions configuration, OpenAPI, and Compose checks passed (one existing Starlette/httpx deprecation warning).
-- Final-head CI run `46667783078` passed all seven required checks on implementation head `3029b59857d7b6533320c8ec8e45cf824cbf2f62`; the final ticket-only update will receive its own required CI run.
+- Final-head CI run `46668721132` passed all seven required checks on head `c59dc439667956d48ee36310a923aaf3a4c84c33`; merged-main CI run `46669705686` passed all seven checks on merge SHA `b2231f0a904e1842d0d0846fbae2b46006b1de02`.
+- Hosted v81 result is recorded in `docs/test/test627.md`: run `9421b2a4-5d32-4946-98b9-9a1c8c5f4bbc`, safe terminal failure before artifact creation.
 - `docs/test/test626.md` records the v80 safe terminal failure.
 
 ## Evidence files produced
 
 - `docs/test/test626.md` records the v80 failure.
-- `docs/test/test627.md` will record the post-deploy v81 plan-only request.
+- `docs/test/test627.md` records the post-deploy v81 plan-only request.
 
 ## Boundaries
 
@@ -63,4 +64,4 @@ Do not access raw model output, raw Terraform plan/state, secrets, or signed URL
 
 ## Follow-up work
 
-If v81 still fails, use only the fixed structural classification and sanitized field counters to choose the next repair. Continue toward the valid costed/policy-checked saved-plan gate; no customer approval or apply is authorized by this plan-only path.
+V81 returned `extra_forbidden` at `proposal` without either existing safe wrapper classification. PR #628 adds a fixed classification for a residual wrapper whose inner shape does not contain recognized typed proposal fields. Continue toward the valid costed/policy-checked saved-plan gate; no customer approval or apply is authorized by this plan-only path.
