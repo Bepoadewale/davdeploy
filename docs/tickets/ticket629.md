@@ -26,6 +26,7 @@ locations in one complete proposal. Preserve strict typed validation, the truste
   or destroy occurred.
 - PR #628 is merged and exactly deployed. Its control-plane plan/apply runs were `46680998618` /
   `46682609935`; deployed SHA `09b13d869c3888a646e185f42a482f0e204660f8`.
+- Draft PR #629 is open at implementation head `d6120c23`; final-head CI is pending.
 
 ## Research / references used
 
@@ -64,8 +65,8 @@ locations in one complete proposal. Preserve strict typed validation, the truste
 
 ## Acceptance status
 
-Implementation is ready on branch `fix/nova-root-secret-repair-629`. Focused generation tests pass
-137 tests; full `make verify` passes 2,249 tests, Ruff, Actions configuration, OpenAPI, and Compose.
+Draft PR #629 is open at implementation head `d6120c23`. Focused generation tests pass 137 tests;
+full `make verify` passes 2,249 tests, Ruff, Actions configuration, OpenAPI, and Compose.
 Documentation conventions and diff checks pass. Final-head CI, merge, exact-SHA deployment, and
 hosted v83 remain pending.
 
