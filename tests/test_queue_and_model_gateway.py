@@ -308,6 +308,7 @@ def test_terraform_generation_forces_the_named_proposal_tool_and_hashes_input():
     prompt = json.loads(call["messages"][0]["content"][0]["text"])
     assert tool_config["toolChoice"] == {"tool": {"name": "submit_terraform_proposal"}}
     assert len(tool_config["tools"]) == 1
+    assert "one top-level proposal property" in prompt["instruction"]
     assert tool_config["tools"][0]["toolSpec"]["inputSchema"]["json"] == (
         _bedrock_compatible_schema(
             GeneratedDeploymentProposal.model_json_schema(), close_objects=False
