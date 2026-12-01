@@ -89,7 +89,9 @@ been requested.
   seven required checks in run `46750505246`. The bootstrap-only run
   `46748314769` failed because the PR-numbered ticket had not yet been added;
   ticket632 was committed before substantive implementation.
-- Exact ticket-updated PR head CI: pending.
+- Ticket-only head `72207121e90a8e7df0a338bad793e2a0e0199653` passed all seven
+  checks in run `46751468322`; the following evidence commit will have its own
+  exact-head CI run.
 
 ## Evidence files produced
 
