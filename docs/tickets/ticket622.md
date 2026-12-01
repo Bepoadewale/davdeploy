@@ -33,13 +33,13 @@ The first post-v75 hosted plan-only attempt failed strict proposal validation wi
 - [x] Initial instructions and repair instructions include the same explicit graph consistency checks.
 - [x] Tool schema, parser, and strict proposal validation are unchanged.
 - [x] Focused tests and full repository verification pass.
-- [x] Final-head PR CI run `46629974577` passed all seven jobs; there are no review comments or unresolved feedback, and merge state is clean.
+- [x] Final-head PR CI run `46630771263` passed all seven jobs for `bad33d93f1795b19856b90b1e30fc0b5ffe1af60`; there are no review comments or unresolved feedback, and merge state is clean.
 - [ ] After merge and exact-SHA deployment, one fresh same-digest, unapproved plan-only attempt is observed through a terminal safe state.
 - [ ] If a valid artifact is produced, cost evidence, policy result, state boundary, exact saved-plan identity, and approval blockers are verified without approving it.
 
 ## Acceptance status
 
-Implementation and local validation are complete. Final-head CI passed at `8838d6fffa1a95da4e8d26e96965fba67f04db50`; merge, deployment, and the post-deploy hosted gate remain open.
+Implementation and local validation are complete. Final-head CI passed at `bad33d93f1795b19856b90b1e30fc0b5ffe1af60`; merge, deployment, and the post-deploy hosted gate remain open.
 
 ## Tests / validation performed
 
