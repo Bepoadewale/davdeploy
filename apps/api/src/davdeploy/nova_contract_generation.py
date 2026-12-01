@@ -105,8 +105,8 @@ def normalize_generated_resource_names(output: Any) -> Any:
     Resource names are local Terraform labels; typed references, dependencies,
     health targets, and cost assumptions use ``resource_id`` instead. Normalize
     only simple ASCII case/hyphen spelling and resolve repaired-name collisions
-    deterministically. Malformed or sensitive-like values remain for strict
-    contract validation.
+    deterministically. If a string cannot be safely slugged, derive a stable
+    local label from its validated resource ID and discard the model label.
     """
     if not isinstance(output, dict) or not isinstance(output.get("resources"), list):
         return output
@@ -151,10 +151,15 @@ def normalize_generated_resource_names(output: Any) -> Any:
             or _SENSITIVE_SOURCE_ID.search(name)
             or _ACCOUNT_NUMBER.search(name)
         ):
-            return output
-        slug = re.sub(r"_+", "_", name.lower().replace("-", "_")).strip("_")
-        if not slug or not slug[0].isalpha():
-            return output
+            # The local label is not part of the resource graph. When model
+            # output cannot be safely slugged, derive a stable Terraform-safe
+            # label from the already validated resource ID instead of letting
+            # an arbitrary label fail the whole proposal or reach diagnostics.
+            slug = resource_ids[index].replace("-", "_")
+        else:
+            slug = re.sub(r"_+", "_", name.lower().replace("-", "_")).strip("_")
+            if not slug or not slug[0].isalpha():
+                slug = resource_ids[index].replace("-", "_")
         normalized_names[index] = slug[:63].rstrip("_")
 
     occupied: dict[str, set[str]] = {}
