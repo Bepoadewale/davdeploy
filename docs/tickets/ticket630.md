@@ -16,6 +16,8 @@ Keep strict contract validation, cost and policy checks, and customer approval/e
 
 - PR #629 merged at `12370b8308b458184f52a43d2358f4a3dbcb536a`, passed merged-main CI run
   `46694209007`, and was deployed by exact-plan control-plane apply `46697784412`.
+- Draft PR #630 is open at implementation commit `9f9e7068` on
+  `fix/nova-rds-password-shape-630`.
 - The one v83 request `d49eb9d3-f71b-4e58-a302-dc2024a2cce2` is terminal `FAILED`; do not replay.
 - Safe v83 feedback: one uncategorized `extra_forbidden` at `proposal`; one credential category
   `password_field` at `database_password_argument` for `aws_rds_cluster`. No artifact, build,
@@ -56,9 +58,9 @@ Keep strict contract validation, cost and policy checks, and customer approval/e
 
 ## Acceptance status
 
-Implementation is ready on `fix/nova-rds-password-shape-630`. `make verify` passed 2,252 tests,
-Ruff, Actions configuration, OpenAPI, and Compose. Documentation convention and diff checks
-passed. PR/hosted v84 stages remain pending.
+Implementation is ready on draft PR #630 at `9f9e7068`. `make verify` passed 2,252 tests, Ruff,
+Actions configuration, OpenAPI, and Compose. Documentation convention and diff checks passed.
+Final-head CI and hosted v84 stages remain pending.
 
 ## First unmet hosted gate
 
