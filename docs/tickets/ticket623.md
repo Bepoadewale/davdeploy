@@ -22,27 +22,29 @@ The first unmet hosted gate is still a valid, costed, policy-checked saved plan.
 
 ## Work planned for the PR
 
-- [ ] Permit one extra complete-proposal semantic repair by default (three total attempts maximum), while retaining the existing total generation deadline and configurable 1–3 attempt cap.
-- [ ] Bump the prompt version so persisted run evidence identifies the changed generation behavior.
-- [ ] Add a regression where the first two outputs are invalid and the third is valid, and prove repair feedback stays sanitized and trusted context stays fixed.
-- [ ] Keep a regression proving terminal failure after the configured attempt cap and deadline remains bounded and safe.
-- [ ] Run focused and full validation, docs conventions, and diff checks; record exact-head CI before merge.
+- [x] Configure the hosted product service for one extra complete-proposal semantic repair (three total attempts maximum), while retaining the generator's existing total deadline and configurable 1–3 attempt cap.
+- [x] Bump the prompt version to v77 so persisted run evidence identifies the changed generation behavior.
+- [x] Add a regression where the first two outputs are invalid and the third is valid, and prove repair feedback stays sanitized and trusted context stays fixed.
+- [x] Keep regressions proving terminal failure after the configured attempt cap and deadline remains bounded and safe.
+- [x] Run focused and full validation, docs conventions, and diff checks; exact-head CI remains pending.
 - [ ] After merge and exact-SHA control-plane deployment, make exactly one fresh same-digest plan-only attempt and record safe terminal evidence in `docs/test/test623.md`.
 
 ## Acceptance criteria
 
-- [ ] A third semantic attempt can recover a proposal rejected on the first two attempts, without changing strict typed validation, trusted context, or the approval gate.
-- [ ] No more than three semantic attempts occur, and the existing total deadline still bounds the operation.
+- [x] A third semantic attempt can recover a proposal rejected on the first two attempts, without changing strict typed validation, trusted context, or the approval gate.
+- [x] No more than three semantic attempts occur, and the existing total deadline still bounds the operation.
 - [ ] The hosted run produces a valid saved plan with cost and policy evidence, or records a safe terminal failure without customer approval or execution.
 - [ ] Focused tests, full repository verification, documentation conventions, diff checks, and all required final-head CI jobs pass.
 
 ## Acceptance status
 
-Draft PR opened from a bootstrap commit. The v76 failure is recorded; implementation and validation are pending.
+Draft PR opened from a bootstrap commit. The v76 failure is recorded; implementation and local validation are complete. Final-head CI, merge, deployment, and hosted acceptance remain pending.
 
 ## Tests / validation performed
 
-- Not yet run for this PR.
+- Focused suite: `/Users/adewale/Projects/davdeploy/.venv/bin/pytest -q tests/test_terraform_generation.py tests/test_queue_and_model_gateway.py tests/test_nova_plan_runs.py tests/test_customer_plan_review.py` — 240 passed.
+- Full verification: `make VENV=/Users/adewale/Projects/davdeploy/.venv verify` — 2,237 passed; Ruff, Actions configuration, OpenAPI snapshot, and Compose configuration passed.
+- `python3 scripts/check_doc_conventions.py` and `git diff --check` passed.
 
 ## Evidence files produced
 
