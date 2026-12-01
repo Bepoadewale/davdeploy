@@ -49,8 +49,8 @@ locations in one complete proposal. Preserve strict typed validation, the truste
 - [x] Record v82 evidence in `docs/test/test628.md` and close the prior ticket’s run status.
 - [x] Run focused/full verification, documentation conventions, and diff checks; all seven checks
   passed in CI run `46691912943` for head `322b268f6479eb8840dc8688cd075240f33bae09`.
-- [ ] After merge and exact-SHA deployment, issue exactly one fresh same-digest v83 plan-only
-  request and record only safe evidence.
+- [x] After merge and exact-SHA deployment, issue exactly one fresh same-digest v83 plan-only
+  request and record only safe evidence in `docs/test/test629.md`.
 
 ## Acceptance criteria
 
@@ -67,11 +67,10 @@ locations in one complete proposal. Preserve strict typed validation, the truste
 
 ## Acceptance status
 
-Draft PR #629 is open at ticket head `322b268f6479eb8840dc8688cd075240f33bae09`. Focused generation tests pass 137 tests;
-full `make verify` passes 2,249 tests, Ruff, Actions configuration, OpenAPI, and Compose.
-Documentation conventions and diff checks pass. All seven CI checks passed in run `46691912943`;
-this ticket-only update will receive a fresh CI run. Merge, exact-SHA deployment, and hosted v83
-remain pending.
+PR #629 merged at `12370b8308b458184f52a43d2358f4a3dbcb536a`, passed merged-main CI run
+`46694209007`, and was deployed with exact-plan apply `46697784412`. The single v83 request
+terminated safely before artifact creation; see `docs/test/test629.md`. The valid costed,
+policy-checked saved-plan gate remains unmet and is continued in ticket #630.
 
 ## Tests / validation performed
 
@@ -85,13 +84,12 @@ remain pending.
 ## Evidence files produced
 
 - `docs/test/test628.md` records the post-deploy v82 safe failure.
-- `docs/test/test629.md` will record the single post-deploy v83 result.
+- `docs/test/test629.md` records the single post-deploy v83 result.
 
 ## Boundaries
 
 Do not access raw Nova output, raw Terraform plan/state, secrets, or signed URLs. Do not replay
-v82. Do not approve or execute the customer workload. Do not issue v83 until the PR is merged and
-its exact main SHA is deployed.
+v82 or v83. Do not approve or execute the customer workload.
 
 ## First unmet hosted gate
 
