@@ -148,9 +148,12 @@ _COMBINED_SECRET_RESOURCE_REPAIR_GUIDANCE = (
     "requires an RDS-managed secret, express the relationship once in "
     "`managed_rds_secret_consumers` with the declared database, Lambda, role-policy IDs, "
     "and a `_SECRET_ARN` environment variable name; trusted code creates the fixed paths. "
+    "The designated Lambda's `arguments` must contain no `secret_reference` object anywhere; "
+    "remove every copy from every Lambda argument and leave the binding as the sole model-authored "
+    "description of that relationship. "
     "Keep the resource's AWS attributes inside `arguments`. Rebuild that resource object "
     "with exactly `resource_id`, `resource_type`, `name`, `arguments`, `depends_on`, "
-    "`outputs`, and `rationale`; remove every wrapper or undeclared key. Keep the "
+    "`outputs`, and `rationale`; remove every wrapper or undeclared key. "
     "For the designated `aws_iam_role_policy`, omit `arguments.policy` entirely; trusted code constructs "
     "the complete policy from the typed binding. Never return a model-authored policy document. "
     "Keep the resource, outputs, IDs, and customer behavior unchanged; do not add another resource. "
@@ -159,8 +162,9 @@ _COMBINED_SECRET_RESOURCE_REPAIR_GUIDANCE = (
 )
 _TOP_LEVEL_PROPOSAL_WRAPPER_GUIDANCE = (
     "Return the complete typed proposal object directly at the root. Do not add a top-level "
-    "`proposal` field or wrap the object under `proposal`; if the whole response is wrapped, "
-    "return only its inner object. Preserve every required proposal field and trusted value."
+    "`proposal` field or nest the object under one or more `proposal` fields. If repairing a "
+    "wrapped response, return only the complete inner typed object. Preserve every required "
+    "proposal field and trusted value."
 )
 _UNKNOWN_ARGUMENTS_FIELD_GUIDANCE = (
     "Correct resources[*].arguments to match the selected AWS provider resource schema. Use literal "
@@ -600,7 +604,7 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "service. If unsupported_resource_types is present, those labels identify rejected proposal "
     "types; use a supported type only when it meets the same explicit requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v71"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v72"
 
 
 _NOVA_HEALTH_ASSERTION_SCHEMA_FIELDS: dict[str, dict[str, dict[str, Any]]] = {
@@ -710,13 +714,15 @@ def _normalize_nova_health_assertion_groups(output: Any) -> Any:
 
 
 def _unwrap_nova_proposal_envelope(output: Any) -> Any:
-    """Accept only a response whose sole field wraps one proposal object."""
-    if (
-        isinstance(output, dict)
-        and set(output) == {"proposal"}
-        and isinstance(output.get("proposal"), dict)
-    ):
-        return output["proposal"]
+    """Remove at most three exact, single-field proposal envelopes."""
+    for _ in range(3):
+        if not (
+            isinstance(output, dict)
+            and set(output) == {"proposal"}
+            and isinstance(output.get("proposal"), dict)
+        ):
+            break
+        output = output["proposal"]
     return output
 
 
