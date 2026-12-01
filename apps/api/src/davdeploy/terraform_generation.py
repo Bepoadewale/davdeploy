@@ -218,6 +218,12 @@ _PROPOSAL_EXTRA_CHILD_GUIDANCE = (
     "again, merge unrecognized child data, or drop any valid typed fields. Correct every other "
     "reported issue in the same complete proposal."
 )
+_PROPOSAL_WRAPPER_SHAPE_GUIDANCE = (
+    "Return exactly one valid typed proposal object in the required tool envelope. Keep all typed "
+    "proposal fields together at the same level; do not add a duplicate `proposal` property, "
+    "merge unknown wrapper data, or discard valid fields. Correct every other reported issue "
+    "in the same complete proposal."
+)
 _UNKNOWN_ARGUMENTS_FIELD_GUIDANCE = (
     "Correct resources[*].arguments to match the selected AWS provider resource schema. Use literal "
     "JSON values only; never add Terraform expressions, credentials, provider/backend settings, "
@@ -673,7 +679,7 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "service. If unsupported_resource_types is present, those labels identify rejected proposal "
     "types; use a supported type only when it meets the same explicit requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v83"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v84"
 
 
 _NOVA_HEALTH_ASSERTION_SCHEMA_FIELDS: dict[str, dict[str, dict[str, Any]]] = {
@@ -802,8 +808,10 @@ def _unwrap_nova_proposal_envelope(output: Any) -> Any:
 
 def _proposal_envelope_failure_issue(output: Any) -> str | None:
     """Classify a residual proposal wrapper without exposing sibling keys or values."""
-    if not isinstance(output, dict) or not isinstance(output.get("proposal"), dict):
+    if not isinstance(output, dict) or "proposal" not in output:
         return None
+    if not isinstance(output.get("proposal"), dict):
+        return "proposal_wrapper_shape_unrecognized"
     inner = output["proposal"]
     proposal_fields = {
         "contract_version",
@@ -932,6 +940,38 @@ def _normalize_nova_managed_rds_secret_consumers(output: Any) -> Any:
         }
     normalized.pop("managed_rds_secret_consumers")
     normalized["resources"] = cloned_resources
+    return normalized
+
+
+def _normalize_managed_rds_cluster_password(output: Any) -> Any:
+    """Drop a literal cluster password only when AWS-managed master credentials are enabled."""
+    if not isinstance(output, dict) or not isinstance(output.get("resources"), list):
+        return output
+    changed = False
+    resources: list[Any] = []
+    for resource in output["resources"]:
+        if not isinstance(resource, dict):
+            resources.append(resource)
+            continue
+        arguments = resource.get("arguments")
+        if (
+            resource.get("resource_type") != "aws_rds_cluster"
+            or not isinstance(arguments, dict)
+            or arguments.get("manage_master_user_password") is not True
+            or not isinstance(arguments.get("master_password"), str)
+        ):
+            resources.append(resource)
+            continue
+        copied_resource = dict(resource)
+        copied_arguments = dict(arguments)
+        copied_arguments.pop("master_password")
+        copied_resource["arguments"] = copied_arguments
+        resources.append(copied_resource)
+        changed = True
+    if not changed:
+        return output
+    normalized = dict(output)
+    normalized["resources"] = resources
     return normalized
 
 
@@ -1582,6 +1622,7 @@ _ALLOWED_FEEDBACK_GUIDANCE = frozenset(
         *_SECRET_REFERENCE_LOCATION_GUIDANCE.values(),
         _TOP_LEVEL_PROPOSAL_WRAPPER_GUIDANCE,
         _PROPOSAL_EXTRA_CHILD_GUIDANCE,
+        _PROPOSAL_WRAPPER_SHAPE_GUIDANCE,
         _HEALTH_PAYLOAD_SIZE_GUIDANCE,
         _UNKNOWN_RESOURCE_FIELD_GUIDANCE,
         _RESOURCE_LIST_GUIDANCE,
@@ -1621,6 +1662,7 @@ _ALLOWED_VALIDATION_ISSUES = frozenset(
         "proposal_wrapper_sibling_mismatch",
         "proposal_wrapper_inner_shape_unrecognized",
         "proposal_wrapper_extra_child_on_typed_root",
+        "proposal_wrapper_shape_unrecognized",
         "unknown_dependency",
         "dependency_cycle",
         "duplicate_resource_id",
@@ -1960,6 +2002,7 @@ class NovaTerraformGenerator:
                 normalized_output = _normalize_nova_managed_rds_secret_consumers(
                     normalized_output
                 )
+                normalized_output = _normalize_managed_rds_cluster_password(normalized_output)
                 normalized_output = normalize_generated_resource_ids(normalized_output)
                 normalized_output = normalize_generated_resource_names(normalized_output)
                 normalized_output = normalize_api_gateway_id_reference(normalized_output)
@@ -2120,11 +2163,10 @@ def _sanitize_pydantic_feedback(
             include_url=False, include_context=True, include_input=False
         )
     ):
-        guidance = (
-            _PROPOSAL_EXTRA_CHILD_GUIDANCE
-            if wrapper_issue == "proposal_wrapper_extra_child_on_typed_root"
-            else _TOP_LEVEL_PROPOSAL_WRAPPER_GUIDANCE
-        )
+        guidance = {
+            "proposal_wrapper_extra_child_on_typed_root": _PROPOSAL_EXTRA_CHILD_GUIDANCE,
+            "proposal_wrapper_shape_unrecognized": _PROPOSAL_WRAPPER_SHAPE_GUIDANCE,
+        }.get(wrapper_issue, _TOP_LEVEL_PROPOSAL_WRAPPER_GUIDANCE)
         return [
             {
                 "code": "extra_forbidden",
@@ -2159,6 +2201,8 @@ def _sanitize_pydantic_feedback(
         guidance = _validation_guidance(safe_code, safe_field, cause)
         if issue == "proposal_wrapper_extra_child_on_typed_root":
             guidance = _PROPOSAL_EXTRA_CHILD_GUIDANCE
+        elif issue == "proposal_wrapper_shape_unrecognized":
+            guidance = _PROPOSAL_WRAPPER_SHAPE_GUIDANCE
         if guidance:
             entry["guidance"] = guidance
         if (
