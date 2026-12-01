@@ -174,26 +174,21 @@ _RESOURCE_REQUIRED_FIELD_GUIDANCE = {
 }
 _COMBINED_SECRET_RESOURCE_REPAIR_GUIDANCE = (
     "When one repair attempt reports both `invalid_secret_reference_location` and "
-    "an extra-field issue at the root `proposal` or on a resource, fix both in that same "
-    "complete proposal. If the typed proposal fields are already at the root and the root also "
-    "has an unrecognized `proposal` child, remove only that extra child and keep the root fields. "
-    "For `lambda_other_argument`, remove misplaced typed secret references from Lambda arguments; "
-    "for `non_lambda_resource` on `aws_iam_role_policy`, omit `arguments.policy` entirely. "
-    "Remove misplaced typed secret references from resource arguments. When the workload "
-    "requires an RDS-managed secret, express the relationship once in "
-    "`managed_rds_secret_consumers` with the declared database, Lambda, role-policy IDs, "
-    "and a `_SECRET_ARN` environment variable name; trusted code creates the fixed paths. "
-    "The designated Lambda's `arguments` must contain no `secret_reference` object anywhere; "
-    "remove every copy from every Lambda argument and leave the binding as the sole model-authored "
-    "description of that relationship. "
-    "Keep the resource's AWS attributes inside `arguments`. Rebuild that resource object "
-    "with exactly `resource_id`, `resource_type`, `name`, `arguments`, `depends_on`, "
-    "`outputs`, and `rationale`; remove every wrapper or undeclared key. "
-    "For the designated `aws_iam_role_policy`, omit `arguments.policy` entirely; trusted code constructs "
-    "the complete policy from the typed binding. Never return a model-authored policy document. "
-    "Keep the resource, outputs, IDs, and customer behavior unchanged; do not add another resource. "
-    "Before returning, check both constraints across "
-    "the entire proposal."
+    "an extra `proposal` field, repair every issue together in one complete response. Preserve "
+    "the declared database, Lambda, role-policy resources, resource IDs, outputs, and customer "
+    "behavior. For the supported RDS-managed master secret, describe the relationship exactly once "
+    "in `managed_rds_secret_consumers` using the existing `database_resource_id`, "
+    "`lambda_resource_id`, `role_policy_resource_id`, and an existing Lambda environment variable "
+    "name ending in `_SECRET_ARN`. This typed binding is the only model-authored description of "
+    "the link. For `lambda_other_argument`, remove every `secret_reference` object from all "
+    "resource `arguments`, including the designated Lambda arguments. For `non_lambda_resource` "
+    "on `aws_iam_role_policy`, omit `arguments.policy` entirely; trusted code compiles its "
+    "complete fixed policy from the binding. "
+    "Do not move, copy, or wrap a reference or policy inside another argument, add a resource, "
+    "remove a requirement, or change the graph. For an unclassified extra `proposal` field, "
+    "return exactly one tool envelope with one complete typed proposal; do not add an inner "
+    "`proposal` property or drop valid fields. Recheck every reported issue across the complete "
+    "proposal before returning."
 )
 _TOP_LEVEL_PROPOSAL_WRAPPER_GUIDANCE = (
     "The tool input root must contain exactly one property: `proposal`. Put every typed proposal "
@@ -223,6 +218,13 @@ _PROPOSAL_WRAPPER_SHAPE_GUIDANCE = (
     "proposal fields together at the same level; do not add a duplicate `proposal` property, "
     "merge unknown wrapper data, or discard valid fields. Correct every other reported issue "
     "in the same complete proposal."
+)
+_UNCLASSIFIED_PROPOSAL_FIELD_GUIDANCE = (
+    "The typed validator found an extra `proposal` field but could not safely identify its wrapper "
+    "shape. Rebuild the response to the exact tool schema: one `proposal` envelope containing one "
+    "complete typed proposal. Put each typed field at its declared level, do not nest another "
+    "`proposal`, and do not discard any required fields or trusted values. Correct every other "
+    "reported issue in the same complete response."
 )
 _UNKNOWN_ARGUMENTS_FIELD_GUIDANCE = (
     "Correct resources[*].arguments to match the selected AWS provider resource schema. Use literal "
@@ -679,7 +681,7 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "service. If unsupported_resource_types is present, those labels identify rejected proposal "
     "types; use a supported type only when it meets the same explicit requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v84"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v85"
 
 
 _NOVA_HEALTH_ASSERTION_SCHEMA_FIELDS: dict[str, dict[str, dict[str, Any]]] = {
@@ -840,6 +842,29 @@ def _proposal_envelope_failure_issue(output: Any) -> str | None:
     return "proposal_wrapper_depth_exceeded"
 
 
+def _remove_bound_secret_reference(
+    value: Any, expected: dict[str, str]
+) -> tuple[Any, bool]:
+    """Remove only exact, declared RDS-secret references from unsupported argument paths."""
+    if isinstance(value, dict):
+        if value.get("kind") == "resource_reference" and value.get("value_type") == "secret_reference":
+            return (None, True) if value == expected else (value, False)
+        normalized: dict[str, Any] = {}
+        for key, child in value.items():
+            cleaned, removed = _remove_bound_secret_reference(child, expected)
+            if not removed or cleaned is not None:
+                normalized[key] = cleaned
+        return normalized, True
+    if isinstance(value, list):
+        normalized_list: list[Any] = []
+        for child in value:
+            cleaned, removed = _remove_bound_secret_reference(child, expected)
+            if not removed or cleaned is not None:
+                normalized_list.append(cleaned)
+        return normalized_list, True
+    return value, True
+
+
 def _normalize_nova_managed_rds_secret_consumers(output: Any) -> Any:
     """Compile typed RDS secret-consumer links to the two fixed argument locations."""
     if not isinstance(output, dict) or "managed_rds_secret_consumers" not in output:
@@ -904,14 +929,26 @@ def _normalize_nova_managed_rds_secret_consumers(output: Any) -> Any:
         policy_arguments = policy_resource.get("arguments")
         if not isinstance(lambda_arguments, dict) or not isinstance(policy_arguments, dict):
             return output
+        # The typed binding is authoritative. Remove only copies of its exact secret
+        # reference from unsupported Lambda argument paths, then place it at the fixed
+        # environment-variable location below. A different or mismatched reference remains
+        # untouched for strict validation.
+        lambda_arguments, _ = _remove_bound_secret_reference(
+            lambda_arguments, secret_reference
+        )
         expected_policy_placeholder = {
             "kind": "rds_managed_secret_access",
             "secret_reference": secret_reference,
         }
         existing_policy = policy_arguments.get("policy")
-        if "policy" in policy_arguments and existing_policy != expected_policy_placeholder:
+        if "policy" in policy_arguments and existing_policy == secret_reference:
+            # Accept only the exact declared reference as the placeholder for this dedicated
+            # role policy. Trusted code constructs the fixed IAM document from the binding.
+            policy_arguments = {**policy_arguments, "policy": expected_policy_placeholder}
+        elif "policy" in policy_arguments and existing_policy != expected_policy_placeholder:
             # Never rewrite or discard a model-authored policy document. Accept only
-            # the exact typed placeholder already bound by this top-level relationship.
+            # the exact typed placeholder or bare, exact reference already bound by this
+            # top-level relationship.
             return output
         environment = lambda_arguments.get("environment", [])
         if not isinstance(environment, list) or len(environment) > 1:
@@ -1623,6 +1660,7 @@ _ALLOWED_FEEDBACK_GUIDANCE = frozenset(
         _TOP_LEVEL_PROPOSAL_WRAPPER_GUIDANCE,
         _PROPOSAL_EXTRA_CHILD_GUIDANCE,
         _PROPOSAL_WRAPPER_SHAPE_GUIDANCE,
+        _UNCLASSIFIED_PROPOSAL_FIELD_GUIDANCE,
         _HEALTH_PAYLOAD_SIZE_GUIDANCE,
         _UNKNOWN_RESOURCE_FIELD_GUIDANCE,
         _RESOURCE_LIST_GUIDANCE,
@@ -1663,6 +1701,7 @@ _ALLOWED_VALIDATION_ISSUES = frozenset(
         "proposal_wrapper_inner_shape_unrecognized",
         "proposal_wrapper_extra_child_on_typed_root",
         "proposal_wrapper_shape_unrecognized",
+        "proposal_field_extra_unclassified",
         "unknown_dependency",
         "dependency_cycle",
         "duplicate_resource_id",
@@ -2195,7 +2234,11 @@ def _sanitize_pydantic_feedback(
         cause = context.get("error") if isinstance(context, dict) else None
         issue = _validation_issue(safe_code, safe_field, cause)
         if safe_code == "extra_forbidden" and safe_field == "proposal":
-            issue = _proposal_envelope_failure_issue(normalized_output) or issue
+            issue = (
+                _proposal_envelope_failure_issue(normalized_output)
+                or issue
+                or "proposal_field_extra_unclassified"
+            )
         if issue:
             entry["issue"] = issue
         guidance = _validation_guidance(safe_code, safe_field, cause)
@@ -2203,6 +2246,8 @@ def _sanitize_pydantic_feedback(
             guidance = _PROPOSAL_EXTRA_CHILD_GUIDANCE
         elif issue == "proposal_wrapper_shape_unrecognized":
             guidance = _PROPOSAL_WRAPPER_SHAPE_GUIDANCE
+        elif issue == "proposal_field_extra_unclassified":
+            guidance = _UNCLASSIFIED_PROPOSAL_FIELD_GUIDANCE
         if guidance:
             entry["guidance"] = guidance
         if (
