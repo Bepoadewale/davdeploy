@@ -22,10 +22,10 @@ from sqlalchemy import select
 from test_product import complete_prompt, founder, make_service, operator
 
 
-def test_product_service_allows_three_bounded_nova_semantic_attempts():
+def test_product_service_allows_four_bounded_nova_semantic_attempts():
     service, _ = make_service()
 
-    assert service.terraform_generator.max_semantic_attempts == 3
+    assert service.terraform_generator.max_semantic_attempts == 4
     assert service.terraform_generator.total_timeout_seconds == 120
 
 
@@ -663,7 +663,7 @@ def test_failed_nova_generation_persists_only_aggregated_usage_and_safe_evidence
     model_records = [
         record
         for record in records
-        if record.detail.get("prompt_version") == "terraform-nova2-contract-v77"
+        if record.detail.get("prompt_version") == "terraform-nova2-contract-v78"
     ]
     by_metric = {record.metric: record for record in model_records}
     assert by_metric["model_calls"].quantity == 1

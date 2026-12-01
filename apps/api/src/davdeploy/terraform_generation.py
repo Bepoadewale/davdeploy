@@ -623,7 +623,7 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "service. If unsupported_resource_types is present, those labels identify rejected proposal "
     "types; use a supported type only when it meets the same explicit requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v77"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v78"
 
 
 _NOVA_HEALTH_ASSERTION_SCHEMA_FIELDS: dict[str, dict[str, dict[str, Any]]] = {
@@ -1743,8 +1743,8 @@ class NovaTerraformGenerator:
         max_semantic_attempts: int = 2,
         total_timeout_seconds: int = 120,
     ):
-        if max_semantic_attempts not in range(1, 4):
-            raise ValueError("semantic attempts must be between 1 and 3")
+        if max_semantic_attempts not in range(1, 5):
+            raise ValueError("semantic attempts must be between 1 and 4")
         if total_timeout_seconds not in range(1, 181):
             raise ValueError("total generation timeout must be between 1 and 180 seconds")
         self.gateway = gateway or configured_model_gateway()
