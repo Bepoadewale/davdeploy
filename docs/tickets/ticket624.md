@@ -27,7 +27,7 @@ The first unmet hosted gate remains a valid, costed, policy-checked saved plan. 
 - [x] Configure the hosted product service for four attempts and bump the prompt version to v78.
 - [x] Add a regression proving an invalid first three outputs can recover on the fourth, with safe feedback and unchanged trusted context.
 - [x] Add regressions proving the configured attempt cap and total deadline remain fail-closed.
-- [x] Run focused/full validation, documentation conventions, and diff checks; exact-head CI remains pending.
+- [x] Run focused/full validation, documentation conventions, and diff checks; CI `46644659822` passed all seven jobs on implementation head `f57dce664ec76b5560c986b0a7851addd9a03a72`.
 - [ ] After merge and exact-SHA deployment, make exactly one fresh same-digest v78 plan-only attempt and record only safe status and allowlisted artifact metadata.
 
 ## Acceptance criteria
@@ -39,13 +39,14 @@ The first unmet hosted gate remains a valid, costed, policy-checked saved plan. 
 
 ## Acceptance status
 
-Draft PR opened from a bootstrap commit. The v77 failure is recorded in `docs/test/test623.md`. Implementation, focused/full validation, docs conventions, and diff checks are complete; final-head CI, merge, deployment, and v78 hosted acceptance remain pending.
+Draft PR opened from a bootstrap commit. The v77 failure is recorded in `docs/test/test623.md`. Implementation, focused/full validation, docs conventions, and diff checks are complete. CI `46644659822` passed all seven jobs on implementation head `f57dce664ec76b5560c986b0a7851addd9a03a72`; this ticket update needs final-head CI. Merge, deployment, and v78 hosted acceptance remain pending.
 
 ## Tests / validation performed
 
 - Focused suite: `/Users/adewale/Projects/davdeploy/.venv/bin/pytest -q tests/test_terraform_generation.py tests/test_queue_and_model_gateway.py tests/test_nova_plan_runs.py tests/test_customer_plan_review.py` — 243 passed.
 - Full verification: `make VENV=/Users/adewale/Projects/davdeploy/.venv verify` — 2,240 tests passed; Ruff, Actions configuration, OpenAPI snapshot, and Compose configuration passed.
 - `python3 scripts/check_doc_conventions.py` and `git diff --check` passed.
+- Required GitHub CI run `46644659822` passed all seven jobs for implementation head `f57dce664ec76b5560c986b0a7851addd9a03a72`.
 
 ## Evidence files produced
 
