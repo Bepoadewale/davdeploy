@@ -575,7 +575,11 @@ class BedrockNovaGateway:
                         {
                             "toolSpec": {
                                 "name": tool_name,
-                                "description": "Return an untrusted Terraform proposal for deterministic validation.",
+                                "description": (
+                                    "Return an object whose only top-level property is proposal. "
+                                    "Put every proposal field, including resources, inside that "
+                                    "property; do not add root-level proposal fields."
+                                ),
                                 "inputSchema": {"json": schema},
                             }
                         }
