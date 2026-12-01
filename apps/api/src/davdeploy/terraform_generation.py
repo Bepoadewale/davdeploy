@@ -169,7 +169,9 @@ _RESOURCE_REQUIRED_FIELD_GUIDANCE = {
     ),
     "rationale": (
         "Add a nonempty `rationale` string explaining how this resource supports an explicit "
-        "customer requirement. Keep it concise and do not invent or weaken requirements."
+        "customer requirement. Include it on every resource in the complete regenerated proposal, "
+        "including resources whose other fields were already valid. Keep it concise and do not "
+        "invent or weaken requirements."
     ),
 }
 _COMBINED_SECRET_RESOURCE_REPAIR_GUIDANCE = (
@@ -189,6 +191,28 @@ _COMBINED_SECRET_RESOURCE_REPAIR_GUIDANCE = (
     "return exactly one tool envelope with one complete typed proposal; do not add an inner "
     "`proposal` property or drop valid fields. Recheck every reported issue across the complete "
     "proposal before returning."
+)
+_RDS_SECRET_OUTPUT_AND_RESOURCE_COMPLETENESS_GUIDANCE = (
+    "For every exact `managed_rds_secret_consumers` binding, keep the declared database, Lambda, "
+    "and matching role-policy resources. The database must be an `aws_rds_cluster` with "
+    "`arguments.manage_master_user_password=true` and one declared output shaped exactly as "
+    '`{"name":"master_user_secret[0].secret_arn","value_type":"secret_reference",'
+    '"sensitive":true}`. Keep every resource object complete with `resource_id`, `resource_type`, '
+    "`name`, `arguments`, and a concise nonempty `rationale`; only `depends_on` and `outputs` "
+    "are optional. Return all resources and typed links in one complete proposal. Do not add or "
+    "remove resources, change requirements, or use a secret output on any other resource type."
+)
+_COMBINED_RDS_OUTPUT_AND_PROPOSAL_REPAIR_GUIDANCE = (
+    "Repair every reported issue in one complete response. Return exactly one tool envelope with "
+    "one complete typed proposal and no extra `proposal` child. Preserve every required resource, "
+    "ID, typed link, output, and customer behavior. For an exact "
+    "`managed_rds_secret_consumers` binding, the declared `aws_rds_cluster` must have "
+    "`arguments.manage_master_user_password=true` and this exact sensitive output: "
+    '`{"name":"master_user_secret[0].secret_arn","value_type":"secret_reference",'
+    '"sensitive":true}`. Keep every resource complete and add a concise nonempty `rationale` '
+    "to each resource, including resources with otherwise valid fields. Keep the relationship "
+    "in `managed_rds_secret_consumers`; do not add/remove resources, rewrite unrelated outputs, "
+    "discard valid fields, or weaken the selected architecture."
 )
 _TOP_LEVEL_PROPOSAL_WRAPPER_GUIDANCE = (
     "The tool input root must contain exactly one property: `proposal`. Put every typed proposal "
@@ -509,6 +533,8 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "replace every invalid value rather than copying it forward, while preserving all valid "
     "customer behavior, resource relationships, and trusted values. Never return a partial patch. "
     + _COMBINED_SECRET_RESOURCE_REPAIR_GUIDANCE
+    + " "
+    + _RDS_SECRET_OUTPUT_AND_RESOURCE_COMPLETENESS_GUIDANCE
     + " If it reports "
     "invalid_secret_reference_location, resolve that exact issue before generic "
     "terraform_expression feedback. Remove every model-authored secret_reference from all "
@@ -681,7 +707,7 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "service. If unsupported_resource_types is present, those labels identify rejected proposal "
     "types; use a supported type only when it meets the same explicit requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v85"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v86"
 
 
 _NOVA_HEALTH_ASSERTION_SCHEMA_FIELDS: dict[str, dict[str, dict[str, Any]]] = {
@@ -918,6 +944,52 @@ def _normalize_nova_managed_rds_secret_consumers(output: Any) -> Any:
         if target in seen_targets:
             return output
         seen_targets.add(target)
+        database_arguments = database.get("arguments")
+        if not isinstance(database_arguments, dict):
+            return output
+        managed_password = database_arguments.get("manage_master_user_password")
+        # An explicit false or malformed value contradicts the typed binding; keep it for
+        # strict validation instead of rewriting a model-authored setting.
+        if "manage_master_user_password" in database_arguments and managed_password is not True:
+            return output
+        outputs = database.get("outputs", [])
+        if not isinstance(outputs, (list, tuple)) or any(
+            not isinstance(item, dict) for item in outputs
+        ):
+            return output
+        secret_outputs = [
+            index
+            for index, item in enumerate(outputs)
+            if item.get("value_type") == "secret_reference"
+        ]
+        if len(secret_outputs) > 1:
+            return output
+        canonical_output = {
+            "name": "master_user_secret[0].secret_arn",
+            "value_type": "secret_reference",
+            "sensitive": True,
+        }
+        normalized_outputs = list(outputs)
+        if secret_outputs:
+            secret_index = secret_outputs[0]
+            existing_output = normalized_outputs[secret_index]
+            if set(existing_output) - {"name", "value_type", "sensitive"}:
+                return output
+            if "sensitive" in existing_output and type(existing_output["sensitive"]) is not bool:
+                return output
+            normalized_outputs[secret_index] = canonical_output
+        else:
+            if any(item.get("name") == canonical_output["name"] for item in outputs):
+                return output
+            normalized_outputs.append(canonical_output)
+        cloned_resources[indices[0]] = {
+            **database,
+            "arguments": {
+                **database_arguments,
+                "manage_master_user_password": True,
+            },
+            "outputs": normalized_outputs,
+        }
         secret_reference = {
             "kind": "resource_reference",
             "resource_id": database_id,
@@ -1537,6 +1609,9 @@ _RESOURCE_OUTPUT_GUIDANCE = (
     "aws_db_instance or aws_rds_cluster with "
     "manage_master_user_password=true, and use the exact output name "
     "master_user_secret[0].secret_arn. Remove every other secret_reference output. "
+    "For a bound aws_rds_cluster, declare exactly "
+    '`{"name":"master_user_secret[0].secret_arn","value_type":"secret_reference",'
+    '"sensitive":true}` in outputs and set arguments.manage_master_user_password=true. '
     "Connect a consuming Lambda through the top-level `managed_rds_secret_consumers` binding; "
     "do not place the typed reference or grant in resource arguments. "
     "Do not add resources or change the selected architecture to repair this output."
@@ -1656,6 +1731,8 @@ _ALLOWED_FEEDBACK_GUIDANCE = frozenset(
         *_CREDENTIAL_LOCATION_GUIDANCE.values(),
         _RESOURCE_RESERVED_TAG_GUIDANCE,
         _RESOURCE_OUTPUT_GUIDANCE,
+        _COMBINED_RDS_OUTPUT_AND_PROPOSAL_REPAIR_GUIDANCE,
+        _RDS_SECRET_OUTPUT_AND_RESOURCE_COMPLETENESS_GUIDANCE,
         *_SECRET_REFERENCE_LOCATION_GUIDANCE.values(),
         _TOP_LEVEL_PROPOSAL_WRAPPER_GUIDANCE,
         _PROPOSAL_EXTRA_CHILD_GUIDANCE,
@@ -2339,7 +2416,21 @@ def _sanitize_pydantic_feedback(
                 entry["observed_resource_type"] = cause.resource_type
         entry["field"] = feedback_field
         feedback.append(entry)
-    return feedback or [{"code": "invalid", "field": "proposal"}]
+    if feedback:
+        has_unsupported_secret_output = any(
+            item.get("issue") == "unsupported_secret_output" for item in feedback
+        )
+        has_missing_rationale = any(
+            item.get("code") == "missing"
+            and item.get("field") == "resources[*].rationale"
+            for item in feedback
+        )
+        if has_unsupported_secret_output and has_missing_rationale:
+            for item in feedback:
+                if item.get("issue") == "proposal_field_extra_unclassified":
+                    item["guidance"] = _COMBINED_RDS_OUTPUT_AND_PROPOSAL_REPAIR_GUIDANCE
+        return feedback
+    return [{"code": "invalid", "field": "proposal"}]
 
 
 def _prioritize_secret_reference_location_feedback(
