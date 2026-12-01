@@ -28,18 +28,18 @@ The first unmet hosted gate remains a valid, costed, policy-checked saved plan. 
 - [x] Add a regression proving recovery when the first four responses are invalid, with sanitized feedback and unchanged trusted context.
 - [x] Test the configured attempt cap and retain deadline fail-closed coverage.
 - [x] Run focused/full verification, documentation conventions, and diff checks; CI `46651478598` passed all seven jobs on implementation head `46f24a61eb359f320060731e5631dea1276a0001`.
-- [ ] After merge and exact-SHA deployment, make exactly one fresh same-digest v79 plan-only request and record safe terminal evidence.
+- [x] After merge and exact-SHA deployment, make exactly one fresh same-digest v79 plan-only request and record its safe terminal evidence in `docs/test/test625.md`.
 
 ## Acceptance criteria
 
 - [x] A fifth bounded attempt can recover the proposal without relaxing the typed contract, changing trusted context, or altering approval gates.
 - [x] No more than five attempts occur, and the existing total deadline still bounds the run.
-- [ ] The hosted request produces a valid saved plan with cost and policy evidence or a safe terminal failure without customer approval or execution.
+- [x] The v79 hosted request ended in a safe terminal failure without customer approval or execution; the valid saved-plan gate remains unmet.
 - [x] Focused/full tests, docs conventions, and diff checks pass; required CI checks are attached to PR #625.
 
 ## Acceptance status
 
-Draft PR opened from a bootstrap commit. The v78 safe failure is recorded in `docs/test/test624.md`. Implementation, focused/full validation, docs conventions, and diff checks are complete. Required CI and review state are tracked on PR #625; merge, deployment, and v79 hosted acceptance remain open.
+PR #625 merged as `cec11d341ffeb74d82ef8f82c945307f37be4161` after exact-head CI and deployed through protected plan `46655363741` / apply `46656603221`. The v79 request failed safely as recorded in `docs/test/test625.md`; the valid costed/policy-checked saved-plan gate remains unmet. PR #626 addresses the new sanitized resource-shape feedback. No customer approval or execution occurred.
 
 ## Tests / validation performed
 
@@ -52,7 +52,7 @@ Draft PR opened from a bootstrap commit. The v78 safe failure is recorded in `do
 
 - This ticket.
 - `docs/test/test624.md` records the v78 failure.
-- `docs/test/test625.md` will record the post-deploy v79 plan-only run.
+- `docs/test/test625.md` records the post-deploy v79 plan-only run.
 
 ## Boundaries
 
@@ -60,4 +60,4 @@ Keep strict envelope parsing, typed validation, sanitization, policy, and approv
 
 ## Follow-up work
 
-If v79 still fails, use only safe diagnostic counters and code-path review to select the next repair. Continue toward a valid costed/policy-checked saved plan; customer approval and apply remain a separate gate.
+The v79 failure is documented with safe diagnostic counters only. PR #626 adds missing required-field feedback and tests the combined wrapper/resource shape case; customer approval and apply remain separate gates.
