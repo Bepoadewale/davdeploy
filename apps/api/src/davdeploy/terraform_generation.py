@@ -214,6 +214,25 @@ _COMBINED_RDS_OUTPUT_AND_PROPOSAL_REPAIR_GUIDANCE = (
     "in `managed_rds_secret_consumers`; do not add/remove resources, rewrite unrelated outputs, "
     "discard valid fields, or weaken the selected architecture."
 )
+_COMBINED_SECRET_RATIONALE_AND_PROPOSAL_REPAIR_GUIDANCE = (
+    "Repair the secret-reference locations, every missing resource rationale, and the proposal "
+    "envelope together in one complete response. Return exactly one tool envelope with one "
+    "complete typed proposal: put all proposal fields inside its single `proposal` property, "
+    "with no nested `proposal` and no sibling proposal fields. Preserve the existing resource "
+    "graph, IDs, typed links, customer requirements, health checks, cost assumptions, and trusted "
+    "context. For the existing RDS-managed credential consumer, express the link once in the "
+    "top-level `managed_rds_secret_consumers` list using the existing database, Lambda, and "
+    "role-policy resource IDs plus an existing Lambda environment variable name ending in "
+    "`_SECRET_ARN`. On that existing `aws_rds_cluster`, set "
+    "`arguments.manage_master_user_password=true` and declare the exact sensitive output "
+    '`{"name":"master_user_secret[0].secret_arn","value_type":"secret_reference",'
+    '"sensitive":true}`. Remove every model-authored `secret_reference` object from resource '
+    "arguments, including the Lambda arguments; omit `arguments.policy` on the designated "
+    "`aws_iam_role_policy` so trusted code compiles only its fixed grant. Do not invent a secret "
+    "value or ARN, add or remove resources, or alter the selected architecture. Add one concise, "
+    "nonempty `rationale` to every resource in the complete proposal, including resources whose "
+    "other fields were already valid."
+)
 _TOP_LEVEL_PROPOSAL_WRAPPER_GUIDANCE = (
     "The tool input root must contain exactly one property: `proposal`. Put every typed proposal "
     "field—including `contract_version`, `source_revision`, `context_digest`, `resources`, "
@@ -707,7 +726,7 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "service. If unsupported_resource_types is present, those labels identify rejected proposal "
     "types; use a supported type only when it meets the same explicit requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v86"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v87"
 
 
 _NOVA_HEALTH_ASSERTION_SCHEMA_FIELDS: dict[str, dict[str, dict[str, Any]]] = {
@@ -1732,6 +1751,7 @@ _ALLOWED_FEEDBACK_GUIDANCE = frozenset(
         _RESOURCE_RESERVED_TAG_GUIDANCE,
         _RESOURCE_OUTPUT_GUIDANCE,
         _COMBINED_RDS_OUTPUT_AND_PROPOSAL_REPAIR_GUIDANCE,
+        _COMBINED_SECRET_RATIONALE_AND_PROPOSAL_REPAIR_GUIDANCE,
         _RDS_SECRET_OUTPUT_AND_RESOURCE_COMPLETENESS_GUIDANCE,
         *_SECRET_REFERENCE_LOCATION_GUIDANCE.values(),
         _TOP_LEVEL_PROPOSAL_WRAPPER_GUIDANCE,
@@ -2262,6 +2282,39 @@ class NovaTerraformGenerator:
         }
 
 
+def _apply_combined_repair_guidance(feedback: list[dict[str, str]]) -> list[dict[str, str]]:
+    """Replace disconnected instructions with one fixed repair for known combined failures."""
+    has_unsupported_secret_output = any(
+        item.get("issue") == "unsupported_secret_output" for item in feedback
+    )
+    has_missing_rationale = any(
+        item.get("code") == "missing" and item.get("field") == "resources[*].rationale"
+        for item in feedback
+    )
+    has_unclassified_proposal_extra = any(
+        item.get("issue") == "proposal_field_extra_unclassified" for item in feedback
+    )
+    has_misplaced_secret_reference = any(
+        item.get("issue") == "invalid_secret_reference_location"
+        and item.get("secret_reference_location")
+        in {"lambda_other_argument", "non_lambda_resource"}
+        for item in feedback
+    )
+    if has_unsupported_secret_output and has_missing_rationale:
+        for item in feedback:
+            if item.get("issue") == "proposal_field_extra_unclassified":
+                item["guidance"] = _COMBINED_RDS_OUTPUT_AND_PROPOSAL_REPAIR_GUIDANCE
+    if (
+        has_misplaced_secret_reference
+        and has_missing_rationale
+        and has_unclassified_proposal_extra
+    ):
+        for item in feedback:
+            if item.get("issue") == "proposal_field_extra_unclassified":
+                item["guidance"] = _COMBINED_SECRET_RATIONALE_AND_PROPOSAL_REPAIR_GUIDANCE
+    return feedback
+
+
 def _sanitize_pydantic_feedback(
     error: ValidationError, normalized_output: Any = None
 ) -> list[dict[str, str]]:
@@ -2417,19 +2470,7 @@ def _sanitize_pydantic_feedback(
         entry["field"] = feedback_field
         feedback.append(entry)
     if feedback:
-        has_unsupported_secret_output = any(
-            item.get("issue") == "unsupported_secret_output" for item in feedback
-        )
-        has_missing_rationale = any(
-            item.get("code") == "missing"
-            and item.get("field") == "resources[*].rationale"
-            for item in feedback
-        )
-        if has_unsupported_secret_output and has_missing_rationale:
-            for item in feedback:
-                if item.get("issue") == "proposal_field_extra_unclassified":
-                    item["guidance"] = _COMBINED_RDS_OUTPUT_AND_PROPOSAL_REPAIR_GUIDANCE
-        return feedback
+        return _apply_combined_repair_guidance(feedback)
     return [{"code": "invalid", "field": "proposal"}]
 
 

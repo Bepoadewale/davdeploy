@@ -28,6 +28,7 @@ from davdeploy.terraform_generation import (
     _API_GATEWAY_UNKNOWN_REFERENCE_OUTPUT_GUIDANCE,
     _API_GATEWAY_UNKNOWN_REFERENCE_OUTPUT_PRIORITY,
     _COMBINED_RDS_OUTPUT_AND_PROPOSAL_REPAIR_GUIDANCE,
+    _COMBINED_SECRET_RATIONALE_AND_PROPOSAL_REPAIR_GUIDANCE,
     _COMBINED_SECRET_RESOURCE_REPAIR_GUIDANCE,
     _CREDENTIAL_LOCATION_GUIDANCE,
     _EMPTY_RESOURCE_LIST_GUIDANCE,
@@ -62,6 +63,7 @@ from davdeploy.terraform_generation import (
     NovaTerraformGenerationFailed,
     NovaTerraformGenerator,
     ProposalValidationFeedback,
+    _apply_combined_repair_guidance,
     _canonical_field_path,
     _is_canonical_feedback_path,
     _normalize_managed_rds_cluster_password,
@@ -335,7 +337,7 @@ def test_nova_generation_uses_typed_contract_and_stays_plan_only():
     assert "append a numeric suffix such as -2 or -3" in document["task"]
     assert "stay within 24 characters" in document["task"]
     assert "without weakening customer requirements or inventing resource IDs" in document["task"]
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v86"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v87"
     assert "master_user_secret[0].secret_arn" in document["task"]
     assert _HEALTH_TARGET_COMPATIBILITY_GUIDANCE in document["task"]
     assert _LAMBDA_HEALTH_ASSERTION_EXAMPLES in document["task"]
@@ -578,6 +580,56 @@ def test_combined_rds_output_rationale_and_unclassified_wrapper_feedback_is_comp
     assert '"name":"master_user_secret[0].secret_arn"' in wrapper["guidance"]
     assert "nonempty `rationale` to each resource" in wrapper["guidance"]
     assert private_marker not in repr(feedback)
+
+
+def test_combined_secret_rationale_and_unclassified_wrapper_feedback_is_complete():
+    feedback = [
+        {
+            "code": "value_error",
+            "field": "resources[*].arguments",
+            "issue": "invalid_secret_reference_location",
+            "secret_reference_location": "lambda_other_argument",
+        },
+        {
+            "code": "value_error",
+            "field": "resources[*].arguments",
+            "issue": "invalid_secret_reference_location",
+            "secret_reference_location": "non_lambda_resource",
+        },
+        {"code": "missing", "field": "resources[*].rationale"},
+        {"code": "missing", "field": "resources[*].rationale"},
+        {
+            "code": "extra_forbidden",
+            "field": "proposal",
+            "issue": "proposal_field_extra_unclassified",
+            "guidance": _UNCLASSIFIED_PROPOSAL_FIELD_GUIDANCE,
+        },
+    ]
+
+    combined = _apply_combined_repair_guidance(feedback)
+    wrapper = next(item for item in combined if item.get("field") == "proposal")
+    assert wrapper["guidance"] == _COMBINED_SECRET_RATIONALE_AND_PROPOSAL_REPAIR_GUIDANCE
+    assert '"name":"master_user_secret[0].secret_arn"' in wrapper["guidance"]
+    assert "managed_rds_secret_consumers" in wrapper["guidance"]
+    assert "nonempty `rationale` to every resource" in wrapper["guidance"]
+    assert len(combined) == 5
+    assert {item.get("secret_reference_location") for item in combined} == {
+        "lambda_other_argument",
+        "non_lambda_resource",
+        None,
+    }
+    assert "private_proposal_payload_marker" not in repr(combined)
+    failure = NovaTerraformGenerationFailed(
+        "safe failure",
+        attempt_count=2,
+        usage=ModelUsage(),
+        evidence=(),
+        validation_feedback=tuple(combined),
+    )
+    persisted_wrapper = next(
+        item for item in failure.validation_feedback if item.get("field") == "proposal"
+    )
+    assert persisted_wrapper["guidance"] == _COMBINED_SECRET_RATIONALE_AND_PROPOSAL_REPAIR_GUIDANCE
 
 
 def test_rds_output_and_rationale_guidance_names_the_complete_supported_shape():
@@ -2553,7 +2605,7 @@ def test_secret_location_feedback_precedes_expression_error_without_dropping_fee
     )
     assert "Check the whole graph again after every repair" in NOVA_TERRAFORM_GENERATION_TASK
     assert "keep every other argument a literal JSON value" in NOVA_TERRAFORM_GENERATION_TASK
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v86"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v87"
 
 
 def test_top_level_resources_shape_feedback_is_actionable_and_value_free():
@@ -2840,7 +2892,7 @@ def test_nova_moves_misplaced_secret_reference_to_lambda_environment():
     assert result.proposal.resources[1].arguments == {
         "environment": [{"variables": {"DATABASE_SECRET_ARN": secret_reference}}]
     }
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v86"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v87"
 
 
 def test_nova_repairs_secret_location_and_extra_resource_key_together():
@@ -2933,7 +2985,7 @@ def test_nova_repairs_secret_location_and_extra_resource_key_together():
     assert result.proposal.resources[1].arguments == {
         "environment": [{"variables": {"DATABASE_SECRET_ARN": secret_reference}}]
     }
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v86"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v87"
 
 
 def test_nova_repairs_literal_credential_with_managed_database_secret_reference():
@@ -3291,8 +3343,8 @@ def test_api_gateway_integration_credential_feedback_guides_bounded_repair():
     assert "aws_apigatewayv2_integration" == feedback[0]["observed_resource_type"]
     assert private_key not in str(repair)
     assert private_value not in str(repair)
-    assert gateway.calls[0][0].prompt_version == "terraform-nova2-contract-v86"
-    assert gateway.calls[1][0].prompt_version == "terraform-nova2-contract-v86"
+    assert gateway.calls[0][0].prompt_version == "terraform-nova2-contract-v87"
+    assert gateway.calls[1][0].prompt_version == "terraform-nova2-contract-v87"
     assert "api_gateway_integration_argument" in gateway.calls[1][1]["task"]
 
 
@@ -3377,7 +3429,7 @@ def test_repair_guidance_combines_proposal_wrapper_and_resource_shape_errors():
     assert len(gateway.calls) == 2
     initial_context = gateway.calls[0][1]["trusted_generation_context"]
     repair_request, repair_document, _ = gateway.calls[1]
-    assert repair_request.prompt_version == "terraform-nova2-contract-v86"
+    assert repair_request.prompt_version == "terraform-nova2-contract-v87"
     assert repair_document["trusted_generation_context"] == initial_context
     feedback = repair_document["validation_feedback"]
     by_key = {(item["code"], item["field"]): item for item in feedback}
@@ -3417,7 +3469,7 @@ def test_excessive_proposal_envelope_depth_gets_safe_repair_feedback():
     assert len(gateway.calls) == 2
     initial_context = gateway.calls[0][1]["trusted_generation_context"]
     repair_request, repair_document, _ = gateway.calls[1]
-    assert repair_request.prompt_version == "terraform-nova2-contract-v86"
+    assert repair_request.prompt_version == "terraform-nova2-contract-v87"
     assert repair_document["trusted_generation_context"] == initial_context
     assert repair_document["validation_feedback"] == [
         {
@@ -3452,7 +3504,7 @@ def test_unrecognized_residual_proposal_wrapper_gets_safe_repair_feedback():
     assert len(gateway.calls) == 2
     initial_context = gateway.calls[0][1]["trusted_generation_context"]
     repair_request, repair_document, _ = gateway.calls[1]
-    assert repair_request.prompt_version == "terraform-nova2-contract-v86"
+    assert repair_request.prompt_version == "terraform-nova2-contract-v87"
     assert repair_document["trusted_generation_context"] == initial_context
     assert repair_document["validation_feedback"] == [
         {
@@ -3554,7 +3606,7 @@ def test_generation_normalizes_safe_local_name_before_strict_contract_validation
     assert result.proposal.resources[0].name == "application_api"
     assert result.proposal.resources[0].resource_id == "application"
     assert result.proposal.resources[0].arguments["name"] == "customer-application"
-    assert instance.gateway.calls[0][0].prompt_version == "terraform-nova2-contract-v86"
+    assert instance.gateway.calls[0][0].prompt_version == "terraform-nova2-contract-v87"
 
 
 def _invalid_with_untrusted_extra(request, document):
@@ -3700,7 +3752,7 @@ def test_reference_type_mismatch_stays_strict_and_gets_actionable_bounded_repair
     assert "value_type must exactly equal that output's value_type" in task
     assert "SQS output queue_url/aws_queue_url" in task
     assert "Lambda output arn/aws_arn" in task
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v86"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v87"
 
     rejecting_gateway = SequenceGateway([invalid, invalid])
     with pytest.raises(NovaTerraformGenerationFailed) as failure:
@@ -4032,7 +4084,7 @@ def test_api_gateway_unknown_output_feedback_repairs_only_schema_bound_pairs():
     ):
         assert private_marker not in str(feedback)
         assert private_marker not in str(gateway.calls[1][1])
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v86"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v87"
 
     rejecting_gateway = SequenceGateway(
         [
@@ -4268,7 +4320,7 @@ def test_iam_role_name_feedback_uses_exact_literal_guidance():
 
     request, document, _ = gateway.calls[1]
     feedback = document["validation_feedback"][0]
-    assert request.prompt_version == "terraform-nova2-contract-v86"
+    assert request.prompt_version == "terraform-nova2-contract-v87"
     assert feedback["plan_access_resource_type"] == "aws_iam_role"
     assert feedback["plan_access_argument_field"] == "name"
     assert "arguments.name" in feedback["guidance"]
@@ -4303,7 +4355,7 @@ def test_lambda_function_name_feedback_uses_exact_literal_guidance():
 
     request, document, _ = gateway.calls[1]
     feedback = document["validation_feedback"][0]
-    assert request.prompt_version == "terraform-nova2-contract-v86"
+    assert request.prompt_version == "terraform-nova2-contract-v87"
     assert feedback["plan_access_resource_type"] == "aws_lambda_function"
     assert feedback["plan_access_argument_field"] == "function_name"
     assert "arguments.function_name" in feedback["guidance"]
@@ -4481,7 +4533,7 @@ def test_terminal_plan_access_feedback_preserves_field_specific_static_guidance(
     )
     assert private_marker not in str(failure.value.validation_feedback)
     assert private_marker not in str(gateway.calls[1][1]["validation_feedback"])
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v86"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v87"
 
 
 def test_optional_monitoring_repair_preserves_all_required_application_behaviors():
@@ -4863,7 +4915,7 @@ def test_semantic_repair_can_use_third_bounded_attempt():
     assert result.proposal.source_revision == "trusted-third-repair"
     assert len(gateway.calls) == 3
     assert [request.prompt_version for request, _, _ in gateway.calls] == [
-        "terraform-nova2-contract-v86"
+        "terraform-nova2-contract-v87"
     ] * 3
     assert gateway.calls[0][1]["trusted_generation_context"] == gateway.calls[2][1][
         "trusted_generation_context"
@@ -4905,7 +4957,7 @@ def test_semantic_repair_can_use_fourth_bounded_attempt():
     assert result.proposal.source_revision == "trusted-fourth-repair"
     assert len(gateway.calls) == 4
     assert [request.prompt_version for request, _, _ in gateway.calls] == [
-        "terraform-nova2-contract-v86"
+        "terraform-nova2-contract-v87"
     ] * 4
     assert gateway.calls[0][1]["trusted_generation_context"] == gateway.calls[3][1][
         "trusted_generation_context"
@@ -4948,7 +5000,7 @@ def test_semantic_repair_can_use_fifth_bounded_attempt():
     assert result.proposal.source_revision == "trusted-fifth-repair"
     assert len(gateway.calls) == 5
     assert [request.prompt_version for request, _, _ in gateway.calls] == [
-        "terraform-nova2-contract-v86"
+        "terraform-nova2-contract-v87"
     ] * 5
     assert gateway.calls[0][1]["trusted_generation_context"] == gateway.calls[4][1][
         "trusted_generation_context"
