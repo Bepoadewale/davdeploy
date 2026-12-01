@@ -1,6 +1,6 @@
 # ticket625
 
-PR: #625 — extend bounded Nova envelope recovery  
+PR: #625 — extend bounded Nova envelope recovery
 Branch: `fix/nova-envelope-repair-cap-625`
 
 ## Problem / goal
