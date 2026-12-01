@@ -141,6 +141,37 @@ _RESOURCE_OBJECT_SHAPE_GUIDANCE = {
         "typed references, and trusted context."
     ),
 }
+_RESOURCE_OBJECT_VALUE_ERROR_GUIDANCE = (
+    "Correct the complete resources[*] object to satisfy the typed resource contract. Use a "
+    "unique stable resource_id, an allowlisted resource_type, a valid local name, an arguments "
+    "object, and a nonempty rationale; include only declared optional fields. Preserve the "
+    "required workload behavior and trusted context."
+)
+_RESOURCE_REQUIRED_FIELD_GUIDANCE = {
+    "resource_id": (
+        "Add the required `resource_id` to this resource object. Use a unique stable identifier "
+        "matching `^[a-z][a-z0-9-]{0,23}$`, and update references to use that declared identifier."
+    ),
+    "resource_type": (
+        "Add the required `resource_type` to this resource object. Use the exact allowlisted AWS "
+        "Terraform resource type matching `^aws_[a-z0-9_]{2,120}$`; do not substitute a different "
+        "type to bypass policy or validation."
+    ),
+    "name": (
+        "Add the required Terraform-local `name` to this resource object. Use lowercase letters, "
+        "digits, and underscores only, matching `^[a-z][a-z0-9_]{0,62}$`; keep it distinct from "
+        "the stable `resource_id`."
+    ),
+    "arguments": (
+        "Add the required `arguments` object to this resource. Use only literal JSON values and "
+        "provider-supported attributes needed for the approved workload; do not add expressions, "
+        "credentials, provider/backend settings, or shell operations."
+    ),
+    "rationale": (
+        "Add a nonempty `rationale` string explaining how this resource supports an explicit "
+        "customer requirement. Keep it concise and do not invent or weaken requirements."
+    ),
+}
 _COMBINED_SECRET_RESOURCE_REPAIR_GUIDANCE = (
     "When one repair attempt reports both `invalid_secret_reference_location` and "
     "`extra_forbidden` for a resource, fix both in that same complete proposal. "
@@ -169,7 +200,10 @@ _TOP_LEVEL_PROPOSAL_WRAPPER_GUIDANCE = (
     "the tool envelope and the typed proposal as separate levels: return exactly one `proposal` "
     "wrapper containing the complete typed object, without copying its fields to the envelope or "
     "adding another wrapper. Correct every other reported field in that same complete response. "
-    "Preserve every required field and trusted value."
+    "If feedback also identifies resources[*] fields, rebuild each resource as one complete object "
+    "with resource_id, resource_type, name, arguments, and rationale, plus only optional depends_on "
+    "and outputs; fix every listed field in that same inner typed proposal. Preserve every required "
+    "field and trusted value."
 )
 _UNKNOWN_ARGUMENTS_FIELD_GUIDANCE = (
     "Correct resources[*].arguments to match the selected AWS provider resource schema. Use literal "
@@ -626,7 +660,7 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "service. If unsupported_resource_types is present, those labels identify rejected proposal "
     "types; use a supported type only when it meets the same explicit requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v79"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v80"
 
 
 _NOVA_HEALTH_ASSERTION_SCHEMA_FIELDS: dict[str, dict[str, dict[str, Any]]] = {
@@ -1502,6 +1536,8 @@ _ALLOWED_FEEDBACK_GUIDANCE = frozenset(
         _RESOURCE_LIST_GUIDANCE,
         _EMPTY_RESOURCE_LIST_GUIDANCE,
         *_RESOURCE_OBJECT_SHAPE_GUIDANCE.values(),
+        _RESOURCE_OBJECT_VALUE_ERROR_GUIDANCE,
+        *_RESOURCE_REQUIRED_FIELD_GUIDANCE.values(),
         _UNKNOWN_ARGUMENTS_FIELD_GUIDANCE,
         _UNKNOWN_OUTPUT_FIELD_GUIDANCE,
         _UNKNOWN_HEALTH_FIELD_GUIDANCE,
@@ -2490,6 +2526,8 @@ def _validation_guidance(code: str, field: str, cause: Any = None) -> str | None
         return _RESOURCE_LIST_GUIDANCE
     if field == "resources[*]" and code in _RESOURCE_OBJECT_SHAPE_GUIDANCE:
         return _RESOURCE_OBJECT_SHAPE_GUIDANCE[code]
+    if code == "missing" and field.startswith("resources[*]."):
+        return _RESOURCE_REQUIRED_FIELD_GUIDANCE.get(field.removeprefix("resources[*]."))
     if code == "string_pattern_mismatch" and field == "resources[*].name":
         return _RESOURCE_NAME_GUIDANCE
     if code == "string_pattern_mismatch" and field == "resources[*].resource_type":
@@ -2510,6 +2548,8 @@ def _validation_guidance(code: str, field: str, cause: Any = None) -> str | None
     resource_feedback = _resource_feedback(code, field, cause)
     if resource_feedback:
         return resource_feedback[1]
+    if code == "value_error" and field == "resources[*]":
+        return _RESOURCE_OBJECT_VALUE_ERROR_GUIDANCE
     graph_feedback = _graph_feedback(code, field, cause)
     if graph_feedback:
         return graph_feedback[1]
