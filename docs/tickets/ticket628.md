@@ -23,12 +23,13 @@ The deployed v81 plan-only run failed before artifact creation after 5 attempts 
 
 ## Work planned for the PR
 
-- [ ] Add fixed safe category `proposal_wrapper_inner_shape_unrecognized` and actionable value-free repair guidance.
-- [ ] Keep exact-duplicate sibling checks, five-wrapper cap, strict typed proposal contract, five attempts, and 120-second total deadline.
-- [ ] Preserve detailed typed/resource feedback when an invalid `proposal` child is merely an extra field on an otherwise proposal-shaped root.
-- [ ] Add direct and generator repair tests for a residual multi-wrapper shape beyond the cap; ensure trusted context is unchanged and private marker values do not escape.
-- [ ] Record v81 evidence in `docs/test/test627.md` and update ticket #627.
-- [ ] Run focused/full verification, docs conventions, diff checks, and final-head CI.
+- [x] Add fixed safe category `proposal_wrapper_inner_shape_unrecognized` and actionable value-free repair guidance.
+- [x] Keep exact-duplicate sibling checks, five-wrapper cap, strict typed proposal contract, five attempts, and 120-second total deadline.
+- [x] Preserve detailed typed/resource feedback when an invalid `proposal` child is merely an extra field on an otherwise proposal-shaped root.
+- [x] Add direct and generator repair tests for a residual multi-wrapper shape beyond the cap; ensure trusted context is unchanged and private marker values do not escape.
+- [x] Record v81 evidence in `docs/test/test627.md` and update ticket #627.
+- [x] Bump prompt identity to v82 without changing attempt or total-time limits.
+- [x] Run focused/full verification, docs conventions, and diff checks; final-head CI remains pending.
 - [ ] After merge and exact-SHA deployment, issue exactly one fresh same-digest v82 plan-only request and record safe evidence.
 
 ## Acceptance criteria
@@ -41,12 +42,14 @@ The deployed v81 plan-only run failed before artifact creation after 5 attempts 
 
 ## Acceptance status
 
-Draft PR #628 is bootstrapped with the v81 evidence and the next focused repair. Implementation, verification, merge/deployment, and hosted v82 result remain pending.
+Draft PR #628 is open with the v81 evidence and the focused implementation. Focused verification passes 250 tests; full verification passes 2,247 tests; Ruff, Actions configuration, OpenAPI, Compose, docs conventions, and diff checks pass. Final-head CI, merge/deployment, and hosted v82 result remain pending.
 
 ## Tests / validation performed
 
-- No #628 implementation tests run yet.
+- Focused: `PYTHONPATH=apps/api/src /Users/adewale/Projects/davdeploy/.venv/bin/pytest -q tests/test_terraform_generation.py tests/test_queue_and_model_gateway.py tests/test_nova_plan_runs.py tests/test_customer_plan_review.py` — 250 passed.
+- Full `make VENV=/Users/adewale/Projects/davdeploy/.venv verify` — 2,247 passed; Ruff, Actions configuration, OpenAPI, and Compose checks passed (one existing Starlette/httpx deprecation warning).
 - `docs/test/test627.md` records the v81 terminal failure.
+- `python3 scripts/check_doc_conventions.py` and `git diff --check` — passed.
 
 ## Evidence files produced
 

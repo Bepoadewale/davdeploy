@@ -203,9 +203,10 @@ _TOP_LEVEL_PROPOSAL_WRAPPER_GUIDANCE = (
     "If feedback also identifies resources[*] fields, rebuild each resource as one complete object "
     "with resource_id, resource_type, name, arguments, and rationale, plus only optional depends_on "
     "and outputs; fix every listed field in that same inner typed proposal. Preserve every required "
-    "field and trusted value. A fixed wrapper issue of `proposal_wrapper_depth_exceeded` or "
-    "`proposal_wrapper_sibling_mismatch` means return one exact tool envelope with no nested or "
-    "mismatched sibling fields."
+    "field and trusted value. A fixed wrapper issue of `proposal_wrapper_depth_exceeded`, "
+    "`proposal_wrapper_sibling_mismatch`, or `proposal_wrapper_inner_shape_unrecognized` means "
+    "return exactly one tool envelope containing one complete typed proposal; put its typed fields "
+    "directly inside the `proposal` property, without another wrapper or mismatched siblings."
 )
 _UNKNOWN_ARGUMENTS_FIELD_GUIDANCE = (
     "Correct resources[*].arguments to match the selected AWS provider resource schema. Use literal "
@@ -662,7 +663,7 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "service. If unsupported_resource_types is present, those labels identify rejected proposal "
     "types; use a supported type only when it meets the same explicit requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v81"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v82"
 
 
 _NOVA_HEALTH_ASSERTION_SCHEMA_FIELDS: dict[str, dict[str, dict[str, Any]]] = {
@@ -807,7 +808,15 @@ def _proposal_envelope_failure_issue(output: Any) -> str | None:
         "limitations",
     }
     if not any(field in inner for field in proposal_fields):
-        return None
+        # A typed proposal root with an unrelated extra `proposal` field still
+        # receives ordinary field-level feedback. Only classify an unrecognized
+        # child as an envelope when the root itself has no typed proposal fields.
+        if any(field in output for field in proposal_fields):
+            return None
+        siblings = {key: value for key, value in output.items() if key != "proposal"}
+        if any(key not in inner or inner[key] != value for key, value in siblings.items()):
+            return "proposal_wrapper_sibling_mismatch"
+        return "proposal_wrapper_inner_shape_unrecognized"
     siblings = {key: value for key, value in output.items() if key != "proposal"}
     if any(key not in inner or inner[key] != value for key, value in siblings.items()):
         return "proposal_wrapper_sibling_mismatch"
@@ -1600,6 +1609,7 @@ _ALLOWED_VALIDATION_ISSUES = frozenset(
         "unsupported_secret_output",
         "proposal_wrapper_depth_exceeded",
         "proposal_wrapper_sibling_mismatch",
+        "proposal_wrapper_inner_shape_unrecognized",
         "unknown_dependency",
         "dependency_cycle",
         "duplicate_resource_id",
