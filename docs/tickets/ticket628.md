@@ -37,12 +37,12 @@ The deployed v81 plan-only run failed before artifact creation after 5 attempts 
 - [ ] An unrecognized residual wrapper gets a fixed safe diagnostic and a repairable instruction without exposing raw keys/values.
 - [ ] A typed proposal containing an unrelated extra `proposal` field retains its normal field-level/resource-shape feedback.
 - [ ] No untrusted payload is accepted; only valid strict typed proposal output can continue.
-- [ ] Focused/full verification, documentation conventions, diff checks, and final-head CI pass.
+- [x] Focused/full verification, documentation conventions, diff checks, and final-head CI pass.
 - [ ] The post-deploy v82 request yields a valid saved-plan artifact with cost/policy evidence or a safe terminal failure without customer approval or execution.
 
 ## Acceptance status
 
-Draft PR #628 is open with the v81 evidence and the focused implementation. Focused verification passes 250 tests; full verification passes 2,247 tests; Ruff, Actions configuration, OpenAPI, Compose, docs conventions, and diff checks pass. Final-head CI, merge/deployment, and hosted v82 result remain pending.
+Draft PR #628 is open at implementation head `d55e67ba9d9e48fdfc4d578d3ac3f614fa73c8c4`. Focused verification passes 250 tests; full verification passes 2,247 tests; Ruff, Actions configuration, OpenAPI, Compose, docs conventions, and diff checks pass. All seven CI checks passed in run `46676575640`; the final ticket-only update will receive its own CI run. Merge/deployment and hosted v82 result remain pending.
 
 ## Tests / validation performed
 
@@ -50,6 +50,7 @@ Draft PR #628 is open with the v81 evidence and the focused implementation. Focu
 - Full `make VENV=/Users/adewale/Projects/davdeploy/.venv verify` — 2,247 passed; Ruff, Actions configuration, OpenAPI, and Compose checks passed (one existing Starlette/httpx deprecation warning).
 - `docs/test/test627.md` records the v81 terminal failure.
 - `python3 scripts/check_doc_conventions.py` and `git diff --check` — passed.
+- All seven required final-head CI checks passed in run `46676575640` for head `d55e67ba9d9e48fdfc4d578d3ac3f614fa73c8c4`; the ticket update will trigger the required final rerun.
 
 ## Evidence files produced
 
