@@ -1784,11 +1784,14 @@ class NovaTerraformGenerator:
 
             try:
                 normalized_output = _normalize_nova_health_assertion_groups(response.output)
-                normalized_output = normalize_generated_resource_ids(normalized_output)
-                normalized_output = normalize_generated_resource_names(normalized_output)
+                # Resolve the typed secret-consumer IDs against the proposal's original
+                # resource IDs. The canonical ID normalizer then rewrites the inserted
+                # typed references together with every other graph reference.
                 normalized_output = _normalize_nova_managed_rds_secret_consumers(
                     normalized_output
                 )
+                normalized_output = normalize_generated_resource_ids(normalized_output)
+                normalized_output = normalize_generated_resource_names(normalized_output)
                 normalized_output = normalize_api_gateway_id_reference(normalized_output)
                 normalized_output = normalize_api_gateway_integration_target(normalized_output)
                 normalized_output = normalize_api_gateway_stage_deployment_reference(

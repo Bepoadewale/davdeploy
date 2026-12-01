@@ -29,8 +29,8 @@ destroyed.
 - Added the typed `managed_rds_secret_consumers` input; trusted code compiles it
   to the fixed Lambda environment reference and RDS role-policy grant.
 - Focused generator suite: `python -m pytest tests/test_terraform_generation.py -q` —
-  118 passed.
-- Full `make verify`: 2,229 tests passed, Ruff, Actions configuration, OpenAPI,
+  119 passed.
+- Full `make verify`: 2,230 tests passed, Ruff, Actions configuration, OpenAPI,
   and Compose syntax passed; one pre-existing Starlette/httpx deprecation warning.
 - Documentation conventions and `git diff --check` passed.
 - PR CI/review and hosted deployment remain pending.
@@ -46,7 +46,8 @@ fields into the established Pydantic contract, which remains authoritative.
 The resource-argument schema now forbids model-authored secret references and
 policy objects in those dynamic arguments. The typed binding schema names the
 source RDS cluster, Lambda, role policy, and environment variable; trusted
-normalization inserts only the fixed reference and grant. Existing strict
+normalization inserts only the fixed reference and grant before canonical ID
+normalization rewrites every resulting graph reference consistently. Existing strict
 contract and downstream policy checks still apply. The 7,347-byte Nova tool
 schema uses only the supported root keys (`type`, `properties`, `required`) and
 has no `$defs` or `$ref`. No security or policy validator was relaxed. Offline

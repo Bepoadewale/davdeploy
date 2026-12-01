@@ -13,6 +13,7 @@ from davdeploy.model_gateway import (
     NovaGatewayConfig,
     model_input_digest,
 )
+from davdeploy.nova_contract_generation import normalize_generated_resource_ids
 from davdeploy.nova_plan_access import SUPPORTED_PLAN_RESOURCE_TYPES
 from davdeploy.terraform_generation import (
     _API_GATEWAY_ROUTE_HTTP_RESPONSE_GUIDANCE,
@@ -475,6 +476,40 @@ def test_nova_managed_secret_consumer_rejects_instance_secret_output():
     }
 
     assert _normalize_nova_managed_rds_secret_consumers(output) is output
+
+
+def test_nova_secret_consumer_binding_survives_resource_id_canonicalization():
+    output = {
+        "resources": [
+            {"resource_id": "DB Primary", "resource_type": "aws_rds_cluster", "arguments": {}},
+            {"resource_id": "API Function", "resource_type": "aws_lambda_function", "arguments": {}},
+            {
+                "resource_id": "Policy Main",
+                "resource_type": "aws_iam_role_policy",
+                "arguments": {"role": "api-execution-role"},
+            },
+        ],
+        "managed_rds_secret_consumers": [
+            {
+                "database_resource_id": "DB Primary",
+                "lambda_resource_id": "API Function",
+                "role_policy_resource_id": "Policy Main",
+                "environment_variable_name": "DATABASE_SECRET_ARN",
+            }
+        ],
+    }
+
+    compiled = _normalize_nova_managed_rds_secret_consumers(output)
+    normalized = normalize_generated_resource_ids(compiled)
+
+    assert [resource["resource_id"] for resource in normalized["resources"]] == [
+        "db-primary",
+        "api-function",
+        "policy-main",
+    ]
+    assert normalized["resources"][1]["arguments"]["environment"][0]["variables"][
+        "DATABASE_SECRET_ARN"
+    ]["resource_id"] == "db-primary"
 
 
 def test_nova_generation_normalizes_a_bounded_resource_id_before_strict_validation():

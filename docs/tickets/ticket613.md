@@ -61,6 +61,8 @@ security policy, and plan policy remain the final authority.
   Lambda, role policy, and `_SECRET_ARN` variable; trusted code inserts only the
   fixed typed reference and policy grant at approved locations. Only an
   `aws_rds_cluster` is accepted, matching the existing strict contract.
+- [x] Safely normalized resource IDs in the binding resolve to the same
+  canonical IDs in the inserted typed references.
 - [x] No Terraform, provider, IAM, tenant, approval, policy, or execution gate
   was weakened.
 - [x] Focused and full repository validation and documentation checks pass.
@@ -76,15 +78,15 @@ fields and uses a typed secret-consumer binding instead of asking the model to
 place secret references in dynamic resource arguments. The adapter compiles the
 binding to the one Lambda environment location and one fixed RDS role grant;
 the unchanged strict Pydantic/provider/security/policy checks still validate the
-result. Focused tests pass (118); full verification passes (2,229 tests, Ruff,
+result. Focused tests pass (119); full verification passes (2,230 tests, Ruff,
 configuration, OpenAPI, and Compose syntax); docs conventions and diff checks
 pass. PR review, hosted CI, protected deployment, and one v68 hosted plan-only
 run remain pending.
 
 ## Tests / validation performed
 
-- Focused: `python -m pytest tests/test_terraform_generation.py -q` — 118 passed.
-- Full: `GITHUB_PR_NUMBER=613 make verify PYTHON=/Users/adewale/Projects/davdeploy/.venv-pr399/bin/python VENV=/Users/adewale/Projects/davdeploy/.venv-pr399` — 2,229 tests passed; Ruff, Actions configuration, OpenAPI snapshot, and Compose syntax passed (one pre-existing Starlette/httpx deprecation warning).
+- Focused: `python -m pytest tests/test_terraform_generation.py -q` — 119 passed.
+- Full: `GITHUB_PR_NUMBER=613 make verify PYTHON=/Users/adewale/Projects/davdeploy/.venv-pr399/bin/python VENV=/Users/adewale/Projects/davdeploy/.venv-pr399` — 2,230 tests passed; Ruff, Actions configuration, OpenAPI snapshot, and Compose syntax passed (one pre-existing Starlette/httpx deprecation warning).
 - `GITHUB_PR_NUMBER=613 python3 scripts/check_doc_conventions.py` — passed.
 - `git diff --check` — passed.
 - PR CI and review: pending.
