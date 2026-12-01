@@ -85,7 +85,11 @@ been requested.
 - Ruff on the four changed Python files — passed.
 - `python3 scripts/check_doc_conventions.py` — passed.
 - `git diff --check` — passed.
-- Required GitHub CI: pending.
+- Implementation head `6bb64cdde96d7bd683291ccfa627c5211897adcc` passed all
+  seven required checks in run `46750505246`. The bootstrap-only run
+  `46748314769` failed because the PR-numbered ticket had not yet been added;
+  ticket632 was committed before substantive implementation.
+- Exact ticket-updated PR head CI: pending.
 
 ## Evidence files produced
 
