@@ -151,9 +151,16 @@ _COMBINED_SECRET_RESOURCE_REPAIR_GUIDANCE = (
     "Keep the resource's AWS attributes inside `arguments`. Rebuild that resource object "
     "with exactly `resource_id`, `resource_type`, `name`, `arguments`, `depends_on`, "
     "`outputs`, and `rationale`; remove every wrapper or undeclared key. Keep the "
-    "resource, outputs, IDs, and customer behavior unchanged; do not add another resource. "
+    "For the designated `aws_iam_role_policy`, omit `arguments.policy` entirely; trusted code constructs "
+    "the complete policy from the typed binding. Never return a model-authored policy document. "
+    "Keep the resource, outputs, IDs, and customer behavior unchanged; do not add another resource. "
     "Before returning, check both constraints across "
     "the entire proposal."
+)
+_TOP_LEVEL_PROPOSAL_WRAPPER_GUIDANCE = (
+    "Return the complete typed proposal object directly at the root. Do not add a top-level "
+    "`proposal` field or wrap the object under `proposal`; if the whole response is wrapped, "
+    "return only its inner object. Preserve every required proposal field and trusted value."
 )
 _UNKNOWN_ARGUMENTS_FIELD_GUIDANCE = (
     "Correct resources[*].arguments to match the selected AWS provider resource schema. Use literal "
@@ -409,6 +416,8 @@ _HEALTH_TARGET_COMPATIBILITY_GUIDANCE = (
 )
 
 NOVA_TERRAFORM_GENERATION_TASK = (
+    _TOP_LEVEL_PROPOSAL_WRAPPER_GUIDANCE
+    + " "
     "The approved_plan.architecture.required_capabilities list is the allowlisted normalized set "
     "of capability requirements from the trusted workload specification. For each listed "
     "capability, use its selected entry in "
@@ -591,7 +600,7 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "service. If unsupported_resource_types is present, those labels identify rejected proposal "
     "types; use a supported type only when it meets the same explicit requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v69"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v70"
 
 
 _NOVA_HEALTH_ASSERTION_SCHEMA_FIELDS: dict[str, dict[str, dict[str, Any]]] = {
@@ -700,6 +709,17 @@ def _normalize_nova_health_assertion_groups(output: Any) -> Any:
     return normalized
 
 
+def _unwrap_nova_proposal_envelope(output: Any) -> Any:
+    """Accept only a response whose sole field wraps one proposal object."""
+    if (
+        isinstance(output, dict)
+        and set(output) == {"proposal"}
+        and isinstance(output.get("proposal"), dict)
+    ):
+        return output["proposal"]
+    return output
+
+
 def _normalize_nova_managed_rds_secret_consumers(output: Any) -> Any:
     """Compile typed RDS secret-consumer links to the two fixed argument locations."""
     if not isinstance(output, dict) or "managed_rds_secret_consumers" not in output:
@@ -764,7 +784,14 @@ def _normalize_nova_managed_rds_secret_consumers(output: Any) -> Any:
         policy_arguments = policy_resource.get("arguments")
         if not isinstance(lambda_arguments, dict) or not isinstance(policy_arguments, dict):
             return output
-        if "policy" in policy_arguments:
+        expected_policy_placeholder = {
+            "kind": "rds_managed_secret_access",
+            "secret_reference": secret_reference,
+        }
+        existing_policy = policy_arguments.get("policy")
+        if "policy" in policy_arguments and existing_policy != expected_policy_placeholder:
+            # Never rewrite or discard a model-authored policy document. Accept only
+            # the exact typed placeholder already bound by this top-level relationship.
             return output
         environment = lambda_arguments.get("environment", [])
         if not isinstance(environment, list) or len(environment) > 1:
@@ -774,7 +801,9 @@ def _normalize_nova_managed_rds_secret_consumers(output: Any) -> Any:
             return output
         block = cloned_environment[0] if cloned_environment else {}
         variables = block.get("variables", {})
-        if not isinstance(variables, dict) or variable_name in variables:
+        if not isinstance(variables, dict):
+            return output
+        if variable_name in variables and variables[variable_name] != secret_reference:
             return output
         block["variables"] = {**variables, variable_name: secret_reference}
         if cloned_environment:
@@ -1393,7 +1422,8 @@ _SECRET_REFERENCE_LOCATION_GUIDANCE = {
         "do not add a Lambda solely to pass validation or remove a customer requirement. For an "
         "RDS cluster master secret used by exactly one Lambda, describe that link in "
         "managed_rds_secret_consumers with the declared database, Lambda and role-policy IDs. "
-        "Trusted code creates the fixed role grant. Use no resource policy or other secret action; "
+        "For the designated aws_iam_role_policy, omit arguments.policy entirely; trusted code "
+        "constructs the complete fixed role policy. Do not author a resource policy or other secret action; "
         "otherwise report the unsupported requirement."
     ),
     "lambda_environment_variable_name": (
@@ -1422,6 +1452,7 @@ _ALLOWED_FEEDBACK_GUIDANCE = frozenset(
         _RESOURCE_RESERVED_TAG_GUIDANCE,
         _RESOURCE_OUTPUT_GUIDANCE,
         *_SECRET_REFERENCE_LOCATION_GUIDANCE.values(),
+        _TOP_LEVEL_PROPOSAL_WRAPPER_GUIDANCE,
         _HEALTH_PAYLOAD_SIZE_GUIDANCE,
         _UNKNOWN_RESOURCE_FIELD_GUIDANCE,
         _RESOURCE_LIST_GUIDANCE,
@@ -1786,7 +1817,8 @@ class NovaTerraformGenerator:
                 break
 
             try:
-                normalized_output = _normalize_nova_health_assertion_groups(response.output)
+                normalized_output = _unwrap_nova_proposal_envelope(response.output)
+                normalized_output = _normalize_nova_health_assertion_groups(normalized_output)
                 # Resolve the typed secret-consumer IDs against the proposal's original
                 # resource IDs. The canonical ID normalizer then rewrites the inserted
                 # typed references together with every other graph reference.
@@ -2406,6 +2438,8 @@ def _graph_feedback(code: str, field: str, cause: Any = None) -> tuple[str, str]
 def _validation_guidance(code: str, field: str, cause: Any = None) -> str | None:
     if code == "invalid":
         return _unknown_validation_guidance(field)
+    if code == "extra_forbidden" and field == "proposal":
+        return _TOP_LEVEL_PROPOSAL_WRAPPER_GUIDANCE
     if field == "resources":
         if code == "too_short":
             return _EMPTY_RESOURCE_LIST_GUIDANCE
