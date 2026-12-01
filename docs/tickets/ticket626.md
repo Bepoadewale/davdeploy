@@ -29,7 +29,7 @@ The first hosted acceptance gate remains a valid, costed, policy-checked saved p
 - [x] Keep strict validation, resource schema, attempt cap, timeout, policy, and approval/execution behavior unchanged.
 - [x] Update v79 evidence and ticket #625 with the verified safe failure.
 - [x] Run focused/full verification, documentation conventions, and diff checks.
-- [ ] After merge and exact-SHA deployment, issue exactly one fresh same-digest v80 plan-only request and record safe terminal evidence.
+- [x] After merge and exact-SHA deployment, issue exactly one fresh same-digest v80 plan-only request and record its safe terminal evidence in `docs/test/test626.md`.
 
 ## Acceptance criteria
 
@@ -37,11 +37,11 @@ The first hosted acceptance gate remains a valid, costed, policy-checked saved p
 - [x] When wrapper and resource-shape issues appear together, the repair request retains trusted context and requires one complete typed proposal that fixes all reported issues.
 - [x] Existing strict parsing and validation reject malformed, unknown, or unsafe fields; no approval or execution gate changes.
 - [x] Focused/full verification (2,243 tests), Ruff, documentation conventions, and diff checks pass; required CI checks are tracked on PR #626.
-- [ ] The post-deploy v80 plan-only request yields either a valid safe artifact with cost/policy evidence or a safe terminal failure, without customer approval or execution.
+- [x] The v80 plan-only request ended in a safe terminal failure without customer approval or execution; the valid saved-plan gate remains unmet.
 
 ## Acceptance status
 
-Draft PR #626 is open. The v79 safe terminal failure is documented in `docs/test/test625.md`. Implementation, focused/full verification, Ruff, documentation conventions, and diff checks are complete. Required CI and review state are tracked on PR #626; merge, exact-SHA deployment, and the v80 hosted result remain open.
+PR #626 merged as `e96503679d42fc60197406b6ddd8d0be1d66e142` after exact-head CI and deployed through protected plan `46662635156` / apply `46663767528`. The v80 request failed safely as recorded in `docs/test/test626.md`; the valid costed/policy-checked saved-plan gate remains unmet. PR #627 addresses the remaining proposal-wrapper failure. No customer approval or execution occurred.
 
 ## Tests / validation performed
 
@@ -53,7 +53,7 @@ Draft PR #626 is open. The v79 safe terminal failure is documented in `docs/test
 ## Evidence files produced
 
 - `docs/test/test625.md` records the v79 safe terminal failure.
-- `docs/test/test626.md` will record the v80 post-deploy plan-only request.
+- `docs/test/test626.md` records the v80 post-deploy plan-only request.
 
 ## Boundaries
 
@@ -61,4 +61,4 @@ Do not access raw model output, raw Terraform plan/state, secrets, or signed URL
 
 ## Follow-up work
 
-If v80 still fails, use the next sanitized diagnostic counters and contract-path review to select the narrow repair. Continue to the valid costed/policy-checked saved-plan gate; do not confuse repeated successful CI or a safe generation failure with hosted acceptance.
+The v79 and v80 failures are documented with safe diagnostic counters only. PR #626's field-specific guidance removed the v80 missing-resource errors; the remaining safe error is `extra_forbidden` at `proposal`. PR #627 adds bounded exact-duplicate envelope handling and safe structural classification; customer approval and apply remain separate gates.

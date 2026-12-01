@@ -203,7 +203,9 @@ _TOP_LEVEL_PROPOSAL_WRAPPER_GUIDANCE = (
     "If feedback also identifies resources[*] fields, rebuild each resource as one complete object "
     "with resource_id, resource_type, name, arguments, and rationale, plus only optional depends_on "
     "and outputs; fix every listed field in that same inner typed proposal. Preserve every required "
-    "field and trusted value."
+    "field and trusted value. A fixed wrapper issue of `proposal_wrapper_depth_exceeded` or "
+    "`proposal_wrapper_sibling_mismatch` means return one exact tool envelope with no nested or "
+    "mismatched sibling fields."
 )
 _UNKNOWN_ARGUMENTS_FIELD_GUIDANCE = (
     "Correct resources[*].arguments to match the selected AWS provider resource schema. Use literal "
@@ -660,7 +662,7 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "service. If unsupported_resource_types is present, those labels identify rejected proposal "
     "types; use a supported type only when it meets the same explicit requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v80"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v81"
 
 
 _NOVA_HEALTH_ASSERTION_SCHEMA_FIELDS: dict[str, dict[str, dict[str, Any]]] = {
@@ -752,6 +754,8 @@ def _normalize_nova_health_assertion_groups(output: Any) -> Any:
     if not isinstance(output, dict):
         return output
     groups = {f"{kind}_assertions": kind for kind in _NOVA_SPECIAL_HEALTH_ASSERTION_KINDS}
+    if "health_assertions" not in output and not any(field in output for field in groups):
+        return output
     normalized = dict(output)
     existing = normalized.get("health_assertions", [])
     if not isinstance(existing, list):
@@ -769,9 +773,12 @@ def _normalize_nova_health_assertion_groups(output: Any) -> Any:
     return normalized
 
 
+_MAX_NOVA_PROPOSAL_ENVELOPE_DEPTH = 5
+
+
 def _unwrap_nova_proposal_envelope(output: Any) -> Any:
     """Remove bounded proposal envelopes without discarding distinct fields."""
-    for _ in range(3):
+    for _ in range(_MAX_NOVA_PROPOSAL_ENVELOPE_DEPTH):
         if not isinstance(output, dict) or not isinstance(output.get("proposal"), dict):
             break
         inner = output["proposal"]
@@ -780,6 +787,31 @@ def _unwrap_nova_proposal_envelope(output: Any) -> Any:
             break
         output = inner
     return output
+
+
+def _proposal_envelope_failure_issue(output: Any) -> str | None:
+    """Classify a residual proposal wrapper without exposing sibling keys or values."""
+    if not isinstance(output, dict) or not isinstance(output.get("proposal"), dict):
+        return None
+    inner = output["proposal"]
+    proposal_fields = {
+        "contract_version",
+        "source_revision",
+        "context_digest",
+        "resources",
+        "requirements",
+        "recovery",
+        "cost_assumptions",
+        "health_assertions",
+        "assumptions",
+        "limitations",
+    }
+    if not any(field in inner for field in proposal_fields):
+        return None
+    siblings = {key: value for key, value in output.items() if key != "proposal"}
+    if any(key not in inner or inner[key] != value for key, value in siblings.items()):
+        return "proposal_wrapper_sibling_mismatch"
+    return "proposal_wrapper_depth_exceeded"
 
 
 def _normalize_nova_managed_rds_secret_consumers(output: Any) -> Any:
@@ -1566,6 +1598,8 @@ _ALLOWED_VALIDATION_ISSUES = frozenset(
         "reserved_ownership_tag",
         "duplicate_output_name",
         "unsupported_secret_output",
+        "proposal_wrapper_depth_exceeded",
+        "proposal_wrapper_sibling_mismatch",
         "unknown_dependency",
         "dependency_cycle",
         "duplicate_resource_id",
@@ -2053,6 +2087,23 @@ def _sanitize_pydantic_feedback(
 ) -> list[dict[str, str]]:
     """Expose stable error codes, canonical schema paths, and fixed guidance."""
 
+    wrapper_issue = _proposal_envelope_failure_issue(normalized_output)
+    if wrapper_issue and any(
+        item.get("type") == "extra_forbidden"
+        and _canonical_field_path(item.get("loc") or ()) == "proposal"
+        for item in error.errors(
+            include_url=False, include_context=True, include_input=False
+        )
+    ):
+        return [
+            {
+                "code": "extra_forbidden",
+                "field": "proposal",
+                "issue": wrapper_issue,
+                "guidance": _TOP_LEVEL_PROPOSAL_WRAPPER_GUIDANCE,
+            }
+        ]
+
     feedback: list[dict[str, str]] = []
     for item in error.errors(
         include_url=False, include_context=True, include_input=False
@@ -2071,6 +2122,8 @@ def _sanitize_pydantic_feedback(
         context = item.get("ctx") or {}
         cause = context.get("error") if isinstance(context, dict) else None
         issue = _validation_issue(safe_code, safe_field, cause)
+        if safe_code == "extra_forbidden" and safe_field == "proposal":
+            issue = _proposal_envelope_failure_issue(normalized_output) or issue
         if issue:
             entry["issue"] = issue
         guidance = _validation_guidance(safe_code, safe_field, cause)
