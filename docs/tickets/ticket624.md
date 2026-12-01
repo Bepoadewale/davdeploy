@@ -34,12 +34,12 @@ The first unmet hosted gate remains a valid, costed, policy-checked saved plan. 
 
 - [x] Four semantic attempts can recover a proposal rejected on the first three, without relaxing schema validation or changing trusted context or approval gates.
 - [x] No more than four attempts occur; the existing total deadline still bounds the run.
-- [ ] The hosted attempt produces a valid saved plan with policy and cost evidence or a safe terminal failure without customer approval or execution.
+- [x] The v78 hosted request recorded a safe terminal failure without customer approval or execution. The valid saved-plan gate remains unmet.
 - [x] Focused tests, full verification, documentation conventions, and diff checks pass; required CI checks are attached to PR #624.
 
 ## Acceptance status
 
-Draft PR opened from a bootstrap commit. The v77 failure is recorded in `docs/test/test623.md`. Implementation, focused/full validation, docs conventions, and diff checks are complete. Required CI and review state are tracked on PR #624. Merge, deployment, and v78 hosted acceptance remain open.
+PR #624 merged as `3e7c7ffb71d0045454beb69bbfe488395d4bcc12`. The v78 hosted request failed safely as recorded in `docs/test/test624.md`; the valid costed/policy-checked saved-plan gate remains unmet. No customer approval or execution occurred.
 
 ## Tests / validation performed
 
