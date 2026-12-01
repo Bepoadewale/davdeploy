@@ -8,7 +8,7 @@ Repository: `Bepoadewale/davdeploy`
 
 Customer repository: Synthetic Nova validation scenario; customer source contents were not retrieved.
 
-Commit: Pending.
+Commit: `1d8af86ca87ed6ef84caf577ea36d20396d3339b` (initial implementation commit; subsequent evidence updates are tracked in PR #616).
 
 AWS account: `654654474502`
 
@@ -24,7 +24,7 @@ No AWS workload resources were created. The run failed during Nova proposal vali
 - Queried the hosted run through the authenticated API using only safe status and sanitized diagnostics; no raw model response, plan, state, or token was retrieved.
 - Reused the existing same-content revision `6cd1def6-a654-418a-b68e-22fc3c3a9891`; confirmed `SUBMITTED`, `decision=null`, and `UNEXECUTED_APPROVAL_ONLY` before one explicit retry.
 - v70 run `e19340d2-0a8d-4239-90e0-a1094dc4e886` reached `FAILED` with no artifact and no CodeBuild.
-- Local validation and required PR checks: pending.
+- Focused tests: 208 passed. Full `make verify`: 2,235 passed; lint, Actions configuration, OpenAPI snapshot, Compose syntax, docs conventions, and diff checks passed. Required PR CI and automated review remain pending.
 
 ## Observed result
 
