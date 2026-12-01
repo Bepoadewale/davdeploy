@@ -165,8 +165,11 @@ _TOP_LEVEL_PROPOSAL_WRAPPER_GUIDANCE = (
     "field—including `contract_version`, `source_revision`, `context_digest`, `resources`, "
     "`requirements`, `recovery`, `cost_assumptions`, `health_assertions`, `assumptions`, and "
     "`limitations`—inside that `proposal` object. Do not put any of those fields beside it at "
-    "the root, add sibling fields, or nest another `proposal`. Preserve every required field "
-    "and trusted value."
+    "the root, add sibling fields, or nest another `proposal`. When repairing this error, check "
+    "the tool envelope and the typed proposal as separate levels: return exactly one `proposal` "
+    "wrapper containing the complete typed object, without copying its fields to the envelope or "
+    "adding another wrapper. Correct every other reported field in that same complete response. "
+    "Preserve every required field and trusted value."
 )
 _UNKNOWN_ARGUMENTS_FIELD_GUIDANCE = (
     "Correct resources[*].arguments to match the selected AWS provider resource schema. Use literal "
@@ -623,7 +626,7 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "service. If unsupported_resource_types is present, those labels identify rejected proposal "
     "types; use a supported type only when it meets the same explicit requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v78"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v79"
 
 
 _NOVA_HEALTH_ASSERTION_SCHEMA_FIELDS: dict[str, dict[str, dict[str, Any]]] = {
@@ -1743,8 +1746,8 @@ class NovaTerraformGenerator:
         max_semantic_attempts: int = 2,
         total_timeout_seconds: int = 120,
     ):
-        if max_semantic_attempts not in range(1, 5):
-            raise ValueError("semantic attempts must be between 1 and 4")
+        if max_semantic_attempts not in range(1, 6):
+            raise ValueError("semantic attempts must be between 1 and 5")
         if total_timeout_seconds not in range(1, 181):
             raise ValueError("total generation timeout must be between 1 and 180 seconds")
         self.gateway = gateway or configured_model_gateway()

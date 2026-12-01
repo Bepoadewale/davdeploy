@@ -1,27 +1,30 @@
 # test624 — hosted plan-only evidence
 
 Date: 2026-12-01
-Execution type: Pending hosted plan-only generation; no customer Terraform execution
+Execution type: Hosted plan-only generation failure before artifact creation (no customer workload execution)
 Customer repository: `Bepoadewale/fitness-backend` (synthetic acceptance project)
-Commit: pending exact-SHA deployment
+Commit: `3e7c7ffb71d0045454beb69bbfe488395d4bcc12` (merged control-plane release)
 AWS account: `654654474502` (verified test connection; no workload operation)
 AWS region: `us-east-1`
 
 ## Resources created
 
-None. The planned request is approval-only; customer approval, apply, and destroy are prohibited.
+None. Generation failed before artifact creation, CodeBuild, or customer AWS resource operations. The customer revision remains unapproved.
 
 ## Commands executed
 
-Pending merge, exact-SHA control-plane deployment, and one same-digest plan-only request.
+- Deployed merged PR #624 commit `3e7c7ffb71d0045454beb69bbfe488395d4bcc12` using protected plan run `46648189975` and exact-plan apply run `46649139670`.
+- Submitted fresh same-digest revision `f83dd0dd-ec06-48cb-b917-50f118d3626f`, with decision null and `UNEXECUTED_APPROVAL_ONLY`.
+- Sent exactly one hosted plan-only request; HTTP 202 accepted run `1e19bdec-73b6-4392-954c-147a68ad78b9`.
+- Retrieved only safe run state and diagnostics through the authenticated DavDeploy CLI session.
 
 ## Observed result
 
-Pending. Record only safe run state, sanitized diagnostic counts, and allowlisted artifact metadata. Do not include raw model output or Terraform plan/state bytes.
+Run `1e19bdec-73b6-4392-954c-147a68ad78b9` failed with `NOVA_GENERATION_FAILED` / `proposal_invalid` under prompt `terraform-nova2-contract-v78`. It used 4 attempts / 3 repairs, 50,551 input tokens, 11,460 output tokens, 59,279 ms, and had no cost estimate. Final safe feedback contained one `extra_forbidden` at `proposal`. No artifact was created; CodeBuild, Terraform planning, cost, and policy checks were not reached. The source deployment plan remains `APPROVAL_REQUIRED`; revision `f83dd0dd-ec06-48cb-b917-50f118d3626f` remains decision-null and `UNEXECUTED_APPROVAL_ONLY`. No raw model output, Terraform plan/state bytes, secret, or signed URL was accessed.
 
 ## Teardown
 
-None. No customer workload resources may be created by this plan-only test.
+None required. No customer workload resources were created or applied.
 
 ## Final boundary
 

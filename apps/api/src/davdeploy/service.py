@@ -287,7 +287,7 @@ class ProductService:
         self.cloud_execution = cloud_execution or configured_cloud_execution_adapter()
         self.invitation_sender = invitation_sender or configured_invitation_sender()
         self.terraform_generator = terraform_generator or NovaTerraformGenerator(
-            max_semantic_attempts=4
+            max_semantic_attempts=5
         )
         self.generated_plan_artifact_store = generated_plan_artifact_store
         self.nova_plan_dispatcher = nova_plan_dispatcher
