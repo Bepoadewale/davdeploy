@@ -27,7 +27,7 @@ The first unmet hosted gate remains a valid, costed, policy-checked saved plan. 
 - [x] Configure the hosted product service for five attempts and bump prompt identity to v79.
 - [x] Add a regression proving recovery when the first four responses are invalid, with sanitized feedback and unchanged trusted context.
 - [x] Test the configured attempt cap and retain deadline fail-closed coverage.
-- [x] Run focused/full verification, documentation conventions, and diff checks; exact-head CI remains pending.
+- [x] Run focused/full verification, documentation conventions, and diff checks; CI `46651478598` passed all seven jobs on implementation head `46f24a61eb359f320060731e5631dea1276a0001`.
 - [ ] After merge and exact-SHA deployment, make exactly one fresh same-digest v79 plan-only request and record safe terminal evidence.
 
 ## Acceptance criteria
@@ -35,17 +35,18 @@ The first unmet hosted gate remains a valid, costed, policy-checked saved plan. 
 - [x] A fifth bounded attempt can recover the proposal without relaxing the typed contract, changing trusted context, or altering approval gates.
 - [x] No more than five attempts occur, and the existing total deadline still bounds the run.
 - [ ] The hosted request produces a valid saved plan with cost and policy evidence or a safe terminal failure without customer approval or execution.
-- [x] Focused/full tests, docs conventions, and diff checks pass; final-head CI remains pending.
+- [x] Focused/full tests, docs conventions, and diff checks pass; required CI checks are attached to PR #625.
 
 ## Acceptance status
 
-Draft PR opened from a bootstrap commit. The v78 safe failure is recorded in `docs/test/test624.md`. Implementation, focused/full validation, docs conventions, and diff checks are complete; final-head CI, merge, deployment, and v79 hosted acceptance remain open.
+Draft PR opened from a bootstrap commit. The v78 safe failure is recorded in `docs/test/test624.md`. Implementation, focused/full validation, docs conventions, and diff checks are complete. Required CI and review state are tracked on PR #625; merge, deployment, and v79 hosted acceptance remain open.
 
 ## Tests / validation performed
 
 - Focused suite: `/Users/adewale/Projects/davdeploy/.venv/bin/pytest -q tests/test_terraform_generation.py tests/test_queue_and_model_gateway.py tests/test_nova_plan_runs.py tests/test_customer_plan_review.py` — 244 passed.
 - Full verification: `make VENV=/Users/adewale/Projects/davdeploy/.venv verify` — 2,241 tests passed; Ruff, Actions configuration, OpenAPI snapshot, and Compose configuration passed.
 - `python3 scripts/check_doc_conventions.py` and `git diff --check` passed.
+- Required GitHub CI run `46651478598` passed all seven jobs for implementation head `46f24a61eb359f320060731e5631dea1276a0001`.
 
 ## Evidence files produced
 
