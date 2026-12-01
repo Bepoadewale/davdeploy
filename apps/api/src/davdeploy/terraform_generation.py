@@ -600,7 +600,7 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "service. If unsupported_resource_types is present, those labels identify rejected proposal "
     "types; use a supported type only when it meets the same explicit requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v70"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v71"
 
 
 _NOVA_HEALTH_ASSERTION_SCHEMA_FIELDS: dict[str, dict[str, dict[str, Any]]] = {
@@ -828,13 +828,23 @@ def _nova_terraform_tool_schema(context: dict[str, str], digest: str) -> dict[st
     resource_schema = {
         "type": "object",
         "properties": {
-            "resource_id": {"type": "string"},
+            "resource_id": {
+                "type": "string",
+                "pattern": r"^[a-z][a-z0-9-]{0,23}$",
+            },
             "resource_type": {
                 "type": "string",
                 "enum": sorted(SUPPORTED_PLAN_RESOURCE_TYPES),
                 "description": "Allowlisted AWS Terraform resource type.",
             },
-            "name": {"type": "string"},
+            "name": {
+                "type": "string",
+                "pattern": r"^[a-z][a-z0-9_]{0,62}$",
+                "description": (
+                    "Terraform local label, not the stable resource_id; use lowercase "
+                    "letters, digits, and underscores only."
+                ),
+            },
             "arguments": {
                 "type": "object",
                 "additionalProperties": True,
@@ -986,6 +996,7 @@ def _nova_terraform_tool_schema(context: dict[str, str], digest: str) -> dict[st
                 *(f"{kind}_assertions" for kind in _NOVA_SPECIAL_HEALTH_ASSERTION_KINDS),
             }
         ],
+        "additionalProperties": False,
     }
 
 _REFERENCE_VALUE_TYPE_CATEGORIES = frozenset(
