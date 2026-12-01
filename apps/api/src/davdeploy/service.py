@@ -286,7 +286,9 @@ class ProductService:
         self.connection_secrets = connection_secrets or configured_connection_secret_store()
         self.cloud_execution = cloud_execution or configured_cloud_execution_adapter()
         self.invitation_sender = invitation_sender or configured_invitation_sender()
-        self.terraform_generator = terraform_generator or NovaTerraformGenerator()
+        self.terraform_generator = terraform_generator or NovaTerraformGenerator(
+            max_semantic_attempts=3
+        )
         self.generated_plan_artifact_store = generated_plan_artifact_store
         self.nova_plan_dispatcher = nova_plan_dispatcher
         self.nova_apply_dispatcher = nova_apply_dispatcher

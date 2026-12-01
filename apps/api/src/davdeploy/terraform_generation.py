@@ -446,7 +446,10 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "required capability cannot be represented by a safe supported graph, retain it and report the "
     "limitation; never return an empty or partial graph as complete. "
     "Highest-priority repair rule: when validation_feedback contains multiple issues, correct "
-    "every listed issue in the same regenerated proposal. "
+    "every listed issue in the same regenerated proposal. On every repair, rebuild the complete "
+    "proposal from the trusted source and check each reported field across the entire proposal; "
+    "replace every invalid value rather than copying it forward, while preserving all valid "
+    "customer behavior, resource relationships, and trusted values. Never return a partial patch. "
     + _COMBINED_SECRET_RESOURCE_REPAIR_GUIDANCE
     + " If it reports "
     "invalid_secret_reference_location, resolve that exact issue before generic "
@@ -620,7 +623,7 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "service. If unsupported_resource_types is present, those labels identify rejected proposal "
     "types; use a supported type only when it meets the same explicit requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v76"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v77"
 
 
 _NOVA_HEALTH_ASSERTION_SCHEMA_FIELDS: dict[str, dict[str, dict[str, Any]]] = {
