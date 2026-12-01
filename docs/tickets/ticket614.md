@@ -27,22 +27,25 @@ The deployed v68 hosted plan-only attempt failed before creating a saved-plan ar
 
 ## Acceptance criteria
 
-- [ ] Tool schemas never expose `cleanup_required` as a model-authored field.
-- [ ] Prompt and repair guidance consistently use the typed top-level managed secret binding.
-- [ ] A positive binding example and omission rule are present.
-- [ ] Existing strict contract and fixed policy behavior are unchanged.
-- [ ] Focused and full verification, docs conventions, final-head CI, and review pass.
+- [x] Tool schemas never expose `cleanup_required` as a model-authored field; typed assertion models still require true for the applicable kinds.
+- [x] Prompt and repair guidance consistently use the typed top-level managed secret binding, including a concrete positive binding example.
+- [x] A positive binding example and cleanup omission rule are present.
+- [x] Existing strict contract and fixed policy behavior are unchanged.
+- [x] Focused and full verification, docs conventions, and diff checks pass.
+- [ ] Final-head CI and review pass.
 - [ ] After merge and exact control-plane deployment verification, at most one fresh v69 plan-only attempt is made; no customer approval, apply, or destroy occurs.
 
 ## Acceptance status
 
-Implementation and validation are in progress.
+Implementation commit: `18efeab44adc805fa94b8bd8652ee0320dbddc72`. Local validation is complete. GitHub CI and review remain pending.
 
 ## Tests / validation performed
 
 - Baseline repository and v68 diagnostic reconciliation completed; no hosted request was made for this PR.
-- Focused and full tests: pending.
-- Documentation conventions and diff checks: pending.
+- Focused: `python -m pytest tests/test_terraform_generation.py -q` — 120 passed.
+- Full: `GITHUB_PR_NUMBER=614 make verify PYTHON=/Users/adewale/Projects/davdeploy/.venv-pr399/bin/python VENV=/Users/adewale/Projects/davdeploy/.venv-pr399` — 2,231 passed; Ruff, Actions configuration, OpenAPI snapshot, and Compose syntax passed. One pre-existing Starlette/httpx deprecation warning remains.
+- `GITHUB_PR_NUMBER=614 python3 scripts/check_doc_conventions.py` — passed.
+- `git diff --check` — passed.
 - GitHub CI and review: pending.
 
 ## Evidence files produced
