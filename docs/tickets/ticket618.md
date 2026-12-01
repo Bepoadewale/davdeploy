@@ -46,7 +46,7 @@ Implementation and local verification are complete; CI and automated review rema
 - `make verify PY=/Users/adewale/Projects/davdeploy/.venv/bin/python VENV=/Users/adewale/Projects/davdeploy/.venv` — 2,235 passed; Ruff, Actions configuration, OpenAPI snapshot, and Compose syntax passed.
 - `GITHUB_PR_NUMBER=618 python3 scripts/check_doc_conventions.py` — passed.
 - `git diff --check` — passed.
-- Required PR CI and automated review remain pending.
+- Initial implementation-head CI run `46601879999` passed all seven checks. A docs-only evidence update follows; checks for that new head and automated review remain pending.
 
 ## Evidence files produced
 

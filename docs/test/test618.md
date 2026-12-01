@@ -26,6 +26,7 @@ No AWS customer workload resources were created. The hosted run failed during pr
 - `PYTHONPATH=apps/api/src /Users/adewale/Projects/davdeploy/.venv/bin/python -m pytest -q tests/test_terraform_generation.py tests/test_customer_plan_review.py tests/test_nova_plan_runs.py` — 208 passed.
 - `make verify PY=/Users/adewale/Projects/davdeploy/.venv/bin/python VENV=/Users/adewale/Projects/davdeploy/.venv` — 2,235 passed; Ruff, Actions configuration, OpenAPI snapshot, and Compose syntax passed.
 - `GITHUB_PR_NUMBER=618 python3 scripts/check_doc_conventions.py` and `git diff --check` — passed.
+- Initial implementation-head CI run `46601879999` passed all seven jobs. A docs-only evidence update follows, so final-head checks remain pending.
 
 ## Observed result
 
