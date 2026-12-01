@@ -161,10 +161,9 @@ _COMBINED_SECRET_RESOURCE_REPAIR_GUIDANCE = (
     "the entire proposal."
 )
 _TOP_LEVEL_PROPOSAL_WRAPPER_GUIDANCE = (
-    "Return the complete typed proposal object directly at the root. Do not add a top-level "
-    "`proposal` field or nest the object under one or more `proposal` fields. If repairing a "
-    "wrapped response, return only the complete inner typed object. Preserve every required "
-    "proposal field and trusted value."
+    "Call the structured proposal tool with exactly one top-level `proposal` field whose value "
+    "is the complete typed proposal object. Do not add sibling fields or nest another `proposal` "
+    "inside it. Preserve every required proposal field and trusted value."
 )
 _UNKNOWN_ARGUMENTS_FIELD_GUIDANCE = (
     "Correct resources[*].arguments to match the selected AWS provider resource schema. Use literal "
@@ -604,7 +603,7 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "service. If unsupported_resource_types is present, those labels identify rejected proposal "
     "types; use a supported type only when it meets the same explicit requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v73"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v74"
 
 
 _NOVA_HEALTH_ASSERTION_SCHEMA_FIELDS: dict[str, dict[str, dict[str, Any]]] = {
@@ -990,7 +989,7 @@ def _nova_terraform_tool_schema(context: dict[str, str], digest: str) -> dict[st
                 "additionalProperties": False,
             },
         }
-    return {
+    proposal_schema = {
         "type": "object",
         "properties": properties,
         "required": [
@@ -1002,6 +1001,12 @@ def _nova_terraform_tool_schema(context: dict[str, str], digest: str) -> dict[st
                 *(f"{kind}_assertions" for kind in _NOVA_SPECIAL_HEALTH_ASSERTION_KINDS),
             }
         ],
+        "additionalProperties": False,
+    }
+    return {
+        "type": "object",
+        "properties": {"proposal": proposal_schema},
+        "required": ["proposal"],
         "additionalProperties": False,
     }
 

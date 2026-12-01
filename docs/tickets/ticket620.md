@@ -26,19 +26,21 @@ Backend main is `70841223d92efa8527b725c3dca619e9d0521184` (#619), deployed and 
 
 ## Acceptance criteria
 
-- [ ] Schema and tool instructions agree on the exact envelope.
-- [ ] The only accepted envelope is the expected single `proposal` object; extra or mismatched fields fail closed.
-- [ ] Focused and full repository validation pass.
+- [x] Schema and initial/repair tool instructions agree on the exact envelope.
+- [x] The accepted envelope has one `proposal` object; extra or mismatched fields fail closed.
+- [x] Focused and full repository validation pass.
 - [ ] Merged code is deployed and confirmed on the hosted API.
 - [ ] One fresh hosted plan-only run reaches a valid, costed, policy-checked saved plan without approval or execution.
 
 ## Acceptance status
 
-In progress.
+Partially met. Implementation and focused regression tests are complete; full repository validation and hosted follow-up remain.
 
 ## Tests / validation performed
 
-- Pending implementation.
+- `pytest -q tests/test_terraform_generation.py tests/test_queue_and_model_gateway.py tests/test_nova_plan_runs.py tests/test_customer_plan_review.py` — 238 passed.
+- `make VENV=/Users/adewale/Projects/davdeploy/.venv verify` — passed: 2,235 tests, Ruff, Actions configuration, OpenAPI snapshot, and Compose configuration.
+- `python3 scripts/check_doc_conventions.py` and `git diff --check` — passed.
 
 ## Evidence files produced
 
