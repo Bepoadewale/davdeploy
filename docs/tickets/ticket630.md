@@ -60,7 +60,8 @@ Keep strict contract validation, cost and policy checks, and customer approval/e
 
 Implementation is ready on draft PR #630 at `9f9e7068`. `make verify` passed 2,252 tests, Ruff,
 Actions configuration, OpenAPI, and Compose. Documentation convention and diff checks passed.
-Final-head CI and hosted v84 stages remain pending.
+All seven final-head CI checks passed in run `46702508789` for head
+`45f1b6d1d35c2ea667ec257a7720bbb8881e8545`. PR merge and hosted v84 stages remain pending.
 
 ## First unmet hosted gate
 
