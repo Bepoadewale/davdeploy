@@ -29,7 +29,7 @@ The deployed v81 plan-only run failed before artifact creation after 5 attempts 
 - [x] Add direct and generator repair tests for a residual multi-wrapper shape beyond the cap; ensure trusted context is unchanged and private marker values do not escape.
 - [x] Record v81 evidence in `docs/test/test627.md` and update ticket #627.
 - [x] Bump prompt identity to v82 without changing attempt or total-time limits.
-- [x] Run focused/full verification, docs conventions, and diff checks; final-head CI remains pending.
+- [x] Run focused/full verification, docs conventions, and diff checks; all seven final-head CI checks pass.
 - [ ] After merge and exact-SHA deployment, issue exactly one fresh same-digest v82 plan-only request and record safe evidence.
 
 ## Acceptance criteria
@@ -42,7 +42,7 @@ The deployed v81 plan-only run failed before artifact creation after 5 attempts 
 
 ## Acceptance status
 
-Draft PR #628 is open at implementation head `d55e67ba9d9e48fdfc4d578d3ac3f614fa73c8c4`. Focused verification passes 250 tests; full verification passes 2,247 tests; Ruff, Actions configuration, OpenAPI, Compose, docs conventions, and diff checks pass. All seven CI checks passed in run `46676575640`; the final ticket-only update will receive its own CI run. Merge/deployment and hosted v82 result remain pending.
+Draft PR #628 is open at ticket head `30bb11f161b9512653ffdf6e3a559d591fd250e2`. Focused verification passes 250 tests; full verification passes 2,247 tests; Ruff, Actions configuration, OpenAPI, Compose, docs conventions, and diff checks pass. All seven final-head CI checks passed in run `46677553816`. Merge/deployment and hosted v82 result remain pending.
 
 ## Tests / validation performed
 
@@ -51,6 +51,7 @@ Draft PR #628 is open at implementation head `d55e67ba9d9e48fdfc4d578d3ac3f614fa
 - `docs/test/test627.md` records the v81 terminal failure.
 - `python3 scripts/check_doc_conventions.py` and `git diff --check` — passed.
 - All seven required final-head CI checks passed in run `46676575640` for head `d55e67ba9d9e48fdfc4d578d3ac3f614fa73c8c4`; the ticket update will trigger the required final rerun.
+- All seven required final-head CI checks passed in run `46677553816` for ticket head `30bb11f161b9512653ffdf6e3a559d591fd250e2`.
 
 ## Evidence files produced
 
