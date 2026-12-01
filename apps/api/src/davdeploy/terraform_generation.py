@@ -420,6 +420,18 @@ _HEALTH_TARGET_COMPATIBILITY_GUIDANCE = (
     "group. These are typed proposals, not evidence that any check ran. "
     + _LAMBDA_CONTAINER_READINESS_GUIDANCE
 )
+_PROPOSAL_GRAPH_CHECKLIST = (
+    "Before returning or repairing the complete proposal, run a final graph consistency pass: "
+    "every resource_id is unique; every (resource_type, name) address is unique; each depends_on "
+    "entry names a declared resource_id and the dependency graph has no cycle; each typed "
+    "resource_reference names a declared target, an output declared by that target, and the exact "
+    "same value_type as that output; every health assertion target and event source and every cost "
+    "assumption names a declared resource_id; and each managed_rds_secret_consumers binding names "
+    "the declared database, Lambda, and matching role policy. Check the whole graph again after "
+    "every repair, including edges that were not edited. If a required edge cannot satisfy these "
+    "checks with a supported declared output, preserve the requirement and report the limitation; "
+    "do not guess, weaken validation, or return a partial graph."
+)
 
 NOVA_TERRAFORM_GENERATION_TASK = (
     _TOP_LEVEL_PROPOSAL_WRAPPER_GUIDANCE
@@ -574,6 +586,8 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "instead of inventing a resource. "
     "Before returning the complete proposal, reconcile every resource_reference with its target's "
     "declared outputs. "
+    + _PROPOSAL_GRAPH_CHECKLIST
+    + " "
     + _TYPED_REFERENCE_REPAIR_GUIDANCE
     + " "
     + _UNKNOWN_REFERENCE_OUTPUT_GUIDANCE
@@ -606,7 +620,7 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "service. If unsupported_resource_types is present, those labels identify rejected proposal "
     "types; use a supported type only when it meets the same explicit requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v75"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v76"
 
 
 _NOVA_HEALTH_ASSERTION_SCHEMA_FIELDS: dict[str, dict[str, dict[str, Any]]] = {
@@ -1174,8 +1188,7 @@ _HEALTH_ASSERTION_DISCRIMINATORS = frozenset(
     }
 )
 _RESOURCE_GRAPH_GUIDANCE = (
-    "Keep resource IDs unique; every dependency, typed reference, cost assumption, and "
-    "health target/source must reference a declared ID, and dependencies must be acyclic."
+    _PROPOSAL_GRAPH_CHECKLIST
 )
 _GRAPH_VALIDATION_FEEDBACK = {
     "dependencies must reference other declared resources": (
