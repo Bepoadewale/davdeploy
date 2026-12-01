@@ -275,10 +275,11 @@ _TYPED_REFERENCE_REPAIR_GUIDANCE = (
     "equal that output's value_type; leave resource_id and output_name alone. "
     "Known pairs: SQS queue output arn/aws_arn -> event_source_arn reference/aws_arn; Lambda "
     "output arn/aws_arn -> function_name reference/aws_arn; SQS output queue_url/aws_queue_url "
-    "-> QUEUE_URL reference/aws_queue_url; RDS output "
-    "master_user_secret[0].secret_arn/secret_reference -> Lambda "
-    "<NAME>_SECRET_ARN reference/secret_reference and its exact "
-    "rds_managed_secret_access grant. Never infer a type from the consuming field. "
+    "-> QUEUE_URL reference/aws_queue_url. For an RDS-managed secret, do not create a "
+    "model-authored secret_reference object or "
+    "rds_managed_secret_access policy in resource arguments. Add one top-level "
+    "managed_rds_secret_consumers binding instead; trusted code inserts the typed reference and "
+    "fixed grant. Never infer a type from the consuming field. "
     "When validation feedback includes target_resource_category, consumer_resource_category, "
     "output_value_type_category, or reference_value_type_category, those labels are bounded "
     "categories only; they contain no resource IDs, output names, argument paths, or values. "
@@ -471,7 +472,11 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "session_token, private_key, password, or user_data fields. Never author Terraform "
     "interpolation/directives, file reads, shell commands, credentials or secret values. "
     "For an RDS-managed secret consumer, use `managed_rds_secret_consumers` to name the declared "
-    "database, Lambda, matching role-policy resource IDs, and environment variable. Trusted code "
+    "database, Lambda, matching role-policy resource IDs, and environment variable. For example, "
+    '`{"database_resource_id":"db-primary","lambda_resource_id":"api",'
+    '"role_policy_resource_id":"api-secret-access",'
+    '"environment_variable_name":"DATABASE_SECRET_ARN"}`. The role policy resource itself '
+    "retains its normal typed reference to the Lambda execution role. Trusted code "
     "places the typed reference only in the Lambda `_SECRET_ARN` variable and constructs the "
     "fixed role-policy grant; do not author these nested reference objects in `arguments`. "
     "DavDeploy compiles that object into one fixed GetSecretValue policy scoped to the RDS-managed "
@@ -483,8 +488,10 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     + _RESOURCE_CREDENTIAL_EXAMPLE
     + "Omit all DavDeploy-"
     "prefixed tags because trusted code injects them. "
-    "Health assertions are proposed requirements, "
-    "not evidence that a check ran. Use only the enumerated health assertion kinds and "
+    "For storage_roundtrip, database_roundtrip, queue_roundtrip, and event_processing, omit "
+    "`cleanup_required`; the typed contract enforces cleanup as true. Do not emit this field for "
+    "any health assertion. Health assertions are proposed requirements, not evidence that a check "
+    "ran. Use only the enumerated health assertion kinds and "
     "their bounded schema fields. Use payload_size_bytes only for storage_roundtrip or "
     "queue_roundtrip, as an integer from 1 to 4096 inclusive; omit it for every other kind. "
     "For http_response use max_response_bytes; for inference_response use minimum_response_bytes. "
@@ -576,15 +583,15 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "Grafana; preserve every application health assertion. For rejected "
     "`aws_secretsmanager_secret` or `aws_secretsmanager_secret_version`, do not declare standalone "
     "secret resources or literal secret values. For required RDS database credentials, use the "
-    "supported RDS-managed master secret output and existing Lambda `_SECRET_ARN` typed-reference "
-    "example only when that database is already required. If another explicit secret requirement "
+    "supported RDS-managed master secret output and top-level `managed_rds_secret_consumers` "
+    "binding only when that database is already required. If another explicit secret requirement "
     "has no trusted supported `secret_reference`, retain the requirement and report the limitation. "
     "If the customer explicitly requires an unsupported type or capability, preserve that "
     "requirement and report the limitation; do not silently remove it or substitute an unrelated "
     "service. If unsupported_resource_types is present, those labels identify rejected proposal "
     "types; use a supported type only when it meets the same explicit requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v68"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v69"
 
 
 _NOVA_HEALTH_ASSERTION_SCHEMA_FIELDS: dict[str, dict[str, dict[str, Any]]] = {
@@ -604,25 +611,21 @@ _NOVA_HEALTH_ASSERTION_SCHEMA_FIELDS: dict[str, dict[str, dict[str, Any]]] = {
     "storage_roundtrip": {
         "payload_size_bytes": {"type": "integer"},
         "timeout_seconds": {"type": "integer"},
-        "cleanup_required": {"type": "boolean"},
     },
     "database_roundtrip": {
         "operation": {"type": "string", "enum": ["write_read_delete"]},
         "timeout_seconds": {"type": "integer"},
-        "cleanup_required": {"type": "boolean"},
     },
     "queue_roundtrip": {
         "payload_size_bytes": {"type": "integer"},
         "timeout_seconds": {"type": "integer"},
         "maximum_attempts": {"type": "integer"},
-        "cleanup_required": {"type": "boolean"},
     },
     "event_processing": {
         "source_resource_id": {"type": "string"},
         "minimum_processed_events": {"type": "integer"},
         "timeout_seconds": {"type": "integer"},
         "maximum_attempts": {"type": "integer"},
-        "cleanup_required": {"type": "boolean"},
     },
     "container_readiness": {
         "minimum_healthy_replicas": {"type": "integer"},
@@ -1227,11 +1230,12 @@ _RESOURCE_CREDENTIAL_CATEGORY_GUIDANCE = {
         "if the application requirement cannot be met through that supported reference."
     ),
     "secret_field": (
-        "The rejected field is secret-like. Do not keep or copy its literal value. Use a typed "
-        "secret_reference only at a supported Lambda `_SECRET_ARN` environment variable and its "
-        "exact role grant; for RDS, "
-        "use the declared AWS-managed master secret output. Report a limitation if no supported "
-        "reference preserves the requirement."
+        "The rejected field is secret-like. Do not keep or copy its literal value. For an "
+        "AWS-managed RDS secret consumed by Lambda, use the declared master secret output and "
+        "one top-level `managed_rds_secret_consumers` binding naming the existing database, "
+        "Lambda, exact role-policy resource, and `_SECRET_ARN` variable. Do not place a typed "
+        "reference or policy object in resource arguments. Otherwise preserve the requirement "
+        "and report the limitation."
     ),
     "token_field": (
         "The rejected field is token-like. Do not invent or embed an API, bearer, or session token. "
@@ -1252,32 +1256,27 @@ _RESOURCE_CREDENTIAL_CATEGORY_GUIDANCE = {
 }
 _CREDENTIAL_LOCATION_GUIDANCE = {
     "lambda_environment_variable": (
-        "The rejected credential is in a Lambda environment variables map. Preserve the Lambda, "
-        "remove the literal value completely, and never copy it to another field. For a database "
-        "credential, use this exact supported pair only when the plan already requires an RDS "
-        "database: on its declared aws_db_instance or aws_rds_cluster, set "
-        'arguments.manage_master_user_password=true and declare output '
-        '{"name":"master_user_secret[0].secret_arn","value_type":"secret_reference",'
-        '"sensitive":true}. In the declared Lambda, use an environment variable ending in '
-        '_SECRET_ARN whose value is exactly '
-        '{"kind":"resource_reference","resource_id":"db",'
-        '"output_name":"master_user_secret[0].secret_arn",'
-        '"value_type":"secret_reference"}; replace `db` with the exact declared RDS '
-        "resource_id. The output name and value_type must match exactly. This is only the "
-        "supported database-secret flow. For another required secret with no existing supported "
-        "secret_reference output, preserve the requirement and report a limitation; do not "
+        "The rejected credential is in a Lambda environment variables map. Remove the literal and "
+        "do not author a typed reference there. For an RDS-managed master secret, keep the "
+        "existing RDS output and add one top-level `managed_rds_secret_consumers` binding naming "
+        "the existing database, Lambda, exact role-policy resource, and `_SECRET_ARN` variable. "
+        "Trusted code inserts the typed reference and fixed grant. For another required secret "
+        "with no supported binding, preserve the requirement and report the limitation; never "
         "invent a secret/resource, use a literal ARN, or weaken authentication."
     ),
     "lambda_environment_entry": (
-        "The rejected credential is in a Lambda environment entry. Preserve the Lambda and its "
-        "required behavior; use the supported environment variables map with a _SECRET_ARN name "
-        "and exact typed secret_reference object, or report the limitation. Remove the literal."
+        "The rejected credential is in a Lambda environment entry. Remove the literal and do not "
+        "author a typed reference there. For an RDS-managed master secret, describe the existing "
+        "database, Lambda, matching role-policy resource, and `_SECRET_ARN` variable in one "
+        "top-level `managed_rds_secret_consumers` binding. Trusted code inserts the reference. "
+        "Otherwise preserve the requirement and report the limitation."
     ),
     "database_password_argument": (
         "The rejected credential is on an RDS resource. Preserve the database, enable its "
         "AWS-managed master secret, declare the supported secret ARN output, and do not set a "
-        "password argument. A Lambda may receive the typed secret reference only in a "
-        "_SECRET_ARN environment variable."
+        "password argument. If the existing Lambda needs that secret, add its IDs and `_SECRET_ARN` "
+        "variable name to the top-level `managed_rds_secret_consumers` binding; trusted code "
+        "inserts the reference."
     ),
     "api_gateway_integration_argument": (
         "The rejected credential-like value is in an API Gateway v2 integration argument. "
@@ -1289,8 +1288,9 @@ _CREDENTIAL_LOCATION_GUIDANCE = {
     ),
     "resource_argument": (
         "The rejected credential is in a resource argument with no supported secret-reference "
-        "location. Remove the literal and preserve the requirement by using only the documented "
-        "AWS-managed RDS secret to Lambda _SECRET_ARN flow; otherwise report the limitation."
+        "location. Remove the literal and preserve the requirement by describing an existing "
+        "AWS-managed RDS secret consumer in the top-level `managed_rds_secret_consumers` binding; "
+        "otherwise report the limitation."
     ),
 }
 _CREDENTIAL_LOCATION_CATEGORIES = frozenset(_CREDENTIAL_LOCATION_GUIDANCE)
@@ -1303,7 +1303,8 @@ _RESOURCE_OUTPUT_GUIDANCE = (
     "aws_db_instance or aws_rds_cluster with "
     "manage_master_user_password=true, and use the exact output name "
     "master_user_secret[0].secret_arn. Remove every other secret_reference output. "
-    "A Lambda secret ARN environment reference must point to that declared output. "
+    "Connect a consuming Lambda through the top-level `managed_rds_secret_consumers` binding; "
+    "do not place the typed reference or grant in resource arguments. "
     "Do not add resources or change the selected architecture to repair this output."
 )
 _PLAN_ACCESS_GUIDANCE = {
@@ -1335,8 +1336,10 @@ _PLAN_ACCESS_GUIDANCE = {
         "`aws_secretsmanager_secret_version`, do not declare standalone secret resources or hard-code "
         "a secret value. If the required application needs database credentials, use only the "
         "supported RDS-managed master secret on an already required `aws_db_instance` or "
-        "`aws_rds_cluster`, with its typed `master_user_secret[0].secret_arn` output and the existing "
-        "Lambda `_SECRET_ARN` reference pattern. Use that database-secret pattern only when needed. "
+        "`aws_rds_cluster`, with its typed `master_user_secret[0].secret_arn` output and one "
+        "top-level `managed_rds_secret_consumers` binding. Trusted code inserts the Lambda "
+        "reference and fixed grant; do not author them in resource arguments. Use this pattern "
+        "only when needed. "
         "If another explicit secret requirement has no trusted supported `secret_reference`, preserve "
         "it and report the limitation; never invent a credential or substitute."
     ),
