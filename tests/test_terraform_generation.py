@@ -53,6 +53,7 @@ from davdeploy.terraform_generation import (
     _RESOURCE_OUTPUT_GUIDANCE,
     _RESOURCE_REQUIRED_FIELD_GUIDANCE,
     _RESOURCE_TYPE_GUIDANCE,
+    _SECRET_CONSUMER_BINDING_NOT_COMPILED_GUIDANCE,
     _SECRET_REFERENCE_LOCATION_GUIDANCE,
     _SECURITY_GROUP_RDS_UNKNOWN_REFERENCE_OUTPUT_GUIDANCE,
     _TOP_LEVEL_PROPOSAL_WRAPPER_GUIDANCE,
@@ -5284,3 +5285,63 @@ def test_bedrock_gateway_accepts_generator_full_document_digest_and_rejects_tamp
     with pytest.raises(ModelGatewayUnavailable, match="input digest does not match"):
         gateway.generate_structured(request, tampered, schema)
     assert len(fake_client.calls) == 1
+
+
+def test_nova_single_object_lambda_environment_is_compiled_as_one_block():
+    secret_reference = {
+        "kind": "resource_reference",
+        "resource_id": "db",
+        "output_name": "master_user_secret[0].secret_arn",
+        "value_type": "secret_reference",
+    }
+    output = {
+        "resources": [
+            {"resource_id": "db", "resource_type": "aws_rds_cluster", "arguments": {}},
+            {
+                "resource_id": "api",
+                "resource_type": "aws_lambda_function",
+                "arguments": {"environment": {"variables": {"MISPLACED": secret_reference}}},
+            },
+            {
+                "resource_id": "api-secret-access",
+                "resource_type": "aws_iam_role_policy",
+                "arguments": {"role": "api-execution-role", "policy": secret_reference},
+            },
+        ],
+        "managed_rds_secret_consumers": [
+            {
+                "database_resource_id": "db",
+                "lambda_resource_id": "api",
+                "role_policy_resource_id": "api-secret-access",
+                "environment_variable_name": "DATABASE_SECRET_ARN",
+            }
+        ],
+    }
+
+    normalized = _normalize_nova_managed_rds_secret_consumers(output)
+
+    assert "managed_rds_secret_consumers" not in normalized
+    environment = normalized["resources"][1]["arguments"]["environment"]
+    assert isinstance(environment, list) and len(environment) == 1
+    assert environment[0]["variables"]["DATABASE_SECRET_ARN"] is not None
+
+
+def test_unconsumed_secret_consumer_binding_gets_its_own_safe_issue():
+    sample = {
+        **proposal(
+            None,
+            {"trusted_generation_context": {"context_digest": "a" * 64, "region": "us-east-1"}},
+        ),
+        "managed_rds_secret_consumers": [],
+    }
+    with pytest.raises(ValidationError) as error:
+        GeneratedDeploymentProposal.model_validate(sample)
+
+    feedback = _sanitize_pydantic_feedback(error.value, sample)
+    binding = next(item for item in feedback if item["field"] == "managed_rds_secret_consumers")
+    assert binding["issue"] == "secret_consumer_binding_not_compiled"
+    assert binding["guidance"] == _SECRET_CONSUMER_BINDING_NOT_COMPILED_GUIDANCE
+    assert not any(
+        item["field"] == "proposal" and item.get("issue") == "proposal_field_extra_unclassified"
+        for item in feedback
+    )

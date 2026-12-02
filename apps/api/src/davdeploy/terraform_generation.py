@@ -269,6 +269,14 @@ _UNCLASSIFIED_PROPOSAL_FIELD_GUIDANCE = (
     "`proposal`, and do not discard any required fields or trusted values. Correct every other "
     "reported issue in the same complete response."
 )
+_SECRET_CONSUMER_BINDING_NOT_COMPILED_GUIDANCE = (
+    "The typed `managed_rds_secret_consumers` binding was not compiled, so its fixed locations "
+    "were not checked. Keep the database cluster with `manage_master_user_password` true. Keep the "
+    "Lambda `environment` as one block with `variables`. Set the role policy `policy` to the typed "
+    "reference for the declared database secret output or to the typed `rds_managed_secret_access` "
+    "placeholder, never an IAM policy document written as text. Correct every other reported "
+    "issue in the same complete response."
+)
 _UNKNOWN_ARGUMENTS_FIELD_GUIDANCE = (
     "Correct resources[*].arguments to match the selected AWS provider resource schema. Use literal "
     "JSON values only; never add Terraform expressions, credentials, provider/backend settings, "
@@ -1042,6 +1050,9 @@ def _normalize_nova_managed_rds_secret_consumers(output: Any) -> Any:
             # top-level relationship.
             return output
         environment = lambda_arguments.get("environment", [])
+        if isinstance(environment, dict) and set(environment) == {"variables"}:
+            # One environment block may be written as an object; it is the same block.
+            environment = [environment]
         if not isinstance(environment, list) or len(environment) > 1:
             return output
         cloned_environment = [dict(block) for block in environment if isinstance(block, dict)]
@@ -1742,6 +1753,7 @@ _ALLOWED_FEEDBACK_GUIDANCE = frozenset(
         _RESOURCE_NAME_GUIDANCE,
         _RESOURCE_TYPE_GUIDANCE,
         _GENERIC_VALIDATION_GUIDANCE,
+        _SECRET_CONSUMER_BINDING_NOT_COMPILED_GUIDANCE,
         _RESOURCE_GRAPH_GUIDANCE,
         _RESOURCE_ARGUMENT_GUIDANCE,
         _RESOURCE_EXPRESSION_GUIDANCE,
@@ -1799,6 +1811,7 @@ _ALLOWED_VALIDATION_ISSUES = frozenset(
         "proposal_wrapper_extra_child_on_typed_root",
         "proposal_wrapper_shape_unrecognized",
         "proposal_field_extra_unclassified",
+        "secret_consumer_binding_not_compiled",
         "unknown_dependency",
         "dependency_cycle",
         "duplicate_resource_id",
@@ -2359,11 +2372,18 @@ def _sanitize_pydantic_feedback(
             if code in _ALLOWED_PYDANTIC_ERROR_CODES or resource_count_error
             else "invalid"
         )
+        unconsumed_binding = safe_code == "extra_forbidden" and tuple(
+            item.get("loc") or ()
+        )[:1] == ("managed_rds_secret_consumers",)
+        if unconsumed_binding:
+            safe_field = "managed_rds_secret_consumers"
         entry = {"code": safe_code, "field": safe_field}
         context = item.get("ctx") or {}
         cause = context.get("error") if isinstance(context, dict) else None
         issue = _validation_issue(safe_code, safe_field, cause)
-        if safe_code == "extra_forbidden" and safe_field == "proposal":
+        if unconsumed_binding:
+            issue = "secret_consumer_binding_not_compiled"
+        elif safe_code == "extra_forbidden" and safe_field == "proposal":
             issue = (
                 _proposal_envelope_failure_issue(normalized_output)
                 or issue
@@ -2378,6 +2398,8 @@ def _sanitize_pydantic_feedback(
             guidance = _PROPOSAL_WRAPPER_SHAPE_GUIDANCE
         elif issue == "proposal_field_extra_unclassified":
             guidance = _UNCLASSIFIED_PROPOSAL_FIELD_GUIDANCE
+        elif issue == "secret_consumer_binding_not_compiled":
+            guidance = _SECRET_CONSUMER_BINDING_NOT_COMPILED_GUIDANCE
         if guidance:
             entry["guidance"] = guidance
         if (
