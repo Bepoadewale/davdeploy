@@ -289,7 +289,15 @@ _SECRET_CONSUMER_BINDING_NOT_COMPILED_GUIDANCE = (
 )
 _COMBINED_SECRET_BINDING_AND_RATIONALE_GUIDANCE = (
     "Repair the typed secret binding and every missing resource rationale in one complete "
-    "response. Keep the existing database, Lambda, role-policy resources and their IDs. Keep the "
+    "response. Inside the `proposal` object, put exactly this four-key object in the "
+    "`managed_rds_secret_consumers` array: "
+    '`{"database_resource_id":"<existing database resource_id>",'
+    '"lambda_resource_id":"<existing Lambda resource_id>",'
+    '"role_policy_resource_id":"<existing role-policy resource_id>",'
+    '"environment_variable_name":"<existing Lambda variable ending in _SECRET_ARN>"}`. '
+    "Replace every placeholder with the exact existing proposal value; the angle-bracket text is "
+    "illustrative and must not be copied. Include no other keys, references, secret values, or "
+    "ARNs in this binding. Keep the existing database, Lambda, role-policy resources and their IDs. Keep the "
     "database as an `aws_rds_cluster` with `arguments.manage_master_user_password=true` and its "
     "exact sensitive `master_user_secret[0].secret_arn` output. Describe the relationship once in "
     "the top-level `managed_rds_secret_consumers` list, using those existing resource IDs and an "
@@ -299,6 +307,20 @@ _COMBINED_SECRET_BINDING_AND_RATIONALE_GUIDANCE = (
     "secret reference, secret value, or ARN in resource arguments. Add a concise nonempty "
     "`rationale` to every resource. Preserve all other resources, requirements, typed links, "
     "health checks, and trusted context; do not add or remove resources."
+)
+
+_SECRET_BINDING_DIAGNOSTIC_CATEGORIES = frozenset(
+    {
+        "binding_shape_invalid",
+        "environment_variable_name_invalid",
+        "resource_id_unresolved",
+        "resource_type_mismatch",
+        "duplicate_consumer_target",
+        "database_secret_contract_invalid",
+        "resource_arguments_invalid",
+        "policy_placeholder_conflict",
+        "lambda_environment_conflict",
+    }
 )
 _UNKNOWN_ARGUMENTS_FIELD_GUIDANCE = (
     "Correct resources[*].arguments to match the selected AWS provider resource schema. Use literal "
@@ -787,7 +809,7 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "service. If unsupported_resource_types is present, those labels identify rejected proposal "
     "types; use a supported type only when it meets the same explicit requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v92"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v93"
 
 
 _NOVA_HEALTH_ASSERTION_SCHEMA_FIELDS: dict[str, dict[str, dict[str, Any]]] = {
@@ -971,14 +993,21 @@ def _remove_bound_secret_reference(
     return value, True
 
 
-def _normalize_nova_managed_rds_secret_consumers(output: Any) -> Any:
+def _normalize_nova_managed_rds_secret_consumers(
+    output: Any, diagnostic_categories: list[str] | None = None
+) -> Any:
     """Compile typed RDS secret-consumer links to the two fixed argument locations."""
+    def reject(category: str) -> Any:
+        if diagnostic_categories is not None and category in _SECRET_BINDING_DIAGNOSTIC_CATEGORIES:
+            diagnostic_categories.append(category)
+        return output
+
     if not isinstance(output, dict) or "managed_rds_secret_consumers" not in output:
         return output
     consumers = output.get("managed_rds_secret_consumers")
     resources = output.get("resources")
     if not isinstance(consumers, list) or not isinstance(resources, list):
-        return output
+        return reject("binding_shape_invalid")
     normalized = dict(output)
     cloned_resources = [dict(resource) if isinstance(resource, dict) else resource for resource in resources]
     by_id = {
@@ -995,55 +1024,55 @@ def _normalize_nova_managed_rds_secret_consumers(output: Any) -> Any:
             "environment_variable_name",
         }
         if not isinstance(consumer, dict) or set(consumer) != required:
-            return output
+            return reject("binding_shape_invalid")
         database_id = consumer["database_resource_id"]
         lambda_id = consumer["lambda_resource_id"]
         policy_id = consumer["role_policy_resource_id"]
         variable_name = consumer["environment_variable_name"]
         if not all(isinstance(value, str) for value in (database_id, lambda_id, policy_id)):
-            return output
+            return reject("binding_shape_invalid")
         if not isinstance(variable_name, str) or not re.fullmatch(
             r"[A-Za-z_][A-Za-z0-9_]*_SECRET_ARN", variable_name
         ):
-            return output
+            return reject("environment_variable_name_invalid")
         indices = (by_id.get(database_id), by_id.get(lambda_id), by_id.get(policy_id))
         if any(index is None for index in indices):
-            return output
+            return reject("resource_id_unresolved")
         database, lambda_resource, policy_resource = (
             cloned_resources[index] for index in indices if index is not None
         )
         # The only supported typed secret output is the cluster-managed
         # master_user_secret output enforced by GeneratedDeploymentProposal.
         if database.get("resource_type") != "aws_rds_cluster":
-            return output
+            return reject("resource_type_mismatch")
         if lambda_resource.get("resource_type") != "aws_lambda_function":
-            return output
+            return reject("resource_type_mismatch")
         if policy_resource.get("resource_type") != "aws_iam_role_policy":
-            return output
+            return reject("resource_type_mismatch")
         target = (lambda_id, variable_name)
         if target in seen_targets:
-            return output
+            return reject("duplicate_consumer_target")
         seen_targets.add(target)
         database_arguments = database.get("arguments")
         if not isinstance(database_arguments, dict):
-            return output
+            return reject("database_secret_contract_invalid")
         managed_password = database_arguments.get("manage_master_user_password")
         # An explicit false or malformed value contradicts the typed binding; keep it for
         # strict validation instead of rewriting a model-authored setting.
         if "manage_master_user_password" in database_arguments and managed_password is not True:
-            return output
+            return reject("database_secret_contract_invalid")
         outputs = database.get("outputs", [])
         if not isinstance(outputs, (list, tuple)) or any(
             not isinstance(item, dict) for item in outputs
         ):
-            return output
+            return reject("database_secret_contract_invalid")
         secret_outputs = [
             index
             for index, item in enumerate(outputs)
             if item.get("value_type") == "secret_reference"
         ]
         if len(secret_outputs) > 1:
-            return output
+            return reject("database_secret_contract_invalid")
         canonical_output = {
             "name": "master_user_secret[0].secret_arn",
             "value_type": "secret_reference",
@@ -1054,13 +1083,13 @@ def _normalize_nova_managed_rds_secret_consumers(output: Any) -> Any:
             secret_index = secret_outputs[0]
             existing_output = normalized_outputs[secret_index]
             if set(existing_output) - {"name", "value_type", "sensitive"}:
-                return output
+                return reject("database_secret_contract_invalid")
             if "sensitive" in existing_output and type(existing_output["sensitive"]) is not bool:
-                return output
+                return reject("database_secret_contract_invalid")
             normalized_outputs[secret_index] = canonical_output
         else:
             if any(item.get("name") == canonical_output["name"] for item in outputs):
-                return output
+                return reject("database_secret_contract_invalid")
             normalized_outputs.append(canonical_output)
         cloned_resources[indices[0]] = {
             **database,
@@ -1080,7 +1109,7 @@ def _normalize_nova_managed_rds_secret_consumers(output: Any) -> Any:
         lambda_arguments = lambda_resource.get("arguments")
         policy_arguments = policy_resource.get("arguments")
         if not isinstance(lambda_arguments, dict) or not isinstance(policy_arguments, dict):
-            return output
+            return reject("resource_arguments_invalid")
         # The typed binding is authoritative. Remove only copies of its exact secret
         # reference from unsupported Lambda argument paths, then place it at the fixed
         # environment-variable location below. A different or mismatched reference remains
@@ -1101,22 +1130,22 @@ def _normalize_nova_managed_rds_secret_consumers(output: Any) -> Any:
             # Never rewrite or discard a model-authored policy document. Accept only
             # the exact typed placeholder or bare, exact reference already bound by this
             # top-level relationship.
-            return output
+            return reject("policy_placeholder_conflict")
         environment = lambda_arguments.get("environment", [])
         if isinstance(environment, dict) and set(environment) == {"variables"}:
             # One environment block may be written as an object; it is the same block.
             environment = [environment]
         if not isinstance(environment, list) or len(environment) > 1:
-            return output
+            return reject("lambda_environment_conflict")
         cloned_environment = [dict(block) for block in environment if isinstance(block, dict)]
         if len(cloned_environment) != len(environment):
-            return output
+            return reject("lambda_environment_conflict")
         block = cloned_environment[0] if cloned_environment else {}
         variables = block.get("variables", {})
         if not isinstance(variables, dict):
-            return output
+            return reject("lambda_environment_conflict")
         if variable_name in variables and variables[variable_name] != secret_reference:
-            return output
+            return reject("lambda_environment_conflict")
         block["variables"] = {**variables, variable_name: secret_reference}
         if cloned_environment:
             cloned_environment[0] = block
@@ -1965,6 +1994,18 @@ class NovaTerraformGenerationFailed(ModelGatewayUnavailable):
                 and secret_location in SECRET_REFERENCE_LOCATION_CATEGORIES
             ):
                 sanitized["secret_reference_location"] = secret_location
+            secret_binding_categories = item.get("secret_binding_issue_categories")
+            if isinstance(secret_binding_categories, list):
+                safe_binding_categories = sorted(
+                    {
+                        category
+                        for category in secret_binding_categories
+                        if isinstance(category, str)
+                        and category in _SECRET_BINDING_DIAGNOSTIC_CATEGORIES
+                    }
+                )
+                if safe_binding_categories:
+                    sanitized["secret_binding_issue_categories"] = safe_binding_categories
             credential_category = item.get("credential_value_category")
             if (
                 isinstance(credential_category, str)
@@ -2200,6 +2241,7 @@ class NovaTerraformGenerator:
             if time.monotonic() > deadline:
                 break
 
+            secret_binding_diagnostics: list[str] = []
             try:
                 normalized_output = _unwrap_nova_proposal_envelope(response.output)
                 normalized_output = _normalize_nova_health_assertion_groups(normalized_output)
@@ -2207,7 +2249,7 @@ class NovaTerraformGenerator:
                 # resource IDs. The canonical ID normalizer then rewrites the inserted
                 # typed references together with every other graph reference.
                 normalized_output = _normalize_nova_managed_rds_secret_consumers(
-                    normalized_output
+                    normalized_output, secret_binding_diagnostics
                 )
                 normalized_output = _normalize_managed_rds_cluster_password(normalized_output)
                 normalized_output = normalize_generated_resource_ids(normalized_output)
@@ -2224,7 +2266,11 @@ class NovaTerraformGenerator:
                 )
             except ValidationError as error:
                 feedback = _prioritize_secret_reference_location_feedback(
-                    _sanitize_pydantic_feedback(error, normalized_output)
+                    _sanitize_pydantic_feedback(
+                        error,
+                        normalized_output,
+                        secret_binding_diagnostics=secret_binding_diagnostics,
+                    )
                 )
             else:
                 feedback = _trusted_context_feedback(
@@ -2410,8 +2456,11 @@ def _apply_combined_repair_guidance(feedback: list[dict[str, str]]) -> list[dict
 
 
 def _sanitize_pydantic_feedback(
-    error: ValidationError, normalized_output: Any = None
-) -> list[dict[str, str]]:
+    error: ValidationError,
+    normalized_output: Any = None,
+    *,
+    secret_binding_diagnostics: list[str] | None = None,
+) -> list[dict[str, Any]]:
     """Expose stable error codes, canonical schema paths, and fixed guidance."""
 
     wrapper_issue = _proposal_envelope_failure_issue(normalized_output)
@@ -2439,7 +2488,7 @@ def _sanitize_pydantic_feedback(
             }
         ]
 
-    feedback: list[dict[str, str]] = []
+    feedback: list[dict[str, Any]] = []
     for item in error.errors(
         include_url=False, include_context=True, include_input=False
     )[:_MAX_VALIDATION_FEEDBACK]:
@@ -2464,6 +2513,15 @@ def _sanitize_pydantic_feedback(
         issue = _validation_issue(safe_code, safe_field, cause)
         if unconsumed_binding:
             issue = "secret_consumer_binding_not_compiled"
+            categories = sorted(
+                {
+                    category
+                    for category in (secret_binding_diagnostics or [])
+                    if category in _SECRET_BINDING_DIAGNOSTIC_CATEGORIES
+                }
+            )
+            if categories:
+                entry["secret_binding_issue_categories"] = categories
         elif safe_code == "extra_forbidden" and safe_field == "proposal":
             issue = (
                 _proposal_envelope_failure_issue(normalized_output)

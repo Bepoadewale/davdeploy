@@ -1,16 +1,16 @@
 # ticket642 — diagnose Nova RDS secret-binding normalization failures
 
 Branch: `fix/nova-secret-binding-diagnostics-642`
-PR: draft bootstrap pending
+PR: #642 (draft)
 
-## Goal
+## Problem / goal
 
 Use fixed, value-free rejection categories to identify why a hosted Nova
 `managed_rds_secret_consumers` binding fails normalization, and make the
 expected binding shape explicit in repair guidance. Keep validation strict and
 fail-closed.
 
-## Current state
+## Current repo state
 
 - Backend main is `25d1380db2099307e3a0adb526e75aaaf7dd7bcd` (PR #641).
 - Hosted v92 run `a1b9b3d4-a8ed-4253-92fb-b14831aad894` failed before proposal
@@ -19,19 +19,31 @@ fail-closed.
   references, and missing resource rationales. Raw model output was not read.
 - No customer workload was executed.
 
-## Work and acceptance criteria
+## Research / references used
 
-- Add bounded diagnostics for normalizer rejection points without recording
-  generated IDs, values, or raw model output. — Pending
-- Include the exact typed binding shape and placement in fixed repair guidance. — Pending
-- Preserve fail-closed behavior and existing strict schema, graph, and policy checks. — Pending
-- Add regression tests for successful compilation, rejection categories,
-  sanitization, and combined feedback. — Pending
-- Update ticket641/test641 with the hosted v92 result. — Pending
-- Focused and full validation pass. — Pending
-- Required PR CI passes on the final head before merge. — Pending
-- One fresh same-digest hosted plan-only run reaches an inspectable, costed,
-  policy-checked saved plan. — Pending
+- Sanitized hosted run detail for `a1b9b3d4-a8ed-4253-92fb-b14831aad894`.
+- `_normalize_nova_managed_rds_secret_consumers` and the strict
+  `GeneratedDeploymentProposal` validation path.
+- Existing safe feedback sanitizer and repair prioritization tests.
+
+## Work planned for the PR
+
+- Add bounded diagnostics for normalizer rejection points without recording generated IDs, values, or raw model output.
+- Include the exact typed binding shape and placement in fixed repair guidance.
+- Preserve fail-closed behavior and existing strict schema, graph, and policy checks.
+- Add regression tests for successful compilation, all rejection categories, safe sanitization, and combined feedback.
+- Update ticket641/test641 with the hosted v92 result.
+
+## Acceptance criteria
+
+- All nine fixed rejection categories are value-free and survive safe failure sanitization. — Met.
+- Binding guidance shows the exact four-key shape and requires existing proposal values. — Met.
+- Failed normalization remains fail-closed; existing schema, graph, and policy checks are unchanged. — Met.
+- Regression tests cover successful compilation, each category, sanitization, and combined feedback. — Met.
+- Ticket641/test641 record the hosted v92 result. — Met.
+- Focused and full validation pass. — Met; 253 focused tests and `make verify` passed 2,280 tests plus Ruff, Actions configuration, OpenAPI, and Compose checks.
+- Required PR CI passes on the final head before merge. — Pending.
+- One fresh same-digest hosted plan-only run reaches an inspectable, costed, policy-checked saved plan. — Pending.
 
 ## Boundaries
 
@@ -39,8 +51,24 @@ fail-closed.
 - Do not retry v92 run `a1b9b3d4-a8ed-4253-92fb-b14831aad894`.
 - Keep the customer revision unapproved. No customer workload apply or destroy.
 
-## Evidence and follow-up
+## Acceptance status
 
-- Test evidence: `docs/test/test642.md` (to be added).
-- First hosted saved-plan acceptance gate remains unmet until a valid artifact is
-  produced and inspected.
+- All nine failure categories stay within a fixed enum and survive sanitization. — Met.
+- The guidance identifies the exact binding object shape. — Met.
+- Focused and full validation pass. — Met.
+- Final-head PR CI and the next same-digest hosted plan-only run. — Pending.
+
+## Tests / validation performed
+
+- `PYTHONPATH=apps/api/src /Users/adewale/Projects/davdeploy/.venv-pr399/bin/python -m pytest -q tests/test_terraform_generation.py tests/test_nova_plan_runs.py tests/test_customer_plan_review.py` — 253 passed.
+- `make verify VENV=/Users/adewale/Projects/davdeploy/.venv-pr399` — 2,280 passed; Ruff, Actions configuration, OpenAPI snapshot, and Compose config passed. One existing Starlette/httpx deprecation warning.
+- `git diff --check` — passed.
+
+## Evidence files produced
+
+- `docs/test/test642.md`
+- Updated `docs/tickets/ticket641.md` and `docs/test/test641.md`
+
+## Follow-up work
+
+- After release, create one review-only revision with the same content digest and make one plan-only request. Stop at the customer decision boundary if an artifact is produced. The first hosted saved-plan acceptance gate remains open until a valid artifact is inspected.

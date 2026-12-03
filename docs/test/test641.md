@@ -34,4 +34,10 @@ No customer resources were created, so teardown is not applicable. Do not approv
 
 ## Final boundary
 
-Keep the submitted revision unapproved. The hosted plan request after v92 deployment remains pending; do not approve, apply, or destroy the customer workload.
+The v92 hosted plan request failed before proposal hash or Terraform planning, as recorded below. Keep the submitted revision unapproved; do not approve, apply, or destroy the customer workload.
+
+## Follow-up hosted result for v92
+
+The v92 release was deployed from merged PR #641 at `25d1380db2099307e3a0adb526e75aaaf7dd7bcd`; main CI `47191341130`, protected plan `47192237378`, and exact saved-plan apply `47193481643` succeeded. A fresh review-only revision with the same content digest was submitted and one plan-only request was accepted as run `a1b9b3d4-a8ed-4253-92fb-b14831aad894`.
+
+The run failed before proposal hash, CodeBuild, artifact, Terraform planning, pricing, or policy result. Sanitized diagnostics: prompt v92, `proposal_invalid`, five attempts/four retries, 67,473 input and 11,654 output tokens, 57,143 ms, cost unavailable. Feedback included two misplaced secret-reference locations, five missing resource rationales, and `managed_rds_secret_consumers` not compiled. No raw Nova output was read and no customer resource was created. Do not retry this run; PR #642 records the next bounded repair.
