@@ -46,7 +46,7 @@ The first fresh hosted request after v91 failed during Nova proposal generation.
 - Exact IAM role ARN feedback is specific and bounded. — Met
 - Other feedback pairs retain generic guidance. — Met
 - Focused and full local validation pass. — Met
-- PR CI passes on final head before merge. — Pending
+- CI passed 7/7 for the final implementation head `8353964273c7f452c8ce7887ffd2d0913403291c` in run `47188364951`; a documentation-only evidence commit will require final-head CI before merge. — Met for implementation head; final PR head pending
 - One fresh same-digest hosted request reaches an inspectable, costed, policy-checked saved plan. — Pending
 
 ## Evidence files produced

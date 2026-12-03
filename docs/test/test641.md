@@ -14,7 +14,7 @@ Run `7f535ae0-a83f-4e09-a1f0-e097c23849e4` failed before proposal hash, CodeBuil
 
 ## Validation
 
-Focused generation suite: 158 passed. Full `make verify VENV=/Users/adewale/Projects/davdeploy/.venv-pr399`: 2,270 passed; Ruff, Actions configuration, OpenAPI snapshot, and Compose config passed. The follow-up validation after narrowing the field to `lambda_execution_role` passed with the same 158 focused and 2,270 full-suite counts. Documentation convention check and `git diff --check` passed. One existing Starlette/httpx deprecation warning. Final-head CI is pending.
+Focused generation suite: 158 passed. Full `make verify VENV=/Users/adewale/Projects/davdeploy/.venv-pr399`: 2,270 passed; Ruff, Actions configuration, OpenAPI snapshot, and Compose config passed. The follow-up validation after narrowing the field to `lambda_execution_role` passed with the same 158 focused and 2,270 full-suite counts. Documentation convention check and `git diff --check` passed. One existing Starlette/httpx deprecation warning. GitHub Actions run `47188364951` passed all 7 checks for implementation head `8353964273c7f452c8ce7887ffd2d0913403291c`; final-head CI after this evidence update is pending.
 
 ## Resources created
 
