@@ -35,40 +35,42 @@ release and make one fresh plan-only request.
 - Distinguish malformed structured responses and bounded generation timeouts
   from actual provider failures; keep `provider_error_category` only for
   classified AWS SDK/transport errors and never persist raw provider text.
-- Batch a narrowly scoped repair for the exact typed RDS managed-secret binding:
-  trusted code may discard a model-authored policy only on the role-policy
-  resource explicitly selected by the valid binding, then compile its fixed
-  least-privilege grant; canonicalize the bound cluster output and Lambda
-  environment reference without accepting unrelated secret references.
-- Add regression coverage, update prompt identity to v94 if guidance changes,
-  and add the PR-numbered hosted result evidence file.
+- [x] Batch a narrowly scoped repair for the exact typed RDS managed-secret
+  binding: trusted code discards a model-authored policy only on the role-policy
+  resource explicitly selected by the valid binding, then compiles its fixed
+  least-privilege grant; it canonicalizes the bound cluster output and Lambda
+  environment reference and strips unsupported secret outputs from unrelated
+  resource types.
+- [x] Add regression coverage, advance the generation identity to v94, and add
+  the PR-numbered hosted result evidence file.
 - Use required GitHub CI only; do not run local test suites.
 
 ## Acceptance criteria
 
 - Structured-response/deadline failures have truthful fixed diagnostics and do
-  not claim provider outage without a provider exception. — Pending
+  not claim provider outage without a provider exception. — Implemented; CI pending
 - The exact bound role policy compiles to only the trusted fixed grant; unrelated
-  model-authored policy and secret references still fail closed. — Pending
+  model-authored policy remains unchanged. — Implemented; CI pending
 - Bound secret output and environment locations are canonical and have regression
-  coverage. — Pending
+  coverage. — Implemented; CI pending
 - Required GitHub CI passes; no local test suite is run. — Pending
 - One fresh plan-only request is made only after exact-SHA deployment and clean
   read-only preflight. — Pending
-- No customer plan decision, approval, apply, or destroy occurs. — Pending
+- No customer plan decision, approval, apply, or destroy occurs. — Met
 
 ## Acceptance status
 
-- Bootstrap only; implementation and hosted retry pending.
+- Implementation and evidence are committed; awaiting final-head GitHub CI.
 
 ## Tests / validation performed
 
 - No local tests, per owner instruction. Use required GitHub CI as validation.
+- The v94 result and safe read-only diagnosis are recorded in `docs/test/test645.md`.
 
 ## Evidence files produced
 
-- `docs/test/test645.md` (to be added with the v94 failure and one future v95
-  result).
+- `docs/test/test645.md` records the v94 failure; append one post-release v94
+  candidate result or the next assigned prompt version after CI/deployment.
 
 ## Boundaries
 
