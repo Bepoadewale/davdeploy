@@ -1,7 +1,7 @@
 # ticket641 — guide Nova IAM role ARN outputs for Lambda references
 
 Branch: `fix/nova-iam-role-arn-guidance-641`
-PR: #641 (draft bootstrap)
+PR: #641 (merged as `25d1380db2099307e3a0adb526e75aaaf7dd7bcd`)
 
 ## Problem / goal
 
@@ -34,8 +34,8 @@ The first fresh hosted request after v91 failed during Nova proposal generation.
 - Exact IAM role ARN feedback is specific and bounded. — Met; the exact role argument category, resource types, and ARN type are required.
 - Other feedback pairs retain generic guidance. — Met; regression tests cover a different resource pair and reference type.
 - Focused and full local validation pass. — Met; 158 focused tests and `make verify VENV=/Users/adewale/Projects/davdeploy/.venv-pr399` passed with 2,270 tests plus Ruff, Actions configuration, OpenAPI, and Compose checks.
-- PR CI passes on final head before merge. — Pending
-- One fresh same-digest hosted request reaches an inspectable, costed, policy-checked saved plan. — Pending
+- PR CI passes on final head before merge. — Met; final-head CI `47189336890` passed all 7 jobs.
+- One fresh same-digest hosted request reaches an inspectable, costed, policy-checked saved plan. — Not met; the fresh v92 attempt exposed the next generator blocker.
 
 ## Tests / validation performed
 
@@ -47,7 +47,7 @@ The first fresh hosted request after v91 failed during Nova proposal generation.
 - Other feedback pairs retain generic guidance. — Met
 - Focused and full local validation pass. — Met
 - CI passed 7/7 for the final implementation head `8353964273c7f452c8ce7887ffd2d0913403291c` in run `47188364951`; a documentation-only evidence commit will require final-head CI before merge. — Met for implementation head; final PR head pending
-- One fresh same-digest hosted request reaches an inspectable, costed, policy-checked saved plan. — Pending
+- One fresh same-digest hosted request reaches an inspectable, costed, policy-checked saved plan. — Not met; v92 failed before proposal hash, CodeBuild, artifact, pricing, policy, or Terraform planning.
 
 ## Evidence files produced
 
@@ -61,4 +61,5 @@ The first fresh hosted request after v91 failed during Nova proposal generation.
 
 ## Follow-up work
 
-- After release, create one fresh review-only revision with the same digest and make one plan-only request. Stop at the customer decision boundary even if a plan is produced.
+- Post-v92 same-digest plan-only run `a1b9b3d4-a8ed-4253-92fb-b14831aad894` failed after five attempts/four retries. Sanitized feedback reported two misplaced secret-reference locations, five missing resource rationales, and an uncompiled `managed_rds_secret_consumers` field; model cost was unavailable. Raw Nova output was not read and no customer workload action occurred. Do not retry this run.
+- PR #642 (`docs/tickets/ticket642.md`) investigates the next blocker with fixed, value-free normalizer categories and exact binding-shape guidance. After release, make one fresh same-digest plan-only request and stop at the customer decision boundary if an artifact is produced.
