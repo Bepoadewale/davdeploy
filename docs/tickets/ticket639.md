@@ -62,3 +62,9 @@ The first hosted request after PR #638's v89 protected release did not produce a
 ## Follow-up work
 
 After merge, run merged-main CI and protected plan/apply for the exact main SHA. Verify the release package, migrations, and `/healthz`; then create one fresh same-digest unapproved review revision and submit one v90 plan-only request. Inspect only the safe artifact detail. Stop at the customer plan decision boundary.
+
+## Post-release result
+
+PR #639 merged as `91c0f26f8faacb34c8b913c27cc65114f1455208`. Its post-release run `5268ba5e-cdbb-42bf-a39c-4ee283cc397e` failed `NOVA_GENERATION_FAILED` before a proposal or artifact, after five attempts/four retries. Safe diagnostics reported missing resource rationales and an uncompiled RDS secret binding. The uncertain v89 attempt was not retried; this v90 attempt was terminal, with no customer execution.
+
+The diagnostic omitted combined feedback guidance because `NovaTerraformGenerationFailed` filters fixed guidance through `_ALLOWED_FEEDBACK_GUIDANCE`, which did not contain the combined secret-binding/rationale or the new v90 resource-completeness/identifier guidance. PR #640 adds both allowlist entries and tests that the sanitized failure retains them, then advances the prompt to v91.

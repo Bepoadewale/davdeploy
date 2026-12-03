@@ -33,3 +33,9 @@ No resources were created, so no teardown was required.
 ## Final boundary
 
 This PR adds fixed combined guidance and regression coverage without weakening the strict contract. A fresh same-digest request after protected v90 release is still required. No customer approval, apply, or destroy is part of this test.
+
+## Follow-up hosted evidence
+
+PR #639's exact protected v90 release was applied successfully: plan `47175716144` and apply `47176837090`; six Lambda hashes matched release object version `AX5Rg0a_3NrrNclMD2OO.6B0I9fO8PCb`, migrations succeeded, and `/healthz` returned HTTP 200. The fresh same-digest revision `bac5f650-8a3c-4697-b0c9-18d99c940182` remained submitted with `decision=null`.
+
+Its sole v90 plan-only run `5268ba5e-cdbb-42bf-a39c-4ee283cc397e` failed before proposal hash, CodeBuild, artifact, or Terraform plan. Safe diagnostics: five attempts/four retries, 65,722 input / 13,349 output tokens, 72,350 ms, estimated cost unavailable; validation feedback had missing `resources[*].rationale` and `secret_consumer_binding_not_compiled`. The feedback entry did not retain its combined guidance. Source tracing found `_ALLOWED_FEEDBACK_GUIDANCE` omitted `_COMBINED_SECRET_BINDING_AND_RATIONALE_GUIDANCE` and the v90 combined resource guidance. PR #640 adds both values and persistence regression checks. No raw model output or customer workload action occurred.
