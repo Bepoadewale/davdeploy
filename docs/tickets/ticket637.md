@@ -1,6 +1,6 @@
 # ticket637 — combine Nova secret-binding and rationale repair feedback
 
-Branch: `fix/nova-secret-binding-rationale-637`  
+Branch: `fix/nova-secret-binding-rationale-637`
 PR: #637
 
 ## Problem / goal
@@ -9,9 +9,9 @@ Advance the first hosted acceptance gate by making the bounded Nova repair actio
 
 ## Current repo state
 
-- Backend `main` is `fe6aec39191a08af66edb4822498db6001c9952e` (PR #636 merged).
-- The protected release built from that source is healthy. Its hosted generator diagnostics identify prompt version `terraform-nova2-contract-v87`; the prior handoff called the release v88, but the source constant confirms the generator prompt was still v87.
-- One fresh plan-only run, `0d05f8d9-cf45-404a-b256-69b07243bf40`, failed before CodeBuild with `NOVA_GENERATION_FAILED`. Sanitized feedback contained an uncompiled `managed_rds_secret_consumers` binding and missing `resources[*].rationale` fields. It produced no proposal artifact, Terraform plan, price/policy result, or workload execution. This run will not be replayed.
+- Backend `main` is `27d7806d73710192c669b982baef0a6f6f1c2097` after PR #637 merged.
+- PR #637 final head `e967eecdb4ca6c467e700f418084dea3add9f25e` passed all seven checks in run `47153818207`; merged-main CI `47154844034` passed. Protected control-plane plan `47155609225` and exact saved-plan apply `47157167109` succeeded; the Lambdas are healthy on the v88 prompt package.
+- The first post-release v88 plan-only run, `4560c750-46d4-4546-9616-3f784cd1cbf7`, failed before CodeBuild with `NOVA_GENERATION_FAILED`. Safe feedback identified two extra `health_assertions[*].operation` fields. It produced no proposal hash, artifact, Terraform plan, price/policy result, or workload execution. This run will not be replayed.
 
 ## Research / references used
 
@@ -34,12 +34,13 @@ Advance the first hosted acceptance gate by making the bounded Nova repair actio
 - Combined feedback attaches only fixed, value-free guidance to the secret-binding diagnostic. — Met; the regression checks the fixed combined instruction and confirms the trusted context digest is not exposed.
 - The guidance requires omission of model-authored IAM policy and a rationale on every resource. — Met; the designated policy field must be omitted, and every resource must have a concise rationale.
 - Focused tests and Ruff pass. — Met; 238 focused tests pass and Ruff passes.
-- Required GitHub checks and review pass before merge. — The implementation/evidence head passed all seven required checks in run `47152651367`; source diff was reviewed locally and GitHub shows no review requests, comments, or unresolved findings. A docs-only ticket update will create a new head, so its checks are still pending.
-- A later protected release and one fresh plan-only hosted run produce an inspectable, valid, costed, policy-checked saved plan. — Pending; this PR alone cannot establish it.
+- Required GitHub checks and review pass before merge. — Met; final head `e967eecdb4ca6c467e700f418084dea3add9f25e` passed all seven checks in run `47153818207`; PR #637 merged as `27d7806d73710192c669b982baef0a6f6f1c2097` with no unresolved review feedback.
+- The protected release passed, and a fresh hosted run used prompt v88. — Met; exact plan/apply runs `47155609225`/`47157167109` succeeded, six Lambdas share the exact release hash, and `/healthz` returned 200. Hosted plan-only run `4560c750-46d4-4546-9616-3f784cd1cbf7` used v88 but failed on two extra health assertion fields before any Terraform plan.
+- Produce an inspectable, valid, costed, policy-checked saved plan. — Pending; the first hosted acceptance gate remains unmet.
 
 ## Tests / validation performed
 
-`make verify VENV=/Users/adewale/Projects/davdeploy/.venv-pr399` passed: 2,265 tests, Ruff, Actions configuration, OpenAPI snapshot, and Docker Compose configuration. Focused Nova suites passed 238 tests. `GITHUB_PR_NUMBER=637 .../python scripts/check_doc_conventions.py` passed. All seven required GitHub checks passed in run `47152651367` for head `0e2769bccab8989071b30ee8253985bc9765c12b`. One existing Starlette/httpx deprecation warning remains.
+`make verify VENV=/Users/adewale/Projects/davdeploy/.venv-pr399` passed: 2,265 tests, Ruff, Actions configuration, OpenAPI snapshot, and Docker Compose configuration. Focused Nova suites passed 238 tests. `GITHUB_PR_NUMBER=637 .../python scripts/check_doc_conventions.py` passed. Final-head PR CI run `47153818207` passed all seven checks. One existing Starlette/httpx deprecation warning remains.
 
 ## Evidence files produced
 
@@ -53,4 +54,4 @@ Advance the first hosted acceptance gate by making the bounded Nova repair actio
 
 ## Follow-up work
 
-After merge, complete the protected control-plane plan/apply and health checks, verify the deployed package and prompt version, then submit at most one fresh plan-only request for the same unapproved content. Stop at the first valid costed plan review boundary and record its artifact, cost and policy evidence without exposing raw plan/state data.
+PR #638 addresses the next hosted blocker, missing typed guidance for health assertion extra fields. After its merge, release and health checks, make at most one new same-digest unapproved plan-only request. Stop at the plan review boundary; do not approve or apply the customer workload.
