@@ -23,14 +23,15 @@ The first fresh hosted request after v91 failed during Nova proposal generation.
 
 ## Work planned for the PR
 
-- Add fixed guidance only for exact `aws_iam_role` → `aws_lambda_function` feedback where the reference type category is `aws_arn` and field category is `other`.
+- Classify an `aws_lambda_function.arguments.role` reference with a bounded `lambda_execution_role` field category.
+- Add fixed guidance only for exact `aws_iam_role` → `aws_lambda_function` feedback where the reference type category is `aws_arn` and field category is `lambda_execution_role`.
 - Instruct Nova to declare the existing role's schema-supported `arn` output as `aws_arn` and keep the Lambda reference bound to that same role and output.
 - Preserve generic feedback for all other pair/type/field combinations. Keep provider schema, graph, policy, and secret binding validators fail-closed.
 - Add sanitizer and repair regression tests, bump the prompt to v92, and update ticket640/test640 with the v91 hosted result.
 
 ## Acceptance criteria
 
-- Exact IAM role ARN feedback is specific and bounded. — Met; safe diagnostics contain only allowlisted types, value categories, and fixed guidance.
+- Exact IAM role ARN feedback is specific and bounded. — Met; the exact role argument category, resource types, and ARN type are required.
 - Other feedback pairs retain generic guidance. — Met; regression tests cover a different resource pair and reference type.
 - Focused and full local validation pass. — Met; 158 focused tests and `make verify VENV=/Users/adewale/Projects/davdeploy/.venv-pr399` passed with 2,270 tests plus Ruff, Actions configuration, OpenAPI, and Compose checks.
 - PR CI passes on final head before merge. — Pending

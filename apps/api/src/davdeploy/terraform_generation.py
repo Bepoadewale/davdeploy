@@ -489,14 +489,15 @@ _IAM_ROLE_LAMBDA_UNKNOWN_REFERENCE_OUTPUT_GUIDANCE = (
     "same role, Lambda, trust policy, graph, and customer behavior. Do not use a literal ARN, "
     "add or replace resources, or weaken requirements. Apply this only when feedback reports "
     "target_resource_type=aws_iam_role, consumer_resource_type=aws_lambda_function, "
-    "reference_value_type_category=aws_arn, and reference_field_category=other. The normal "
+    "reference_value_type_category=aws_arn, and reference_field_category=lambda_execution_role. The normal "
     "initialized-provider-schema, typed-reference, and policy checks still decide whether the "
     "proposal is valid; if that exact output is unavailable, report the limitation."
 )
 _IAM_ROLE_LAMBDA_UNKNOWN_REFERENCE_OUTPUT_PRIORITY = (
     "For unknown_reference_output feedback, use the IAM role-to-Lambda ARN repair only when "
     "target_resource_type is aws_iam_role, consumer_resource_type is aws_lambda_function, "
-    "reference_value_type_category is aws_arn, and reference_field_category is other. Do not "
+    "reference_value_type_category is aws_arn, and reference_field_category is "
+    "lambda_execution_role. Do not "
     "apply it to other pairs, value types, or fields. "
     + _IAM_ROLE_LAMBDA_UNKNOWN_REFERENCE_OUTPUT_GUIDANCE
 )
@@ -2013,6 +2014,7 @@ class NovaTerraformGenerationFailed(ModelGatewayUnavailable):
             if isinstance(reference_field, str) and reference_field in {
                 "api_id",
                 "rest_api_id",
+                "lambda_execution_role",
                 "rds_vpc_security_group_ids",
                 "other",
             }:
@@ -2512,7 +2514,8 @@ def _sanitize_pydantic_feedback(
                 reference_categories.get("target_resource_type") == "aws_iam_role"
                 and reference_categories.get("consumer_resource_type") == "aws_lambda_function"
                 and reference_categories.get("reference_value_type_category") == "aws_arn"
-                and reference_categories.get("reference_field_category") == "other"
+                and reference_categories.get("reference_field_category")
+                == "lambda_execution_role"
             ):
                 entry["guidance"] = _IAM_ROLE_LAMBDA_UNKNOWN_REFERENCE_OUTPUT_GUIDANCE
             elif "target_resource_category" in reference_categories and (
@@ -2860,6 +2863,12 @@ def _unknown_reference_output_categories(output: Any) -> dict[str, str]:
                 categories["reference_field_category"] = "api_id"
             elif isinstance(arguments, dict) and arguments.get("rest_api_id") is reference:
                 categories["reference_field_category"] = "rest_api_id"
+            elif (
+                consumer_type == "aws_lambda_function"
+                and isinstance(arguments, dict)
+                and arguments.get("role") is reference
+            ):
+                categories["reference_field_category"] = "lambda_execution_role"
             else:
                 categories["reference_field_category"] = "other"
             if output_categories:

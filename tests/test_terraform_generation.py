@@ -4064,7 +4064,7 @@ def test_iam_role_arn_output_feedback_repairs_only_the_exact_lambda_pair():
     assert feedback["issue"] == "unknown_reference_output"
     assert feedback["target_resource_type"] == "aws_iam_role"
     assert feedback["consumer_resource_type"] == "aws_lambda_function"
-    assert feedback["reference_field_category"] == "other"
+    assert feedback["reference_field_category"] == "lambda_execution_role"
     assert feedback["reference_value_type_category"] == "aws_arn"
     assert feedback["guidance"] == _IAM_ROLE_LAMBDA_UNKNOWN_REFERENCE_OUTPUT_GUIDANCE
     assert result.proposal.resources[0].outputs[0].name == "arn"
@@ -4085,8 +4085,8 @@ def test_iam_role_arn_output_feedback_repairs_only_the_exact_lambda_pair():
 @pytest.mark.parametrize(
     ("target_type", "reference_type", "field"),
     [
-        ("aws_sqs_queue", "aws_arn", "other"),
-        ("aws_iam_role", "resource_name", "other"),
+        ("aws_sqs_queue", "aws_arn", "lambda_execution_role"),
+        ("aws_iam_role", "resource_name", "lambda_execution_role"),
     ],
 )
 def test_iam_role_arn_guidance_does_not_apply_to_other_pairs_or_types(
