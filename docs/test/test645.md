@@ -7,7 +7,12 @@ Commit: Deployed backend `59db447fc4435bae38d8978e0753b59585039d30` (PR #644)
 AWS account: `654654474502`  
 AWS region: `us-east-1`
 
-## Hosted result
+## Commands executed
+
+- Submitted one hosted plan-only request with a fresh revision and idempotency key.
+- Ran read-only API, IAM, Bedrock profile, quota, and CloudWatch checks.
+
+## Observed result
 
 - Revision `06e2bb55-7760-497f-bd09-46c2022ae47b` was submitted with digest
   `0000592406b0c0ab957b4cce5ac893f2fbaa9831b0991a098ffa934054129505`,
@@ -57,8 +62,12 @@ No AWS workload resources were created. The hosted run stopped before artifact g
   hosted request is allowed only after PR merge, exact-SHA protected deployment,
   and a clean read-only preflight. Never replay this v94 run.
 
-## Resources and teardown
+## Teardown
 
 - No customer AWS resources were created; teardown is not applicable.
 - The verified planning connection remains read-only: deployment permission is
   not granted, and the submitted revision remains undecided and unexecuted.
+
+## Final boundary
+
+No customer decision, approval, apply, or destroy occurred. The planning connection remains read-only.
