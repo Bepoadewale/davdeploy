@@ -28,6 +28,10 @@ AWS region: `us-east-1`
   No CodeBuild, artifact, saved plan, pricing result, policy result, customer
   approval, apply, or destroy was produced.
 
+## Resources created
+
+No AWS workload resources were created. The hosted run stopped before artifact generation.
+
 ## Read-only diagnosis
 
 - The Bedrock system inference profile was `ACTIVE`, IAM simulation allowed both
