@@ -87,6 +87,16 @@ _RESOURCE_NAME_GUIDANCE = (
     "resource_id=db-primary with name=primary_database; resource_id=job-queue with name=job_queue. "
     "Never copy a hyphenated resource_id into the Terraform `name` field."
 )
+_COMBINED_RESOURCE_COMPLETENESS_AND_IDENTIFIERS_GUIDANCE = (
+    "Repair every reported resource issue together in one complete proposal. Every resource must "
+    "include a concise, nonempty `rationale` tied to an explicit customer requirement. Give each "
+    "resource a unique `resource_id` matching `^[a-z][a-z0-9-]{0,23}$` and a separate Terraform "
+    "`name` matching `^[a-z][a-z0-9_]{0,62}$`; IDs use lowercase letters, digits, and hyphens, "
+    "while names use lowercase letters, digits, and underscores. Keep all references copied exactly "
+    "from their declared resource IDs. Return every resource as a complete object, preserve the "
+    "selected architecture, resource graph, requirements, and already-valid fields, and do not add "
+    "or remove resources to avoid validation."
+)
 _RESOURCE_TYPE_GUIDANCE = (
     "Set resource_type to the intended AWS provider resource identifier using the exact format "
     "^aws_[a-z0-9_]{2,120}$: lowercase `aws_`, followed by lowercase letters, digits, or "
@@ -753,7 +763,7 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "service. If unsupported_resource_types is present, those labels identify rejected proposal "
     "types; use a supported type only when it meets the same explicit requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v89"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v90"
 
 
 _NOVA_HEALTH_ASSERTION_SCHEMA_FIELDS: dict[str, dict[str, dict[str, Any]]] = {
@@ -2324,6 +2334,11 @@ def _apply_combined_repair_guidance(feedback: list[dict[str, str]]) -> list[dict
         item.get("code") == "missing" and item.get("field") == "resources[*].rationale"
         for item in feedback
     )
+    has_resource_identifier_pattern_error = any(
+        item.get("code") == "string_pattern_mismatch"
+        and item.get("field") in {"resources[*].name", "resources[*].resource_id"}
+        for item in feedback
+    )
     has_unclassified_proposal_extra = any(
         item.get("issue") == "proposal_field_extra_unclassified" for item in feedback
     )
@@ -2336,6 +2351,17 @@ def _apply_combined_repair_guidance(feedback: list[dict[str, str]]) -> list[dict
     has_uncompiled_secret_binding = any(
         item.get("issue") == "secret_consumer_binding_not_compiled" for item in feedback
     )
+    if has_missing_rationale and has_resource_identifier_pattern_error:
+        for item in feedback:
+            if (
+                item.get("code") == "missing"
+                and item.get("field") == "resources[*].rationale"
+            ) or (
+                item.get("code") == "string_pattern_mismatch"
+                and item.get("field")
+                in {"resources[*].name", "resources[*].resource_id"}
+            ):
+                item["guidance"] = _COMBINED_RESOURCE_COMPLETENESS_AND_IDENTIFIERS_GUIDANCE
     if has_unsupported_secret_output and has_missing_rationale:
         for item in feedback:
             if item.get("issue") == "proposal_field_extra_unclassified":

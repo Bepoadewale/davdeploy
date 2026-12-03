@@ -7,7 +7,7 @@ PR: #638
 
 The first plan-only request after the v88 protected release failed before proposal validation completed. Safe diagnostics show Nova repeatedly emitted `health_assertions[*].operation` on two assertions. The strict contract supports that field only on `database_roundtrip`; no targeted guidance was returned for extra fields elsewhere under `health_assertions`.
 
-## Current repo state
+## State before this PR
 
 - Backend `main` is `27d7806d73710192c669b982baef0a6f6f1c2097` (PR #637 merged and protected release verified).
 - Hosted run `4560c750-46d4-4546-9616-3f784cd1cbf7` failed `NOVA_GENERATION_FAILED` before a proposal hash, CodeBuild, artifact, or Terraform plan. It used `terraform-nova2-contract-v88`, with five attempts, four retries, 67,300 input tokens, 11,850 output tokens, 70,849 ms, and unknown cost.
@@ -40,8 +40,8 @@ The first plan-only request after the v88 protected release failed before propos
 - The operation-field guidance is attached to each extra-field error under the canonical health assertion path. — Met; regression covers two repeated errors and verifies the safe failure object retains the guidance.
 - The guidance accurately preserves `database_roundtrip` and rejects operation on other kinds. — Met; strict validation remains unchanged, and feedback says to remove the field from other kinds without weakening health checks.
 - Focused tests, Ruff, full verification, and doc conventions pass. — Local code checks pass: 154 focused tests, 2,266 full tests, Ruff, Actions configuration, OpenAPI snapshot, Compose config, and diff/doc conventions. One existing Starlette/httpx deprecation warning.
-- Current final-head CI passes before merge. — Pending.
-- One later post-release plan-only request reaches an inspectable, valid, costed, policy-checked saved plan. — Pending; this PR alone cannot establish it.
+- Current final-head CI passes before merge. — Met; run `47163367559` passed all seven jobs.
+- One later post-release plan-only request reaches an inspectable, valid, costed, policy-checked saved plan. — Pending; follow-up PR #639 addresses the next hosted feedback.
 
 ## Tests / validation performed
 
@@ -61,4 +61,6 @@ The first plan-only request after the v88 protected release failed before propos
 
 ## Follow-up work
 
-After merge, run merged-main CI, then protected plan/apply for the exact main SHA and verify package identity, migrations, and `/healthz`. Create a fresh same-digest unapproved review revision, submit it, and make at most one new plan-only request. Stop at the plan decision boundary.
+PR #638 merged as `178506e85eb660ab332040f0f26267968f3b5903`. Merged-main CI `47164339015` passed all seven jobs. Protected plan `47165454545` and exact saved-plan apply `47166914343` succeeded; six Lambda hashes matched the versioned release package, migrations succeeded, and `/healthz` returned 200.
+
+The post-v89 request `3a72584a-f8ea-4f66-a094-14673060b7af` produced no proposal or artifact. Safe diagnostics reported provider unavailable after five attempts/four retries and combined missing-rationale plus resource ID/name pattern failures. The uncertain attempt was explicitly abandoned using `reconcile-generation`; it was not retried. Follow-up PR #639 adds combined repair guidance and advances the prompt to v90. A later same-digest plan-only request remains required; the customer decision remains null.
