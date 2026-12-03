@@ -345,7 +345,7 @@ def test_nova_generation_uses_typed_contract_and_stays_plan_only():
     assert "append a numeric suffix such as -2 or -3" in document["task"]
     assert "stay within 24 characters" in document["task"]
     assert "without weakening customer requirements or inventing resource IDs" in document["task"]
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v93"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v94"
     assert "master_user_secret[0].secret_arn" in document["task"]
     assert _HEALTH_TARGET_COMPATIBILITY_GUIDANCE in document["task"]
     assert _LAMBDA_HEALTH_ASSERTION_EXAMPLES in document["task"]
@@ -947,7 +947,7 @@ def test_nova_managed_secret_consumer_compiles_to_only_fixed_argument_paths():
     assert "policy" not in output["resources"][2]["arguments"]
 
 
-def test_nova_managed_secret_binding_moves_only_its_exact_reference_to_fixed_paths():
+def test_nova_managed_secret_binding_replaces_model_secret_references_at_fixed_paths():
     secret_reference = {
         "kind": "resource_reference",
         "resource_id": "db",
@@ -998,7 +998,7 @@ def test_nova_managed_secret_binding_moves_only_its_exact_reference_to_fixed_pat
     assert output["resources"][2]["arguments"]["policy"] == secret_reference
 
 
-def test_nova_managed_secret_consumer_never_overwrites_model_policy():
+def test_nova_managed_secret_consumer_discards_policy_only_on_the_bound_role_policy():
     output = {
         "resources": [
             {"resource_id": "db", "resource_type": "aws_rds_cluster", "arguments": {}},
@@ -1007,6 +1007,11 @@ def test_nova_managed_secret_consumer_never_overwrites_model_policy():
                 "resource_id": "api-secret-access",
                 "resource_type": "aws_iam_role_policy",
                 "arguments": {"policy": {"Version": "2012-10-17", "Statement": []}},
+            },
+            {
+                "resource_id": "unbound-policy",
+                "resource_type": "aws_iam_role_policy",
+                "arguments": {"policy": {"Version": "2012-10-17", "Statement": ["keep"]}},
             },
         ],
         "managed_rds_secret_consumers": [
@@ -1019,10 +1024,20 @@ def test_nova_managed_secret_consumer_never_overwrites_model_policy():
         ],
     }
 
-    assert _normalize_nova_managed_rds_secret_consumers(output) is output
-    assert output["resources"][2]["arguments"]["policy"] == {
+    normalized = _normalize_nova_managed_rds_secret_consumers(output)
+    assert normalized is not output
+    assert normalized["resources"][2]["arguments"]["policy"] == {
+        "kind": "rds_managed_secret_access",
+        "secret_reference": {
+            "kind": "resource_reference",
+            "resource_id": "db",
+            "output_name": "master_user_secret[0].secret_arn",
+            "value_type": "secret_reference",
+        },
+    }
+    assert normalized["resources"][3]["arguments"]["policy"] == {
         "Version": "2012-10-17",
-        "Statement": [],
+        "Statement": ["keep"],
     }
 
 
@@ -1036,7 +1051,6 @@ def test_nova_managed_secret_consumer_never_overwrites_model_policy():
         (lambda item: item["managed_rds_secret_consumers"].append(deepcopy(item["managed_rds_secret_consumers"][0])), "duplicate_consumer_target"),
         (lambda item: item["resources"][0]["arguments"].update(manage_master_user_password=False), "database_secret_contract_invalid"),
         (lambda item: item["resources"][1].update(arguments=[]), "resource_arguments_invalid"),
-        (lambda item: item["resources"][2]["arguments"].update(policy={"Statement": []}), "policy_placeholder_conflict"),
         (lambda item: item["resources"][1]["arguments"].update(environment=[{"variables": {"DATABASE_SECRET_ARN": "conflicting-value"}}]), "lambda_environment_conflict"),
     ],
 )
@@ -1155,7 +1169,7 @@ def test_nova_managed_secret_binding_recompiles_only_its_exact_policy_placeholde
     assert normalized["resources"][2]["arguments"]["policy"] == expected_placeholder
 
 
-def test_nova_managed_secret_binding_rejects_mismatched_policy_placeholder():
+def test_nova_managed_secret_binding_replaces_mismatched_policy_with_selected_binding():
     output = {
         "resources": [
             {"resource_id": "db", "resource_type": "aws_rds_cluster", "arguments": {}},
@@ -1187,7 +1201,14 @@ def test_nova_managed_secret_binding_rejects_mismatched_policy_placeholder():
         ],
     }
 
-    assert _normalize_nova_managed_rds_secret_consumers(output) is output
+    normalized = _normalize_nova_managed_rds_secret_consumers(output)
+    assert normalized is not output
+    assert normalized["resources"][2]["arguments"]["policy"]["secret_reference"] == {
+        "kind": "resource_reference",
+        "resource_id": "db",
+        "output_name": "master_user_secret[0].secret_arn",
+        "value_type": "secret_reference",
+    }
 
 
 def test_nova_managed_secret_consumer_rejects_instance_secret_output():
@@ -1331,20 +1352,9 @@ def test_normalized_bound_rds_secret_output_passes_the_unchanged_typed_contract(
     assert validated.resources[0].outputs[0].sensitive is True
 
 
-@pytest.mark.parametrize(
-    "database_arguments,database_outputs",
-    [
-        ({"manage_master_user_password": False}, []),
-        ({}, [
-            {"name": "secret-one", "value_type": "secret_reference"},
-            {"name": "secret-two", "value_type": "secret_reference"},
-        ]),
-        ({}, [{"name": "secret-one", "value_type": "secret_reference", "model_field": "keep"}]),
-    ],
-)
-def test_nova_managed_secret_output_normalizer_fails_closed(
-    database_arguments, database_outputs
-):
+def test_nova_managed_secret_output_normalizer_fails_closed_on_explicit_password_opt_out():
+    database_arguments = {"manage_master_user_password": False}
+    database_outputs = []
     output = {
         "resources": [
             {
@@ -1371,6 +1381,54 @@ def test_nova_managed_secret_output_normalizer_fails_closed(
     }
 
     assert _normalize_nova_managed_rds_secret_consumers(output) is output
+
+
+def test_nova_managed_secret_binding_canonicalizes_only_selected_secret_outputs():
+    output = {
+        "resources": [
+            {
+                "resource_id": "db",
+                "resource_type": "aws_rds_cluster",
+                "arguments": {},
+                "outputs": [
+                    {"name": "model-output", "value_type": "secret_reference", "value": "never-retain"},
+                    {"name": "endpoint", "value_type": "url"},
+                ],
+            },
+            {
+                "resource_id": "api",
+                "resource_type": "aws_lambda_function",
+                "arguments": {},
+                "outputs": [{"name": "unsupported-secret", "value_type": "secret_reference"}],
+            },
+            {
+                "resource_id": "api-secret-access",
+                "resource_type": "aws_iam_role_policy",
+                "arguments": {"role": "api-execution-role"},
+            },
+        ],
+        "managed_rds_secret_consumers": [
+            {
+                "database_resource_id": "db",
+                "lambda_resource_id": "api",
+                "role_policy_resource_id": "api-secret-access",
+                "environment_variable_name": "DATABASE_SECRET_ARN",
+            }
+        ],
+    }
+
+    normalized = _normalize_nova_managed_rds_secret_consumers(output)
+
+    assert normalized["resources"][0]["outputs"] == [
+        {"name": "endpoint", "value_type": "url"},
+        {
+            "name": "master_user_secret[0].secret_arn",
+            "value_type": "secret_reference",
+            "sensitive": True,
+        },
+    ]
+    assert normalized["resources"][1]["outputs"] == []
+    assert "never-retain" not in repr(normalized)
 
 
 def test_nova_secret_consumer_binding_survives_resource_id_canonicalization():
@@ -2768,7 +2826,7 @@ def test_secret_location_feedback_precedes_expression_error_without_dropping_fee
     )
     assert "Check the whole graph again after every repair" in NOVA_TERRAFORM_GENERATION_TASK
     assert "keep every other argument a literal JSON value" in NOVA_TERRAFORM_GENERATION_TASK
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v93"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v94"
 
 
 def test_top_level_resources_shape_feedback_is_actionable_and_value_free():
@@ -3055,7 +3113,7 @@ def test_nova_moves_misplaced_secret_reference_to_lambda_environment():
     assert result.proposal.resources[1].arguments == {
         "environment": [{"variables": {"DATABASE_SECRET_ARN": secret_reference}}]
     }
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v93"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v94"
 
 
 def test_nova_repairs_secret_location_and_extra_resource_key_together():
@@ -3148,7 +3206,7 @@ def test_nova_repairs_secret_location_and_extra_resource_key_together():
     assert result.proposal.resources[1].arguments == {
         "environment": [{"variables": {"DATABASE_SECRET_ARN": secret_reference}}]
     }
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v93"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v94"
 
 
 def test_nova_repairs_literal_credential_with_managed_database_secret_reference():
@@ -3506,8 +3564,8 @@ def test_api_gateway_integration_credential_feedback_guides_bounded_repair():
     assert "aws_apigatewayv2_integration" == feedback[0]["observed_resource_type"]
     assert private_key not in str(repair)
     assert private_value not in str(repair)
-    assert gateway.calls[0][0].prompt_version == "terraform-nova2-contract-v93"
-    assert gateway.calls[1][0].prompt_version == "terraform-nova2-contract-v93"
+    assert gateway.calls[0][0].prompt_version == "terraform-nova2-contract-v94"
+    assert gateway.calls[1][0].prompt_version == "terraform-nova2-contract-v94"
     assert "api_gateway_integration_argument" in gateway.calls[1][1]["task"]
 
 
@@ -3631,7 +3689,7 @@ def test_repair_guidance_combines_proposal_wrapper_and_resource_shape_errors():
     assert len(gateway.calls) == 2
     initial_context = gateway.calls[0][1]["trusted_generation_context"]
     repair_request, repair_document, _ = gateway.calls[1]
-    assert repair_request.prompt_version == "terraform-nova2-contract-v93"
+    assert repair_request.prompt_version == "terraform-nova2-contract-v94"
     assert repair_document["trusted_generation_context"] == initial_context
     feedback = repair_document["validation_feedback"]
     by_key = {(item["code"], item["field"]): item for item in feedback}
@@ -3671,7 +3729,7 @@ def test_excessive_proposal_envelope_depth_gets_safe_repair_feedback():
     assert len(gateway.calls) == 2
     initial_context = gateway.calls[0][1]["trusted_generation_context"]
     repair_request, repair_document, _ = gateway.calls[1]
-    assert repair_request.prompt_version == "terraform-nova2-contract-v93"
+    assert repair_request.prompt_version == "terraform-nova2-contract-v94"
     assert repair_document["trusted_generation_context"] == initial_context
     assert repair_document["validation_feedback"] == [
         {
@@ -3706,7 +3764,7 @@ def test_unrecognized_residual_proposal_wrapper_gets_safe_repair_feedback():
     assert len(gateway.calls) == 2
     initial_context = gateway.calls[0][1]["trusted_generation_context"]
     repair_request, repair_document, _ = gateway.calls[1]
-    assert repair_request.prompt_version == "terraform-nova2-contract-v93"
+    assert repair_request.prompt_version == "terraform-nova2-contract-v94"
     assert repair_document["trusted_generation_context"] == initial_context
     assert repair_document["validation_feedback"] == [
         {
@@ -3808,7 +3866,7 @@ def test_generation_normalizes_safe_local_name_before_strict_contract_validation
     assert result.proposal.resources[0].name == "application_api"
     assert result.proposal.resources[0].resource_id == "application"
     assert result.proposal.resources[0].arguments["name"] == "customer-application"
-    assert instance.gateway.calls[0][0].prompt_version == "terraform-nova2-contract-v93"
+    assert instance.gateway.calls[0][0].prompt_version == "terraform-nova2-contract-v94"
 
 
 def _invalid_with_untrusted_extra(request, document):
@@ -3988,7 +4046,7 @@ def test_reference_type_mismatch_stays_strict_and_gets_actionable_bounded_repair
     assert "value_type must exactly equal that output's value_type" in task
     assert "SQS output queue_url/aws_queue_url" in task
     assert "Lambda output arn/aws_arn" in task
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v93"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v94"
 
     rejecting_gateway = SequenceGateway([invalid, invalid])
     with pytest.raises(NovaTerraformGenerationFailed) as failure:
@@ -4158,7 +4216,7 @@ def test_iam_role_arn_output_feedback_repairs_only_the_exact_lambda_pair():
     assert task.index(_IAM_ROLE_LAMBDA_UNKNOWN_REFERENCE_OUTPUT_PRIORITY) < task.index(
         "Generate the smallest complete typed deployment proposal"
     )
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v93"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v94"
     for private_marker in ("private_role_arn_output", "execution-role"):
         assert private_marker not in str(feedback)
 
@@ -4395,7 +4453,7 @@ def test_api_gateway_unknown_output_feedback_repairs_only_schema_bound_pairs():
     ):
         assert private_marker not in str(feedback)
         assert private_marker not in str(gateway.calls[1][1])
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v93"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v94"
 
     rejecting_gateway = SequenceGateway(
         [
@@ -4631,7 +4689,7 @@ def test_iam_role_name_feedback_uses_exact_literal_guidance():
 
     request, document, _ = gateway.calls[1]
     feedback = document["validation_feedback"][0]
-    assert request.prompt_version == "terraform-nova2-contract-v93"
+    assert request.prompt_version == "terraform-nova2-contract-v94"
     assert feedback["plan_access_resource_type"] == "aws_iam_role"
     assert feedback["plan_access_argument_field"] == "name"
     assert "arguments.name" in feedback["guidance"]
@@ -4666,7 +4724,7 @@ def test_lambda_function_name_feedback_uses_exact_literal_guidance():
 
     request, document, _ = gateway.calls[1]
     feedback = document["validation_feedback"][0]
-    assert request.prompt_version == "terraform-nova2-contract-v93"
+    assert request.prompt_version == "terraform-nova2-contract-v94"
     assert feedback["plan_access_resource_type"] == "aws_lambda_function"
     assert feedback["plan_access_argument_field"] == "function_name"
     assert "arguments.function_name" in feedback["guidance"]
@@ -4844,7 +4902,7 @@ def test_terminal_plan_access_feedback_preserves_field_specific_static_guidance(
     )
     assert private_marker not in str(failure.value.validation_feedback)
     assert private_marker not in str(gateway.calls[1][1]["validation_feedback"])
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v93"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v94"
 
 
 def test_optional_monitoring_repair_preserves_all_required_application_behaviors():
@@ -5226,7 +5284,7 @@ def test_semantic_repair_can_use_third_bounded_attempt():
     assert result.proposal.source_revision == "trusted-third-repair"
     assert len(gateway.calls) == 3
     assert [request.prompt_version for request, _, _ in gateway.calls] == [
-        "terraform-nova2-contract-v93"
+        "terraform-nova2-contract-v94"
     ] * 3
     assert gateway.calls[0][1]["trusted_generation_context"] == gateway.calls[2][1][
         "trusted_generation_context"
@@ -5268,7 +5326,7 @@ def test_semantic_repair_can_use_fourth_bounded_attempt():
     assert result.proposal.source_revision == "trusted-fourth-repair"
     assert len(gateway.calls) == 4
     assert [request.prompt_version for request, _, _ in gateway.calls] == [
-        "terraform-nova2-contract-v93"
+        "terraform-nova2-contract-v94"
     ] * 4
     assert gateway.calls[0][1]["trusted_generation_context"] == gateway.calls[3][1][
         "trusted_generation_context"
@@ -5311,7 +5369,7 @@ def test_semantic_repair_can_use_fifth_bounded_attempt():
     assert result.proposal.source_revision == "trusted-fifth-repair"
     assert len(gateway.calls) == 5
     assert [request.prompt_version for request, _, _ in gateway.calls] == [
-        "terraform-nova2-contract-v93"
+        "terraform-nova2-contract-v94"
     ] * 5
     assert gateway.calls[0][1]["trusted_generation_context"] == gateway.calls[4][1][
         "trusted_generation_context"
@@ -5335,7 +5393,16 @@ def test_semantic_attempt_cap_only_allows_one_through_five(attempts):
         NovaTerraformGenerator(max_semantic_attempts=attempts)
 
 
-def test_gateway_failure_preserves_known_usage_without_exposing_provider_error():
+@pytest.mark.parametrize(
+    ("gateway_failure_code", "expected_failure_code"),
+    [
+        ("structured_response_invalid", "structured_response_invalid"),
+        (None, "model_gateway_unavailable"),
+    ],
+)
+def test_gateway_failure_preserves_truthful_code_and_usage_without_provider_text(
+    gateway_failure_code, expected_failure_code
+):
     class PartialGatewayFailure(SequenceGateway):
         def generate_structured(self, request, document, output_schema=None):
             if self.calls:
@@ -5357,6 +5424,7 @@ def test_gateway_failure_preserves_known_usage_without_exposing_provider_error()
                         ),
                     ),
                     attempt_count=1,
+                    failure_code=gateway_failure_code,
                 )
             return super().generate_structured(request, document, output_schema)
 
@@ -5384,7 +5452,7 @@ def test_gateway_failure_preserves_known_usage_without_exposing_provider_error()
     assert error.value.usage.estimated_cost_usd is None
     assert error.value.usage.retry_count == 2
     assert len(error.value.evidence) == 2
-    assert error.value.failure_code == "provider_unavailable"
+    assert error.value.failure_code == expected_failure_code
     assert error.value.validation_feedback == (
         {
             "code": "extra_forbidden",

@@ -62,6 +62,18 @@ _TRANSPORT_ERROR_CATEGORIES = {
     "ConnectionClosedError": "transport_error",
     "HTTPClientError": "transport_error",
 }
+_MODEL_FAILURE_CODES = frozenset(
+    {
+        "generation_timeout",
+        "model_gateway_unavailable",
+        "proposal_invalid",
+        "provider_mismatch",
+        "provider_unavailable",
+        "request_binding_mismatch",
+        "plan_access_profile_mismatch",
+        "structured_response_invalid",
+    }
+)
 
 
 def _safe_provider_error_category(error: BaseException) -> str:
@@ -92,6 +104,7 @@ class ModelGatewayUnavailable(RuntimeError):
         attempt_count: int = 0,
         outcome_uncertain: bool = False,
         provider_error_category: str | None = None,
+        failure_code: str | None = None,
     ):
         super().__init__(message)
         self.usage = usage
@@ -102,6 +115,11 @@ class ModelGatewayUnavailable(RuntimeError):
             provider_error_category
             if isinstance(provider_error_category, str)
             and provider_error_category in _PROVIDER_ERROR_CATEGORIES
+            else None
+        )
+        self.failure_code = (
+            failure_code
+            if isinstance(failure_code, str) and failure_code in _MODEL_FAILURE_CODES
             else None
         )
 
@@ -374,6 +392,7 @@ class BedrockNovaGateway:
                     evidence,
                     attempt,
                     usage_is_complete,
+                    failure_code="generation_timeout",
                 ) from None
             timeout_seconds = math.ceil(remaining)
             if timeout_seconds < 2:
@@ -388,6 +407,7 @@ class BedrockNovaGateway:
                     evidence,
                     attempt,
                     usage_is_complete,
+                    failure_code="generation_timeout",
                 ) from None
             try:
                 raw = self._converse(
@@ -412,6 +432,12 @@ class BedrockNovaGateway:
                     False,
                     outcome_uncertain=error.outcome_uncertain,
                     provider_error_category=error.provider_error_category,
+                    failure_code=error.failure_code
+                    or (
+                        "provider_unavailable"
+                        if error.provider_error_category is not None
+                        else "model_gateway_unavailable"
+                    ),
                 ) from None
 
             if not isinstance(raw, dict):
@@ -543,6 +569,7 @@ class BedrockNovaGateway:
                     evidence,
                     attempt + 1,
                     usage_is_complete,
+                    failure_code="generation_timeout",
                 ) from None
             if stop_reason not in ({"tool_use"} if terraform_tool else {"end_turn", "stop_sequence"}):
                 raise self._structured_failure(
@@ -556,6 +583,7 @@ class BedrockNovaGateway:
                     evidence,
                     attempt + 1,
                     usage_is_complete,
+                    failure_code="structured_response_invalid",
                 ) from None
             try:
                 output = model_output if terraform_tool else decode_structured_json(text)
@@ -577,6 +605,7 @@ class BedrockNovaGateway:
                 evidence,
                 2,
                 usage_is_complete,
+                failure_code="structured_response_invalid",
             ) from None
 
         latency_ms = int((time.monotonic() - started) * 1_000)
@@ -710,13 +739,17 @@ class BedrockNovaGateway:
                 f"Bedrock model call failed ({code})",
                 outcome_uncertain=outcome_uncertain,
                 provider_error_category=_safe_provider_error_category(error),
+                failure_code="provider_unavailable",
             ) from error
 
     def _client_for_timeout(self, timeout_seconds: int) -> BedrockRuntimeClient:
         if self.client is not None:
             return self.client
         if timeout_seconds < 2:
-            raise ModelGatewayUnavailable("model request timeout is too short for transport")
+            raise ModelGatewayUnavailable(
+                "model request timeout is too short for transport",
+                failure_code="generation_timeout",
+            )
         connect_timeout = min(
             self.config.connect_timeout_seconds,
             max(1, timeout_seconds // 2),
@@ -749,6 +782,7 @@ class BedrockNovaGateway:
         *,
         outcome_uncertain: bool = False,
         provider_error_category: str | None = None,
+        failure_code: str = "structured_response_invalid",
     ) -> ModelGatewayUnavailable:
         usage = ModelUsage(
             input_tokens=input_tokens,
@@ -770,6 +804,7 @@ class BedrockNovaGateway:
             attempt_count=attempt_count,
             outcome_uncertain=outcome_uncertain,
             provider_error_category=provider_error_category,
+            failure_code=failure_code,
         )
 
     def estimate_cost(self, request: ModelRequest) -> float:

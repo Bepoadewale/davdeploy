@@ -809,7 +809,7 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "service. If unsupported_resource_types is present, those labels identify rejected proposal "
     "types; use a supported type only when it meets the same explicit requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v93"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v94"
 
 
 _NOVA_HEALTH_ASSERTION_SCHEMA_FIELDS: dict[str, dict[str, dict[str, Any]]] = {
@@ -970,27 +970,29 @@ def _proposal_envelope_failure_issue(output: Any) -> str | None:
     return "proposal_wrapper_depth_exceeded"
 
 
-def _remove_bound_secret_reference(
-    value: Any, expected: dict[str, str]
-) -> tuple[Any, bool]:
-    """Remove only exact, declared RDS-secret references from unsupported argument paths."""
+def _remove_model_secret_references(value: Any) -> tuple[Any, bool]:
+    """Remove typed secret references from the bound Lambda before trusted placement."""
     if isinstance(value, dict):
         if value.get("kind") == "resource_reference" and value.get("value_type") == "secret_reference":
-            return (None, True) if value == expected else (value, False)
+            return None, True
         normalized: dict[str, Any] = {}
+        removed_any = False
         for key, child in value.items():
-            cleaned, removed = _remove_bound_secret_reference(child, expected)
+            cleaned, removed = _remove_model_secret_references(child)
+            removed_any = removed_any or removed
             if not removed or cleaned is not None:
                 normalized[key] = cleaned
-        return normalized, True
+        return normalized, removed_any
     if isinstance(value, list):
         normalized_list: list[Any] = []
+        removed_any = False
         for child in value:
-            cleaned, removed = _remove_bound_secret_reference(child, expected)
+            cleaned, removed = _remove_model_secret_references(child)
+            removed_any = removed_any or removed
             if not removed or cleaned is not None:
                 normalized_list.append(cleaned)
-        return normalized_list, True
-    return value, True
+        return normalized_list, removed_any
+    return value, False
 
 
 def _normalize_nova_managed_rds_secret_consumers(
@@ -1015,6 +1017,31 @@ def _normalize_nova_managed_rds_secret_consumers(
         for index, resource in enumerate(cloned_resources)
         if isinstance(resource, dict) and isinstance(resource.get("resource_id"), str)
     }
+    # Clear model-authored typed references once for every selected Lambda
+    # before compiling any trusted bindings. This preserves multiple approved
+    # environment bindings to the same Lambda.
+    for consumer in consumers:
+        if not isinstance(consumer, dict):
+            continue
+        lambda_id = consumer.get("lambda_resource_id")
+        lambda_index = by_id.get(lambda_id) if isinstance(lambda_id, str) else None
+        if lambda_index is None:
+            continue
+        lambda_resource = cloned_resources[lambda_index]
+        if (
+            not isinstance(lambda_resource, dict)
+            or lambda_resource.get("resource_type") != "aws_lambda_function"
+            or not isinstance(lambda_resource.get("arguments"), dict)
+        ):
+            continue
+        lambda_arguments, removed = _remove_model_secret_references(
+            lambda_resource["arguments"]
+        )
+        if removed:
+            cloned_resources[lambda_index] = {
+                **lambda_resource,
+                "arguments": lambda_arguments,
+            }
     seen_targets: set[tuple[str, str]] = set()
     for consumer in consumers:
         required = {
@@ -1066,31 +1093,36 @@ def _normalize_nova_managed_rds_secret_consumers(
             not isinstance(item, dict) for item in outputs
         ):
             return reject("database_secret_contract_invalid")
-        secret_outputs = [
-            index
-            for index, item in enumerate(outputs)
-            if item.get("value_type") == "secret_reference"
-        ]
-        if len(secret_outputs) > 1:
-            return reject("database_secret_contract_invalid")
         canonical_output = {
             "name": "master_user_secret[0].secret_arn",
             "value_type": "secret_reference",
             "sensitive": True,
         }
-        normalized_outputs = list(outputs)
-        if secret_outputs:
-            secret_index = secret_outputs[0]
-            existing_output = normalized_outputs[secret_index]
-            if set(existing_output) - {"name", "value_type", "sensitive"}:
-                return reject("database_secret_contract_invalid")
-            if "sensitive" in existing_output and type(existing_output["sensitive"]) is not bool:
-                return reject("database_secret_contract_invalid")
-            normalized_outputs[secret_index] = canonical_output
-        else:
-            if any(item.get("name") == canonical_output["name"] for item in outputs):
-                return reject("database_secret_contract_invalid")
-            normalized_outputs.append(canonical_output)
+        if any(
+            item.get("name") == canonical_output["name"]
+            and item.get("value_type") != "secret_reference"
+            for item in outputs
+        ):
+            return reject("database_secret_contract_invalid")
+        # The binding selects the one supported source. Model-authored output
+        # paths and extra fields are discarded; only the fixed RDS secret output
+        # is retained for this bound cluster.
+        normalized_outputs = [
+            item for item in outputs if item.get("value_type") != "secret_reference"
+        ]
+        normalized_outputs.append(canonical_output)
+        for index, resource in enumerate(cloned_resources):
+            if index == indices[0] or not isinstance(resource, dict):
+                continue
+            other_outputs = resource.get("outputs")
+            if isinstance(other_outputs, (list, tuple)) and all(
+                isinstance(item, dict) for item in other_outputs
+            ):
+                filtered = [
+                    item for item in other_outputs if item.get("value_type") != "secret_reference"
+                ]
+                if len(filtered) != len(other_outputs):
+                    cloned_resources[index] = {**resource, "outputs": filtered}
         cloned_resources[indices[0]] = {
             **database,
             "arguments": {
@@ -1110,27 +1142,13 @@ def _normalize_nova_managed_rds_secret_consumers(
         policy_arguments = policy_resource.get("arguments")
         if not isinstance(lambda_arguments, dict) or not isinstance(policy_arguments, dict):
             return reject("resource_arguments_invalid")
-        # The typed binding is authoritative. Remove only copies of its exact secret
-        # reference from unsupported Lambda argument paths, then place it at the fixed
-        # environment-variable location below. A different or mismatched reference remains
-        # untouched for strict validation.
-        lambda_arguments, _ = _remove_bound_secret_reference(
-            lambda_arguments, secret_reference
-        )
-        expected_policy_placeholder = {
-            "kind": "rds_managed_secret_access",
-            "secret_reference": secret_reference,
+        # Never retain model-authored IAM policy content. This exact policy
+        # resource was explicitly selected by the binding; trusted code compiles
+        # its least-privilege RDS secret grant below. Other policy resources are
+        # never rewritten.
+        policy_arguments = {
+            key: value for key, value in policy_arguments.items() if key != "policy"
         }
-        existing_policy = policy_arguments.get("policy")
-        if "policy" in policy_arguments and existing_policy == secret_reference:
-            # Accept only the exact declared reference as the placeholder for this dedicated
-            # role policy. Trusted code constructs the fixed IAM document from the binding.
-            policy_arguments = {**policy_arguments, "policy": expected_policy_placeholder}
-        elif "policy" in policy_arguments and existing_policy != expected_policy_placeholder:
-            # Never rewrite or discard a model-authored policy document. Accept only
-            # the exact typed placeholder or bare, exact reference already bound by this
-            # top-level relationship.
-            return reject("policy_placeholder_conflict")
         environment = lambda_arguments.get("environment", [])
         if isinstance(environment, dict) and set(environment) == {"variables"}:
             # One environment block may be written as an object; it is the same block.
@@ -1154,10 +1172,7 @@ def _normalize_nova_managed_rds_secret_consumers(
         lambda_resource["arguments"] = {**lambda_arguments, "environment": cloned_environment}
         policy_resource["arguments"] = {
             **policy_arguments,
-            "policy": {
-                "kind": "rds_managed_secret_access",
-                "secret_reference": secret_reference,
-            },
+            "policy": {"kind": "rds_managed_secret_access", "secret_reference": secret_reference},
         }
     normalized.pop("managed_rds_secret_consumers")
     normalized["resources"] = cloned_resources
@@ -1420,11 +1435,13 @@ _MAX_VALIDATION_FEEDBACK = 12
 _ALLOWED_GENERATION_FAILURE_CODES = frozenset(
     {
         "generation_timeout",
+        "model_gateway_unavailable",
         "proposal_invalid",
         "provider_mismatch",
         "provider_unavailable",
         "request_binding_mismatch",
         "plan_access_profile_mismatch",
+        "structured_response_invalid",
     }
 )
 _SAFE_FEEDBACK_FIELD = re.compile(r"[A-Za-z_][A-Za-z0-9_.*\[\]]{0,127}\Z")
@@ -1930,6 +1947,7 @@ class NovaTerraformGenerationFailed(ModelGatewayUnavailable):
             message,
             outcome_uncertain=outcome_uncertain,
             provider_error_category=provider_error_category,
+            failure_code=failure_code,
         )
         self.attempt_count = attempt_count
         self.usage = usage
@@ -2226,7 +2244,12 @@ class NovaTerraformGenerator:
                     additional_evidence=error.evidence,
                     semantic_retry_count=len(responses),
                     attempt_count=len(responses) + 1,
-                    failure_code="provider_unavailable",
+                    failure_code=error.failure_code
+                    or (
+                        "provider_unavailable"
+                        if error.provider_error_category is not None
+                        else "model_gateway_unavailable"
+                    ),
                     validation_feedback=feedback or [],
                     outcome_uncertain=error.outcome_uncertain,
                     provider_error_category=error.provider_error_category,

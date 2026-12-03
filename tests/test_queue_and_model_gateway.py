@@ -721,6 +721,7 @@ def test_nova_gateway_rejects_malformed_provider_shapes_with_unknown_cost(
     assert error.value.usage.input_tokens == expected_input_tokens
     assert error.value.usage.estimated_cost_usd is None
     assert error.value.attempt_count == 1
+    assert error.value.failure_code == "structured_response_invalid"
 
 
 def test_nova_gateway_accepts_only_plain_or_exact_fenced_json_objects():
