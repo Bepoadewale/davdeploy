@@ -34,12 +34,12 @@ Advance the first hosted acceptance gate by making the bounded Nova repair actio
 - Combined feedback attaches only fixed, value-free guidance to the secret-binding diagnostic. — Met; the regression checks the fixed combined instruction and confirms the trusted context digest is not exposed.
 - The guidance requires omission of model-authored IAM policy and a rationale on every resource. — Met; the designated policy field must be omitted, and every resource must have a concise rationale.
 - Focused tests and Ruff pass. — Met; 238 focused tests pass and Ruff passes.
-- Required GitHub checks and review pass before merge. — Pending
+- Required GitHub checks and review pass before merge. — The implementation/evidence head passed all seven required checks in run `47152651367`; source diff was reviewed locally and GitHub shows no review requests, comments, or unresolved findings. A docs-only ticket update will create a new head, so its checks are still pending.
 - A later protected release and one fresh plan-only hosted run produce an inspectable, valid, costed, policy-checked saved plan. — Pending; this PR alone cannot establish it.
 
 ## Tests / validation performed
 
-`make verify VENV=/Users/adewale/Projects/davdeploy/.venv-pr399` passed: 2,265 tests, Ruff, Actions configuration, OpenAPI snapshot, and Docker Compose configuration. Focused Nova suites passed 238 tests. `GITHUB_PR_NUMBER=637 .../python scripts/check_doc_conventions.py` passed. One existing Starlette/httpx deprecation warning remains.
+`make verify VENV=/Users/adewale/Projects/davdeploy/.venv-pr399` passed: 2,265 tests, Ruff, Actions configuration, OpenAPI snapshot, and Docker Compose configuration. Focused Nova suites passed 238 tests. `GITHUB_PR_NUMBER=637 .../python scripts/check_doc_conventions.py` passed. All seven required GitHub checks passed in run `47152651367` for head `0e2769bccab8989071b30ee8253985bc9765c12b`. One existing Starlette/httpx deprecation warning remains.
 
 ## Evidence files produced
 

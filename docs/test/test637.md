@@ -21,7 +21,7 @@ None. This PR creates no AWS, Terraform, CodeBuild, or customer workload resourc
 
 ## Observed result
 
-The pre-PR hosted run produced no proposal artifact, saved plan, pricing/policy result, approval, or customer workload execution. Local regression validation passed; the PR's required GitHub checks and review remain pending.
+The pre-PR hosted run produced no proposal artifact, saved plan, pricing/policy result, approval, or customer workload execution. Local regression validation passed. The PR's seven required GitHub checks passed in run `47152651367` on head `0e2769bccab8989071b30ee8253985bc9765c12b`; a subsequent ticket/evidence-only update requires checks on the new final head.
 
 ## Teardown
 
