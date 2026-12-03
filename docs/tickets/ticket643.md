@@ -54,6 +54,7 @@ request payloads, and credentials out of customer-visible records.
 - `PYTHONPATH=apps/api/src /Users/adewale/Projects/davdeploy/.venv-pr399/bin/python -m pytest -q tests/test_queue_and_model_gateway.py tests/test_terraform_generation.py tests/test_nova_plan_runs.py` — 258 passed.
 - `make verify VENV=/Users/adewale/Projects/davdeploy/.venv-pr399` — 2,289 passed; Ruff, Actions configuration, OpenAPI snapshot, and Compose config passed. One existing Starlette/httpx deprecation warning.
 - `GITHUB_PR_NUMBER=643 /Users/adewale/Projects/davdeploy/.venv-pr399/bin/python scripts/check_doc_conventions.py` — passed.
+- PR CI `47208458078` — all 7 jobs passed for implementation head `b99a46c4896979ecffe64a620e1f97514a9ff5f9`.
 
 ## Evidence files produced
 

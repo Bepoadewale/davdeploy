@@ -13,7 +13,7 @@ The v93 hosted request `5aeb529d-5eee-4a3c-8412-5b6bb45971f4` failed before prop
 
 ## Validation
 
-The focused suites passed 258 tests. Full `make verify` passed 2,289 tests, Ruff, Actions configuration, OpenAPI snapshot, and Compose config. The regression tests map representative AWS SDK error codes to fixed categories, verify the safe fallback, and confirm categories survive into hosted diagnostics without exposing messages. One existing Starlette/httpx deprecation warning appeared.
+The focused suites passed 258 tests. Full `make verify` passed 2,289 tests, Ruff, Actions configuration, OpenAPI snapshot, and Compose config. The regression tests map representative AWS SDK error codes to fixed categories, verify the safe fallback, and confirm categories survive into hosted diagnostics without exposing messages. One existing Starlette/httpx deprecation warning appeared. PR CI `47208458078` passed all 7 jobs for implementation head `b99a46c4896979ecffe64a620e1f97514a9ff5f9`; the final evidence-only commit will require its own CI.
 
 ## Resources created
 
