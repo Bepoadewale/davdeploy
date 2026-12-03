@@ -30,3 +30,7 @@ Not applicable; the failed request created no customer resources.
 ## Final boundary
 
 This PR allowlists both fixed combined guidance strings, adds persistence regression assertions, and advances the prompt label to v91. The customer decision remains null. One post-v91 same-digest plan-only request is still required; no customer approval, apply, or destroy is part of this test.
+
+## Post-v91 hosted follow-up
+
+After PR #640 merged at `91de477800e51c52a94c9da0097c8b6bfb883cb5` and the exact control-plane saved plan deployed successfully, one new same-digest plan-only run `7f535ae0-a83f-4e09-a1f0-e097c23849e4` failed before proposal hash, CodeBuild, artifact, or Terraform plan. It exhausted five attempts/four retries. Safe categories identified an undeclared `aws_iam_role` output referenced by an `aws_lambda_function` with `aws_arn` type; field category was `other`. No raw model output was inspected or recorded. No customer resources were created, approved, applied, or destroyed. PR #641 adds narrowly scoped feedback for this failure; the old run must not be retried.

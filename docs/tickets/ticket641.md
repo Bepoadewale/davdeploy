@@ -14,14 +14,14 @@ The first fresh hosted request after v91 failed during Nova proposal generation.
 - The target is `aws_iam_role`, consumer is `aws_lambda_function`, reference value category is `aws_arn`, and field category is `other`. The IAM role has no declared outputs.
 - The submitted customer revision remains unapproved and unexecuted. No customer workload was applied or destroyed.
 
-## Research / references
+## Research / references used
 
 - Sanitized hosted run detail for `7f535ae0-a83f-4e09-a1f0-e097c23849e4`.
 - `terraform_generation.py` unknown-output category extraction, prioritization, and feedback sanitizer.
 - `generated_provider_validation.py` confirms outputs and references are checked against the initialized provider schema.
 - `generated_deployment_contract.py` requires an IAM role ARN reference for the managed RDS secret grant; the Lambda execution role also consumes an ARN.
 
-## Work to do
+## Work planned for the PR
 
 - Add fixed guidance only for exact `aws_iam_role` → `aws_lambda_function` feedback where the reference type category is `aws_arn` and field category is `other`.
 - Instruct Nova to declare the existing role's schema-supported `arn` output as `aws_arn` and keep the Lambda reference bound to that same role and output.
@@ -30,19 +30,34 @@ The first fresh hosted request after v91 failed during Nova proposal generation.
 
 ## Acceptance criteria
 
-- Exact IAM role ARN feedback is specific and bounded. — Pending
-- Other feedback pairs retain generic guidance. — Pending
-- Focused and full local validation pass. — Pending
+- Exact IAM role ARN feedback is specific and bounded. — Met; safe diagnostics contain only allowlisted types, value categories, and fixed guidance.
+- Other feedback pairs retain generic guidance. — Met; regression tests cover a different resource pair and reference type.
+- Focused and full local validation pass. — Met; 158 focused tests and `make verify VENV=/Users/adewale/Projects/davdeploy/.venv-pr399` passed with 2,270 tests plus Ruff, Actions configuration, OpenAPI, and Compose checks.
 - PR CI passes on final head before merge. — Pending
 - One fresh same-digest hosted request reaches an inspectable, costed, policy-checked saved plan. — Pending
 
-## Evidence
+## Tests / validation performed
+
+`PYTHONPATH=apps/api/src /Users/adewale/Projects/davdeploy/.venv-pr399/bin/python -m pytest -q tests/test_terraform_generation.py` — 158 passed. `make verify VENV=/Users/adewale/Projects/davdeploy/.venv-pr399` — 2,270 passed; Ruff, Actions configuration, OpenAPI snapshot, and Compose config passed. `GITHUB_PR_NUMBER=641 /Users/adewale/Projects/davdeploy/.venv-pr399/bin/python scripts/check_doc_conventions.py` — passed. `git diff --check` — passed. One existing Starlette/httpx deprecation warning.
+
+## Acceptance status
+
+- Exact IAM role ARN feedback is specific and bounded. — Met
+- Other feedback pairs retain generic guidance. — Met
+- Focused and full local validation pass. — Met
+- PR CI passes on final head before merge. — Pending
+- One fresh same-digest hosted request reaches an inspectable, costed, policy-checked saved plan. — Pending
+
+## Evidence files produced
 
 - `docs/test/test641.md`
 - Updated `docs/tickets/ticket640.md` and `docs/test/test640.md`
 
-## Boundaries and follow-up
+## Boundaries
 
 - Do not retry hosted run `7f535ae0-a83f-4e09-a1f0-e097c23849e4`.
 - Keep the customer revision unapproved; no customer workload apply or destroy.
+
+## Follow-up work
+
 - After release, create one fresh review-only revision with the same digest and make one plan-only request. Stop at the customer decision boundary even if a plan is produced.
