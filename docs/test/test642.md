@@ -13,7 +13,7 @@ Run `a1b9b3d4-a8ed-4253-92fb-b14831aad894` failed during Nova proposal generatio
 
 ## Validation
 
-The focused regression suite passed 253 tests. Full `make verify` passed 2,280 tests, Ruff, Actions configuration, OpenAPI snapshot, and Compose config. The new local regression checks exercise the bounded rejection categories and verify that identifiers and values do not survive failure sanitization. One existing Starlette/httpx deprecation warning appeared.
+The focused regression suite passed 253 tests. Full `make verify` passed 2,280 tests, Ruff, Actions configuration, OpenAPI snapshot, and Compose config. The new local regression checks exercise the bounded rejection categories and verify that identifiers and values do not survive failure sanitization. One existing Starlette/httpx deprecation warning appeared. GitHub Actions CI run `47200744214` passed all 7 jobs for implementation head `a7ac66493a5b93ced661cdc595500d0298409601`; a final evidence-only commit requires its own final-head CI.
 
 ## Resources created
 

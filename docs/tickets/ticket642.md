@@ -42,7 +42,7 @@ fail-closed.
 - Regression tests cover successful compilation, each category, sanitization, and combined feedback. — Met.
 - Ticket641/test641 record the hosted v92 result. — Met.
 - Focused and full validation pass. — Met; 253 focused tests and `make verify` passed 2,280 tests plus Ruff, Actions configuration, OpenAPI, and Compose checks.
-- Required PR CI passes on the final head before merge. — Pending.
+- CI run `47200744214` passed all 7 jobs on implementation head `a7ac66493a5b93ced661cdc595500d0298409601`; the evidence-only update below needs final-head CI. — Met for implementation head; final PR head pending.
 - One fresh same-digest hosted plan-only run reaches an inspectable, costed, policy-checked saved plan. — Pending.
 
 ## Boundaries
@@ -63,6 +63,7 @@ fail-closed.
 - `PYTHONPATH=apps/api/src /Users/adewale/Projects/davdeploy/.venv-pr399/bin/python -m pytest -q tests/test_terraform_generation.py tests/test_nova_plan_runs.py tests/test_customer_plan_review.py` — 253 passed.
 - `make verify VENV=/Users/adewale/Projects/davdeploy/.venv-pr399` — 2,280 passed; Ruff, Actions configuration, OpenAPI snapshot, and Compose config passed. One existing Starlette/httpx deprecation warning.
 - `git diff --check` — passed.
+- PR CI `47200744214` — all 7 jobs passed on implementation head `a7ac66493a5b93ced661cdc595500d0298409601`.
 
 ## Evidence files produced
 
