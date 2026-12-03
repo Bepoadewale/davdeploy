@@ -305,6 +305,12 @@ _UNKNOWN_HEALTH_FIELD_GUIDANCE = (
     "Use only supported fields and reference declared resource IDs. A proposed assertion is not "
     "evidence that a health check ran."
 )
+_HEALTH_ASSERTION_OPERATION_GUIDANCE = (
+    "Only a `database_roundtrip` health assertion may contain `operation`, and its value must be "
+    "`write_read_delete`. Remove `operation` from every other health assertion kind. Preserve each "
+    "assertion's kind, target, description, and other valid fields; do not remove or weaken a "
+    "required health check."
+)
 _LAMBDA_HEALTH_ASSERTION_EXAMPLES = (
     "Choose health assertions by the behavior and resource being observed. "
     "`container_readiness` is only for App Runner or ECS; never target an "
@@ -747,7 +753,7 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "service. If unsupported_resource_types is present, those labels identify rejected proposal "
     "types; use a supported type only when it meets the same explicit requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v88"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v89"
 
 
 _NOVA_HEALTH_ASSERTION_SCHEMA_FIELDS: dict[str, dict[str, dict[str, Any]]] = {
@@ -1793,6 +1799,7 @@ _ALLOWED_FEEDBACK_GUIDANCE = frozenset(
         _UNKNOWN_ARGUMENTS_FIELD_GUIDANCE,
         _UNKNOWN_OUTPUT_FIELD_GUIDANCE,
         _UNKNOWN_HEALTH_FIELD_GUIDANCE,
+        _HEALTH_ASSERTION_OPERATION_GUIDANCE,
         _UNKNOWN_COST_FIELD_GUIDANCE,
         _UNKNOWN_REQUIREMENTS_FIELD_GUIDANCE,
         _UNKNOWN_CONTRACT_FIELD_GUIDANCE,
@@ -2866,6 +2873,8 @@ def _graph_feedback(code: str, field: str, cause: Any = None) -> tuple[str, str]
 def _validation_guidance(code: str, field: str, cause: Any = None) -> str | None:
     if code == "invalid":
         return _unknown_validation_guidance(field)
+    if code == "extra_forbidden" and field == "health_assertions[*].operation":
+        return _HEALTH_ASSERTION_OPERATION_GUIDANCE
     if code == "extra_forbidden" and field == "proposal":
         return _TOP_LEVEL_PROPOSAL_WRAPPER_GUIDANCE
     if field == "resources":
