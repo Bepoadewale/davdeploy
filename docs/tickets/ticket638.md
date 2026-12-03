@@ -7,9 +7,10 @@ PR: #638
 
 The first plan-only request after the v88 protected release failed before proposal validation completed. Safe diagnostics show Nova repeatedly emitted `health_assertions[*].operation` on two assertions. The strict contract supports that field only on `database_roundtrip`; no targeted guidance was returned for extra fields elsewhere under `health_assertions`.
 
-## State before this PR
+## Current repo state
 
-- Backend `main` is `27d7806d73710192c669b982baef0a6f6f1c2097` (PR #637 merged and protected release verified).
+- PR #638 merged as `178506e85eb660ab332040f0f26267968f3b5903`; its protected control-plane release and merged-main CI are verified below.
+- At PR #638's start, backend `main` was `27d7806d73710192c669b982baef0a6f6f1c2097` (PR #637 merged and protected release verified).
 - Hosted run `4560c750-46d4-4546-9616-3f784cd1cbf7` failed `NOVA_GENERATION_FAILED` before a proposal hash, CodeBuild, artifact, or Terraform plan. It used `terraform-nova2-contract-v88`, with five attempts, four retries, 67,300 input tokens, 11,850 output tokens, 70,849 ms, and unknown cost.
 - Sanitized feedback contains two `extra_forbidden` errors at `health_assertions[*].operation`, with no guidance. The source validator correctly allows `operation` only on the `database_roundtrip` assertion.
 - The failed run remains terminal and is not retried. The customer review revision remains unapproved.

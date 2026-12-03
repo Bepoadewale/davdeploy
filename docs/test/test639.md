@@ -4,6 +4,7 @@ Date: 2026-12-03 UTC
 Execution type: Hosted plan-only failure diagnosis plus local source regression validation; no customer workload executed
 Customer repository: `Bepoadewale/fitness-backend` (synthetic acceptance project)
 Source baseline: `178506e85eb660ab332040f0f26267968f3b5903`
+Commit: `a79ea338` (current PR source commit)
 AWS account: `654654474502`
 AWS region: `us-east-1`
 
@@ -17,7 +18,7 @@ No customer workload resources. The v89 hosted request failed during proposal ge
 - Authenticated `POST /api/v1/generated-plan-runs/3a72584a-f8ea-4f66-a094-14673060b7af/reconcile-generation` with `abandon_attempt=true`.
 - `PYTHONPATH=apps/api/src .../.venv-pr399/bin/python -m pytest -q tests/test_terraform_generation.py` — 155 passed.
 - `make verify VENV=/Users/adewale/Projects/davdeploy/.venv-pr399` — 2,267 passed; Ruff, Actions configuration, OpenAPI snapshot, and Compose config passed. One existing Starlette/httpx deprecation warning.
-- PR-numbered documentation convention check — pending PR creation.
+- `GITHUB_PR_NUMBER=639 .../.venv-pr399/bin/python scripts/check_doc_conventions.py` — passed.
 
 ## Observed result
 
