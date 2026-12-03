@@ -48,23 +48,24 @@ release and make one fresh plan-only request.
 ## Acceptance criteria
 
 - Structured-response/deadline failures have truthful fixed diagnostics and do
-  not claim provider outage without a provider exception. — Implemented; CI pending
+  not claim provider outage without a provider exception. — Implemented; CI passed
 - The exact bound role policy compiles to only the trusted fixed grant; unrelated
-  model-authored policy remains unchanged. — Implemented; CI pending
+  model-authored policy remains unchanged. — Implemented; CI passed
 - Bound secret output and environment locations are canonical and have regression
-  coverage. — Implemented; CI pending
-- Required GitHub CI passes; no local test suite is run. — Pending
+  coverage. — Implemented; CI passed
+- Required GitHub CI passes; no local test suite is run. — Passed run `47226027084` (7/7 checks).
 - One fresh plan-only request is made only after exact-SHA deployment and clean
   read-only preflight. — Pending
 - No customer plan decision, approval, apply, or destroy occurs. — Met
 
 ## Acceptance status
 
-- Implementation and evidence are committed; awaiting final-head GitHub CI.
+- Implementation and evidence are committed; full-head CI passed 7/7 checks in run `47226027084`. Awaiting PR merge and protected exact-SHA release.
 
 ## Tests / validation performed
 
-- No local tests, per owner instruction. Use required GitHub CI as validation.
+- No local tests, per owner instruction. GitHub CI run `47226027084` passed all seven checks.
+- Earlier candidate CI runs `47224317380` and `47225172055` exposed stale v93 expectations, synthetic diagnostic expectations, and required evidence headings; those are corrected.
 - The v94 result and safe read-only diagnosis are recorded in `docs/test/test645.md`.
 
 ## Evidence files produced
