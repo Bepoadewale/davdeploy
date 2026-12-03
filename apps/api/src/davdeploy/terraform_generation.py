@@ -272,10 +272,23 @@ _UNCLASSIFIED_PROPOSAL_FIELD_GUIDANCE = (
 _SECRET_CONSUMER_BINDING_NOT_COMPILED_GUIDANCE = (
     "The typed `managed_rds_secret_consumers` binding was not compiled, so its fixed locations "
     "were not checked. Keep the database cluster with `manage_master_user_password` true. Keep the "
-    "Lambda `environment` as one block with `variables`. Set the role policy `policy` to the typed "
-    "reference for the declared database secret output or to the typed `rds_managed_secret_access` "
-    "placeholder, never an IAM policy document written as text. Correct every other reported "
-    "issue in the same complete response."
+    "Lambda `environment` as one block with `variables`. On the designated `aws_iam_role_policy`, "
+    "omit `arguments.policy` entirely so trusted code can compile the fixed grant; do not author "
+    "an IAM policy document or typed secret reference there. Correct every other reported issue "
+    "in the same complete response."
+)
+_COMBINED_SECRET_BINDING_AND_RATIONALE_GUIDANCE = (
+    "Repair the typed secret binding and every missing resource rationale in one complete "
+    "response. Keep the existing database, Lambda, role-policy resources and their IDs. Keep the "
+    "database as an `aws_rds_cluster` with `arguments.manage_master_user_password=true` and its "
+    "exact sensitive `master_user_secret[0].secret_arn` output. Describe the relationship once in "
+    "the top-level `managed_rds_secret_consumers` list, using those existing resource IDs and an "
+    "existing Lambda environment variable name ending in `_SECRET_ARN`. Keep the Lambda "
+    "`environment` as one block with `variables`. Omit `arguments.policy` on the designated "
+    "`aws_iam_role_policy`; trusted code compiles the fixed grant. Do not author an IAM policy, "
+    "secret reference, secret value, or ARN in resource arguments. Add a concise nonempty "
+    "`rationale` to every resource. Preserve all other resources, requirements, typed links, "
+    "health checks, and trusted context; do not add or remove resources."
 )
 _UNKNOWN_ARGUMENTS_FIELD_GUIDANCE = (
     "Correct resources[*].arguments to match the selected AWS provider resource schema. Use literal "
@@ -734,7 +747,7 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "service. If unsupported_resource_types is present, those labels identify rejected proposal "
     "types; use a supported type only when it meets the same explicit requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v87"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v88"
 
 
 _NOVA_HEALTH_ASSERTION_SCHEMA_FIELDS: dict[str, dict[str, dict[str, Any]]] = {
@@ -2313,6 +2326,9 @@ def _apply_combined_repair_guidance(feedback: list[dict[str, str]]) -> list[dict
         in {"lambda_other_argument", "non_lambda_resource"}
         for item in feedback
     )
+    has_uncompiled_secret_binding = any(
+        item.get("issue") == "secret_consumer_binding_not_compiled" for item in feedback
+    )
     if has_unsupported_secret_output and has_missing_rationale:
         for item in feedback:
             if item.get("issue") == "proposal_field_extra_unclassified":
@@ -2325,6 +2341,10 @@ def _apply_combined_repair_guidance(feedback: list[dict[str, str]]) -> list[dict
         for item in feedback:
             if item.get("issue") == "proposal_field_extra_unclassified":
                 item["guidance"] = _COMBINED_SECRET_RATIONALE_AND_PROPOSAL_REPAIR_GUIDANCE
+    if has_uncompiled_secret_binding and has_missing_rationale:
+        for item in feedback:
+            if item.get("issue") == "secret_consumer_binding_not_compiled":
+                item["guidance"] = _COMBINED_SECRET_BINDING_AND_RATIONALE_GUIDANCE
     return feedback
 
 
