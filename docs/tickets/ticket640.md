@@ -31,7 +31,7 @@ The hosted v90 request failed before producing a proposal or plan. Its safe diag
 
 - Both combined guidance values survive safe failure sanitization. — Met locally; regression asserts each persists through `NovaTerraformGenerationFailed`.
 - Validation feedback retains combined instructions without exposing model values. — Met; tests verify only fixed guidance and canonical fields survive.
-- Focused tests, Ruff, full verification, and PR-numbered docs conventions pass. — Focused 155 tests and `make verify` passed (2,267 tests, Ruff, Actions configuration, OpenAPI, Compose); docs convention check pending PR creation.
+- Focused tests, Ruff, full verification, and PR-numbered docs conventions pass. — Focused 155 tests and `make verify` passed (2,267 tests, Ruff, Actions configuration, OpenAPI, Compose); `GITHUB_PR_NUMBER=640 ... scripts/check_doc_conventions.py` passed.
 - Final-head CI passes before merge. — Pending
 - A single fresh post-v91 same-digest request reaches an inspectable, valid, costed, policy-checked saved plan. — Pending; this PR alone cannot establish it.
 
@@ -39,13 +39,13 @@ The hosted v90 request failed before producing a proposal or plan. Its safe diag
 
 - Both combined guidance values survive safe failure sanitization. — Met; dedicated regression checks cover both strings.
 - Validation feedback retains combined instructions without exposing model values. — Met; no raw model output is used or persisted.
-- Focused tests, Ruff, full verification, and PR-numbered docs conventions pass. — Focused 155 tests and `make verify` passed (2,267 tests, Ruff, Actions configuration, OpenAPI, Compose); PR-numbered docs convention check pending PR creation.
+- Focused tests, Ruff, full verification, and PR-numbered docs conventions pass. — Focused 155 tests and `make verify` passed (2,267 tests, Ruff, Actions configuration, OpenAPI, Compose); PR-numbered docs convention check passed.
 - Final-head CI passes before merge. — Pending.
 - A single fresh post-v91 same-digest request reaches an inspectable, valid, costed, policy-checked saved plan. — Pending.
 
 ## Tests / validation performed
 
-`PYTHONPATH=apps/api/src .../.venv-pr399/bin/python -m pytest -q tests/test_terraform_generation.py` — 155 passed. `make verify VENV=/Users/adewale/Projects/davdeploy/.venv-pr399` — 2,267 passed; Ruff, Actions configuration, OpenAPI snapshot, and Compose config passed. One existing Starlette/httpx deprecation warning. PR-numbered docs convention check pending PR creation.
+`PYTHONPATH=apps/api/src .../.venv-pr399/bin/python -m pytest -q tests/test_terraform_generation.py` — 155 passed. `make verify VENV=/Users/adewale/Projects/davdeploy/.venv-pr399` — 2,267 passed; Ruff, Actions configuration, OpenAPI snapshot, and Compose config passed. `GITHUB_PR_NUMBER=640 .../.venv-pr399/bin/python scripts/check_doc_conventions.py` passed. One existing Starlette/httpx deprecation warning.
 
 ## Evidence files produced
 

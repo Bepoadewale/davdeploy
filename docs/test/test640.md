@@ -17,7 +17,7 @@ None. The v90 run failed before proposal hash, CodeBuild, artifact, or Terraform
 - Authenticated safe run-detail request for `5268ba5e-cdbb-42bf-a39c-4ee283cc397e`; only fixed diagnostic fields and sanitized feedback were inspected.
 - `PYTHONPATH=apps/api/src .../.venv-pr399/bin/python -m pytest -q tests/test_terraform_generation.py` — 155 passed.
 - `make verify VENV=/Users/adewale/Projects/davdeploy/.venv-pr399` — 2,267 passed; Ruff, Actions configuration, OpenAPI snapshot, and Compose config passed. One existing Starlette/httpx deprecation warning.
-- PR-numbered documentation convention check — pending PR creation.
+- `GITHUB_PR_NUMBER=640 .../.venv-pr399/bin/python scripts/check_doc_conventions.py` — passed.
 
 ## Observed result
 
