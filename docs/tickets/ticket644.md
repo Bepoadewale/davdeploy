@@ -27,32 +27,32 @@ independent work.
 
 ## Work planned for the PR
 
-- Add `docs/DEVELOPMENT_WORKFLOW.md` with batching, read-only preflight, watcher,
-  and safe parallel preparation steps.
-- Link the guidance from root `AGENTS.md` and `docs/README.md`.
-- Record the owner's no-local-testing preference for this hosted Nova goal and
-  direct agents to required GitHub CI instead.
+- [x] Add `docs/DEVELOPMENT_WORKFLOW.md` with batching, read-only preflight,
+  watcher, and safe independent preparation steps.
+- [x] Link the guidance from root `AGENTS.md` and `docs/README.md`.
+- [x] Record the owner's no-local-testing preference for this hosted Nova goal
+  and direct agents to required GitHub CI instead.
 
 ## Acceptance criteria
 
-- The three owner-requested principles are explicit and actionable. — Pending
+- The three owner-requested principles are explicit and actionable. — Met
 - Instructions preserve one hosted request per candidate release, no overlapping
-  Terraform mutations, and no direct model probes. — Pending
-- The shared document is linked for AI agents and human contributors. — Pending
-- Documentation conventions and required GitHub CI pass. — Pending
+  Terraform mutations, and no direct model probes. — Met
+- The shared document is linked for AI agents and human contributors. — Met
+- Documentation conventions and required GitHub CI pass. — Pending final-head CI
 
 ## Acceptance status
 
-- Pending implementation and CI.
+- Documentation implementation complete; awaiting final-head GitHub CI.
 
 ## Tests / validation performed
 
-- Bootstrap commit only. Per the owner's instruction, no local test suite will
-  be run; GitHub CI is the validation gate.
+- No local test suite run, per the owner's instruction. GitHub CI is the
+  validation gate. `git diff --check` passed before commit.
 
 ## Evidence files produced
 
-- `docs/DEVELOPMENT_WORKFLOW.md` (to be added)
+- `docs/DEVELOPMENT_WORKFLOW.md`
 
 ## Boundaries
 
