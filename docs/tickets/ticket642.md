@@ -1,7 +1,7 @@
 # ticket642 — diagnose Nova RDS secret-binding normalization failures
 
 Branch: `fix/nova-secret-binding-diagnostics-642`
-PR: #642 (draft)
+PR: #642 (merged as `5b1d796260c01197f79c7a836ba46b839e1177a4`)
 
 ## Problem / goal
 
@@ -72,4 +72,6 @@ fail-closed.
 
 ## Follow-up work
 
-- After release, create one review-only revision with the same content digest and make one plan-only request. Stop at the customer decision boundary if an artifact is produced. The first hosted saved-plan acceptance gate remains open until a valid artifact is inspected.
+- The v93 same-digest plan-only run `5aeb529d-5eee-4a3c-8412-5b6bb45971f4` failed before proposal hash, CodeBuild, artifact, Terraform plan, pricing, or policy result. It reported `provider_unavailable`, one attempt, zero input/output tokens, 34,581 ms, cost unavailable. The same-account inference profile is active and IAM simulation allows invocation, but no exact provider error category was retained. No raw output or customer action occurred; do not retry the run.
+- PR #643 (`docs/tickets/ticket643.md`) adds fixed provider error categories to run diagnostics so a later hosted attempt can distinguish access, quota, transport, timeout, model, request, and service failures without exposing raw error messages.
+- First hosted saved-plan acceptance gate remains open until a valid artifact is inspected.

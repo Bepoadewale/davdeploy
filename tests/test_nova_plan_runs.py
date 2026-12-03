@@ -748,6 +748,7 @@ def test_schema_generation_failure_exposes_only_bounded_diagnostics():
                 ),
                 evidence=(),
                 failure_code="proposal_invalid",
+                provider_error_category="provider_service_error",
                 validation_feedback=(
                     {
                         "code": "extra_forbidden",
@@ -806,6 +807,7 @@ def test_schema_generation_failure_exposes_only_bounded_diagnostics():
     assert failed["state"] == "FAILED"
     assert failed["generation_diagnostics"] == {
         "failure_code": "proposal_invalid",
+        "provider_error_category": "provider_service_error",
         "model": "fixture-nova-model",
         "prompt_version": "terraform-nova2-contract-v93",
         "attempt_count": 2,
