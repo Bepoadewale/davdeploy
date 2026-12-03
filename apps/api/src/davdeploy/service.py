@@ -4257,6 +4257,10 @@ class ProductService:
                 "estimated_cost_usd": error.usage.estimated_cost_usd,
                 "validation_feedback": list(error.validation_feedback),
             }
+            if error.provider_error_category is not None:
+                generation_diagnostics["provider_error_category"] = (
+                    error.provider_error_category
+                )
             self._finish_generated_plan_run_claim(
                 run,
                 lease_token,

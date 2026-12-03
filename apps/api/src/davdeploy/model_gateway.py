@@ -26,6 +26,59 @@ from davdeploy.contracts import (
 
 NOVA_2_LITE_MODEL_ID = "us.amazon.nova-2-lite-v1:0"
 
+_PROVIDER_ERROR_CATEGORIES = frozenset(
+    {
+        "access_denied",
+        "throttled_or_quota_limited",
+        "model_unavailable",
+        "request_rejected",
+        "provider_timeout",
+        "provider_service_error",
+        "transport_error",
+        "provider_error_unclassified",
+    }
+)
+_PROVIDER_ERROR_CODE_CATEGORIES = {
+    "AccessDenied": "access_denied",
+    "AccessDeniedException": "access_denied",
+    "UnauthorizedException": "access_denied",
+    "UnrecognizedClientException": "access_denied",
+    "ThrottlingException": "throttled_or_quota_limited",
+    "TooManyRequestsException": "throttled_or_quota_limited",
+    "ServiceQuotaExceededException": "throttled_or_quota_limited",
+    "ProvisionedThroughputExceededException": "throttled_or_quota_limited",
+    "ModelNotReadyException": "model_unavailable",
+    "ResourceNotFoundException": "model_unavailable",
+    "ValidationException": "request_rejected",
+    "InvalidArgumentException": "request_rejected",
+    "ModelTimeoutException": "provider_timeout",
+    "InternalServerException": "provider_service_error",
+    "ServiceUnavailableException": "provider_service_error",
+}
+_TRANSPORT_ERROR_CATEGORIES = {
+    "ConnectTimeoutError": "provider_timeout",
+    "ReadTimeoutError": "provider_timeout",
+    "EndpointConnectionError": "transport_error",
+    "ConnectionClosedError": "transport_error",
+    "HTTPClientError": "transport_error",
+}
+
+
+def _safe_provider_error_category(error: BaseException) -> str:
+    """Map AWS SDK failures to fixed categories without retaining provider text."""
+    if isinstance(error, ClientError):
+        response = error.response if isinstance(error.response, dict) else {}
+        detail = response.get("Error")
+        code = detail.get("Code") if isinstance(detail, dict) else None
+        if isinstance(code, str):
+            return _PROVIDER_ERROR_CODE_CATEGORIES.get(
+                code, "provider_error_unclassified"
+            )
+        return "provider_error_unclassified"
+    return _TRANSPORT_ERROR_CATEGORIES.get(
+        type(error).__name__, "transport_error"
+    )
+
 
 class ModelGatewayUnavailable(RuntimeError):
     """Raised when a model provider cannot safely satisfy a request."""
@@ -38,12 +91,19 @@ class ModelGatewayUnavailable(RuntimeError):
         evidence: tuple[EvidenceRef, ...] = (),
         attempt_count: int = 0,
         outcome_uncertain: bool = False,
+        provider_error_category: str | None = None,
     ):
         super().__init__(message)
         self.usage = usage
         self.evidence = evidence
         self.attempt_count = attempt_count
         self.outcome_uncertain = outcome_uncertain
+        self.provider_error_category = (
+            provider_error_category
+            if isinstance(provider_error_category, str)
+            and provider_error_category in _PROVIDER_ERROR_CATEGORIES
+            else None
+        )
 
 
 class ModelCallPolicy(BaseModel):
@@ -351,6 +411,7 @@ class BedrockNovaGateway:
                     attempt + 1,
                     False,
                     outcome_uncertain=error.outcome_uncertain,
+                    provider_error_category=error.provider_error_category,
                 ) from None
 
             if not isinstance(raw, dict):
@@ -648,6 +709,7 @@ class BedrockNovaGateway:
             raise ModelGatewayUnavailable(
                 f"Bedrock model call failed ({code})",
                 outcome_uncertain=outcome_uncertain,
+                provider_error_category=_safe_provider_error_category(error),
             ) from error
 
     def _client_for_timeout(self, timeout_seconds: int) -> BedrockRuntimeClient:
@@ -686,6 +748,7 @@ class BedrockNovaGateway:
         usage_is_complete: bool,
         *,
         outcome_uncertain: bool = False,
+        provider_error_category: str | None = None,
     ) -> ModelGatewayUnavailable:
         usage = ModelUsage(
             input_tokens=input_tokens,
@@ -706,6 +769,7 @@ class BedrockNovaGateway:
             evidence=tuple(evidence),
             attempt_count=attempt_count,
             outcome_uncertain=outcome_uncertain,
+            provider_error_category=provider_error_category,
         )
 
     def estimate_cost(self, request: ModelRequest) -> float:

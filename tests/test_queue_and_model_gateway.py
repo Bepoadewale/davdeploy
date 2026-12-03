@@ -17,6 +17,7 @@ from davdeploy.model_gateway import (
     ModelGatewayUnavailable,
     NovaGatewayConfig,
     _bedrock_compatible_schema,
+    _safe_provider_error_category,
     configured_model_gateway,
     decode_structured_json,
     guarded_complete,
@@ -453,6 +454,7 @@ def test_nova_gateway_timeout_failure_preserves_partial_safe_usage_evidence(monk
     assert error.value.usage.retry_count == 1
     assert len(error.value.evidence) == 1
     assert error.value.evidence[0].location == "bedrock-request:first-request"
+    assert error.value.provider_error_category == "throttled_or_quota_limited"
     assert "ignored" not in str(error.value)
 
 
@@ -473,6 +475,39 @@ def test_nova_gateway_transport_timeout_marks_provider_outcome_uncertain():
         )
 
     assert error.value.outcome_uncertain
+    assert error.value.provider_error_category == "provider_timeout"
+
+
+@pytest.mark.parametrize(
+    ("provider_code", "expected_category"),
+    [
+        ("AccessDeniedException", "access_denied"),
+        ("ThrottlingException", "throttled_or_quota_limited"),
+        ("ServiceQuotaExceededException", "throttled_or_quota_limited"),
+        ("ResourceNotFoundException", "model_unavailable"),
+        ("ValidationException", "request_rejected"),
+        ("ModelTimeoutException", "provider_timeout"),
+        ("InternalServerException", "provider_service_error"),
+        ("PrivateSecretLeak", "provider_error_unclassified"),
+    ],
+)
+def test_provider_error_codes_map_to_fixed_safe_categories(provider_code, expected_category):
+    error = ClientError(
+        {"Error": {"Code": provider_code, "Message": "private provider detail"}},
+        "Converse",
+    )
+
+    assert _safe_provider_error_category(error) == expected_category
+    assert "private provider detail" not in expected_category
+    assert "PrivateSecretLeak" not in expected_category
+
+
+def test_model_gateway_unavailable_rejects_untrusted_provider_category():
+    error = ModelGatewayUnavailable(
+        "provider unavailable", provider_error_category=["provider_service_error"]
+    )
+
+    assert error.provider_error_category is None
 
 
 def test_nova_gateway_definite_pre_call_rejection_is_not_uncertain():

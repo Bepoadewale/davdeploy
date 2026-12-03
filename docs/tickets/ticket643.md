@@ -1,7 +1,7 @@
 # ticket643 — retain safe provider error categories for Nova failures
 
 Branch: `fix/nova-provider-error-categories-643`
-PR: bootstrap draft
+PR: #643 (draft)
 
 ## Problem / goal
 
@@ -37,25 +37,28 @@ request payloads, and credentials out of customer-visible records.
 ## Acceptance criteria
 
 - Known access, quota, availability, timeout, request, and transport errors map
-  to fixed categories. — Pending
-- Unknown provider errors map to a safe fallback; raw messages never persist. — Pending
-- Focused and full validation pass. — Pending
+  to fixed categories. — Met; code and transport exceptions use fixed mappings.
+- Unknown provider errors map to a safe fallback; raw messages never persist. — Met; constructor and endpoint tests reject unknown categories.
+- Focused and full validation pass. — Met; 258 focused and 2,289 full tests, Ruff, Actions configuration, OpenAPI, and Compose passed.
 - Final-head PR CI passes and PR merges. — Pending
 - One fresh same-digest hosted request reaches an inspectable, costed,
   policy-checked saved plan. — Pending
 
 ## Acceptance status
 
-- Pending implementation and validation.
+- Fixed categories and safe fallback implemented. — Met.
+- Focused and full validation — Met; 258 focused tests and 2,289 full tests passed. Documentation conventions and `git diff --check` passed.
 
 ## Tests / validation performed
 
-- Bootstrap commit only; substantive validation pending.
+- `PYTHONPATH=apps/api/src /Users/adewale/Projects/davdeploy/.venv-pr399/bin/python -m pytest -q tests/test_queue_and_model_gateway.py tests/test_terraform_generation.py tests/test_nova_plan_runs.py` — 258 passed.
+- `make verify VENV=/Users/adewale/Projects/davdeploy/.venv-pr399` — 2,289 passed; Ruff, Actions configuration, OpenAPI snapshot, and Compose config passed. One existing Starlette/httpx deprecation warning.
+- `GITHUB_PR_NUMBER=643 /Users/adewale/Projects/davdeploy/.venv-pr399/bin/python scripts/check_doc_conventions.py` — passed.
 
 ## Evidence files produced
 
-- `docs/test/test643.md` (to be added)
-- Update `docs/tickets/ticket642.md` and `docs/test/test642.md`
+- `docs/test/test643.md`
+- Updated `docs/tickets/ticket642.md` and `docs/test/test642.md`
 
 ## Boundaries
 

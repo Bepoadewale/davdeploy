@@ -1924,8 +1924,13 @@ class NovaTerraformGenerationFailed(ModelGatewayUnavailable):
         failure_code: str = "proposal_invalid",
         validation_feedback: tuple[dict[str, Any], ...] = (),
         outcome_uncertain: bool = False,
+        provider_error_category: str | None = None,
     ):
-        super().__init__(message, outcome_uncertain=outcome_uncertain)
+        super().__init__(
+            message,
+            outcome_uncertain=outcome_uncertain,
+            provider_error_category=provider_error_category,
+        )
         self.attempt_count = attempt_count
         self.usage = usage
         self.evidence = evidence
@@ -2224,6 +2229,7 @@ class NovaTerraformGenerator:
                     failure_code="provider_unavailable",
                     validation_feedback=feedback or [],
                     outcome_uncertain=error.outcome_uncertain,
+                    provider_error_category=error.provider_error_category,
                 ) from None
             responses.append(response)
             if response.request.provider != "bedrock":
@@ -3186,6 +3192,7 @@ def _generation_failure(
     failure_code: str = "proposal_invalid",
     validation_feedback: list[dict[str, str]] | None = None,
     outcome_uncertain: bool = False,
+    provider_error_category: str | None = None,
 ) -> NovaTerraformGenerationFailed:
     usage, evidence = _aggregate_usage_and_evidence(
         responses,
@@ -3203,4 +3210,5 @@ def _generation_failure(
         failure_code=failure_code,
         validation_feedback=tuple(validation_feedback or ()),
         outcome_uncertain=outcome_uncertain,
+        provider_error_category=provider_error_category,
     )
