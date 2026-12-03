@@ -763,7 +763,7 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "service. If unsupported_resource_types is present, those labels identify rejected proposal "
     "types; use a supported type only when it meets the same explicit requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v90"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v91"
 
 
 _NOVA_HEALTH_ASSERTION_SCHEMA_FIELDS: dict[str, dict[str, dict[str, Any]]] = {
@@ -1783,6 +1783,8 @@ _ALLOWED_FEEDBACK_GUIDANCE = frozenset(
         _RESOURCE_TYPE_GUIDANCE,
         _GENERIC_VALIDATION_GUIDANCE,
         _SECRET_CONSUMER_BINDING_NOT_COMPILED_GUIDANCE,
+        _COMBINED_SECRET_BINDING_AND_RATIONALE_GUIDANCE,
+        _COMBINED_RESOURCE_COMPLETENESS_AND_IDENTIFIERS_GUIDANCE,
         _RESOURCE_GRAPH_GUIDANCE,
         _RESOURCE_ARGUMENT_GUIDANCE,
         _RESOURCE_EXPRESSION_GUIDANCE,
