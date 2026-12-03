@@ -55,7 +55,7 @@ request payloads, and credentials out of customer-visible records.
 - `make verify VENV=/Users/adewale/Projects/davdeploy/.venv-pr399` — 2,289 passed; Ruff, Actions configuration, OpenAPI snapshot, and Compose config passed. One existing Starlette/httpx deprecation warning.
 - `GITHUB_PR_NUMBER=643 /Users/adewale/Projects/davdeploy/.venv-pr399/bin/python scripts/check_doc_conventions.py` — passed.
 - PR CI `47208458078` — all 7 jobs passed for implementation head `b99a46c4896979ecffe64a620e1f97514a9ff5f9`.
-- Final-head PR CI `47209310305` — all 7 jobs passed for `b842966bd98e2df9a9a1f74ab572974a875f083e`.
+- PR CI `47209310305` — all 7 jobs passed for `b842966ba2c78f1d90286d3864bdd38a24d6543a`.
 
 ## Evidence files produced
 
