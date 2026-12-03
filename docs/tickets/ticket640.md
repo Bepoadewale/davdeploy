@@ -62,3 +62,9 @@ The hosted v90 request failed before producing a proposal or plan. Its safe diag
 ## Follow-up work
 
 After merge, run merged-main CI and the protected plan/apply for the exact main SHA. Verify release package identity, migrations, and `/healthz`, then submit one fresh same-digest plan-only request under v91. Inspect only safe artifact detail and stop at the customer decision boundary.
+
+## Post-v91 hosted result
+
+- PR #640 merged as `91de477800e51c52a94c9da0097c8b6bfb883cb5`; final-head and merged-main CI passed. The exact protected saved plan and apply succeeded, migrations and all six control-plane Lambda package hashes were verified, and `/healthz` returned HTTP 200.
+- The single fresh same-digest v91 plan-only request was run as `7f535ae0-a83f-4e09-a1f0-e097c23849e4`. It failed terminally before proposal hash, CodeBuild, artifact, Terraform plan, price, or policy. Safe diagnostics identified `aws_iam_role` → `aws_lambda_function`, reference type `aws_arn`, and `reference_field_category=other`; the target had no declared output. It exhausted five attempts/four retries. No customer workload action occurred.
+- PR #641 addresses this exact next blocker with fixed schema-backed feedback and negative pair/type tests. Do not retry run `7f535ae0-a83f-4e09-a1f0-e097c23849e4`.
