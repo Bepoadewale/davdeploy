@@ -543,6 +543,25 @@ _IAM_ROLE_LAMBDA_UNKNOWN_REFERENCE_OUTPUT_PRIORITY = (
     "apply it to other pairs, value types, or fields. "
     + _IAM_ROLE_LAMBDA_UNKNOWN_REFERENCE_OUTPUT_GUIDANCE
 )
+_LAMBDA_API_GATEWAY_V2_UNKNOWN_REFERENCE_OUTPUT_GUIDANCE = (
+    "Exact Lambda-to-API Gateway v2 integration repair: on the existing "
+    "`aws_lambda_function` target, declare the provider-computed `invoke_arn` output "
+    "as `{'name':'invoke_arn','value_type':'aws_arn'}`. Keep the existing "
+    "`aws_apigatewayv2_integration` and its `integration_uri`; set that typed "
+    "reference's `resource_id` to the unchanged Lambda ID, `output_name` to "
+    "`invoke_arn`, and `value_type` to `aws_arn`. Do not substitute the Lambda's "
+    "ordinary `arn`, add or replace resources, change the architecture, or weaken "
+    "the customer requirement. The initialized provider schema remains authoritative; "
+    "if it does not confirm `invoke_arn`, report the limitation."
+)
+_LAMBDA_API_GATEWAY_V2_UNKNOWN_REFERENCE_OUTPUT_PRIORITY = (
+    "For `unknown_reference_output`, apply the Lambda `invoke_arn` repair only when "
+    "target_resource_type is `aws_lambda_function`, consumer_resource_type is "
+    "`aws_apigatewayv2_integration`, reference_field_category is "
+    "`lambda_integration_uri`, and reference_value_type_category is `aws_arn`. Do not "
+    "apply this repair to another target, consumer, field, or value type. "
+    + _LAMBDA_API_GATEWAY_V2_UNKNOWN_REFERENCE_OUTPUT_GUIDANCE
+)
 _API_GATEWAY_UNKNOWN_REFERENCE_OUTPUT_GUIDANCE = (
     "Exact API Gateway v2 repair: add an output entry with `name: id` and "
     "`value_type: resource_name` to the existing `aws_apigatewayv2_api`. For every "
@@ -670,6 +689,8 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     + _SECURITY_GROUP_RDS_UNKNOWN_REFERENCE_OUTPUT_PRIORITY
     + " "
     + _IAM_ROLE_LAMBDA_UNKNOWN_REFERENCE_OUTPUT_PRIORITY
+    + " "
+    + _LAMBDA_API_GATEWAY_V2_UNKNOWN_REFERENCE_OUTPUT_PRIORITY
     + " "
     + _API_GATEWAY_UNKNOWN_REFERENCE_OUTPUT_PRIORITY
     + " "
@@ -805,6 +826,8 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     + " "
     + _IAM_ROLE_LAMBDA_UNKNOWN_REFERENCE_OUTPUT_PRIORITY
     + " "
+    + _LAMBDA_API_GATEWAY_V2_UNKNOWN_REFERENCE_OUTPUT_PRIORITY
+    + " "
     "Correct the stated graph, reference, health, event-binding, or cost-target issue without "
     "weakening customer requirements or inventing resource IDs. Correct those issues using the "
     "original approved_plan and trusted generation "
@@ -831,7 +854,7 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "service. If unsupported_resource_types is present, those labels identify rejected proposal "
     "types; use a supported type only when it meets the same explicit requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v98"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v99"
 
 
 _NOVA_HEALTH_ASSERTION_SCHEMA_FIELDS: dict[str, dict[str, dict[str, Any]]] = {
@@ -2108,6 +2131,7 @@ class NovaTerraformGenerationFailed(ModelGatewayUnavailable):
                 "api_id",
                 "rest_api_id",
                 "lambda_execution_role",
+                "lambda_integration_uri",
                 "rds_vpc_security_group_ids",
                 "other",
             }:
@@ -2655,6 +2679,15 @@ def _sanitize_pydantic_feedback(
                 == "lambda_execution_role"
             ):
                 entry["guidance"] = _IAM_ROLE_LAMBDA_UNKNOWN_REFERENCE_OUTPUT_GUIDANCE
+            elif (
+                reference_categories.get("target_resource_type") == "aws_lambda_function"
+                and reference_categories.get("consumer_resource_type")
+                == "aws_apigatewayv2_integration"
+                and reference_categories.get("reference_field_category")
+                == "lambda_integration_uri"
+                and reference_categories.get("reference_value_type_category") == "aws_arn"
+            ):
+                entry["guidance"] = _LAMBDA_API_GATEWAY_V2_UNKNOWN_REFERENCE_OUTPUT_GUIDANCE
             elif "target_resource_category" in reference_categories and (
                 "declared_output_type_categories" not in reference_categories
             ):
@@ -3006,6 +3039,13 @@ def _unknown_reference_output_categories(output: Any) -> dict[str, str]:
                 and arguments.get("role") is reference
             ):
                 categories["reference_field_category"] = "lambda_execution_role"
+            elif (
+                target_type == "aws_lambda_function"
+                and consumer_type == "aws_apigatewayv2_integration"
+                and reference_path == ("integration_uri",)
+                and reference.get("value_type") == "aws_arn"
+            ):
+                categories["reference_field_category"] = "lambda_integration_uri"
             else:
                 categories["reference_field_category"] = "other"
             if output_categories:
