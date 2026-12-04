@@ -32,22 +32,23 @@ Add narrowly scoped, schema-checked guidance for this exact graph edge: declare 
 - [x] Require `outputs: [{name: "invoke_arn", value_type: "aws_arn"}]` on the existing Lambda and an exact typed reference from the existing integration; keep provider-schema validation authoritative.
 - [x] Advance the Nova prompt contract to v99 and add regression coverage for repair plus nonmatching fields and value-free diagnostics.
 - [x] Record the v98 preflight and hosted failure in `docs/test/test650.md`.
-- [ ] Use required GitHub CI only; run no local tests.
+- [x] Use required GitHub CI only; run no local tests.
 - [ ] After merge and protected exact-SHA release, run read-only preflight and at most one fresh v99 hosted plan-only request.
 
 ## Acceptance criteria
 
-- The exact diagnosed Lambda/API Gateway v2 pair receives bounded, value-free guidance to use provider-confirmed `invoke_arn` as `aws_arn`. — Implemented; CI pending
-- Other resource pairs and reference fields do not receive the special repair. — Implemented; CI pending
-- Provider-schema validation remains authoritative and rejects unsupported output paths. — Existing validator remains unchanged; CI pending
-- Prompt identity advances to v99 and GitHub CI passes on the final head. — Prompt and regression coverage implemented; CI pending
+- The exact diagnosed Lambda/API Gateway v2 pair receives bounded, value-free guidance to use provider-confirmed `invoke_arn` as `aws_arn`. — Implemented; CI passed
+- Other resource pairs and reference fields do not receive the special repair. — Implemented; CI passed
+- Provider-schema validation remains authoritative and rejects unsupported output paths. — Existing validator remains unchanged; CI passed
+- Prompt identity advances to v99 and GitHub CI passes on the final head. — CI run `47269659924` passed all seven jobs on `12edffda458aa6e4809fa59ff4617a5bc3439ad2`
 - One fresh v99 hosted plan-only request follows merged CI, protected deployment, and clean read-only preflight. — Pending
 - No local test suite runs. No customer plan approval, apply, or destroy occurs. — Required boundary
 
 ## Tests / validation performed
 
 - `docs/test/test650.md` records the v98 preflight and terminal hosted result.
-- GitHub CI run `47268954280` on initial implementation head `52859c7d` found the missing required ticket heading, two stale v98 fixture expectations, a test ID changed by normalization, and a wrong-field regression case that activated credential validation. These findings are corrected in the current candidate; final-head CI is pending.
+- GitHub CI run `47268954280` on initial implementation head `52859c7d` found the missing required ticket heading, two stale v98 fixture expectations, a test ID changed by normalization, and a wrong-field regression case that activated credential validation. These findings are corrected in the current candidate.
+- Final-head GitHub CI run `47269659924` passed docs-conventions, cloud-contracts, local-e2e, policy, Python, secrets, and supply-chain on `12edffda458aa6e4809fa59ff4617a5bc3439ad2`.
 - No local tests have been run. Required PR checks are pending.
 
 ## Evidence files produced
@@ -57,7 +58,7 @@ Add narrowly scoped, schema-checked guidance for this exact graph edge: declare 
 
 ## Acceptance status
 
-- v99 implementation and regression coverage are in place; final-head GitHub CI is pending.
+- v99 implementation and regression coverage are in place; final-head GitHub CI run `47269659924` passed 7/7.
 - The v99 hosted acceptance gate remains pending merge, protected deployment, and clean preflight.
 - Customer approval/apply/destroy boundaries remain unchanged.
 

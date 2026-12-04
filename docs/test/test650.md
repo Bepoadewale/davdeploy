@@ -47,7 +47,7 @@ AWS region: `us-east-1`
 
 ## Candidate changes
 
-PR #650 classifies only the `aws_lambda_function.invoke_arn` reference consumed by an existing `aws_apigatewayv2_integration.integration_uri`, adds exact-pair repair guidance, and advances the prompt contract to v99. The initialized provider schema remains the final authority. Regression coverage checks the exact repair, the nonmatching `credentials_arn` field, value-free feedback, and the v99 identity. No local tests were run; GitHub CI is pending.
+PR #650 classifies only the `aws_lambda_function.invoke_arn` reference consumed by an existing `aws_apigatewayv2_integration.integration_uri`, adds exact-pair repair guidance, and advances the prompt contract to v99. The initialized provider schema remains the final authority. Regression coverage checks the exact repair, a nonmatching integration field, value-free feedback, and the v99 identity. No local tests were run. GitHub CI run `47269659924` passed all seven jobs on commit `12edffda458aa6e4809fa59ff4617a5bc3439ad2`.
 
 ## Resources created
 
