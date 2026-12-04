@@ -52,6 +52,7 @@ Hosted v97 run `950f11f4-1c14-475d-a2b9-b3f53d05af66` passed post-release prefli
 
 - No local tests were run, per owner instruction.
 - Baseline v97 hosted result: run `950f11f4-1c14-475d-a2b9-b3f53d05af66`, failed `proposal_invalid`; safe feedback reports `resources[*].resource_id` pattern mismatch. No artifact or plan was produced.
+- Initial PR CI run `47260305672` failed Ruff import ordering in the new test imports; GitHub `local-e2e` stopped at lint for the same issue. Docs, policy, secrets, supply-chain, and cloud-contract checks passed. Corrected on this PR; no local tests were run.
 - Required GitHub CI will validate the PR head.
 
 ## Evidence files produced
