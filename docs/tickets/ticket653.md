@@ -77,8 +77,10 @@ the initialized provider-schema, typed-reference, and policy validation gates.
 ## Acceptance status
 
 - [x] Exact typed normalizer and regression coverage are implemented.
-- [ ] Final-head PR checks and merged-main CI pass.
-- [ ] Protected v102 release and one clean-preflight hosted request complete.
+- [x] Final-head PR checks and merged-main CI pass (runs `47311345023` and
+      `47312097119`, 7/7 each).
+- [x] Protected v102 release and one clean-preflight hosted request completed;
+      its terminal failure is recorded for the next candidate.
 - [x] Customer approval, apply, destroy, and workload mutation remain outside
   the scope of this candidate.
 
@@ -102,8 +104,16 @@ the initialized provider-schema, typed-reference, and policy validation gates.
 - Added `docs/test/test653.md` with the v101 failure, exact release and
   preflight evidence, and v102 implementation notes.
 - `git diff --check` passed. No local tests were run.
-- Final-head required GitHub Actions, merged-main CI, protected v102 release,
-  and one clean-preflight hosted acceptance request remain pending.
+- Final-head and merged-main CI passed 7/7. Protected exact-main plan
+  `47312906428` succeeded with 0 additions, 8 updates, 0 destroys, and one
+  existing Nova plan-role inline-policy drift. Its v2 KMS-encrypted manifest
+  matches the exact merge SHA/run/attempt/root; raw plan/state bytes were not
+  read.
+- Exact saved-plan apply `47313980423` succeeded after approving its exact
+  `terraform-apply` environment gate. Apply verification, fresh read-only
+  preflight, and the single v102 hosted request completed. The hosted request
+  failed with bounded RDS password and missing rationale findings; detailed
+  evidence is in `docs/test/test653.md`.
 
 ## Boundaries
 

@@ -6,7 +6,7 @@ Execution type: Hosted Nova plan-only acceptance; no customer AWS workload apply
 
 Customer repository: `Bepoadewale/fitness-backend` synthetic acceptance project
 
-Commit: deployed control-plane SHA `e6c940a85e734b712f07ad4bf53f2b4b97b6f7ac`; v102 candidate is under PR #653
+Commit: v102 control-plane merge SHA `5710cc7ca74ec6f8121606bf7541be14fafbcdd4`
 
 AWS account: `654654474502`
 
@@ -58,21 +58,52 @@ AWS region: `us-east-1`
   consumer as API, and reference field as `lambda_integration_uri`. No artifact
   or proposal hash was produced.
 
+### v102 release, preflight, and hosted result
+
+- PR #653 merged as `5710cc7ca74ec6f8121606bf7541be14fafbcdd4` after the
+  corrected final-head CI run `47311345023` and merged-main CI run
+  `47312097119` each passed all seven checks.
+- Protected plan `47312906428` and saved-plan apply `47313980423` succeeded on
+  that exact merge SHA. Terraform reported 0 added, 8 changed, and 0 destroyed;
+  database migrations completed successfully. The exact KMS-encrypted release
+  ZIP matched all six deployed Lambda CodeSha values. All six were
+  Active/Successful, and `/healthz` returned
+  `{"status":"ok","product":"davdeploy"}`.
+- Fresh read-only preflight confirmed the Nova model and plan runner enabled,
+  hosted certification disabled, the US Nova 2 Lite profile ACTIVE, both exact
+  profile IAM invoke actions allowed, quotas of 2,000 requests/minute and
+  8,000,000 tokens/minute, and zero API Lambda errors or throttles in the
+  sampled hour. The customer connection remained VERIFIED / PROFILE_VERIFIED,
+  with no credentials stored and no deployment permission. The source plan was
+  still `APPROVAL_REQUIRED`; all 100 existing runs were terminal.
+- Review revision `4efad11c-700f-4487-9e67-6d07449bc09c` was submitted with
+  the expected content digest, no decision, and `UNEXECUTED_APPROVAL_ONLY`.
+- Exactly one v102 hosted request was made: run
+  `81a662dd-f5cb-4bd5-a032-8ea3375b6747`, idempotency key
+  `nova-v102-f51c7565-c427-4b32-8437-d7b34b1eccae`. It reached terminal
+  `FAILED` / `NOVA_GENERATION_FAILED`, failure `proposal_invalid`, prompt
+  `terraform-nova2-contract-v102`, 5 attempts / 4 retries, 70,628 input
+  tokens, 12,964 output tokens, 65,981 ms, estimated cost unavailable.
+- Bounded feedback contained `credential_value` at an RDS cluster password
+  argument, plus two missing `resources[*].rationale` fields. No artifact or
+  proposal hash was produced. The v101 Lambda integration diagnostic did not
+  appear in this terminal feedback; no raw model output was read.
+
 ## Teardown
 
-- No teardown was needed because the hosted request produced no artifact or
+- No teardown was needed: neither hosted request produced an artifact or
   customer workload resources.
 
 ## Final boundary
 
-- The hosted request was not replayed. No customer plan was approved, applied,
+- Neither hosted request was replayed. No customer plan was approved, applied,
   or destroyed; no customer workload resources were created.
 - No raw model output, customer payload, credentials, signed URLs, saved-plan
   bytes, or Terraform state were accessed. No local test suite was run.
-- v102 must retain strict typed-reference and initialized provider-schema
-  validation. If its one hosted request produces a valid review-only artifact,
-  inspect only the safe artifact summary and stop at the customer decision
-  boundary.
+- Future candidates must retain strict typed-reference and initialized
+  provider-schema validation. If a hosted request produces a valid review-only
+  artifact, inspect only the safe artifact summary and stop at the customer
+  decision boundary.
 
 ## v102 implementation and validation
 
@@ -90,5 +121,19 @@ AWS region: `us-east-1`
   contracts, secrets, and supply-chain checks. Python and local-e2e found two
   test fixtures that still expected prompt version v101; both expectations
   were corrected before the next final-head run.
-- No local test suite was run. Required GitHub Actions checks and the v102
-  hosted acceptance request are pending on the corrected final head.
+- Corrected final-head CI run `47311345023` passed all seven required checks.
+  PR #653 merged to main at `5710cc7ca74ec6f8121606bf7541be14fafbcdd4`;
+  merged-main CI run `47312097119` also passed all seven checks.
+- Protected exact-main v102 plan run `47312906428` succeeded: complete,
+  applyable, no errors; 0 additions, 8 updates, 0 destroys/replacements; one
+  pre-existing `aws_iam_role.nova_plan_only[0]` inline-policy drift; eight
+  outputs were no-op. Its v2 manifest matched merge SHA
+  `5710cc7ca74ec6f8121606bf7541be14fafbcdd4`, run `47312906428`, attempt 1,
+  production, and `infrastructure/terraform/serverless-control-plane`.
+  Manifest and plan were KMS-encrypted under
+  `05e9ba01-576f-45a7-85a2-cf53d59a52c5`; raw plan/state bytes were not read.
+- Exact saved-plan apply run `47313980423` is active under its single watcher.
+  Its `terraform-apply` environment approval was granted for the verified
+  saved plan; apply result is pending.
+- No local test suite was run. Apply verification, fresh read-only preflight,
+  and the v102 hosted acceptance request remain pending.
