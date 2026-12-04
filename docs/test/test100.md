@@ -3,7 +3,8 @@
 Date: 2026-12-04
 Execution type: Hosted production generation diagnostic; review-only request
 Customer workload mutation: None
-Commit: `d2fdfb53`
+Implementation: `d2fdfb53`
+Regression tests: `549ed17e`
 
 ## Finding
 
@@ -24,7 +25,7 @@ database value, and rejection of an invalid database operation.
 ## Verification
 
 - No local test suite was run.
-- `git diff --check` passed before documentation was added.
+- `git diff --check` passed after the implementation and regression tests were added.
 - GitHub pull request checks are pending; record their run and results here before merge.
 - No new hosted model request has been sent. Send at most one after this fix passes CI, merges,
   deploys through the protected control-plane workflow, and the read-only preflight passes.
