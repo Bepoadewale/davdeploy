@@ -54,8 +54,8 @@ weakening typed validation, or changing the review-only boundary.
 
 ## Acceptance status
 
-Implementation and regression coverage are present. Exact head `a51422e4` passed all eight required
-checks in run `47423553380`; a final evidence-complete head still needs its own green run. Hosted
+Implementation and regression coverage are present. The code head passed all eight required checks
+in run `47423553380`; the evidence-complete follow-up is undergoing its own check run. Hosted
 generation behavior remains unverified.
 
 ## Tests / validation performed
@@ -73,6 +73,9 @@ generation behavior remains unverified.
   Python, local end-to-end, cloud contracts, policy, secrets, supply chain, and Terraform security.
   Python reported 2,345 passed with one existing Starlette deprecation warning; `pip-audit` reported
   no known vulnerabilities. This did not exercise a new hosted Nova generation request.
+- Run `47425300272` on exact evidence head `076e9d21` passed all eight required checks, including
+  docs conventions, Python, local end-to-end, cloud contracts, policy, secrets, supply chain, and
+  Terraform security. Python and security scan details are recorded in `docs/test/test662.md`.
 - Hosted acceptance run `46b35c73-8f67-4cf7-baaf-e39188db2095` failed before proposal creation with
   four `missing` findings at `resources[*].rationale`; sanitized evidence is recorded in
   `docs/test/test662.md`.

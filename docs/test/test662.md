@@ -3,7 +3,7 @@
 Date: 2026-12-04
 Execution type: Hosted production generation diagnostic; review-only request
 Customer repository: None; DavDeploy control plane only
-Commit: Implementation/evidence candidate `a51422e4`; final evidence-complete head pending
+Commit: Code head `a51422e4`; evidence head `076e9d21`; final evidence update pending
 AWS account: 654654474502
 AWS region: us-east-1
 
@@ -48,6 +48,8 @@ AWS region: us-east-1
   Python reported 2,345 passed, one existing Starlette deprecation warning, and no known
   vulnerabilities from `pip-audit`. No local test suite was run.
 - Evidence link: https://github.com/Bepoadewale/davdeploy/actions/runs/47423553380
+- Run `47425300272` on exact evidence head `076e9d21` also passed all eight required checks.
+- Evidence link: https://github.com/Bepoadewale/davdeploy/actions/runs/47425300272
 
 ## Teardown
 
