@@ -49,7 +49,7 @@ The one v106 hosted request failed terminally with the exact safe category `unkn
 - `git diff --check` passed after the implementation edits.
 - No local test suite or direct Bedrock probe was run.
 - First final-head CI run `47374093140` passed seven jobs; `cloud-contracts` failed before linting because TFLint's unauthenticated GitHub release metadata request hit the shared-runner API rate limit (HTTP 403). This was CI setup, not a Terraform lint finding. The init step now receives the workflow's read-only `GITHUB_TOKEN`, following TFLint's documented rate-limit guidance.
-- Record the retry/final-head and merged-main CI run IDs and outcomes here before review-ready.
+- Final-head PR run `47375783892` passed all eight checks on implementation commit `59f2253f` (Python, docs conventions, policy, secrets, Cloud Contracts, local end-to-end, supply-chain, and Terraform security). This ticket evidence update requires a final-head rerun; record that run in the PR verification report before review-ready. Record the merged-main CI result in the hosted acceptance ledger after merge.
 
 ## Evidence files produced
 
