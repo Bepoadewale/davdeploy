@@ -1097,7 +1097,7 @@ def test_nova_health_assertion_normalizer_drops_database_operation_from_other_ki
         "trusted_generation_context": {"context_digest": "a" * 64, "region": "us-east-1"}
     }
     output = proposal(None, context)
-    output["resources"][0]["resource_type"] = "aws_acm_certificate"
+    output["resources"][0]["resource_type"] = "aws_route53_record"
     output["health_assertions"] = [
         {
             "kind": "tls_certificate",
