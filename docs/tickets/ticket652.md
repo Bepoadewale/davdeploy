@@ -55,7 +55,8 @@ Advance the next candidate with precise value-free mismatch diagnostics and fixe
 - No local test suite was run, per the active Nova owner preference.
 - `git diff --check` passed.
 - Initial PR run `47298433633` found missing documentation markers; the ticket and evidence file were corrected.
-- Follow-up PR run `47298697774` passed docs conventions, policy, cloud contracts, secrets, and supply chain, but Python and local-e2e stopped at Ruff `F821` for the new fixed-guidance test import. The import is corrected; required checks are running again on the next head.
+- PR run `47298697774` passed docs conventions, policy, cloud contracts, secrets, and supply chain; Python and local-e2e stopped at Ruff `F821` for a missing fixed-guidance test import. That import was added.
+- PR run `47299538239` passed docs conventions, policy, cloud contracts, secrets, and supply chain; Python and local-e2e found three test expectation issues: an assertion requiring normalized input where the test intentionally passed none, combined guidance taking precedence when test rationales were missing, and exact expected feedback omitting the new safe categories. Those expectations are corrected; final-head checks are pending.
 
 ## Evidence files produced
 

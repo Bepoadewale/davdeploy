@@ -599,7 +599,6 @@ def test_combined_rds_output_rationale_and_unclassified_wrapper_feedback_is_comp
     ]
     wrapper = next(item for item in feedback if item.get("field") == "proposal")
     assert unsupported["guidance"] == _RESOURCE_OUTPUT_GUIDANCE
-    assert unsupported["secret_output_issue_categories"] == ["secret_output_name_unsupported"]
     assert len(rationales) == 2
     assert wrapper["issue"] == "proposal_field_extra_unclassified"
     assert wrapper["guidance"] == _COMBINED_RDS_OUTPUT_AND_PROPOSAL_REPAIR_GUIDANCE
@@ -1265,16 +1264,23 @@ def test_nova_secret_binding_diagnostic_categories_survive_safe_failure_sanitiza
 def test_nova_secret_binding_reports_all_resource_type_mismatches_with_fixed_guidance():
     sample = {
         "resources": [
-            {"resource_id": "db-private-id", "resource_type": "aws_db_instance", "arguments": {}},
+            {
+                "resource_id": "db-private-id",
+                "resource_type": "aws_db_instance",
+                "arguments": {},
+                "rationale": "Database resource for the test.",
+            },
             {
                 "resource_id": "lambda-private-id",
                 "resource_type": "aws_iam_role_policy",
                 "arguments": {},
+                "rationale": "Lambda resource for the test.",
             },
             {
                 "resource_id": "policy-private-id",
                 "resource_type": "aws_iam_policy",
                 "arguments": {},
+                "rationale": "Policy resource for the test.",
             },
         ],
         "managed_rds_secret_consumers": [
@@ -3607,12 +3613,19 @@ def test_resource_level_value_errors_receive_fixed_safe_guidance(resource_update
         assert "db_secret" not in str(feedback)
         assert "private-value" not in str(feedback)
     else:
-        assert feedback[0] == {
+        expected_feedback = {
             "code": "value_error",
             "field": "resources[*]",
             "issue": issue,
             "guidance": guidance,
         }
+        if issue == "unsupported_secret_output":
+            expected_feedback["secret_output_issue_categories"] = [
+                "secret_output_managed_password_not_enabled",
+                "secret_output_name_unsupported",
+                "secret_output_resource_type_unsupported",
+            ]
+        assert feedback[0] == expected_feedback
 
 
 @pytest.mark.parametrize(
