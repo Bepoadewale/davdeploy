@@ -6,7 +6,7 @@ Execution type: hosted Nova plan-only acceptance; no customer AWS workload apply
 
 Customer repository: `Bepoadewale/fitness-backend` synthetic acceptance project
 
-Candidate: PR #660; implementation commit pending final CI
+Commit: `f910a5b1414e53cb2f7f2b6fac490057881fb943` (PR #660 candidate)
 
 AWS account: `654654474502`
 
@@ -19,10 +19,12 @@ AWS region: `us-east-1`
 ## Commands executed
 
 - `git diff --check` — pending.
-- No local test suite or direct Bedrock probe. Regression coverage will run through required GitHub Actions.
+- No local test suite or direct Bedrock probe. Regression coverage runs through required GitHub Actions.
 - v107 run `dd9b4b9d-86f1-4a9b-9359-eb08e293c066` was observed through the authenticated product API. It terminated `FAILED` / `NOVA_GENERATION_FAILED` / `proposal_invalid`, prompt `terraform-nova2-contract-v107`, five attempts and four retries, 72,870 input tokens, 12,979 output tokens, and 71,748 ms. Cost was unavailable.
 
 ## Observed result
+
+- Initial PR CI run `47390120225` had five passes, including cloud contracts, and three failures: docs conventions required the `Commit:` marker (fixed in the current head); the Python suite had 2,342 passes and one unrelated FastAPI telemetry `get_logger` signature failure in the CORS test; local end-to-end smoke reported that the hosted executor did not become ready. The latter two require confirmation on the corrected head before they are classified as transient or broader blockers.
 
 - v107 produced no artifact or proposal hash and performed no customer workload action.
 - Safe feedback identified an unknown output on an `aws_iam_role` to `aws_iam_role_policy.arguments.role` edge, with `resource_name` reference type and declared output type `aws_arn`.

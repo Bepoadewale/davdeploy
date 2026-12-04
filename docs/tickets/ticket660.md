@@ -27,6 +27,7 @@ The single hosted v107 request failed terminally with `unknown_reference_output`
 - [ ] Advance the prompt version and update relevant fixtures only if behavior or model guidance changes.
 - [x] Record v107 terminal evidence and create the v108 hosted acceptance record in `docs/test/test660.md`.
 - [ ] Pass all required GitHub Actions checks on the final PR head and merged `main`.
+- [x] Fix the first docs-conventions failure by adding the required `Commit:` marker.
 - [ ] Deploy the exact merged control-plane SHA, perform the read-only preflight, and send at most one fresh hosted plan-only request.
 
 ## Acceptance criteria
@@ -39,13 +40,13 @@ The single hosted v107 request failed terminally with `unknown_reference_output`
 
 ## Acceptance status
 
-- Implementation is ready for hosted CI; no local test suite was run.
+- Implementation is in CI; no local test suite was run. The first CI run exposed one required docs marker and unrelated Python telemetry and executor-readiness failures; corrected-head CI will determine whether those two failures recur.
 - Hosted acceptance is pending exact-head CI, merge, protected control-plane release, and read-only preflight.
 
 ## Tests / validation performed
 
-- `git diff --check` — pending.
-- Regression coverage added but not executed locally under the active Nova owner preference. GitHub Actions is the validation gate.
+- `git diff --check` — passed.
+- Regression coverage added but not executed locally under the active Nova owner preference. First PR run `47390120225` failed: docs marker corrected; Python suite 2,342 passed / 1 failed on FastAPI telemetry logger signature; local end-to-end failed because the executor did not become ready; all other completed jobs passed. Corrected-head GitHub Actions is the validation gate.
 
 ## Evidence files produced
 
