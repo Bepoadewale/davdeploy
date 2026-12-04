@@ -474,7 +474,7 @@ def normalize_iam_role_policy_name_reference(output: Any) -> Any:
 
     Repair only a complete ``resource_name`` reference at an existing
     ``aws_iam_role_policy.arguments.role`` targeting an existing
-    ``aws_iam_role`` with a literal name and an existing ARN output. Preserve
+    ``aws_iam_role`` with a literal name. Preserve
     the exact resource IDs and all other proposal data; ambiguous or malformed
     graphs remain unchanged for strict validation.
     """
@@ -522,17 +522,6 @@ def normalize_iam_role_policy_name_reference(output: Any) -> Any:
             continue
         outputs = target.get("outputs", [])
         if not isinstance(outputs, list) or any(not isinstance(item, dict) for item in outputs):
-            continue
-        arn_outputs = [
-            item for item in outputs
-            if item.get("name") == "arn"
-        ]
-        if (
-            not arn_outputs
-            or len(arn_outputs) != 1
-            or arn_outputs[0].get("value_type") != "aws_arn"
-            or arn_outputs[0].get("sensitive", False) is True
-        ):
             continue
         name_outputs = [item for item in outputs if item.get("name") == "name"]
         if name_outputs and (

@@ -9,17 +9,18 @@ The single hosted v105 request failed terminally with a typed reference from an 
 
 ## Current repo state
 
-- Main includes v105 merge SHA `61b97f339a7f454b6b4ad1ac649c570d29f31062`; its exact-head CI, merged-main CI, protected control-plane release, and one hosted v105 request are complete.
-- v105 run `7852f9f3-42c8-4c2a-a57a-3d9acdb3a694` is terminal `proposal_invalid`, no artifact or proposal hash, and must not be replayed.
-- Safe failure evidence is recorded in `docs/test/test657.md`; no customer approval or workload action occurred.
-- This is a draft bootstrap PR; no v106 hosted request has been sent.
+- PR #658 merged as `a9bb77518183e9c08755270d1972bee967a00426`; final PR CI `47364740415` and merged-main CI `47366170121` passed all eight jobs.
+- Protected control-plane plan `47367138678` and exact saved-plan apply `47368572297` completed for that merge SHA. Apply changed 8 resources in place, created/deleted none, and completed database migrations.
+- Exactly one v106 hosted request ran: `0c4e2d5a-82b4-44a2-9e28-572edf9c22fb`; it failed terminally with `proposal_invalid` and must not be replayed.
+- Safe failure evidence is recorded in `docs/test/test658.md`. No artifact, proposal hash, customer decision, or workload action occurred.
 
 ## Research / references used
 
 - [AWS provider 5.100 `aws_iam_role` resource](https://registry.terraform.io/providers/hashicorp/aws/5.100.0/docs/resources/iam_role) lists `name` and `arn` as exported attributes.
 - [AWS provider 5.100 `aws_iam_role_policy` resource](https://registry.terraform.io/providers/hashicorp/aws/5.100.0/docs/resources/iam_role_policy) documents the inline policy resource and its role identity.
 - Existing `_IAM_ROLE_REFERENCE_GUIDANCE` already states that an inline policy references the role's `name` with `resource_name`; a narrowly typed normalizer can enforce that exact edge before strict validation.
-- v105's redacted feedback includes `target_resource_type=aws_iam_role`, `consumer_resource_type=aws_iam_role_policy`, `reference_field_category=other`, `reference_value_type_category=resource_name`, and `declared_output_type_categories=aws_arn`.
+- v105's feedback classified the field as `other`; v106 precisely classified it as `iam_role_policy_role`, with target `aws_iam_role`, consumer `aws_iam_role_policy`, reference type `resource_name`, and declared output type `aws_arn`.
+- v106 did not retain output names or model output, so the precise failed normalization precondition is unknown. The v106 normalizer required an existing correctly typed ARN output even though the inline policy role edge consumes the provider-computed role `name`; v107 removes this unnecessary prerequisite and records value-free name-argument/output eligibility categories.
 
 ## Work planned for the PR
 
@@ -27,9 +28,9 @@ The single hosted v105 request failed terminally with a typed reference from an 
 - [x] Add safe exact field categorization and fixed repair guidance for this relation without exposing IDs, output names, argument values, or model output.
 - [x] Add positive and negative regression coverage for the exact edge and malformed, ambiguous, or unrelated references.
 - [x] Advance the prompt contract to v106 and update current-version fixtures.
-- [x] Record v105's terminal failure in `docs/test/test657.md`; add v106 evidence in `docs/test/test658.md`.
-- [ ] Required GitHub Actions pass on the final documentation-updated PR head and merged `main`.
-- [ ] Deploy the exact merged control-plane SHA and perform fresh read-only preflight before at most one v106 hosted plan-only request.
+- [x] Record v105 and v106 terminal failures, exact release/preflight evidence, and the safe feedback categories.
+- [x] Final PR-head CI, merged-main CI, protected control-plane release, and one v106 hosted request are complete.
+- [x] Batch the v106 safe finding into v107 PR #659; do not replay v106.
 
 ## Acceptance criteria
 
@@ -42,8 +43,8 @@ The single hosted v105 request failed terminally with a typed reference from an 
 ## Acceptance status
 
 - v105's terminal failure and safe categories are documented; it will not be replayed.
-- v106 code and regression coverage are pending.
-- No v106 hosted request has been sent.
+- v106 is terminally failed; its single request will not be replayed.
+- v107 follow-up PR #659 removes the unnecessary ARN-output prerequisite and adds safe eligibility categories.
 
 ## Tests / validation performed
 
@@ -53,7 +54,7 @@ The single hosted v105 request failed terminally with a typed reference from an 
 - CI run `47358964126`: six jobs passed; Python and local E2E reached the full test suite and found four regression-fixture issues (invalid hyphenated output labels, a nonexistent request attribute, and an assertion against a sanitized field omitted for the invalid label). The fixtures were corrected to use valid but undeclared output paths and the supplied source revision.
 - CI run `47360337423`: six jobs passed; Python and local E2E found the same final test assertion treating arbitrary resource arguments as an attribute model instead of a dictionary. The assertion was corrected to check the full typed-reference dictionary.
 - Code-head CI run `47361573603` passed all eight jobs: Python (2,342 passed; one existing Starlette/httpx deprecation warning), local E2E, cloud contracts, docs conventions, policy, secrets, supply chain, and Terraform security. `pip-audit` reported no known vulnerabilities and noted the local `davdeploy` package is not published on PyPI. The PR description records required checks for the exact current head; merged-main CI remains pending.
-- Record the final updated-head and merged-main run IDs and outcomes here before review-ready.
+- No local test suite was run; CI and hosted evidence are linked above and in `docs/test/test658.md`.
 
 ## Evidence files produced
 
@@ -62,8 +63,8 @@ The single hosted v105 request failed terminally with a typed reference from an 
 
 ## Boundaries
 
-Never replay v105 run `7852f9f3-42c8-4c2a-a57a-3d9acdb3a694`. Do not inspect or persist raw model output, customer prompt/payload, credentials, signed URLs, saved-plan bytes, or Terraform state. No customer workload approval, apply, or destroy. Stop at a valid review-only plan.
+Never replay v105 run `7852f9f3-42c8-4c2a-a57a-3d9acdb3a694` or v106 run `0c4e2d5a-82b4-44a2-9e28-572edf9c22fb`. Do not inspect or persist raw model output, customer prompt/payload, credentials, signed URLs, saved-plan bytes, or Terraform state. No customer workload approval, apply, or destroy. Stop at a valid review-only plan.
 
 ## Follow-up work
 
-Batch any bounded v106 diagnostics into the next candidate. If a valid review-only artifact is produced, stop at the customer decision boundary and do not approve or apply it.
+v107 candidate PR #659 batches the safe field diagnosis and provider-confirmed output fix. If a valid review-only artifact is produced, stop at the customer decision boundary and do not approve or apply it.

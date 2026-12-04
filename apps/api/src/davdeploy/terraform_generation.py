@@ -679,10 +679,12 @@ _IAM_ROLE_REFERENCE_GUIDANCE = (
 _IAM_ROLE_POLICY_NAME_REFERENCE_PRIORITY = (
     "For unknown_reference_output feedback, when the target type is `aws_iam_role`, the consumer "
     "type is `aws_iam_role_policy`, the reference field category is `iam_role_policy_role`, and "
-    "the reference value type is `resource_name`, repair only that exact edge using the existing "
-    "role's declared `name` output with `resource_name`. Do not use its ARN, a literal, or a new "
-    "resource. For other pairs or fields, preserve the graph and use only a provider-confirmed "
-    "output on the exact target. "
+    "the reference value type is `resource_name`, repair only that exact edge to the provider-computed "
+    "`name` output with `resource_name`. Add that output to the existing role when it is absent; "
+    "this repair does not require the proposal to declare the role's ARN output. Keep the exact "
+    "role resource ID and require its existing `arguments.name` to be one nonempty literal. Do not "
+    "use the ARN, a literal reference, a new resource, or a different edge. For other pairs or "
+    "fields, preserve the graph and use only a provider-confirmed output on the exact target. "
     + _IAM_ROLE_REFERENCE_GUIDANCE
 )
 _API_GATEWAY_UNKNOWN_REFERENCE_OUTPUT_PRIORITY = (
@@ -931,7 +933,7 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "service. If unsupported_resource_types is present, those labels identify rejected proposal "
     "types; use a supported type only when it meets the same explicit requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v106"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v107"
 
 
 _NOVA_HEALTH_ASSERTION_SCHEMA_FIELDS: dict[str, dict[str, dict[str, Any]]] = {
@@ -2871,7 +2873,7 @@ def _sanitize_pydantic_feedback(
                 and reference_categories.get("reference_field_category") == "iam_role_policy_role"
                 and reference_categories.get("reference_value_type_category") == "resource_name"
             ):
-                entry["guidance"] = _IAM_ROLE_REFERENCE_GUIDANCE
+                entry["guidance"] = _IAM_ROLE_POLICY_NAME_REFERENCE_PRIORITY
             elif (
                 reference_categories.get("target_resource_type") == "aws_security_group"
                 and reference_categories.get("consumer_resource_type") == "aws_rds_cluster"
@@ -3268,6 +3270,34 @@ def _unknown_reference_output_categories(output: Any) -> dict[str, str]:
                 and reference.get("value_type") == "resource_name"
             ):
                 categories["reference_field_category"] = "iam_role_policy_role"
+                target_arguments = target.get("arguments")
+                role_name = (
+                    target_arguments.get("name")
+                    if isinstance(target_arguments, dict)
+                    else None
+                )
+                categories["iam_role_name_argument_category"] = (
+                    "nonempty_string"
+                    if isinstance(role_name, str) and role_name
+                    else "missing_or_nonstring"
+                )
+                target_outputs = target.get("outputs", [])
+                if not isinstance(target_outputs, list) or any(
+                    not isinstance(item, dict) for item in target_outputs
+                ):
+                    categories["iam_role_name_output_category"] = "malformed"
+                else:
+                    name_outputs = [item for item in target_outputs if item.get("name") == "name"]
+                    if not name_outputs:
+                        categories["iam_role_name_output_category"] = "absent"
+                    elif (
+                        len(name_outputs) == 1
+                        and name_outputs[0].get("value_type") == "resource_name"
+                        and name_outputs[0].get("sensitive", False) is not True
+                    ):
+                        categories["iam_role_name_output_category"] = "valid"
+                    else:
+                        categories["iam_role_name_output_category"] = "invalid_or_ambiguous"
             else:
                 categories["reference_field_category"] = "other"
             if output_categories:
