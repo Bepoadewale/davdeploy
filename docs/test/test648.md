@@ -24,11 +24,20 @@ AWS region: `us-east-1`
 
 ## Candidate changes
 
-PR #648 adds safe canonicalization for opaque non-sensitive resource IDs and rewrites exact graph references. Final-head CI, deployment, preflight, and the single v97 hosted result will be recorded here when complete.
+PR #648 adds safe canonicalization for opaque non-sensitive resource IDs and rewrites exact graph references. Its single v97 hosted request is recorded below.
+
+## Observed result — v97
+
+- Run: `950f11f4-1c14-475d-a2b9-b3f53d05af66`.
+- Terminal state: `FAILED`, error `NOVA_GENERATION_FAILED`, failure `proposal_invalid`.
+- Model/prompt: `us.amazon.nova-2-lite-v1:0`, `terraform-nova2-contract-v97`.
+- Attempts/retries: 5/4; 69,687 input tokens, 13,215 output tokens, 62,205 ms; cost unavailable.
+- Safe validation feedback again reported `string_pattern_mismatch` for `resources[*].resource_id`. No proposal hash, artifact, CodeBuild run, pricing, policy result, or Terraform plan was produced.
+- Post-release read-only preflight passed. No direct Bedrock probe was made.
 
 ## Resources created
 
-No AWS workload resources were created by the v96 request. v97 result pending.
+No AWS workload resources were created by either request.
 
 ## Teardown
 
@@ -36,4 +45,4 @@ No teardown was required. The customer review remains undecided and unexecuted.
 
 ## Final boundary
 
-No approval, apply, or destroy occurred. Stop at the customer decision boundary if the v97 run produces an inspectable plan.
+No approval, apply, or destroy occurred. The v97 request produced no inspectable plan.

@@ -19,7 +19,7 @@ _SAFE_SOURCE_RESOURCE_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,125}$")
 _OUTPUT_PATH = re.compile(GENERATED_OUTPUT_PATH_PATTERN)
 _LAMBDA_SECRET_ARN_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,62}_SECRET_ARN$")
 _SAFE_SOURCE_ID = re.compile(r"^[A-Za-z][A-Za-z0-9 _.-]{0,63}$")
-_MAX_SOURCE_RESOURCE_ID_LENGTH = 256
+_MAX_SOURCE_RESOURCE_ID_LENGTH = 16_384
 _SENSITIVE_SOURCE_ID = re.compile(
     r"(?i)(?:secret|password|credential|access.?key|session.?token|api.?token|arn)"
 )
@@ -44,21 +44,21 @@ def normalize_generated_resource_ids(output: Any) -> Any:
     if len(source_ids) != len(set(source_ids)):
         return output
     invalid_ids = [value for value in source_ids if not _RESOURCE_ID.fullmatch(value)]
-    if any(
-        len(value) > _MAX_SOURCE_RESOURCE_ID_LENGTH
-        or _SENSITIVE_SOURCE_ID.search(value)
-        or _ACCOUNT_NUMBER.search(value)
-        for value in invalid_ids
-    ):
+    if any(len(value) > _MAX_SOURCE_RESOURCE_ID_LENGTH for value in invalid_ids):
         return output
 
     valid_ids = {value for value in source_ids if _RESOURCE_ID.fullmatch(value)}
     # Slug ordinary labels. For unusual punctuation or non-ASCII text, use a
     # generic slug so untrusted model text never leaks into diagnostics or IDs.
-    slugs = {
-        value: _resource_id_slug(value) if _SAFE_SOURCE_ID.fullmatch(value) else "resource"
-        for value in invalid_ids
-    }
+    slugs = {}
+    for value in invalid_ids:
+        safe_label = (
+            len(value) <= 64
+            and _SAFE_SOURCE_ID.fullmatch(value)
+            and not _SENSITIVE_SOURCE_ID.search(value)
+            and not _ACCOUNT_NUMBER.search(value)
+        )
+        slugs[value] = _resource_id_slug(value) if safe_label else "resource"
     slug_counts: dict[str, int] = {}
     for slug in slugs.values():
         slug_counts[slug] = slug_counts.get(slug, 0) + 1
@@ -102,6 +102,22 @@ def normalize_generated_resource_ids(output: Any) -> Any:
             value = assumption["resource_id"]
             assumption["resource_id"] = mapping.get(value, value)
     return normalized
+
+
+def has_duplicate_generated_resource_ids(output: Any) -> bool:
+    """Detect ambiguous duplicate source IDs without returning any source value."""
+    if not isinstance(output, dict) or not isinstance(output.get("resources"), list):
+        return False
+    source_ids = [
+        resource.get("resource_id")
+        for resource in output["resources"]
+        if isinstance(resource, dict)
+    ]
+    if len(source_ids) != len(output["resources"]) or any(
+        not isinstance(value, str) for value in source_ids
+    ):
+        return False
+    return len(source_ids) != len(set(source_ids))
 
 
 def normalize_generated_resource_names(output: Any) -> Any:
