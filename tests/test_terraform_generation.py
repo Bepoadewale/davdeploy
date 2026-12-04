@@ -21,8 +21,8 @@ from davdeploy.model_gateway import (
     model_input_digest,
 )
 from davdeploy.nova_contract_generation import (
-    normalize_generated_resource_ids,
     normalize_lambda_apigatewayv2_invoke_arn_reference,
+    normalize_generated_resource_ids,
 )
 from davdeploy.nova_plan_access import SUPPORTED_PLAN_RESOURCE_TYPES
 from davdeploy.terraform_generation import (
@@ -58,8 +58,8 @@ from davdeploy.terraform_generation import (
     _PLAN_ACCESS_GUIDANCE,
     _PROPOSAL_EXTRA_CHILD_GUIDANCE,
     _RDS_SECRET_OUTPUT_AND_RESOURCE_COMPLETENESS_GUIDANCE,
-    _RESOURCE_CREDENTIAL_GUIDANCE,
     _RESOURCE_CREDENTIAL_CATEGORY_GUIDANCE,
+    _RESOURCE_CREDENTIAL_GUIDANCE,
     _RESOURCE_GRAPH_GUIDANCE,
     _RESOURCE_LIST_GUIDANCE,
     _RESOURCE_NAME_GUIDANCE,
@@ -775,6 +775,29 @@ def test_combined_resource_rationale_and_identifier_guidance_is_complete_and_val
     assert "nonempty `rationale`" in _COMBINED_RESOURCE_COMPLETENESS_AND_IDENTIFIERS_GUIDANCE
     assert "unique `resource_id`" in _COMBINED_RESOURCE_COMPLETENESS_AND_IDENTIFIERS_GUIDANCE
     assert "separate Terraform `name`" in _COMBINED_RESOURCE_COMPLETENESS_AND_IDENTIFIERS_GUIDANCE
+    failure = NovaTerraformGenerationFailed(
+        "safe failure",
+        attempt_count=5,
+        usage=ModelUsage(),
+        evidence=(),
+        validation_feedback=tuple(combined),
+    )
+    assert len(failure.validation_feedback) == 5
+    persisted_resource_feedback = [
+        item
+        for item in failure.validation_feedback
+        if item.get("field") in {
+            "resources[*].rationale",
+            "resources[*].name",
+            "resources[*].resource_id",
+        }
+    ]
+    assert len(persisted_resource_feedback) == 4
+    assert all(
+        item["guidance"] == _COMBINED_RESOURCE_COMPLETENESS_AND_IDENTIFIERS_GUIDANCE
+        for item in persisted_resource_feedback
+    )
+    assert private_marker not in repr(failure.validation_feedback)
 
 
 def test_rds_password_and_missing_rationales_share_one_fixed_repair_instruction():
@@ -833,29 +856,6 @@ def test_unrelated_credential_and_missing_rationale_keep_separate_guidance():
 
     assert combined[0]["guidance"] == _RESOURCE_CREDENTIAL_GUIDANCE
     assert combined[1]["guidance"] == _RESOURCE_REQUIRED_FIELD_GUIDANCE["rationale"]
-    failure = NovaTerraformGenerationFailed(
-        "safe failure",
-        attempt_count=5,
-        usage=ModelUsage(),
-        evidence=(),
-        validation_feedback=tuple(combined),
-    )
-    assert len(failure.validation_feedback) == 5
-    persisted_resource_feedback = [
-        item
-        for item in failure.validation_feedback
-        if item.get("field") in {
-            "resources[*].rationale",
-            "resources[*].name",
-            "resources[*].resource_id",
-        }
-    ]
-    assert len(persisted_resource_feedback) == 4
-    assert all(
-        item["guidance"] == _COMBINED_RESOURCE_COMPLETENESS_AND_IDENTIFIERS_GUIDANCE
-        for item in persisted_resource_feedback
-    )
-    assert private_marker not in repr(failure.validation_feedback)
 
 
 def test_duplicate_resource_ids_get_fixed_guidance_without_source_values():
