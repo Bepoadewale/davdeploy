@@ -90,6 +90,7 @@ from davdeploy.terraform_generation import (
     _is_canonical_feedback_path,
     _normalize_managed_rds_cluster_password,
     _normalize_nova_health_assertion_groups,
+    _normalize_nova_health_assertion_operations,
     _normalize_nova_managed_rds_secret_consumers,
     _nova_terraform_tool_schema,
     _prioritize_secret_reference_location_feedback,
@@ -1089,6 +1090,65 @@ def test_nova_health_assertion_groups_normalize_to_the_shared_typed_contract():
     assert proposal_result.health_assertions[0].kind == "event_processing"
     assert proposal_result.health_assertions[0].source_resource_id == "work-queue"
     assert "event_processing_assertions" not in normalized
+
+
+def test_nova_health_assertion_normalizer_drops_database_operation_from_other_kinds():
+    output = {
+        "health_assertions": [
+            {
+                "kind": "http_response",
+                "target_resource_id": "api-stage",
+                "description": "The health endpoint responds.",
+                "path": "/health",
+                "operation": "write_read_delete",
+            },
+            {
+                "kind": "event_processing",
+                "target_resource_id": "worker",
+                "source_resource_id": "queue",
+                "description": "A queued event is processed.",
+                "operation": "write_read_delete",
+            },
+        ]
+    }
+
+    normalized = _normalize_nova_health_assertion_operations(output)
+    proposal_result = GeneratedDeploymentProposal.model_validate(normalized)
+
+    assert normalized is not output
+    assert all("operation" not in item for item in normalized["health_assertions"])
+    assert proposal_result.health_assertions[0].path == "/health"
+    assert proposal_result.health_assertions[1].source_resource_id == "queue"
+    assert all("operation" in item for item in output["health_assertions"])
+
+
+def test_nova_health_operation_normalizer_preserves_database_operation():
+    valid = {
+        "health_assertions": [
+            {
+                "kind": "database_roundtrip",
+                "target_resource_id": "database",
+                "description": "A bounded database write/read/delete check succeeds.",
+                "operation": "write_read_delete",
+            }
+        ]
+    }
+    assert _normalize_nova_health_assertion_operations(valid) is valid
+    assert GeneratedDeploymentProposal.model_validate(valid).health_assertions[0].operation == (
+        "write_read_delete"
+    )
+
+    invalid = {
+        "health_assertions": [
+            {
+                **valid["health_assertions"][0],
+                "operation": "delete_all",
+            }
+        ]
+    }
+    assert _normalize_nova_health_assertion_operations(invalid) is invalid
+    with pytest.raises(ValidationError):
+        GeneratedDeploymentProposal.model_validate(invalid)
 
 
 def test_health_cleanup_is_deterministic_and_defaults_to_true():

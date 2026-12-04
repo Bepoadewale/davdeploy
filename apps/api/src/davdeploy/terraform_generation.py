@@ -1044,6 +1044,34 @@ def _normalize_nova_health_assertion_groups(output: Any) -> Any:
     return normalized
 
 
+def _normalize_nova_health_assertion_operations(output: Any) -> Any:
+    """Drop the database-only operation field from other assertion kinds."""
+    if not isinstance(output, dict):
+        return output
+    assertions = output.get("health_assertions")
+    if not isinstance(assertions, list):
+        return output
+    normalized_assertions = []
+    changed = False
+    for assertion in assertions:
+        if (
+            isinstance(assertion, dict)
+            and "operation" in assertion
+            and assertion.get("kind") != "database_roundtrip"
+        ):
+            normalized_assertions.append(
+                {key: value for key, value in assertion.items() if key != "operation"}
+            )
+            changed = True
+        else:
+            normalized_assertions.append(assertion)
+    if not changed:
+        return output
+    normalized = dict(output)
+    normalized["health_assertions"] = normalized_assertions
+    return normalized
+
+
 _MAX_NOVA_PROPOSAL_ENVELOPE_DEPTH = 5
 
 
@@ -2442,6 +2470,7 @@ class NovaTerraformGenerator:
             try:
                 normalized_output = _unwrap_nova_proposal_envelope(response.output)
                 normalized_output = _normalize_nova_health_assertion_groups(normalized_output)
+                normalized_output = _normalize_nova_health_assertion_operations(normalized_output)
                 # Resolve the typed secret-consumer IDs against the proposal's original
                 # resource IDs. The canonical ID normalizer then rewrites the inserted
                 # typed references together with every other graph reference.
