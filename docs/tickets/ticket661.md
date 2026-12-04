@@ -39,10 +39,10 @@ preserving strict validation and the review-only boundary.
 
 ## Acceptance status
 
-In progress. The TLS regression now targets `aws_route53_record`, which is allowed for
-`tls_certificate`, and the Python job passed on run `47409294343`. That run's PR report check used
-the older event payload. The PR description now includes the required verification-report section
-and all three subsections; a new synchronize run must confirm it along with remaining checks.
+In progress. The implementation and corrected evidence passed all eight required CI jobs in run
+`47410741561` on implementation SHA `e6aec1b0`. This includes the `aws_route53_record` TLS target,
+Python suite, local end-to-end workflow, cloud contracts, and the completed PR report. The evidence
+refresh is being checked on its final commit before merge.
 
 ## Tests / validation performed
 
@@ -58,6 +58,9 @@ and all three subsections; a new synchronize run must confirm it along with rema
 - Hosted CI run `47409294343`: Python passed with the corrected target; docs-conventions still saw
   the PR body from before its verification report was added. The PR body is now corrected and
   requires a fresh synchronize run.
+- Hosted CI run `47410741561` on `e6aec1b0`: all eight required jobs passed. Python: 2,345 passed,
+  one Starlette deprecation warning, and no known vulnerabilities from `pip-audit`. The local
+  end-to-end and cloud-contract jobs passed.
 
 ## Evidence files produced
 

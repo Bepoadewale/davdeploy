@@ -32,6 +32,10 @@ AWS region: us-east-1
   still received the older PR event body, before the required verification-report section was
   added. The PR description now includes all three required report subsections; a synchronize run
   must verify the corrected report.
+- Final corrected implementation check `47410741561` on `e6aec1b0` passed all eight required CI
+  jobs: docs conventions, Python, policy, secrets, cloud contracts, local end-to-end, supply chain,
+  and Terraform security. Python reported 2,345 passed with one Starlette deprecation warning;
+  `pip-audit` found no known vulnerabilities. See the linked GitHub run for the exact logs.
 
 ## Observed result
 
