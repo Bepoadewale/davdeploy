@@ -53,6 +53,7 @@ from davdeploy.nova_contract_generation import (
     normalize_api_gateway_stage_deployment_reference,
     normalize_generated_resource_ids,
     normalize_generated_resource_names,
+    normalize_iam_role_lambda_arn_reference,
     normalize_lambda_apigatewayv2_invoke_arn_reference,
     normalize_lambda_http_response_target,
     normalize_managed_lambda_secret_reference,
@@ -918,7 +919,7 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "service. If unsupported_resource_types is present, those labels identify rejected proposal "
     "types; use a supported type only when it meets the same explicit requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v103"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v104"
 
 
 _NOVA_HEALTH_ASSERTION_SCHEMA_FIELDS: dict[str, dict[str, dict[str, Any]]] = {
@@ -2425,6 +2426,9 @@ class NovaTerraformGenerator:
                 normalized_output = normalize_generated_resource_names(normalized_output)
                 normalized_output = normalize_api_gateway_id_reference(normalized_output)
                 normalized_output = normalize_lambda_apigatewayv2_invoke_arn_reference(
+                    normalized_output
+                )
+                normalized_output = normalize_iam_role_lambda_arn_reference(
                     normalized_output
                 )
                 normalized_output = normalize_api_gateway_integration_target(normalized_output)

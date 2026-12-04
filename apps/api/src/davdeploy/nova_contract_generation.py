@@ -399,6 +399,76 @@ def normalize_lambda_apigatewayv2_invoke_arn_reference(output: Any) -> Any:
     return normalized
 
 
+def normalize_iam_role_lambda_arn_reference(output: Any) -> Any:
+    """Bind Lambda execution-role references to the provider-computed ``arn``.
+
+    Repair only a complete typed ``aws_arn`` reference at an existing Lambda's
+    ``role`` argument when its exact target is an ``aws_iam_role``. The AWS
+    provider schema remains authoritative for the role's computed ``arn``
+    output. Ambiguous or malformed graphs stay unchanged for strict validation.
+    """
+    if not isinstance(output, dict) or not isinstance(output.get("resources"), list):
+        return output
+    resources = output["resources"]
+    resource_ids = [
+        resource.get("resource_id")
+        for resource in resources
+        if isinstance(resource, dict) and isinstance(resource.get("resource_id"), str)
+    ]
+    if (
+        len(resource_ids) != len(resources)
+        or len(resource_ids) != len(set(resource_ids))
+        or any(not _RESOURCE_ID.fullmatch(value) for value in resource_ids)
+    ):
+        return output
+    by_id = {resource["resource_id"]: resource for resource in resources}
+    repairs: list[tuple[dict[str, Any], dict[str, Any]]] = []
+
+    for consumer in resources:
+        if consumer.get("resource_type") != "aws_lambda_function":
+            continue
+        arguments = consumer.get("arguments")
+        reference = arguments.get("role") if isinstance(arguments, dict) else None
+        if (
+            not isinstance(reference, dict)
+            or set(reference) != {"kind", "resource_id", "output_name", "value_type"}
+            or reference.get("kind") != "resource_reference"
+            or reference.get("value_type") != "aws_arn"
+            or not isinstance(reference.get("resource_id"), str)
+            or not isinstance(reference.get("output_name"), str)
+            or not _OUTPUT_PATH.fullmatch(reference["output_name"])
+        ):
+            continue
+        target = by_id.get(reference["resource_id"])
+        if not isinstance(target, dict) or target.get("resource_type") != "aws_iam_role":
+            continue
+        outputs = target.get("outputs", [])
+        if not isinstance(outputs, list) or any(not isinstance(item, dict) for item in outputs):
+            continue
+        arn_outputs = [item for item in outputs if item.get("name") == "arn"]
+        if arn_outputs and (
+            len(arn_outputs) != 1
+            or arn_outputs[0].get("value_type") != "aws_arn"
+            or arn_outputs[0].get("sensitive", False) is True
+        ):
+            continue
+        if reference["output_name"] != "arn" or not arn_outputs:
+            repairs.append((consumer, target))
+
+    if not repairs:
+        return output
+
+    normalized = copy.deepcopy(output)
+    normalized_by_id = {resource["resource_id"]: resource for resource in normalized["resources"]}
+    for consumer, target in repairs:
+        target_copy = normalized_by_id[target["resource_id"]]
+        outputs = target_copy.setdefault("outputs", [])
+        if not any(item.get("name") == "arn" for item in outputs):
+            outputs.append({"name": "arn", "value_type": "aws_arn"})
+        normalized_by_id[consumer["resource_id"]]["arguments"]["role"]["output_name"] = "arn"
+    return normalized
+
+
 def normalize_api_gateway_integration_target(output: Any) -> Any:
     """Bind typed API Gateway v2 route targets to an integration's computed id.
 

@@ -22,6 +22,7 @@ from davdeploy.model_gateway import (
 )
 from davdeploy.nova_contract_generation import (
     normalize_generated_resource_ids,
+    normalize_iam_role_lambda_arn_reference,
     normalize_lambda_apigatewayv2_invoke_arn_reference,
 )
 from davdeploy.nova_plan_access import SUPPORTED_PLAN_RESOURCE_TYPES
@@ -365,7 +366,7 @@ def test_nova_generation_uses_typed_contract_and_stays_plan_only():
     assert "append a numeric suffix such as -2 or -3" in document["task"]
     assert "stay within 24 characters" in document["task"]
     assert "without weakening customer requirements or inventing resource IDs" in document["task"]
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v103"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v104"
     assert "master_user_secret[0].secret_arn" in document["task"]
     assert _HEALTH_TARGET_COMPATIBILITY_GUIDANCE in document["task"]
     assert _LAMBDA_HEALTH_ASSERTION_EXAMPLES in document["task"]
@@ -3091,7 +3092,7 @@ def test_secret_location_feedback_precedes_expression_error_without_dropping_fee
     )
     assert "Check the whole graph again after every repair" in NOVA_TERRAFORM_GENERATION_TASK
     assert "keep every other argument a literal JSON value" in NOVA_TERRAFORM_GENERATION_TASK
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v103"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v104"
 
 
 def test_top_level_resources_shape_feedback_is_actionable_and_value_free():
@@ -3378,7 +3379,7 @@ def test_nova_moves_misplaced_secret_reference_to_lambda_environment():
     assert result.proposal.resources[1].arguments == {
         "environment": [{"variables": {"DATABASE_SECRET_ARN": secret_reference}}]
     }
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v103"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v104"
 
 
 def test_nova_repairs_secret_location_and_extra_resource_key_together():
@@ -3471,7 +3472,7 @@ def test_nova_repairs_secret_location_and_extra_resource_key_together():
     assert result.proposal.resources[1].arguments == {
         "environment": [{"variables": {"DATABASE_SECRET_ARN": secret_reference}}]
     }
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v103"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v104"
 
 
 def test_nova_repairs_literal_credential_with_managed_database_secret_reference():
@@ -3836,8 +3837,8 @@ def test_api_gateway_integration_credential_feedback_guides_bounded_repair():
     assert "aws_apigatewayv2_integration" == feedback[0]["observed_resource_type"]
     assert private_key not in str(repair)
     assert private_value not in str(repair)
-    assert gateway.calls[0][0].prompt_version == "terraform-nova2-contract-v103"
-    assert gateway.calls[1][0].prompt_version == "terraform-nova2-contract-v103"
+    assert gateway.calls[0][0].prompt_version == "terraform-nova2-contract-v104"
+    assert gateway.calls[1][0].prompt_version == "terraform-nova2-contract-v104"
     assert "api_gateway_integration_argument" in gateway.calls[1][1]["task"]
 
 
@@ -3982,7 +3983,7 @@ def test_repair_guidance_combines_proposal_wrapper_and_resource_shape_errors():
     assert len(gateway.calls) == 2
     initial_context = gateway.calls[0][1]["trusted_generation_context"]
     repair_request, repair_document, _ = gateway.calls[1]
-    assert repair_request.prompt_version == "terraform-nova2-contract-v103"
+    assert repair_request.prompt_version == "terraform-nova2-contract-v104"
     assert repair_document["trusted_generation_context"] == initial_context
     feedback = repair_document["validation_feedback"]
     by_key = {(item["code"], item["field"]): item for item in feedback}
@@ -4022,7 +4023,7 @@ def test_excessive_proposal_envelope_depth_gets_safe_repair_feedback():
     assert len(gateway.calls) == 2
     initial_context = gateway.calls[0][1]["trusted_generation_context"]
     repair_request, repair_document, _ = gateway.calls[1]
-    assert repair_request.prompt_version == "terraform-nova2-contract-v103"
+    assert repair_request.prompt_version == "terraform-nova2-contract-v104"
     assert repair_document["trusted_generation_context"] == initial_context
     assert repair_document["validation_feedback"] == [
         {
@@ -4057,7 +4058,7 @@ def test_unrecognized_residual_proposal_wrapper_gets_safe_repair_feedback():
     assert len(gateway.calls) == 2
     initial_context = gateway.calls[0][1]["trusted_generation_context"]
     repair_request, repair_document, _ = gateway.calls[1]
-    assert repair_request.prompt_version == "terraform-nova2-contract-v103"
+    assert repair_request.prompt_version == "terraform-nova2-contract-v104"
     assert repair_document["trusted_generation_context"] == initial_context
     assert repair_document["validation_feedback"] == [
         {
@@ -4159,7 +4160,7 @@ def test_generation_normalizes_safe_local_name_before_strict_contract_validation
     assert result.proposal.resources[0].name == "application_api"
     assert result.proposal.resources[0].resource_id == "application"
     assert result.proposal.resources[0].arguments["name"] == "customer-application"
-    assert instance.gateway.calls[0][0].prompt_version == "terraform-nova2-contract-v103"
+    assert instance.gateway.calls[0][0].prompt_version == "terraform-nova2-contract-v104"
 
 
 def _invalid_with_untrusted_extra(request, document):
@@ -4377,7 +4378,7 @@ def test_reference_type_mismatch_stays_strict_and_gets_actionable_bounded_repair
     assert "value_type must exactly equal that output's value_type" in task
     assert "SQS output queue_url/aws_queue_url" in task
     assert "Lambda output arn/aws_arn" in task
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v103"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v104"
 
     rejecting_gateway = SequenceGateway([invalid, invalid])
     with pytest.raises(NovaTerraformGenerationFailed) as failure:
@@ -4547,7 +4548,7 @@ def test_iam_role_arn_output_feedback_repairs_only_the_exact_lambda_pair():
     assert task.index(_IAM_ROLE_LAMBDA_UNKNOWN_REFERENCE_OUTPUT_PRIORITY) < task.index(
         "Generate the smallest complete typed deployment proposal"
     )
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v103"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v104"
     for private_marker in ("private_role_arn_output", "execution-role"):
         assert private_marker not in str(feedback)
 
@@ -4784,7 +4785,7 @@ def test_api_gateway_unknown_output_feedback_repairs_only_schema_bound_pairs():
     ):
         assert private_marker not in str(feedback)
         assert private_marker not in str(gateway.calls[1][1])
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v103"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v104"
 
     rejecting_gateway = SequenceGateway(
         [
@@ -4843,7 +4844,7 @@ def test_lambda_invoke_arn_reference_is_repaired_before_model_retry():
     assert "`invoke_arn`" in task
     assert "ordinary `arn`" in task
     assert "private_lambda_invoke_arn_xyz" not in result.proposal.model_dump_json()
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v103"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v104"
 
 
 def test_lambda_invoke_arn_guidance_does_not_apply_to_other_integration_fields():
@@ -4895,6 +4896,96 @@ def test_lambda_invoke_arn_normalizer_leaves_wrong_reference_value_type_unchange
     }
 
     assert normalize_lambda_apigatewayv2_invoke_arn_reference(proposal) == proposal
+
+
+def test_lambda_role_arn_reference_is_repaired_without_mutating_source():
+    proposal = {
+        "resources": [
+            {"resource_id": "execution-role", "resource_type": "aws_iam_role", "outputs": []},
+            {
+                "resource_id": "worker-function",
+                "resource_type": "aws_lambda_function",
+                "arguments": {
+                    "role": {
+                        "kind": "resource_reference",
+                        "resource_id": "execution-role",
+                        "output_name": "unknown_role_output",
+                        "value_type": "aws_arn",
+                    }
+                },
+            },
+        ]
+    }
+    original = deepcopy(proposal)
+
+    normalized = normalize_iam_role_lambda_arn_reference(proposal)
+
+    assert proposal == original
+    assert normalized is not proposal
+    role, function = normalized["resources"]
+    assert role["outputs"] == [{"name": "arn", "value_type": "aws_arn"}]
+    assert function["arguments"]["role"]["output_name"] == "arn"
+
+
+@pytest.mark.parametrize(
+    "target_type, field, value_type, duplicate_id, outputs",
+    [
+        ("aws_iam_policy", "role", "aws_arn", False, []),
+        ("aws_iam_role", "policy_arn", "aws_arn", False, []),
+        ("aws_iam_role", "role", "resource_name", False, []),
+        ("aws_iam_role", "role", "aws_arn", True, []),
+        ("aws_iam_role", "role", "aws_arn", False, [{"name": "arn", "value_type": "string"}]),
+        (
+            "aws_iam_role",
+            "role",
+            "aws_arn",
+            False,
+            [{"name": "arn", "value_type": "aws_arn", "sensitive": True}],
+        ),
+        (
+            "aws_iam_role",
+            "role",
+            "aws_arn",
+            False,
+            [
+                {"name": "arn", "value_type": "aws_arn"},
+                {"name": "arn", "value_type": "aws_arn"},
+            ],
+        ),
+    ],
+)
+def test_lambda_role_arn_normalizer_leaves_unsafe_graphs_unchanged(
+    target_type, field, value_type, duplicate_id, outputs
+):
+    proposal = {
+        "resources": [
+            {
+                "resource_id": "execution-role",
+                "resource_type": target_type,
+                "outputs": deepcopy(outputs),
+            },
+            {
+                "resource_id": "worker-function",
+                "resource_type": "aws_lambda_function",
+                "arguments": {
+                    field: {
+                        "kind": "resource_reference",
+                        "resource_id": "execution-role",
+                        "output_name": "unknown_role_output",
+                        "value_type": value_type,
+                    }
+                },
+            },
+        ]
+    }
+    if duplicate_id:
+        proposal["resources"].append(
+            {"resource_id": "execution-role", "resource_type": "aws_iam_role", "outputs": []}
+        )
+    original = deepcopy(proposal)
+
+    assert normalize_iam_role_lambda_arn_reference(proposal) is proposal
+    assert proposal == original
 
 
 def test_api_to_api_unknown_output_feedback_does_not_guess_from_coarse_category():
@@ -5106,7 +5197,7 @@ def test_iam_role_name_feedback_uses_exact_literal_guidance():
 
     request, document, _ = gateway.calls[1]
     feedback = document["validation_feedback"][0]
-    assert request.prompt_version == "terraform-nova2-contract-v103"
+    assert request.prompt_version == "terraform-nova2-contract-v104"
     assert feedback["plan_access_resource_type"] == "aws_iam_role"
     assert feedback["plan_access_argument_field"] == "name"
     assert "arguments.name" in feedback["guidance"]
@@ -5141,7 +5232,7 @@ def test_lambda_function_name_feedback_uses_exact_literal_guidance():
 
     request, document, _ = gateway.calls[1]
     feedback = document["validation_feedback"][0]
-    assert request.prompt_version == "terraform-nova2-contract-v103"
+    assert request.prompt_version == "terraform-nova2-contract-v104"
     assert feedback["plan_access_resource_type"] == "aws_lambda_function"
     assert feedback["plan_access_argument_field"] == "function_name"
     assert "arguments.function_name" in feedback["guidance"]
@@ -5319,7 +5410,7 @@ def test_terminal_plan_access_feedback_preserves_field_specific_static_guidance(
     )
     assert private_marker not in str(failure.value.validation_feedback)
     assert private_marker not in str(gateway.calls[1][1]["validation_feedback"])
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v103"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v104"
 
 
 def test_optional_monitoring_repair_preserves_all_required_application_behaviors():
@@ -5701,7 +5792,7 @@ def test_semantic_repair_can_use_third_bounded_attempt():
     assert result.proposal.source_revision == "trusted-third-repair"
     assert len(gateway.calls) == 3
     assert [request.prompt_version for request, _, _ in gateway.calls] == [
-        "terraform-nova2-contract-v103"
+        "terraform-nova2-contract-v104"
     ] * 3
     assert gateway.calls[0][1]["trusted_generation_context"] == gateway.calls[2][1][
         "trusted_generation_context"
@@ -5743,7 +5834,7 @@ def test_semantic_repair_can_use_fourth_bounded_attempt():
     assert result.proposal.source_revision == "trusted-fourth-repair"
     assert len(gateway.calls) == 4
     assert [request.prompt_version for request, _, _ in gateway.calls] == [
-        "terraform-nova2-contract-v103"
+        "terraform-nova2-contract-v104"
     ] * 4
     assert gateway.calls[0][1]["trusted_generation_context"] == gateway.calls[3][1][
         "trusted_generation_context"
@@ -5786,7 +5877,7 @@ def test_semantic_repair_can_use_fifth_bounded_attempt():
     assert result.proposal.source_revision == "trusted-fifth-repair"
     assert len(gateway.calls) == 5
     assert [request.prompt_version for request, _, _ in gateway.calls] == [
-        "terraform-nova2-contract-v103"
+        "terraform-nova2-contract-v104"
     ] * 5
     assert gateway.calls[0][1]["trusted_generation_context"] == gateway.calls[4][1][
         "trusted_generation_context"

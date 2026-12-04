@@ -93,7 +93,8 @@ credentials, binding, provider-schema, and plan-only boundaries.
 
 ## Follow-up work
 
+- v103 reached terminal `proposal_invalid`; details are recorded in
+  `docs/test/test654.md`. PR #656 batches the exact typed role-ARN repair.
 - Batch any new safe findings from CI or the one hosted request before a later
-  candidate release.
-- Keep known failure modes in the PR ticket and per-run evidence so later
-  agents can trace and resolve them quickly.
+  candidate release. Keep known failure modes in the PR ticket and per-run
+  evidence so later agents can trace and resolve them quickly.
