@@ -21,10 +21,10 @@ dependencies = [
   "aws-encryption-sdk>=4,<5",
   "mangum>=0.19,<1",
   "prometheus-client>=0.21,<1",
-  "opentelemetry-api>=1.30,<2",
-  "opentelemetry-sdk>=1.30,<2",
-  "opentelemetry-exporter-otlp-proto-http>=1.30,<2",
-  "opentelemetry-instrumentation-fastapi>=0.51b0,<1",
+  "opentelemetry-api>=1.30,<1.46",
+  "opentelemetry-sdk>=1.30,<1.46",
+  "opentelemetry-exporter-otlp-proto-http>=1.30,<1.46",
+  "opentelemetry-instrumentation-fastapi>=0.51b0,<0.67b0",
 ]
 
 [project.optional-dependencies]

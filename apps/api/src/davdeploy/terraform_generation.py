@@ -1532,6 +1532,12 @@ _REFERENCE_VALUE_TYPE_CATEGORIES = frozenset(
 _REFERENCE_RESOURCE_CATEGORIES = frozenset(
     {"database", "queue", "function", "event_binding", "api", "storage", "identity", "network", "other"}
 )
+_IAM_ROLE_NAME_ARGUMENT_CATEGORIES = frozenset(
+    {"nonempty_string", "missing_or_nonstring"}
+)
+_IAM_ROLE_NAME_OUTPUT_CATEGORIES = frozenset(
+    {"absent", "valid", "malformed", "invalid_or_ambiguous"}
+)
 _REFERENCE_VALUE_TYPE_CATEGORY_BY_TYPE = {
     "resource_name": "resource_name",
     "aws_arn": "aws_arn",
@@ -2218,6 +2224,13 @@ class NovaTerraformGenerationFailed(ModelGatewayUnavailable):
             for category_field in ("target_resource_category", "consumer_resource_category"):
                 category = item.get(category_field)
                 if isinstance(category, str) and category in _REFERENCE_RESOURCE_CATEGORIES:
+                    sanitized[category_field] = category
+            for category_field, allowed_categories in (
+                ("iam_role_name_argument_category", _IAM_ROLE_NAME_ARGUMENT_CATEGORIES),
+                ("iam_role_name_output_category", _IAM_ROLE_NAME_OUTPUT_CATEGORIES),
+            ):
+                category = item.get(category_field)
+                if isinstance(category, str) and category in allowed_categories:
                     sanitized[category_field] = category
             for type_field in ("target_resource_type", "consumer_resource_type"):
                 resource_type = item.get(type_field)
