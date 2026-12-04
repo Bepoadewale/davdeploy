@@ -28,6 +28,8 @@ Make CI-enforced validation and PR evidence explicit for AI agents, engineers, a
 - [x] Add tested, reusable validation tooling without duplicating state-safety checks.
 - [x] Add clean-runner OpenTofu validation, pinned recursive TFLint, and pinned Checkov scanning of deployable Terraform roots; keep fixture exclusion explicit.
 - [x] Add a pinned Pyright check for the lifecycle transition core and document its current coverage boundary.
+- [x] Remediate the small unused-declaration findings surfaced by TFLint and disable only child-module version-pin rules that root modules own.
+- [x] Make Checkov enforce an explicit high-risk positive rule set and record the measured full-default baseline blocker instead of suppressing it.
 - [x] Record that browser screenshots and accessibility checks belong to the separate frontend repository.
 - [x] Update `AGENTS.md` with concise links/rules instead of copying policy prose.
 
@@ -44,13 +46,14 @@ Make CI-enforced validation and PR evidence explicit for AI agents, engineers, a
 - `docs/QUALITY_GATES.md` distinguishes existing gates, new gates, their coverage limits, and future gaps.
 - New PR report check and tests pass in CI run `47320739929` on implementation head `550ceaa3`.
 - OpenTofu, TFLint, Checkov, and Pyright additions are in the current PR head and awaiting CI validation.
+- First full scan in run `47321758465` found 77 TFLint warnings (68 from version checks on reusable modules; 9 unused declarations) and 225 Checkov failures across 865 passes. Small unused declarations were removed; TFLint now disables only the two child-module version checks. Checkov uses a positive high-risk rule list. Full-default findings include the operations role policy at `terraform-operations-bootstrap/main.tf:563-835` (`CKV_AWS_111`, `CKV_AWS_356`) and remain a separate review item.
 
 ## Tests / validation performed
 
 - No local test suite was run; the PR checker tests passed in GitHub Actions.
 - Bootstrap commit `e61fabae` and ticket commit `8662d6da` are pushed before the implementation commits.
 - `git diff --check` passed before the current tooling changes.
-- GitHub Actions run `47320739929` passed all seven existing checks on `550ceaa3`; new tooling checks are pending on the updated head.
+- GitHub Actions run `47320739929` passed all seven existing checks on `550ceaa3`; run `47321758465` validated Pyright and the existing suite, but found TFLint and full-default Checkov baseline findings. Updated bounded configurations are pending on the next head.
 
 ## Evidence files produced
 

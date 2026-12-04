@@ -18,7 +18,6 @@ module "certificate" {
 module "email" {
   source = "../../modules/ses-email"
   domain = local.domain
-  tags   = local.tags
 }
 
 output "domain" { value = local.domain }

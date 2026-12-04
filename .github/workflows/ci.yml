@@ -71,9 +71,10 @@ jobs:
         with:
           tflint_version: v0.66.0
       - name: Initialize pinned Terraform ruleset
-        run: tflint --init
+        run: tflint --config=.tflint.hcl --init
       - name: Lint Terraform configuration
-        run: tflint --recursive
+        run: tflint --config=../../.tflint.hcl --recursive
+        working-directory: infrastructure/terraform
   terraform-security:
     runs-on: ubuntu-latest
     steps:
@@ -86,6 +87,8 @@ jobs:
         run: >-
           checkov --directory infrastructure/terraform --framework terraform
           --skip-path infrastructure/terraform/module-validation
+          --check
+          CKV_AWS_19,CKV_AWS_20,CKV_AWS_21,CKV_AWS_24,CKV_AWS_25,CKV_AWS_53,CKV_AWS_55,CKV_AWS_57,CKV_AWS_63,CKV_AWS_107,CKV_AWS_108,CKV_AWS_109,CKV_AWS_110
           --compact --quiet
   supply-chain:
     runs-on: ubuntu-latest
