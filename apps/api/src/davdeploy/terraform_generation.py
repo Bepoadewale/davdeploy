@@ -326,6 +326,21 @@ _SECRET_CONSUMER_RESOURCE_TYPE_REPAIR_GUIDANCE = (
     "grant. Preserve all unrelated resources and values; do not add resources or author secret "
     "references or IAM policy documents."
 )
+_COMBINED_LAMBDA_SECRET_AND_ROLE_POLICY_BINDING_GUIDANCE = (
+    "Repair both reported secret-link issues in one complete proposal. Preserve the existing "
+    "database, Lambda, inline role-policy resources, resource IDs, outputs, requirements, and "
+    "customer behavior. Remove every model-authored `secret_reference` object from all resource "
+    "arguments, including every Lambda argument; express the existing link exactly once in "
+    "`managed_rds_secret_consumers` using the existing database, Lambda, and role-policy IDs and "
+    "an existing Lambda environment variable ending in `_SECRET_ARN`. The role-policy ID must "
+    "identify an already-declared inline `aws_iam_role_policy`, not an `aws_iam_policy`; do not "
+    "change or invent resource IDs to satisfy this binding. Keep the database's managed password "
+    "and exact sensitive `master_user_secret[0].secret_arn` output. Omit the binding-selected "
+    "`_SECRET_ARN` variable from the Lambda arguments and omit `arguments.policy` from the inline "
+    "role policy so trusted code compiles the fixed reference and grant. Do not add/remove resources, "
+    "author a secret reference or policy document, or weaken the requirement. If the existing graph "
+    "does not contain a matching inline policy, preserve the graph and report that limitation."
+)
 _SECRET_CONSUMER_ENVIRONMENT_REPAIR_GUIDANCE = (
     "Repair the selected managed RDS secret consumer without changing the resource graph. Keep "
     "the Lambda `environment` as exactly one block with a literal `variables` map. Preserve all "
@@ -935,7 +950,7 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "service. If unsupported_resource_types is present, those labels identify rejected proposal "
     "types; use a supported type only when it meets the same explicit requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v108"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v109"
 
 
 _NOVA_HEALTH_ASSERTION_SCHEMA_FIELDS: dict[str, dict[str, dict[str, Any]]] = {
@@ -1465,16 +1480,17 @@ def _nova_terraform_tool_schema(context: dict[str, str], digest: str) -> dict[st
         "managed_rds_secret_consumers": {
             "type": "array",
             "description": (
-                "Optional link for an AWS-managed RDS secret: existing database, Lambda, role policy, "
-                "and `_SECRET_ARN` variable. Keep references out of resource arguments; trusted "
-                "code compiles them."
+                "Optional link for an existing RDS, Lambda, inline policy, and secret ARN variable."
             ),
             "items": {
                 "type": "object",
                 "properties": {
                     "database_resource_id": {"type": "string"},
                     "lambda_resource_id": {"type": "string"},
-                    "role_policy_resource_id": {"type": "string"},
+                    "role_policy_resource_id": {
+                        "type": "string",
+                        "description": "ID of an existing inline aws_iam_role_policy.",
+                    },
                     "environment_variable_name": {"type": "string"},
                 },
                 "required": [
@@ -2665,6 +2681,12 @@ def _apply_combined_repair_guidance(feedback: list[dict[str, str]]) -> list[dict
     has_uncompiled_secret_binding = any(
         item.get("issue") == "secret_consumer_binding_not_compiled" for item in feedback
     )
+    has_inline_role_policy_type_mismatch = any(
+        item.get("issue") == "secret_consumer_binding_not_compiled"
+        and "role_policy_resource_type_mismatch"
+        in item.get("secret_binding_issue_categories", [])
+        for item in feedback
+    )
     has_rds_database_password = any(
         item.get("issue") == "credential_value"
         and item.get("credential_location_category") == "database_password_argument"
@@ -2735,6 +2757,25 @@ def _apply_combined_repair_guidance(feedback: list[dict[str, str]]) -> list[dict
                 and item.get("issue") == "secret_consumer_binding_not_compiled"
             ):
                 item["guidance"] = _COMBINED_RDS_PASSWORD_AND_RATIONALE_GUIDANCE
+    if (
+        has_misplaced_secret_reference
+        and has_uncompiled_secret_binding
+        and has_inline_role_policy_type_mismatch
+        and any(
+            item.get("issue") == "invalid_secret_reference_location"
+            and item.get("secret_reference_location") == "lambda_other_argument"
+            for item in feedback
+        )
+    ):
+        for item in feedback:
+            if (
+                item.get("issue") == "secret_consumer_binding_not_compiled"
+                or (
+                    item.get("issue") == "invalid_secret_reference_location"
+                    and item.get("secret_reference_location") == "lambda_other_argument"
+                )
+            ):
+                item["guidance"] = _COMBINED_LAMBDA_SECRET_AND_ROLE_POLICY_BINDING_GUIDANCE
     return feedback
 
 
