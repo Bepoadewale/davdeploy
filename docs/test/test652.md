@@ -53,7 +53,8 @@ PR #652 splits safe mismatch categories across the selected database, Lambda, an
 
 ## v101 CI evidence
 
-- Code commit `413377e9` passed all seven required PR checks in run `47300382050`: docs conventions, cloud contracts, local-e2e, policy, Python, secrets, and supply chain. The evidence follow-up commit requires its own final-head CI check.
+- Code commit `413377e9` passed all seven required PR checks in run `47300382050`: docs conventions, cloud contracts, local-e2e, policy, Python, secrets, and supply chain.
+- Evidence snapshot `45e71231` passed all seven required PR checks in run `47301179532`. The final PR check suite validates the resulting documentation update before merge.
 - Earlier CI rounds exposed the missing ticket/evidence markers, a missing test import, and three incorrect test expectations. Each finding is recorded in `docs/tickets/ticket652.md` and was corrected before the 7/7 run.
 - No local test suite was run.
 
