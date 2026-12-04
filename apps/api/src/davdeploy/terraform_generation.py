@@ -54,6 +54,7 @@ from davdeploy.nova_contract_generation import (
     normalize_generated_resource_ids,
     normalize_generated_resource_names,
     normalize_iam_role_lambda_arn_reference,
+    normalize_iam_role_policy_name_reference,
     normalize_lambda_apigatewayv2_invoke_arn_reference,
     normalize_lambda_http_response_target,
     normalize_managed_lambda_secret_reference,
@@ -675,6 +676,15 @@ _IAM_ROLE_REFERENCE_GUIDANCE = (
     "the trust/permission behavior. If no exact safe literal and declared edge can meet the "
     "requirements, report the limitation; do not broaden planner access."
 )
+_IAM_ROLE_POLICY_NAME_REFERENCE_PRIORITY = (
+    "For unknown_reference_output feedback, when the target type is `aws_iam_role`, the consumer "
+    "type is `aws_iam_role_policy`, the reference field category is `iam_role_policy_role`, and "
+    "the reference value type is `resource_name`, repair only that exact edge using the existing "
+    "role's declared `name` output with `resource_name`. Do not use its ARN, a literal, or a new "
+    "resource. For other pairs or fields, preserve the graph and use only a provider-confirmed "
+    "output on the exact target. "
+    + _IAM_ROLE_REFERENCE_GUIDANCE
+)
 _API_GATEWAY_UNKNOWN_REFERENCE_OUTPUT_PRIORITY = (
     "When validation_feedback reports `unknown_reference_output`, first inspect its exact "
     "`target_resource_type`, `consumer_resource_type`, and `reference_field_category`. Apply the "
@@ -750,6 +760,8 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     + _SECURITY_GROUP_RDS_UNKNOWN_REFERENCE_OUTPUT_PRIORITY
     + " "
     + _IAM_ROLE_LAMBDA_UNKNOWN_REFERENCE_OUTPUT_PRIORITY
+    + " "
+    + _IAM_ROLE_POLICY_NAME_REFERENCE_PRIORITY
     + " "
     + _LAMBDA_API_GATEWAY_V2_UNKNOWN_REFERENCE_OUTPUT_PRIORITY
     + " "
@@ -919,7 +931,7 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "service. If unsupported_resource_types is present, those labels identify rejected proposal "
     "types; use a supported type only when it meets the same explicit requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v105"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v106"
 
 
 _NOVA_HEALTH_ASSERTION_SCHEMA_FIELDS: dict[str, dict[str, dict[str, Any]]] = {
@@ -2218,6 +2230,7 @@ class NovaTerraformGenerationFailed(ModelGatewayUnavailable):
                 "rest_api_id",
                 "lambda_execution_role",
                 "lambda_integration_uri",
+                "iam_role_policy_role",
                 "rds_vpc_security_group_ids",
                 "other",
             }:
@@ -2429,6 +2442,9 @@ class NovaTerraformGenerator:
                     normalized_output
                 )
                 normalized_output = normalize_iam_role_lambda_arn_reference(
+                    normalized_output
+                )
+                normalized_output = normalize_iam_role_policy_name_reference(
                     normalized_output
                 )
                 normalized_output = normalize_api_gateway_integration_target(normalized_output)
@@ -2850,6 +2866,13 @@ def _sanitize_pydantic_feedback(
             reference_categories = _unknown_reference_output_categories(normalized_output)
             entry.update(reference_categories)
             if (
+                reference_categories.get("target_resource_type") == "aws_iam_role"
+                and reference_categories.get("consumer_resource_type") == "aws_iam_role_policy"
+                and reference_categories.get("reference_field_category") == "iam_role_policy_role"
+                and reference_categories.get("reference_value_type_category") == "resource_name"
+            ):
+                entry["guidance"] = _IAM_ROLE_REFERENCE_GUIDANCE
+            elif (
                 reference_categories.get("target_resource_type") == "aws_security_group"
                 and reference_categories.get("consumer_resource_type") == "aws_rds_cluster"
                 and reference_categories.get("reference_field_category")
@@ -3238,6 +3261,13 @@ def _unknown_reference_output_categories(output: Any) -> dict[str, str]:
                 and reference.get("value_type") == "aws_arn"
             ):
                 categories["reference_field_category"] = "lambda_integration_uri"
+            elif (
+                target_type == "aws_iam_role"
+                and consumer_type == "aws_iam_role_policy"
+                and reference_path == ("role",)
+                and reference.get("value_type") == "resource_name"
+            ):
+                categories["reference_field_category"] = "iam_role_policy_role"
             else:
                 categories["reference_field_category"] = "other"
             if output_categories:
