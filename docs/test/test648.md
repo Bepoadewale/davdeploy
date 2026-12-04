@@ -3,7 +3,7 @@
 Date: 2026-12-04 UTC
 Execution type: Hosted Nova plan-only acceptance; no AWS workload apply
 Customer repository: `Bepoadewale/fitness-backend` synthetic acceptance project
-Candidate: v97 (deployment and hosted result pending)
+Commit: v96 deployed control-plane release `249e6972c725388d64db6daf40e8ccb281e53996`; v97 candidate `535128297f12eecbb51f28c854148fead8907287`
 AWS account: `654654474502`
 AWS region: `us-east-1`
 
