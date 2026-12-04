@@ -24,9 +24,10 @@ The single hosted v107 request failed terminally with `unknown_reference_output`
 
 - [x] Add strict allowlists for the role-name argument and output categories at the `NovaTerraformGenerationFailed` boundary.
 - [x] Add full generation-failure regression coverage proving those categories survive to `validation_feedback`, while IDs, output names, and literal role names remain absent.
-- [ ] Advance the prompt version and update relevant fixtures only if behavior or model guidance changes.
+- [x] Keep the prompt at v107 because prompt behavior and request schema did not change.
 - [x] Record v107 terminal evidence and create the v108 hosted acceptance record in `docs/test/test660.md`.
 - [ ] Pass all required GitHub Actions checks on the final PR head and merged `main`.
+- [x] Bound OpenTelemetry API/SDK/exporter below 1.46 and FastAPI instrumentation below 0.67b0; update `uv.lock` to keep package metadata consistent.
 - [x] Fix the first docs-conventions failure by adding the required `Commit:` marker.
 - [ ] Deploy the exact merged control-plane SHA, perform the read-only preflight, and send at most one fresh hosted plan-only request.
 
@@ -40,7 +41,7 @@ The single hosted v107 request failed terminally with `unknown_reference_output`
 
 ## Acceptance status
 
-- Implementation is in CI; no local test suite was run. The first CI run exposed one required docs marker and unrelated Python telemetry and executor-readiness failures; corrected-head CI will determine whether those two failures recur.
+- Implementation is in CI; no local test suite was run. The first three CI runs reproduced the FastAPI/OpenTelemetry logger signature error and executor readiness timeout. Run `47393002235` resolved OpenTelemetry 1.46.0 versus 1.45.3 in the earlier passing run. Compatibility constraints and lockfile update are now included; CI must confirm the fix.
 - Hosted acceptance is pending exact-head CI, merge, protected control-plane release, and read-only preflight.
 
 ## Tests / validation performed
@@ -50,7 +51,7 @@ The single hosted v107 request failed terminally with `unknown_reference_output`
 
 ## Evidence files produced
 
-- `docs/test/test660.md` — v108 hosted acceptance evidence, to be added before any hosted request.
+- `docs/test/test660.md` — v107 terminal result and v108 hosted acceptance evidence.
 
 ## Boundaries
 
