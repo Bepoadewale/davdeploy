@@ -54,8 +54,9 @@ weakening typed validation, or changing the review-only boundary.
 
 ## Acceptance status
 
-Implementation and regression coverage are present. Required GitHub Actions checks are pending;
-hosted generation behavior remains unverified.
+Implementation and regression coverage are present. Exact head `a51422e4` passed all eight required
+checks in run `47423553380`; a final evidence-complete head still needs its own green run. Hosted
+generation behavior remains unverified.
 
 ## Tests / validation performed
 
@@ -66,7 +67,12 @@ hosted generation behavior remains unverified.
   failures: two stale v107 prompt-version expectations and the generation-schema size limit at 7,629
   bytes. The ticket heading and both runtime expectations are corrected; the new schema description
   is shorter and the argument description is concise. Other completed checks (cloud contracts,
-  policy, secrets, supply chain, Terraform security) passed. The corrected head has not completed CI.
+  policy, secrets, supply chain, Terraform security) passed. The follow-up head result is recorded
+  below.
+- Run `47423553380` on exact code head `a51422e4` passed all eight required checks: docs conventions,
+  Python, local end-to-end, cloud contracts, policy, secrets, supply chain, and Terraform security.
+  Python reported 2,345 passed with one existing Starlette deprecation warning; `pip-audit` reported
+  no known vulnerabilities. This did not exercise a new hosted Nova generation request.
 - Hosted acceptance run `46b35c73-8f67-4cf7-baaf-e39188db2095` failed before proposal creation with
   four `missing` findings at `resources[*].rationale`; sanitized evidence is recorded in
   `docs/test/test662.md`.

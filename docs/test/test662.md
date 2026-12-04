@@ -3,7 +3,7 @@
 Date: 2026-12-04
 Execution type: Hosted production generation diagnostic; review-only request
 Customer repository: None; DavDeploy control plane only
-Commit: Bootstrap `54068a84`; substantive implementation and final CI head pending
+Commit: Implementation/evidence candidate `a51422e4`; final evidence-complete head pending
 AWS account: 654654474502
 AWS region: us-east-1
 
@@ -43,7 +43,11 @@ AWS region: us-east-1
   Python/local end-to-end on two stale v107 prompt-version expectations plus the 7,500-byte schema
   size guard (observed size 7,629 bytes). These findings were corrected in the next candidate head.
 - Cloud contracts, policy, secrets, supply chain, and Terraform security passed in that run.
-- The corrected head's GitHub Actions results remain pending. No local test suite was run.
+- Run `47423553380` on exact head `a51422e4` passed all eight required checks: docs conventions,
+  Python, local end-to-end, cloud contracts, policy, secrets, supply chain, and Terraform security.
+  Python reported 2,345 passed, one existing Starlette deprecation warning, and no known
+  vulnerabilities from `pip-audit`. No local test suite was run.
+- Evidence link: https://github.com/Bepoadewale/davdeploy/actions/runs/47423553380
 
 ## Teardown
 
