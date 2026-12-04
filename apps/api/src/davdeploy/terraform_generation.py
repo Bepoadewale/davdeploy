@@ -64,8 +64,9 @@ _RESOURCE_CREDENTIAL_EXAMPLE = (
     "For `credential_value`, inspect every resource argument and remove each literal password, "
     "secret, token, credential, credential-bearing connection string, or ARN string; never copy "
     "a generated credential into another field. Preserve the selected architecture and required "
-    "application behavior. When an RDS database needs credentials, use the AWS-managed master "
-    "secret on either `aws_db_instance` or `aws_rds_cluster`: set "
+    "application behavior. When a Lambda consumes an AWS-managed RDS master secret through the "
+    "typed binding, use an `aws_rds_cluster`; that binding does not support "
+    "`aws_db_instance`. Set "
     '`"manage_master_user_password":true`, declare the sensitive '
     '`"master_user_secret[0].secret_arn"` output with type `secret_reference`, and do not include '
     "`password` or `master_password` arguments. When a Lambda needs the secret, express the "
@@ -308,6 +309,18 @@ _SECRET_CONSUMER_BINDING_NOT_COMPILED_GUIDANCE = (
     "an IAM policy document or typed secret reference there. Correct every other reported issue "
     "in the same complete response."
 )
+_SECRET_CONSUMER_RESOURCE_TYPE_REPAIR_GUIDANCE = (
+    "Correct the existing `managed_rds_secret_consumers` binding without changing the resource "
+    "graph: `database_resource_id` must reference the declared `aws_rds_cluster`, "
+    "`lambda_resource_id` must reference the declared `aws_lambda_function`, and "
+    "`role_policy_resource_id` must reference the declared inline `aws_iam_role_policy` (not an "
+    "`aws_iam_policy`). Keep the cluster's `manage_master_user_password=true` and exact sensitive "
+    "`master_user_secret[0].secret_arn` output. Keep the Lambda environment as one block with a "
+    "literal `variables` map, omit only the binding-selected `_SECRET_ARN` key, and omit "
+    "`arguments.policy` from the selected inline role policy so trusted code compiles the fixed "
+    "grant. Preserve all unrelated resources and values; do not add resources or author secret "
+    "references or IAM policy documents."
+)
 _SECRET_CONSUMER_ENVIRONMENT_REPAIR_GUIDANCE = (
     "Repair the selected managed RDS secret consumer without changing the resource graph. Keep "
     "the Lambda `environment` as exactly one block with a literal `variables` map. Preserve all "
@@ -346,7 +359,9 @@ _SECRET_BINDING_DIAGNOSTIC_CATEGORIES = frozenset(
         "binding_shape_invalid",
         "environment_variable_name_invalid",
         "resource_id_unresolved",
-        "resource_type_mismatch",
+        "database_resource_type_mismatch",
+        "lambda_resource_type_mismatch",
+        "role_policy_resource_type_mismatch",
         "duplicate_consumer_target",
         "database_secret_contract_invalid",
         "resource_arguments_invalid",
@@ -356,6 +371,13 @@ _SECRET_BINDING_DIAGNOSTIC_CATEGORIES = frozenset(
         "lambda_environment_block_shape_invalid",
         "lambda_environment_variables_shape_invalid",
         "lambda_bound_environment_variable_conflict",
+    }
+)
+_SECRET_OUTPUT_DIAGNOSTIC_CATEGORIES = frozenset(
+    {
+        "secret_output_resource_type_unsupported",
+        "secret_output_name_unsupported",
+        "secret_output_managed_password_not_enabled",
     }
 )
 _UNKNOWN_ARGUMENTS_FIELD_GUIDANCE = (
@@ -752,7 +774,11 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "session_token, private_key, password, or user_data fields. Never author Terraform "
     "interpolation/directives, file reads, shell commands, credentials or secret values. "
     "For an RDS-managed secret consumer, use `managed_rds_secret_consumers` to name the declared "
-    "database, Lambda, matching role-policy resource IDs, and environment variable. For example, "
+    "`aws_rds_cluster` database, `aws_lambda_function`, inline `aws_iam_role_policy`, and "
+    "environment variable. `database_resource_id` must point to the cluster, `lambda_resource_id` "
+    "to the Lambda, and `role_policy_resource_id` to the inline role policy "
+    "(not `aws_iam_policy`). "
+    "For example, "
     '`{"database_resource_id":"db-primary","lambda_resource_id":"api",'
     '"role_policy_resource_id":"api-secret-access",'
     '"environment_variable_name":"DATABASE_SECRET_ARN"}`. The role policy resource itself '
@@ -877,7 +903,7 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "service. If unsupported_resource_types is present, those labels identify rejected proposal "
     "types; use a supported type only when it meets the same explicit requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v100"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v101"
 
 
 _NOVA_HEALTH_ASSERTION_SCHEMA_FIELDS: dict[str, dict[str, dict[str, Any]]] = {
@@ -1138,12 +1164,17 @@ def _normalize_nova_managed_rds_secret_consumers(
         )
         # The only supported typed secret output is the cluster-managed
         # master_user_secret output enforced by GeneratedDeploymentProposal.
+        resource_type_mismatches = []
         if database.get("resource_type") != "aws_rds_cluster":
-            return reject("resource_type_mismatch")
+            resource_type_mismatches.append("database_resource_type_mismatch")
         if lambda_resource.get("resource_type") != "aws_lambda_function":
-            return reject("resource_type_mismatch")
+            resource_type_mismatches.append("lambda_resource_type_mismatch")
         if policy_resource.get("resource_type") != "aws_iam_role_policy":
-            return reject("resource_type_mismatch")
+            resource_type_mismatches.append("role_policy_resource_type_mismatch")
+        if resource_type_mismatches:
+            if diagnostic_categories is not None:
+                diagnostic_categories.extend(resource_type_mismatches)
+            return output
         target = (lambda_id, variable_name)
         if target in seen_targets:
             return reject("duplicate_consumer_target")
@@ -1810,7 +1841,8 @@ _RESOURCE_OUTPUT_GUIDANCE = (
     "aws_db_instance or aws_rds_cluster with "
     "manage_master_user_password=true, and use the exact output name "
     "master_user_secret[0].secret_arn. Remove every other secret_reference output. "
-    "For a bound aws_rds_cluster, declare exactly "
+    "A `managed_rds_secret_consumers` binding supports only an `aws_rds_cluster`, not an "
+    "`aws_db_instance`. For a bound aws_rds_cluster, declare exactly "
     '`{"name":"master_user_secret[0].secret_arn","value_type":"secret_reference",'
     '"sensitive":true}` in outputs and set arguments.manage_master_user_password=true. '
     "Connect a consuming Lambda through the top-level `managed_rds_secret_consumers` binding; "
@@ -1926,6 +1958,7 @@ _ALLOWED_FEEDBACK_GUIDANCE = frozenset(
         _RESOURCE_TYPE_GUIDANCE,
         _GENERIC_VALIDATION_GUIDANCE,
         _SECRET_CONSUMER_BINDING_NOT_COMPILED_GUIDANCE,
+        _SECRET_CONSUMER_RESOURCE_TYPE_REPAIR_GUIDANCE,
         _SECRET_CONSUMER_ENVIRONMENT_REPAIR_GUIDANCE,
         _COMBINED_SECRET_BINDING_AND_RATIONALE_GUIDANCE,
         _COMBINED_RESOURCE_COMPLETENESS_AND_IDENTIFIERS_GUIDANCE,
@@ -2105,6 +2138,18 @@ class NovaTerraformGenerationFailed(ModelGatewayUnavailable):
                 )
                 if safe_binding_categories:
                     sanitized["secret_binding_issue_categories"] = safe_binding_categories
+            secret_output_categories = item.get("secret_output_issue_categories")
+            if isinstance(secret_output_categories, list):
+                safe_output_categories = sorted(
+                    {
+                        category
+                        for category in secret_output_categories
+                        if isinstance(category, str)
+                        and category in _SECRET_OUTPUT_DIAGNOSTIC_CATEGORIES
+                    }
+                )
+                if safe_output_categories:
+                    sanitized["secret_output_issue_categories"] = safe_output_categories
             credential_category = item.get("credential_value_category")
             if (
                 isinstance(credential_category, str)
@@ -2582,6 +2627,37 @@ def _duplicate_resource_id_repair_feedback(
     return remaining
 
 
+def _secret_output_diagnostic_categories(output: Any) -> list[str]:
+    """Classify typed secret-output failures without exposing model values."""
+    if not isinstance(output, dict) or not isinstance(output.get("resources"), list):
+        return []
+    categories: set[str] = set()
+    for resource in output["resources"]:
+        if not isinstance(resource, dict):
+            continue
+        outputs = resource.get("outputs")
+        if not isinstance(outputs, (list, tuple)):
+            continue
+        secret_outputs = [
+            item
+            for item in outputs
+            if isinstance(item, dict) and item.get("value_type") == "secret_reference"
+        ]
+        if not secret_outputs:
+            continue
+        if resource.get("resource_type") not in {"aws_db_instance", "aws_rds_cluster"}:
+            categories.add("secret_output_resource_type_unsupported")
+        if any(
+            item.get("name") != "master_user_secret[0].secret_arn"
+            for item in secret_outputs
+        ):
+            categories.add("secret_output_name_unsupported")
+        arguments = resource.get("arguments")
+        if not isinstance(arguments, dict) or arguments.get("manage_master_user_password") is not True:
+            categories.add("secret_output_managed_password_not_enabled")
+    return sorted(categories)
+
+
 def _sanitize_pydantic_feedback(
     error: ValidationError,
     normalized_output: Any = None,
@@ -2657,6 +2733,10 @@ def _sanitize_pydantic_feedback(
             )
         if issue:
             entry["issue"] = issue
+        if issue == "unsupported_secret_output":
+            output_categories = _secret_output_diagnostic_categories(normalized_output)
+            if output_categories:
+                entry["secret_output_issue_categories"] = output_categories
         guidance = _validation_guidance(safe_code, safe_field, cause)
         if issue == "proposal_wrapper_extra_child_on_typed_root":
             guidance = _PROPOSAL_EXTRA_CHILD_GUIDANCE
@@ -2677,6 +2757,15 @@ def _sanitize_pydantic_feedback(
                 for category in categories
             ):
                 guidance = _SECRET_CONSUMER_ENVIRONMENT_REPAIR_GUIDANCE
+            elif any(
+                category in {
+                    "database_resource_type_mismatch",
+                    "lambda_resource_type_mismatch",
+                    "role_policy_resource_type_mismatch",
+                }
+                for category in categories
+            ):
+                guidance = _SECRET_CONSUMER_RESOURCE_TYPE_REPAIR_GUIDANCE
             else:
                 guidance = _SECRET_CONSUMER_BINDING_NOT_COMPILED_GUIDANCE
         if guidance:

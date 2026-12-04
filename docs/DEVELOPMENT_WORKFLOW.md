@@ -38,6 +38,11 @@ and access evidence without changing cloud state or invoking the model directly:
 - If a known prerequisite is missing, fix it before spending the hosted
   request. If an unavailable signal cannot be checked in advance, record that
   limitation and proceed only when the remaining preflight is clean.
+- Use the repository's authenticated `ProductApiClient` or CLI for hosted API
+  preflight and status checks. Generic HTTP clients can be rejected by
+  Cloudflare browser-signature protection even when the saved CLI session is
+  valid; confirm API authentication with the supported client before treating
+  a transport-level 403 as an account or token failure.
 
 ## 3. Use one watcher per long-running run
 
@@ -54,6 +59,11 @@ and access evidence without changing cloud state or invoking the model directly:
 - When the watcher finishes, use its terminal result as the source of truth,
   then update the PR ticket and acceptance evidence before moving to the next
   gate.
+- If a protected GitHub deployment remains active beyond its configured job
+  timeout, inspect that exact run's pending deployments. A required environment
+  approval can keep the job queued while logs remain unavailable; resolve that
+  gate only under the established authorization and never dispatch a duplicate
+  Terraform mutation.
 
 ## 4. Validation and customer boundary
 
