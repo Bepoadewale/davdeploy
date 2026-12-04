@@ -2,6 +2,8 @@
 
 Branch: `fix/nova-v100-secret-env-guidance-651`
 
+PR: https://github.com/Bepoadewale/davdeploy/pull/651
+
 ## Problem / goal
 
 The single v99 hosted plan-only request `2feb0058-a08e-452b-b0a6-666aa3441346` failed without producing a proposal artifact. Safe diagnostics report `structured_response_invalid` / `tool_use_shape_invalid` and a credential validation issue with `secret_binding_issue_categories=[lambda_environment_conflict]`.
@@ -48,6 +50,7 @@ Advance the contract to v100 with explicit, value-free repair guidance, precise 
 ## Tests / validation performed
 
 - Regression cases were added to `tests/test_terraform_generation.py` and `tests/test_queue_and_model_gateway.py`.
+- Initial PR CI run `47280170993` had 3 failures (docs-conventions, Python, and GitHub Docker end-to-end) and 4 passes. It exposed one missing `PR:` document marker and two assertions whose expected phrases did not match the fixed guidance; the same assertions failed in both Python and Docker end-to-end. These are corrected in the follow-up commit; record the final-head run before merge.
 - No local tests were run, per owner instruction. GitHub CI results will be recorded here after dispatch.
 - v99 failure diagnostics and deployment evidence are recorded in `docs/test/test650.md`.
 

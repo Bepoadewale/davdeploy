@@ -41,6 +41,11 @@ AWS region: `us-east-1`
 - Terminal state was `FAILED`, error `NOVA_GENERATION_FAILED`, failure `structured_response_invalid`, response category `tool_use_shape_invalid`, prompt `terraform-nova2-contract-v99`. Usage: 3 attempts, 2 retries, 28,000 input tokens, 4,440 output tokens, 51,642 ms; cost unavailable.
 - Safe validation feedback identified a credential value and `lambda_environment_conflict`. No proposal hash, artifact, or Terraform plan was produced. Do not replay the run.
 
+## v100 CI evidence
+
+- Initial PR CI run `47280170993` had 3 failures (docs-conventions, Python, and GitHub Docker end-to-end) and 4 passes. It found a missing required `PR:` marker and two regression assertions that expected phrases different from the fixed guidance. The same two assertion failures appeared in Python and Docker end-to-end; the marker and assertions were corrected in the follow-up commit.
+- No local tests were run. The final-head GitHub CI run will be recorded before merge.
+
 ## Resources created
 
 No customer workload resources were created. No teardown was required. The customer revision remains undecided and unexecuted.

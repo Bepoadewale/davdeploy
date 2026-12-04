@@ -873,7 +873,7 @@ def test_combined_secret_repair_guidance_covers_root_extra_and_policy_location()
     assert "non_lambda_resource" in NOVA_TERRAFORM_GENERATION_TASK
     assert "managed_rds_secret_consumers" in NOVA_TERRAFORM_GENERATION_TASK
     assert (
-        "omit that selected variable key from the Lambda `environment.variables` map"
+        "omit the binding-selected `_SECRET_ARN` variable key from `arguments.environment.variables`"
         in NOVA_TERRAFORM_GENERATION_TASK
     )
     assert "omit `arguments.policy` entirely" in NOVA_TERRAFORM_GENERATION_TASK
@@ -5945,7 +5945,7 @@ def test_secret_environment_conflict_feedback_gives_fixed_value_free_repair():
     ]
     assert binding["guidance"] == _SECRET_CONSUMER_ENVIRONMENT_REPAIR_GUIDANCE
     assert "omit the binding-selected `_SECRET_ARN` variable key" in binding["guidance"]
-    assert "preserve all unrelated variable names and values" in binding["guidance"]
+    assert "preserve all unrelated variable names and values" in binding["guidance"].lower()
     assert "a" * 64 not in repr(feedback)
 
 
