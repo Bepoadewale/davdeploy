@@ -1,9 +1,9 @@
 # test664
 
 Date: 2026-12-05
-Execution type: Hosted acceptance correction; repository CI validation pending.
+Execution type: Hosted acceptance correction; validation through GitHub Actions.
 Customer repository: `Bepoadewale/davdeploy`
-Commit: `9841e8bcfceae6a5ff63631624dbb30ed1ec4de5` (base)
+Commit: `0e853157257c68b7f9742f1f70ca2de97782db12` (implementation; final evidence update pending)
 AWS account: `654654474502`
 AWS region: `us-east-1`
 
@@ -14,12 +14,13 @@ No customer workload resources were created. The v111 request failed before arti
 ## Commands executed
 
 - Read-only inspection of PR #664, repository diff, regression test locations, and documentation conventions.
-- `git diff --check` — pending.
-- GitHub PR CI — pending.
+- `git diff --check` — passed.
+- GitHub Actions CI run `47446125161` — passed all eight jobs: `terraform-security`, `local-e2e`, `cloud-contracts`, `supply-chain`, `secrets`, `docs-conventions`, `python`, and `policy`.
+- Local test suites — intentionally not run; validation used hosted CI.
 
 ## Observed result
 
-Hosted v111 run `532190f6-1597-4996-b483-77a8fe89491d` terminated as `NOVA_GENERATION_FAILED` after five attempts and four retries. Sanitized feedback contained a Lambda secret-field credential finding and a bound environment variable conflict. There is no artifact, Terraform plan, pricing result, policy result, or customer decision. The next hosted request has not been issued.
+Hosted v111 run `532190f6-1597-4996-b483-77a8fe89491d` terminated as `NOVA_GENERATION_FAILED` after five attempts and four retries. Sanitized feedback contained a Lambda secret-field credential finding and a bound environment variable conflict. There is no artifact, Terraform plan, pricing result, policy result, or customer decision. The v112 repair implementation passed all eight CI jobs; the final documentation commit's CI and next hosted request remain pending.
 
 ## Teardown
 
