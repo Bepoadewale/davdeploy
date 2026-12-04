@@ -21,12 +21,14 @@ AWS region: `us-east-1`
 - `git diff --check` after implementation — passed.
 - No local test suite or direct Bedrock probe.
 - Positive exact-edge, negative unrelated/malformed-edge, and sanitized-category regression coverage was added; tests are not run locally under the active Nova owner preference.
-- Required final-head CI, protected release, fresh read-only preflight, and at most one v106 hosted request are pending.
+- GitHub Actions code-head run `47361573603` passed all eight jobs. Python reported 2,342 passing tests and one Starlette/httpx deprecation warning; local E2E and cloud contracts passed. `pip-audit` found no known vulnerabilities and noted the local `davdeploy` package is not on PyPI.
+- Final updated-head CI, merged-main CI, protected release, fresh read-only preflight, and at most one v106 hosted request are pending.
 
 ## Observed result
 
 - v105 run `7852f9f3-42c8-4c2a-a57a-3d9acdb3a694` failed terminally with `proposal_invalid` after five attempts. Safe feedback is recorded in `test657.md`; v105 will not be replayed.
 - Pending v106 acceptance. No v106 hosted request has been sent.
+- Unverified: v106 hosted artifact generation; final docs-updated PR head and merged-main checks; release and hosted preflight.
 
 ## Teardown
 

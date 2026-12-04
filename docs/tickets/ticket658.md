@@ -28,7 +28,7 @@ The single hosted v105 request failed terminally with a typed reference from an 
 - [x] Add positive and negative regression coverage for the exact edge and malformed, ambiguous, or unrelated references.
 - [x] Advance the prompt contract to v106 and update current-version fixtures.
 - [x] Record v105's terminal failure in `docs/test/test657.md`; add v106 evidence in `docs/test/test658.md`.
-- [ ] Required GitHub Actions pass on final PR head and merged `main`.
+- [ ] Required GitHub Actions pass on the final documentation-updated PR head and merged `main`.
 - [ ] Deploy the exact merged control-plane SHA and perform fresh read-only preflight before at most one v106 hosted plan-only request.
 
 ## Acceptance criteria
@@ -48,11 +48,12 @@ The single hosted v105 request failed terminally with a typed reference from an 
 ## Tests / validation performed
 
 - No local test suite under the active Nova owner preference.
-- `git diff --check` passed after implementation.
-- Initial complete-head CI run `47357689638`: docs conventions, policy, cloud contracts, secrets, supply chain, and Terraform security passed; Python and local E2E failed at Ruff import sorting in `tests/test_terraform_generation.py` before behavioral tests ran. The import ordering is corrected; a fresh complete-head CI run is pending.
-- Follow-up complete-head CI run `47358964126`: lint passed; Python and local E2E reached the full test suite and found four new regression-fixture issues (invalid hyphenated output labels, a nonexistent request attribute, and an assertion against a sanitized field omitted for the invalid label). The fixtures now use valid but undeclared output paths and the supplied source revision; CI is pending again.
-- Run `47360337423` passed docs conventions, policy, secrets, supply chain, cloud contracts, and Terraform security; Python and local E2E each found the same final test assertion treating arbitrary resource arguments as an attribute model instead of a dictionary. The assertion now checks the full typed-reference dictionary; a new complete-head run is pending.
-- Record exact CI run IDs, outcomes, relevant logs, and unverified behavior in this section before review-ready.
+- `git diff --check` passed after implementation and each corrective commit.
+- Initial CI run `47357689638`: six jobs passed; Python and local E2E stopped at Ruff import sorting in `tests/test_terraform_generation.py` before behavioral tests ran. The import order was corrected.
+- CI run `47358964126`: six jobs passed; Python and local E2E reached the full test suite and found four regression-fixture issues (invalid hyphenated output labels, a nonexistent request attribute, and an assertion against a sanitized field omitted for the invalid label). The fixtures were corrected to use valid but undeclared output paths and the supplied source revision.
+- CI run `47360337423`: six jobs passed; Python and local E2E found the same final test assertion treating arbitrary resource arguments as an attribute model instead of a dictionary. The assertion was corrected to check the full typed-reference dictionary.
+- Code-head CI run `47361573603` passed all eight jobs: Python (2,342 passed; one existing Starlette/httpx deprecation warning), local E2E, cloud contracts, docs conventions, policy, secrets, supply chain, and Terraform security. `pip-audit` reported no known vulnerabilities and noted the local `davdeploy` package is not published on PyPI. This documentation update will create a new PR head; final updated-head CI and merged-main CI remain pending.
+- Record the final updated-head and merged-main run IDs and outcomes here before review-ready.
 
 ## Evidence files produced
 
