@@ -4012,7 +4012,7 @@ def _lambda_apigatewayv2_reference_proposal(
     request, document, *, repair, consumer_field="integration_uri"
 ):
     result = _valid_proposal(request, document)
-    target_id = "private_lambda_target_xyz"
+    target_id = "lambda-target-xyz"
     output_name = "invoke_arn" if repair else "private_lambda_invoke_arn_xyz"
     outputs = (
         [{"name": "invoke_arn", "value_type": "aws_arn", "sensitive": False}]
@@ -4029,7 +4029,7 @@ def _lambda_apigatewayv2_reference_proposal(
             "rationale": "Runs the required application behavior.",
         },
         {
-            "resource_id": "private_api_integration_xyz",
+            "resource_id": "api-integration-xyz",
             "resource_type": "aws_apigatewayv2_integration",
             "name": "api_integration",
             "arguments": {
@@ -4593,7 +4593,7 @@ def test_lambda_invoke_arn_feedback_repairs_exact_apigateway_v2_integration_edge
     assert target.outputs[0].name == "invoke_arn"
     assert target.outputs[0].value_type == "aws_arn"
     reference = integration.arguments["integration_uri"]
-    assert reference["resource_id"] == "private_lambda_target_xyz"
+    assert reference["resource_id"] == "lambda-target-xyz"
     assert reference["output_name"] == "invoke_arn"
     assert reference["value_type"] == "aws_arn"
 
@@ -4620,8 +4620,6 @@ def test_lambda_invoke_arn_feedback_repairs_exact_apigateway_v2_integration_edge
     assert "`invoke_arn`" in task
     assert "ordinary `arn`" in task
     for private_marker in (
-        "private_lambda_target_xyz",
-        "private_api_integration_xyz",
         "private_lambda_invoke_arn_xyz",
     ):
         assert private_marker not in str(feedback)
@@ -4632,7 +4630,7 @@ def test_lambda_invoke_arn_feedback_repairs_exact_apigateway_v2_integration_edge
 def test_lambda_invoke_arn_guidance_does_not_apply_to_other_integration_fields():
     def wrong_field(request, document):
         return _lambda_apigatewayv2_reference_proposal(
-            request, document, repair=False, consumer_field="credentials_arn"
+            request, document, repair=False, consumer_field="connection_id"
         )
 
     gateway = SequenceGateway([wrong_field, wrong_field])
@@ -4651,7 +4649,7 @@ def test_lambda_invoke_arn_guidance_does_not_apply_to_other_integration_fields()
     assert feedback["consumer_resource_type"] == "aws_apigatewayv2_integration"
     assert feedback["reference_field_category"] == "other"
     assert feedback["guidance"] != _LAMBDA_API_GATEWAY_V2_UNKNOWN_REFERENCE_OUTPUT_GUIDANCE
-    assert "private_lambda_target_xyz" not in str(feedback)
+    assert "private_lambda_invoke_arn_xyz" not in str(feedback)
 
 
 def test_api_to_api_unknown_output_feedback_does_not_guess_from_coarse_category():

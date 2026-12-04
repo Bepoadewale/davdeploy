@@ -12,7 +12,7 @@ AWS account: `654654474502`
 
 AWS region: `us-east-1`
 
-## Commands and checks
+## Commands executed
 
 - GitHub merged-main CI, protected control-plane plan and exact saved-plan apply.
 - Read-only Lambda package/configuration, Bedrock profile, IAM simulation, service quota, CloudWatch, connection, plan, revision, and active-run checks.
@@ -36,7 +36,7 @@ AWS region: `us-east-1`
 - Connection `3964addb-9f00-4c87-b829-2c3cd3b0b48c` is VERIFIED / PROFILE_VERIFIED for account `654654474502`; `credentials_stored=false` and deployment permission is not granted.
 - Source deployment plan `17caa57d-a5f1-4ab9-9f30-9eb1179789cb` remains `APPROVAL_REQUIRED`. Source digest is `0000592406b0c0ab957b4cce5ac893f2fbaa9831b0991a098ffa934054129505`. All 96 listed generated-plan runs were terminal; none were active.
 
-## Hosted v98 result
+## Observed result — v98
 
 - Fresh review revision `b5b7f26c-0517-44c2-a18b-f1e3c83433e7` was submitted with no decision and `UNEXECUTED_APPROVAL_ONLY`.
 - Exactly one plan-only run was accepted: `3a95b613-0421-4107-b3dd-c910ac286c33`; idempotency key was `nova-v98-b46146e3-cce0-45bb-900d-57080af3d8f9`.
@@ -49,9 +49,13 @@ AWS region: `us-east-1`
 
 PR #650 classifies only the `aws_lambda_function.invoke_arn` reference consumed by an existing `aws_apigatewayv2_integration.integration_uri`, adds exact-pair repair guidance, and advances the prompt contract to v99. The initialized provider schema remains the final authority. Regression coverage checks the exact repair, the nonmatching `credentials_arn` field, value-free feedback, and the v99 identity. No local tests were run; GitHub CI is pending.
 
-## Resources and teardown
+## Resources created
 
 No customer workload resources were created. No teardown was required. The submitted customer revision has no approval decision and remains unexecuted.
+
+## Teardown
+
+No teardown was needed because the hosted run produced no artifact and created no customer resources.
 
 ## Final boundary
 
