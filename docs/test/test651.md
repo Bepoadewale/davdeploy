@@ -45,7 +45,7 @@ AWS region: `us-east-1`
 
 - Initial PR CI run `47280170993` had 3 failures (docs-conventions, Python, and GitHub Docker end-to-end) and 4 passes. It found a missing required `PR:` marker and two regression assertions that expected phrases different from the fixed guidance. The same two assertion failures appeared in Python and Docker end-to-end; the marker and assertions were corrected in the follow-up commit.
 - Follow-up CI run `47280825828` passed six checks; docs-conventions required the exact `## Research / references used` heading in ticket651. The heading was corrected before the final-head run.
-- GitHub CI run `47281923507` passed all seven checks on code revision `090a1d72b7caae423890636d2ccd94b0cbe65acc`. This evidence-only update is being checked in the next run. No local tests were run.
+- GitHub CI run `47281923507` passed all seven checks on code revision `090a1d72b7caae423890636d2ccd94b0cbe65acc`; the docs/evidence follow-up `57c06feb` passed all seven checks in run `47282729279`. No local tests were run.
 
 ## Resources created
 
