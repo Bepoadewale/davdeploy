@@ -30,27 +30,29 @@ Hosted v97 run `950f11f4-1c14-475d-a2b9-b3f53d05af66` passed post-release prefli
 - [x] Advance the contract identity to v98 and update regression expectations.
 - [x] Record the v97 terminal result in test648 and ticket648.
 - [x] Add PR #649 ticket and v97 baseline evidence.
-- [ ] Run required GitHub CI only and resolve findings on this PR.
+- [x] Run required GitHub CI only and resolve findings on this PR. CI run `47260936440` passed all seven jobs on commit `4ccd111f24b176df8123ea6b25d99df868107252` after fixing import ordering found in run `47260305672`.
 - [ ] After merge and protected exact-SHA deployment, perform read-only preflight and at most one fresh v98 plan-only hosted request; append its result to `docs/test/test649.md`.
 
 ## Acceptance criteria
 
-- Bounded nonduplicate malformed IDs normalize to unique schema-valid values and all exact references remain bound to the same resources. — Implemented; CI pending
-- Duplicate IDs remain unmodified and receive value-free model repair guidance. — Implemented; CI pending
-- Over-limit and malformed-shape IDs remain fail-closed. — Implemented; CI pending
-- GitHub CI passes; no local test suite is run. — Pending
+- Bounded nonduplicate malformed IDs normalize to unique schema-valid values and all exact references remain bound to the same resources. — Implemented; CI passed
+- Duplicate IDs remain unmodified and receive value-free model repair guidance. — Implemented; CI passed
+- Over-limit and malformed-shape IDs remain fail-closed. — Implemented; CI passed
+- GitHub CI passes; no local test suite is run. — Pass, run `47260936440`, seven jobs
 - One fresh v98 hosted request follows merged code, protected exact-SHA deployment, and clean read-only preflight. — Pending
 - No customer approval, apply, or destroy occurs. — Required boundary
 
 ## Acceptance status
 
-- Code and regression coverage are implemented; required CI is pending.
+- Code and regression coverage are implemented; run `47260936440` passed all seven jobs on `4ccd111f24b176df8123ea6b25d99df868107252`.
 - v98 hosted acceptance is pending CI, release, and preflight.
 - Customer decision boundary is preserved.
 
 ## Tests / validation performed
 
 - No local tests were run, per owner instruction.
+- PR CI run `47260305672` found Ruff import ordering; the hosted integration job stopped at that lint failure. Corrected in commit `4ccd111f`.
+- PR CI run `47260936440`: docs-conventions, cloud-contracts, local-e2e, policy, Python, secrets, and supply-chain passed on PR head `4ccd111f24b176df8123ea6b25d99df868107252`.
 - Baseline v97 hosted result: run `950f11f4-1c14-475d-a2b9-b3f53d05af66`, failed `proposal_invalid`; safe feedback reports `resources[*].resource_id` pattern mismatch. No artifact or plan was produced.
 - Initial PR CI run `47260305672` failed Ruff import ordering in the new test imports; GitHub `local-e2e` stopped at lint for the same issue. Docs, policy, secrets, supply-chain, and cloud-contract checks passed. Corrected on this PR; no local tests were run.
 - Required GitHub CI will validate the PR head.
