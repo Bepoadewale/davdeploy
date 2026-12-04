@@ -33,7 +33,7 @@ The terminal v110 run `e705cece-9ad6-46ca-ab64-b75a61414fc9` reported only sanit
 
 ## Acceptance status
 
-Implementation and regression coverage passed all eight required hosted checks on code head `8d8ab3a5` in run `47436027971`; the evidence head `317b4162` passed all eight in run `47437136507`. This ticket-only update is pending its own GitHub checks. Protected release and the next single review-only request remain outstanding.
+Implementation and regression coverage passed all eight required hosted checks on code head `8d8ab3a5` in run `47436027971`; the evidence head `317b4162` passed all eight in run `47437136507`. Ticket bookkeeping head `c8341ce2` passed all eight checks in run `47438344836`. Protected release and the next single review-only request remain outstanding.
 
 ## Tests / validation performed
 
@@ -42,7 +42,8 @@ Implementation and regression coverage passed all eight required hosted checks o
 - First hosted CI run `47433883937` on `32deaab9`: docs conventions, cloud contracts, policy, secrets, supply-chain, and Terraform security passed. Python and local end-to-end failed at Ruff’s import-order check for the new test constant.
 - Second hosted CI run `47434848640` on `1234046e`: docs conventions, cloud contracts, policy, secrets, supply-chain, and Terraform security passed. Python reported 2,345 passed and one failed assertion because the test expected different wording from the fixed guidance; end-to-end reached the same assertion. The expectation is corrected in the follow-up commit; final-head CI is pending.
 - Final implementation-head CI run `47436027971` on `8d8ab3a5`: all eight required checks passed, including Python and local end-to-end. Python reported 2,346 passed, one Starlette deprecation warning, and no known vulnerabilities from pip-audit; the private `davdeploy` package was skipped because it is not published on PyPI.
-- Evidence-head CI run `47437136507` on `317b4162`: all eight required checks passed. The current ticket-only record update is pending its own CI run.
+- Evidence-head CI run `47437136507` on `317b4162`: all eight required checks passed.
+- Ticket-bookkeeping head CI run `47438344836` on `c8341ce2`: all eight required checks passed.
 
 ## Evidence files produced
 
