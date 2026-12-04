@@ -1,7 +1,7 @@
 # ticket647 — strengthen Nova resource rationale generation
 
 Branch: `fix/nova-v96-rationale-647`
-PR: pending
+PR: https://github.com/Bepoadewale/davdeploy/pull/647
 
 ## Problem / goal
 
@@ -10,7 +10,7 @@ Hosted run `2e641c0b-2f0b-4503-92a1-37d34ad4f5ff` failed proposal validation aft
 ## Current repo state
 
 - Main is `d7796a0da7571e2b84c46825d432a604de3d7102` (PR #646).
-- Candidate changes are confined to generation guidance, its prompt identity, regression coverage, and this ticket/evidence.
+- Candidate head is `c3f649b125a96b9d62b103804c69090a218d9112`; changes are confined to generation guidance, its prompt identity, regression coverage, and this ticket/evidence.
 - No local test suite is run for the active Nova goal; GitHub Actions is the validation gate.
 
 ## Research / references
