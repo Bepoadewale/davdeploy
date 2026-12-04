@@ -35,7 +35,7 @@ Advance the contract to v100 with explicit, value-free repair guidance, precise 
 - [x] Split tool-use response diagnostics into stop reason, tool count, content block count, tool name, and input shape.
 - [x] Advance prompt identity and current fixtures to v100; add regression coverage for safe repair guidance and diagnostic categories.
 - [x] No local test suite was run.
-- [ ] Open/review the focused PR, pass required GitHub CI, and merge only after all checks pass.
+- [x] Open and review the focused PR; all seven required GitHub CI checks passed on code revision `090a1d72b7caae423890636d2ccd94b0cbe65acc` in run `47281923507`. The evidence-only update in this commit is being checked before merge.
 - [ ] Run protected exact-SHA plan/apply, then fresh read-only preflight and at most one v100 plan-only request.
 
 ## Acceptance criteria
@@ -51,8 +51,8 @@ Advance the contract to v100 with explicit, value-free repair guidance, precise 
 
 - Regression cases were added to `tests/test_terraform_generation.py` and `tests/test_queue_and_model_gateway.py`.
 - Initial PR CI run `47280170993` had 3 failures (docs-conventions, Python, and GitHub Docker end-to-end) and 4 passes. It exposed one missing `PR:` document marker and two assertions whose expected phrases did not match the fixed guidance; the same assertions failed in both Python and Docker end-to-end. These are corrected in the follow-up commit; record the final-head run before merge.
-- Follow-up CI run `47280825828` passed cloud-contracts, local-e2e, policy, Python, secrets, and supply-chain; docs-conventions required the exact heading `## Research / references used`. That heading is corrected in the next commit.
-- No local tests were run, per owner instruction. GitHub CI results will be recorded here after dispatch.
+- Follow-up CI run `47280825828` passed cloud-contracts, local-e2e, policy, Python, secrets, and supply-chain; docs-conventions required the exact heading `## Research / references used`. That heading and the remaining required acceptance/teardown markers are corrected in final head `090a1d72`.
+- No local tests were run, per owner instruction. CI run `47281923507` passed docs-conventions, cloud-contracts, local-e2e, policy, Python, secrets, and supply-chain (7/7) on code revision `090a1d72b7caae423890636d2ccd94b0cbe65acc`.
 - v99 failure diagnostics and deployment evidence are recorded in `docs/test/test650.md`.
 
 ## Evidence files produced
@@ -63,7 +63,7 @@ Advance the contract to v100 with explicit, value-free repair guidance, precise 
 ## Acceptance status
 
 - The v100 implementation, regression coverage, and v99 hosted evidence are in draft PR #651.
-- The final-head GitHub CI run is pending; no local tests were run.
+- GitHub CI run `47281923507` passed 7/7 on code revision `090a1d72b7caae423890636d2ccd94b0cbe65acc`; this evidence-only update is still subject to CI. No local tests were run.
 - No customer workload approval, apply, or destroy occurred.
 
 ## Boundaries
@@ -72,7 +72,7 @@ This is plan-only customer acceptance. No customer workload approval, apply, or 
 
 ## Follow-up work
 
-- Resolve all required GitHub CI findings, then merge PR #651 only after every check passes.
+- Merge PR #651 after the final 7/7 CI pass.
 - Release only through the protected exact-SHA plan/apply workflows and inspect the sanitized plan summary.
 - Run a fresh read-only preflight and at most one v100 hosted request; never replay terminal failures.
 - Stop at the customer decision boundary if a valid proposal artifact is produced.
