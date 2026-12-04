@@ -35,13 +35,13 @@ The single hosted v104 request failed after five attempts. Safe feedback showed 
 - The exact combined v104 feedback selects one coherent, value-free guidance block for all affected errors.
 - Unrelated credential or secret diagnostics retain their existing guidance.
 - The explicit binding and provider/contract validation remain authoritative; ambiguous graph shapes fail closed.
-- Corrected-head CI run `47342280780` passed all eight required jobs; final-head CI after recording evidence and merged-main CI remain pending.
+- Corrected-head CI run `47342280780` and final-head CI run `47343426842` each passed all eight required jobs; merged-main CI remains pending.
 - At most one v105 hosted plan-only request is sent after exact release and read-only preflight; no customer decision, approval, apply, or destroy occurs.
 
 ## Acceptance status
 
 - v104 terminal failure is documented in `docs/test/test656.md` and will not be replayed.
-- v105 implementation and regression coverage are committed; initial CI found an absent-guidance fixture assertion, fixed in commit `8641a164`. Corrected-head CI passed all eight jobs in run `47342280780`; final-head CI is pending after this evidence update.
+- v105 implementation and regression coverage are committed; initial CI found an absent-guidance fixture assertion, fixed in commit `8641a164`. Corrected-head and final-head CI passed all eight jobs in runs `47342280780` and `47343426842` respectively.
 - No v105 hosted request has been sent.
 
 ## Tests / validation performed
