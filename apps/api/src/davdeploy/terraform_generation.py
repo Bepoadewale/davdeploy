@@ -354,6 +354,20 @@ _COMBINED_SECRET_BINDING_AND_RATIONALE_GUIDANCE = (
     "`rationale` to every resource. Preserve all other resources, requirements, typed links, "
     "health checks, and trusted context; do not add or remove resources."
 )
+_COMBINED_RDS_PASSWORD_AND_RATIONALE_GUIDANCE = (
+    "Repair the RDS password and every missing resource rationale together in one complete "
+    "proposal. For an `aws_rds_cluster` with a literal `master_password`, remove that argument; "
+    "when managed credentials are allowed, set `manage_master_user_password=true` and declare "
+    "the exact sensitive `master_user_secret[0].secret_arn` output. If an existing Lambda consumes "
+    "that credential, express the existing database, Lambda, inline role-policy IDs, and existing "
+    "environment variable name ending in `_SECRET_ARN` once in `managed_rds_secret_consumers`; "
+    "trusted code compiles the fixed reference and grant. Preserve an explicit managed-password "
+    "opt-out and report the limitation instead of overriding it. Add a concise rationale to every "
+    "resource, including resources without other errors, naming a matching trusted required "
+    "capability and the resource's role. Preserve all existing IDs, resources, typed links, "
+    "requirements, health checks, and trusted context; do not invent a binding or weaken the "
+    "customer requirement."
+)
 
 _SECRET_BINDING_DIAGNOSTIC_CATEGORIES = frozenset(
     {
@@ -904,7 +918,7 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "service. If unsupported_resource_types is present, those labels identify rejected proposal "
     "types; use a supported type only when it meets the same explicit requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v102"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v103"
 
 
 _NOVA_HEALTH_ASSERTION_SCHEMA_FIELDS: dict[str, dict[str, dict[str, Any]]] = {
@@ -1962,6 +1976,7 @@ _ALLOWED_FEEDBACK_GUIDANCE = frozenset(
         _SECRET_CONSUMER_RESOURCE_TYPE_REPAIR_GUIDANCE,
         _SECRET_CONSUMER_ENVIRONMENT_REPAIR_GUIDANCE,
         _COMBINED_SECRET_BINDING_AND_RATIONALE_GUIDANCE,
+        _COMBINED_RDS_PASSWORD_AND_RATIONALE_GUIDANCE,
         _COMBINED_RESOURCE_COMPLETENESS_AND_IDENTIFIERS_GUIDANCE,
         _RESOURCE_GRAPH_GUIDANCE,
         _RESOURCE_ARGUMENT_GUIDANCE,
@@ -2584,6 +2599,11 @@ def _apply_combined_repair_guidance(feedback: list[dict[str, str]]) -> list[dict
     has_uncompiled_secret_binding = any(
         item.get("issue") == "secret_consumer_binding_not_compiled" for item in feedback
     )
+    has_rds_database_password = any(
+        item.get("issue") == "credential_value"
+        and item.get("credential_location_category") == "database_password_argument"
+        for item in feedback
+    )
     if has_missing_rationale and has_resource_identifier_pattern_error:
         for item in feedback:
             if (
@@ -2611,6 +2631,19 @@ def _apply_combined_repair_guidance(feedback: list[dict[str, str]]) -> list[dict
         for item in feedback:
             if item.get("issue") == "secret_consumer_binding_not_compiled":
                 item["guidance"] = _COMBINED_SECRET_BINDING_AND_RATIONALE_GUIDANCE
+    if has_rds_database_password and has_missing_rationale:
+        for item in feedback:
+            if (
+                item.get("issue") == "credential_value"
+                and item.get("credential_location_category") == "database_password_argument"
+            ) or (
+                item.get("code") == "missing"
+                and item.get("field") == "resources[*].rationale"
+            ) or (
+                has_uncompiled_secret_binding
+                and item.get("issue") == "secret_consumer_binding_not_compiled"
+            ):
+                item["guidance"] = _COMBINED_RDS_PASSWORD_AND_RATIONALE_GUIDANCE
     return feedback
 
 
