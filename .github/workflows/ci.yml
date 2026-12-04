@@ -73,7 +73,7 @@ jobs:
       - name: Initialize pinned Terraform ruleset
         run: tflint --config=.tflint.hcl --init
       - name: Lint Terraform configuration
-        run: tflint --config=../../.tflint.hcl --recursive
+        run: tflint --config="$GITHUB_WORKSPACE/.tflint.hcl" --recursive
         working-directory: infrastructure/terraform
   terraform-security:
     runs-on: ubuntu-latest

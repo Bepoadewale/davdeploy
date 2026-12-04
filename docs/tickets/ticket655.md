@@ -45,7 +45,7 @@ Make CI-enforced validation and PR evidence explicit for AI agents, engineers, a
 
 - `docs/QUALITY_GATES.md` distinguishes existing gates, new gates, their coverage limits, and future gaps.
 - New PR report check and tests pass in CI run `47320739929` on implementation head `550ceaa3`.
-- OpenTofu, TFLint, Checkov, and Pyright additions are in the current PR head and awaiting CI validation.
+- Pyright and selected Checkov checks passed in run `47323690869`; TFLint itself could not load its config because recursive runs resolved a relative path from each child directory. The config path is now absolute and TFLint awaits rerun.
 - First full scan in run `47321758465` found 77 TFLint warnings (68 from version checks on reusable modules; 9 unused declarations) and 225 Checkov failures across 865 passes. Small unused declarations were removed; TFLint now disables only the two child-module version checks. Checkov uses a positive high-risk rule list. Full-default findings include the operations role policy at `terraform-operations-bootstrap/main.tf:563-835` (`CKV_AWS_111`, `CKV_AWS_356`) and remain a separate review item.
 
 ## Tests / validation performed
@@ -53,7 +53,7 @@ Make CI-enforced validation and PR evidence explicit for AI agents, engineers, a
 - No local test suite was run; the PR checker tests passed in GitHub Actions.
 - Bootstrap commit `e61fabae` and ticket commit `8662d6da` are pushed before the implementation commits.
 - `git diff --check` passed before the current tooling changes.
-- GitHub Actions run `47320739929` passed all seven existing checks on `550ceaa3`; run `47321758465` validated Pyright and the existing suite, but found TFLint and full-default Checkov baseline findings. Updated bounded configurations are pending on the next head.
+- GitHub Actions run `47320739929` passed all seven existing checks on `550ceaa3`; run `47321758465` validated Pyright and the existing suite, but found TFLint and full-default Checkov baseline findings. Run `47323690869` passed Pyright, selected Checkov, and all other completed checks; the TFLint config path error is corrected and awaits rerun.
 
 ## Evidence files produced
 
