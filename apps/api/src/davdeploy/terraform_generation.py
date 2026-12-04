@@ -194,7 +194,9 @@ _RESOURCE_REQUIRED_FIELD_GUIDANCE = {
 }
 _RESOURCE_RATIONALE_TASK_GUIDANCE = (
     "Every object in `resources` must include all five required keys: `resource_id`, "
-    "`resource_type`, `name`, `arguments`, and `rationale`. Write a concise, nonempty rationale "
+    "`resource_type`, `name`, `arguments`, and `rationale`. Write the `rationale` field first in "
+    "each resource object, then write the remaining required fields. Write a concise, nonempty "
+    "rationale "
     "for each resource that names one matching capability from the trusted "
     "`approved_plan.architecture.required_capabilities` list and explains the resource's role "
     "in satisfying it. Example: an SQS queue selected for the required asynchronous-processing "
@@ -933,7 +935,7 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "service. If unsupported_resource_types is present, those labels identify rejected proposal "
     "types; use a supported type only when it meets the same explicit requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v107"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v108"
 
 
 _NOVA_HEALTH_ASSERTION_SCHEMA_FIELDS: dict[str, dict[str, dict[str, Any]]] = {
@@ -1373,6 +1375,12 @@ def _nova_terraform_tool_schema(context: dict[str, str], digest: str) -> dict[st
     resource_schema = {
         "type": "object",
         "properties": {
+            "rationale": {
+                "type": "string",
+                "description": (
+                    "First field: name the matching required capability and this resource's role."
+                ),
+            },
             "resource_id": {
                 "type": "string",
                 "pattern": r"^[a-z][a-z0-9-]{0,23}$",
@@ -1394,22 +1402,16 @@ def _nova_terraform_tool_schema(context: dict[str, str], digest: str) -> dict[st
                 "type": "object",
                 "additionalProperties": True,
                 "description": (
-                    "Literal AWS resource arguments; provider-validated locally. Do not put "
-                    "secret references or secret IAM policy objects here. Express supported "
-                    "RDS secret consumers in managed_rds_secret_consumers; trusted code inserts "
-                    "only the fixed Lambda environment reference and role-policy grant."
+                    "Literal provider-validated AWS arguments only. Keep secret references and "
+                    "secret IAM policy out; express supported RDS consumers in "
+                    "managed_rds_secret_consumers. Trusted code adds the fixed Lambda reference "
+                    "and role-policy grant."
                 ),
             },
             "depends_on": {"type": "array", "items": {"type": "string"}},
             "outputs": {"type": "array", "items": {"type": "object"}},
-            "rationale": {
-                "type": "string",
-                "description": (
-                    "Required per-resource reason for a required capability."
-                ),
-            },
         },
-        "required": ["resource_id", "resource_type", "name", "arguments", "rationale"],
+        "required": ["rationale", "resource_id", "resource_type", "name", "arguments"],
         "additionalProperties": False,
     }
     requirements_schema = {
