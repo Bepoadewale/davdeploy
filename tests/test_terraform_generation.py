@@ -4512,14 +4512,11 @@ def test_unknown_reference_output_with_omitted_outputs_gets_safe_categories_and_
         assert private_marker not in str(gateway.calls[1][1])
 
 
-def test_iam_role_arn_output_feedback_repairs_only_the_exact_lambda_pair():
+def test_iam_role_arn_output_is_normalized_before_retry():
     gateway = SequenceGateway(
         [
             lambda request, document: _iam_role_lambda_reference_proposal(
                 request, document, repair=False
-            ),
-            lambda request, document: _iam_role_lambda_reference_proposal(
-                request, document, repair=True
             ),
         ]
     )
@@ -4531,26 +4528,14 @@ def test_iam_role_arn_output_feedback_repairs_only_the_exact_lambda_pair():
         source_revision="iam-role-lambda-arn-output-repair-1",
     )
 
-    feedback = gateway.calls[1][1]["validation_feedback"][0]
-    assert feedback["issue"] == "unknown_reference_output"
-    assert feedback["target_resource_type"] == "aws_iam_role"
-    assert feedback["consumer_resource_type"] == "aws_lambda_function"
-    assert feedback["reference_field_category"] == "lambda_execution_role"
-    assert feedback["reference_value_type_category"] == "aws_arn"
-    assert feedback["guidance"] == _IAM_ROLE_LAMBDA_UNKNOWN_REFERENCE_OUTPUT_GUIDANCE
+    assert len(gateway.calls) == 1
     assert result.proposal.resources[0].outputs[0].name == "arn"
+    assert result.proposal.resources[0].outputs[0].value_type == "aws_arn"
     reference = result.proposal.resources[1].arguments["role"]
     assert reference["resource_id"] == "execution-role"
     assert reference["output_name"] == "arn"
     assert reference["value_type"] == "aws_arn"
-    task = gateway.calls[1][1]["task"]
-    assert _IAM_ROLE_LAMBDA_UNKNOWN_REFERENCE_OUTPUT_PRIORITY in task
-    assert task.index(_IAM_ROLE_LAMBDA_UNKNOWN_REFERENCE_OUTPUT_PRIORITY) < task.index(
-        "Generate the smallest complete typed deployment proposal"
-    )
     assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v104"
-    for private_marker in ("private_role_arn_output", "execution-role"):
-        assert private_marker not in str(feedback)
 
 
 @pytest.mark.parametrize(

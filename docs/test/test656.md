@@ -2,22 +2,35 @@
 
 Date: 2026-12-04 UTC
 
-Execution type: hosted Nova plan-only acceptance; no customer workload apply
+Execution type: hosted Nova plan-only acceptance; no customer AWS workload apply
 
-## Baseline
+Customer repository: `Bepoadewale/fitness-backend` synthetic acceptance project
 
-The sole v103 run `14fefece-d2e4-43d3-87c0-8e26b8be49a7` failed `proposal_invalid` on an unknown output reference from an `aws_iam_role` to a Lambda role argument. The sanitized diagnostic and release evidence are recorded in `test654.md`.
+Commit: v104 PR #656 head; protected merged-main release pending
 
-## Commands and outcomes
+AWS account: `654654474502`
 
-- Implementation and regression cases are in PR #656.
-- No local test suites or direct Bedrock probe.
-- Required CI, protected release, clean preflight, and at most one fresh v104 hosted request are pending.
+AWS region: `us-east-1`
 
-## Result
+## Resources created
 
-Pending. No v104 hosted request has been sent.
+- None. No v104 hosted request has been sent and no customer workload resources or saved plan were created.
 
-## Safety boundary
+## Commands executed
+
+- `git diff --check` — passed.
+- No local test suite or direct Bedrock probe. GitHub Actions run `47326882551` failed on an outdated IAM retry expectation, two v103 fixture values, and missing ticket headings; the fixes are in the next PR head.
+- Final-head CI, protected release, fresh read-only preflight, and one v104 hosted plan-only request are pending.
+
+## Observed result
+
+- The v103 baseline failed terminally with `proposal_invalid` on an unknown typed output reference from `aws_iam_role` to a Lambda role argument; details are in `test654.md`.
+- Pending v104 acceptance. No v104 hosted request has been sent.
+
+## Teardown
+
+- None required; this PR has not created customer workload resources.
+
+## Final boundary
 
 No customer decision, approval, workload apply, or destroy is authorized. If the one v104 request yields a valid review-only artifact, inspect only safe summaries and stop at the customer decision boundary. Do not inspect or persist raw model output, customer payloads, credentials, signed URLs, saved-plan bytes, or Terraform state.
