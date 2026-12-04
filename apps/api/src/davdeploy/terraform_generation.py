@@ -809,7 +809,7 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "service. If unsupported_resource_types is present, those labels identify rejected proposal "
     "types; use a supported type only when it meets the same explicit requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v94"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v95"
 
 
 _NOVA_HEALTH_ASSERTION_SCHEMA_FIELDS: dict[str, dict[str, dict[str, Any]]] = {
@@ -1942,12 +1942,14 @@ class NovaTerraformGenerationFailed(ModelGatewayUnavailable):
         validation_feedback: tuple[dict[str, Any], ...] = (),
         outcome_uncertain: bool = False,
         provider_error_category: str | None = None,
+        structured_response_category: str | None = None,
     ):
         super().__init__(
             message,
             outcome_uncertain=outcome_uncertain,
             provider_error_category=provider_error_category,
             failure_code=failure_code,
+            structured_response_category=structured_response_category,
         )
         self.attempt_count = attempt_count
         self.usage = usage
@@ -2253,6 +2255,7 @@ class NovaTerraformGenerator:
                     validation_feedback=feedback or [],
                     outcome_uncertain=error.outcome_uncertain,
                     provider_error_category=error.provider_error_category,
+                    structured_response_category=error.structured_response_category,
                 ) from None
             responses.append(response)
             if response.request.provider != "bedrock":
@@ -3216,6 +3219,7 @@ def _generation_failure(
     validation_feedback: list[dict[str, str]] | None = None,
     outcome_uncertain: bool = False,
     provider_error_category: str | None = None,
+    structured_response_category: str | None = None,
 ) -> NovaTerraformGenerationFailed:
     usage, evidence = _aggregate_usage_and_evidence(
         responses,
@@ -3234,4 +3238,5 @@ def _generation_failure(
         validation_feedback=tuple(validation_feedback or ()),
         outcome_uncertain=outcome_uncertain,
         provider_error_category=provider_error_category,
+        structured_response_category=structured_response_category,
     )

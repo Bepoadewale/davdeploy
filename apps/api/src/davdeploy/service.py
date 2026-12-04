@@ -4261,6 +4261,10 @@ class ProductService:
                 generation_diagnostics["provider_error_category"] = (
                     error.provider_error_category
                 )
+            if error.structured_response_category is not None:
+                generation_diagnostics["structured_response_category"] = (
+                    error.structured_response_category
+                )
             self._finish_generated_plan_run_claim(
                 run,
                 lease_token,
