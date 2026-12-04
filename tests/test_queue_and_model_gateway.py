@@ -335,7 +335,7 @@ def test_terraform_generation_rejects_text_only_response_even_with_valid_json():
     client = FakeBedrockRuntime(output={"resources": []})
     gateway = BedrockNovaGateway(nova_config(), client)
 
-    with pytest.raises(ModelGatewayUnavailable):
+    with pytest.raises(ModelGatewayUnavailable) as error:
         gateway.generate_structured(
             nova_request(
                 document,
@@ -348,6 +348,7 @@ def test_terraform_generation_rejects_text_only_response_even_with_valid_json():
     assert client.calls[0]["toolConfig"]["toolChoice"] == {
         "tool": {"name": "submit_terraform_proposal"}
     }
+    assert error.value.structured_response_category == "tool_use_shape_invalid"
 
 
 def test_nova_gateway_shares_request_timeout_across_json_repair_calls(monkeypatch):
@@ -504,10 +505,13 @@ def test_provider_error_codes_map_to_fixed_safe_categories(provider_code, expect
 
 def test_model_gateway_unavailable_rejects_untrusted_provider_category():
     error = ModelGatewayUnavailable(
-        "provider unavailable", provider_error_category=["provider_service_error"]
+        "provider unavailable",
+        provider_error_category=["provider_service_error"],
+        structured_response_category=["usage_missing_or_invalid"],
     )
 
     assert error.provider_error_category is None
+    assert error.structured_response_category is None
 
 
 def test_nova_gateway_definite_pre_call_rejection_is_not_uncertain():
@@ -645,6 +649,7 @@ def test_nova_gateway_exhausted_json_repair_preserves_complete_cost_and_evidence
     assert error.value.usage.input_tokens == 36
     assert error.value.usage.output_tokens == 13
     assert error.value.usage.estimated_cost_usd == pytest.approx(0.000062)
+    assert error.value.structured_response_category == "structured_json_invalid"
     # One provider JSON repair was made; the final malformed response was not
     # counted as another retry because there was no third call.
     assert error.value.usage.retry_count == 1
@@ -656,10 +661,10 @@ def test_nova_gateway_exhausted_json_repair_preserves_complete_cost_and_evidence
 
 
 @pytest.mark.parametrize(
-    ("raw", "expected_input_tokens"),
+    ("raw", "expected_input_tokens", "expected_category"),
     [
-        (["malformed-private-response"], 0),
-        ({"usage": "malformed-private-usage"}, 0),
+        (["malformed-private-response"], 0, "response_envelope_invalid"),
+        ({"usage": "malformed-private-usage"}, 0, "usage_missing_or_invalid"),
         (
             {
                 "usage": {"inputTokens": -1, "outputTokens": 2},
@@ -668,6 +673,7 @@ def test_nova_gateway_exhausted_json_repair_preserves_complete_cost_and_evidence
                 "stopReason": "end_turn",
             },
             0,
+            "usage_token_counts_invalid",
         ),
         (
             {
@@ -677,6 +683,7 @@ def test_nova_gateway_exhausted_json_repair_preserves_complete_cost_and_evidence
                 "stopReason": "end_turn",
             },
             7,
+            "response_metrics_invalid",
         ),
         (
             {
@@ -686,6 +693,7 @@ def test_nova_gateway_exhausted_json_repair_preserves_complete_cost_and_evidence
                 "stopReason": "end_turn",
             },
             7,
+            "response_metadata_fields_invalid",
         ),
         (
             {
@@ -695,11 +703,12 @@ def test_nova_gateway_exhausted_json_repair_preserves_complete_cost_and_evidence
                 "stopReason": "end_turn",
             },
             7,
+            "response_metadata_invalid",
         ),
     ],
 )
 def test_nova_gateway_rejects_malformed_provider_shapes_with_unknown_cost(
-    raw, expected_input_tokens
+    raw, expected_input_tokens, expected_category
 ):
     class MalformedRuntime:
         def converse(self, **kwargs):
@@ -722,6 +731,7 @@ def test_nova_gateway_rejects_malformed_provider_shapes_with_unknown_cost(
     assert error.value.usage.estimated_cost_usd is None
     assert error.value.attempt_count == 1
     assert error.value.failure_code == "structured_response_invalid"
+    assert error.value.structured_response_category == expected_category
 
 
 def test_nova_gateway_accepts_only_plain_or_exact_fenced_json_objects():
@@ -742,12 +752,37 @@ def test_nova_gateway_rejects_digest_mismatch_and_incomplete_output():
             document,
             {"type": "object", "properties": {}, "additionalProperties": False},
         )
-    with pytest.raises(ModelGatewayUnavailable, match="incomplete"):
+    with pytest.raises(ModelGatewayUnavailable, match="incomplete") as error:
         gateway.generate_structured(
             nova_request(document),
             document,
             {"type": "object", "properties": {}, "additionalProperties": False},
         )
+    assert error.value.structured_response_category == "stop_reason_incomplete"
+
+
+def test_nova_gateway_classifies_invalid_content_blocks():
+    class InvalidContentRuntime:
+        def converse(self, **_kwargs):
+            return {
+                "output": {"message": {"content": "malformed-private-content"}},
+                "stopReason": "end_turn",
+                "usage": {"inputTokens": 3, "outputTokens": 2},
+                "metrics": {"latencyMs": 1},
+                "ResponseMetadata": {"RequestId": "invalid-content-request"},
+            }
+
+    document = {"customer_request": "deploy"}
+    gateway = BedrockNovaGateway(nova_config(), InvalidContentRuntime())
+    with pytest.raises(ModelGatewayUnavailable) as error:
+        gateway.generate_structured(
+            nova_request(document),
+            document,
+            {"type": "object", "properties": {}, "additionalProperties": False},
+        )
+
+    assert error.value.structured_response_category == "content_blocks_invalid"
+    assert "malformed-private-content" not in str(error.value)
 
 
 def test_model_policy_rejects_unapproved_tenant_data_policy():

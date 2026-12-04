@@ -809,7 +809,7 @@ def test_schema_generation_failure_exposes_only_bounded_diagnostics():
         "failure_code": "proposal_invalid",
         "provider_error_category": "provider_service_error",
         "model": "fixture-nova-model",
-        "prompt_version": "terraform-nova2-contract-v94",
+        "prompt_version": "terraform-nova2-contract-v95",
         "attempt_count": 2,
         "retry_count": 1,
         "input_tokens": 40,
@@ -849,6 +849,46 @@ def test_schema_generation_failure_exposes_only_bounded_diagnostics():
         ],
     }
     assert "private_api_key_leak_me" not in json.dumps(failed)
+    assert dispatcher.started == []
+    db.close()
+
+
+def test_structured_response_category_persists_without_provider_text():
+    service, db, _, dispatcher = service_with_dispatcher()
+    _, _, revision = make_submitted_revision(service)
+    service._wake_worker = lambda *_args: None
+
+    class StructuredResponseFailureGenerator(StaticGenerator):
+        def generate(self, **_kwargs):
+            self.calls += 1
+            raise NovaTerraformGenerationFailed(
+                "private malformed response detail",
+                attempt_count=1,
+                usage=ModelUsage(
+                    input_tokens=0,
+                    output_tokens=0,
+                    estimated_cost_usd=None,
+                    latency_ms=123,
+                ),
+                evidence=(),
+                failure_code="structured_response_invalid",
+                structured_response_category="usage_missing_or_invalid",
+            )
+
+    service.terraform_generator = StructuredResponseFailureGenerator()
+    run = service.request_generated_plan_run(
+        founder(), revision.id, revision.content_digest, "nova-structured-shape-0001"
+    )
+
+    assert service.run_next_generated_plan_run() is True
+    failed = service.generated_plan_run_detail(founder(), run["id"])
+
+    assert failed["state"] == "FAILED"
+    assert failed["generation_diagnostics"]["failure_code"] == "structured_response_invalid"
+    assert failed["generation_diagnostics"]["structured_response_category"] == (
+        "usage_missing_or_invalid"
+    )
+    assert "private malformed response detail" not in json.dumps(failed)
     assert dispatcher.started == []
     db.close()
 

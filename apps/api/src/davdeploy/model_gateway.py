@@ -74,6 +74,21 @@ _MODEL_FAILURE_CODES = frozenset(
         "structured_response_invalid",
     }
 )
+_STRUCTURED_RESPONSE_CATEGORIES = frozenset(
+    {
+        "response_envelope_invalid",
+        "usage_missing_or_invalid",
+        "usage_token_counts_invalid",
+        "response_metrics_invalid",
+        "response_metadata_invalid",
+        "response_metadata_fields_invalid",
+        "stop_reason_invalid",
+        "content_blocks_invalid",
+        "tool_use_shape_invalid",
+        "stop_reason_incomplete",
+        "structured_json_invalid",
+    }
+)
 
 
 def _safe_provider_error_category(error: BaseException) -> str:
@@ -105,6 +120,7 @@ class ModelGatewayUnavailable(RuntimeError):
         outcome_uncertain: bool = False,
         provider_error_category: str | None = None,
         failure_code: str | None = None,
+        structured_response_category: str | None = None,
     ):
         super().__init__(message)
         self.usage = usage
@@ -120,6 +136,12 @@ class ModelGatewayUnavailable(RuntimeError):
         self.failure_code = (
             failure_code
             if isinstance(failure_code, str) and failure_code in _MODEL_FAILURE_CODES
+            else None
+        )
+        self.structured_response_category = (
+            structured_response_category
+            if isinstance(structured_response_category, str)
+            and structured_response_category in _STRUCTURED_RESPONSE_CATEGORIES
             else None
         )
 
@@ -358,6 +380,7 @@ class BedrockNovaGateway:
         usage_is_complete = True
 
         def malformed_response_failure(
+            category: str,
             attempt_count: int,
             input_tokens: int,
             output_tokens: int,
@@ -376,6 +399,7 @@ class BedrockNovaGateway:
                 response_evidence,
                 attempt_count,
                 False,
+                structured_response_category=category,
             )
 
         for attempt in range(2):
@@ -442,6 +466,7 @@ class BedrockNovaGateway:
 
             if not isinstance(raw, dict):
                 raise malformed_response_failure(
+                    "response_envelope_invalid",
                     attempt + 1,
                     total_input_tokens,
                     total_output_tokens,
@@ -452,6 +477,7 @@ class BedrockNovaGateway:
             usage = raw.get("usage")
             if not isinstance(usage, dict):
                 raise malformed_response_failure(
+                    "usage_missing_or_invalid",
                     attempt + 1,
                     total_input_tokens,
                     total_output_tokens,
@@ -465,6 +491,7 @@ class BedrockNovaGateway:
                 output_tokens
             ):
                 raise malformed_response_failure(
+                    "usage_token_counts_invalid",
                     attempt + 1,
                     total_input_tokens,
                     total_output_tokens,
@@ -477,8 +504,19 @@ class BedrockNovaGateway:
 
             metrics = raw.get("metrics")
             metadata = raw.get("ResponseMetadata")
-            if not isinstance(metrics, dict) or not isinstance(metadata, dict):
+            if not isinstance(metrics, dict):
                 raise malformed_response_failure(
+                    "response_metrics_invalid",
+                    attempt + 1,
+                    total_input_tokens,
+                    total_output_tokens,
+                    measured_latencies,
+                    retry_count,
+                    evidence,
+                ) from None
+            if not isinstance(metadata, dict):
+                raise malformed_response_failure(
+                    "response_metadata_invalid",
                     attempt + 1,
                     total_input_tokens,
                     total_output_tokens,
@@ -493,10 +531,19 @@ class BedrockNovaGateway:
                 not _is_nonnegative_integer(latency_ms)
                 or not isinstance(request_id, str)
                 or not request_id
-                or not isinstance(stop_reason, str)
-                or not stop_reason
             ):
                 raise malformed_response_failure(
+                    "response_metadata_fields_invalid",
+                    attempt + 1,
+                    total_input_tokens,
+                    total_output_tokens,
+                    measured_latencies,
+                    retry_count,
+                    evidence,
+                ) from None
+            if not isinstance(stop_reason, str) or not stop_reason:
+                raise malformed_response_failure(
+                    "stop_reason_invalid",
                     attempt + 1,
                     total_input_tokens,
                     total_output_tokens,
@@ -510,7 +557,15 @@ class BedrockNovaGateway:
             except (KeyError, TypeError):
                 content = []
             if not isinstance(content, list):
-                content = []
+                raise malformed_response_failure(
+                    "content_blocks_invalid",
+                    attempt + 1,
+                    total_input_tokens,
+                    total_output_tokens,
+                    measured_latencies,
+                    retry_count,
+                    evidence,
+                ) from None
             text = next(
                 (block["text"] for block in content if isinstance(block, dict)
                  and isinstance(block.get("text"), str)),
@@ -530,6 +585,7 @@ class BedrockNovaGateway:
                     or not isinstance(tool_uses[0].get("input"), dict)
                 ):
                     raise malformed_response_failure(
+                        "tool_use_shape_invalid",
                         attempt + 1,
                         total_input_tokens,
                         total_output_tokens,
@@ -542,6 +598,16 @@ class BedrockNovaGateway:
                     _canonical_json(model_output).encode()
                 ).hexdigest()
             else:
+                if not text:
+                    raise malformed_response_failure(
+                        "content_blocks_invalid",
+                        attempt + 1,
+                        total_input_tokens,
+                        total_output_tokens,
+                        measured_latencies,
+                        retry_count,
+                        evidence,
+                    ) from None
                 evidence_digest = hashlib.sha256(text.encode()).hexdigest()
             evidence.append(
                 EvidenceRef(
@@ -584,6 +650,7 @@ class BedrockNovaGateway:
                     attempt + 1,
                     usage_is_complete,
                     failure_code="structured_response_invalid",
+                    structured_response_category="stop_reason_incomplete",
                 ) from None
             try:
                 output = model_output if terraform_tool else decode_structured_json(text)
@@ -606,6 +673,7 @@ class BedrockNovaGateway:
                 2,
                 usage_is_complete,
                 failure_code="structured_response_invalid",
+                structured_response_category="structured_json_invalid",
             ) from None
 
         latency_ms = int((time.monotonic() - started) * 1_000)

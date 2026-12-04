@@ -1,7 +1,7 @@
 # ticket646 — identify Nova structured-response failure branches safely
 
 Branch: `fix/nova-v95-response-diagnostics-646`
-PR: draft
+PR: https://github.com/Bepoadewale/davdeploy/pull/646
 
 ## Problem / goal
 
@@ -22,27 +22,27 @@ One v94 hosted plan-only request passed the Bedrock/IAM/configuration preflight 
 
 ## Work planned for the PR
 
-- Add a fixed allowlist of structured-response categories for envelope, usage, token counts, metrics/metadata, content, tool-use shape, stop reason, and JSON decoding failures.
-- Attach the category at the exact validation branch and propagate it to hosted run diagnostics without raw provider text, payloads, or arbitrary exception strings. Keep timeout and AWS SDK provider-error categories distinct.
-- Advance generation identity to v95, add regression coverage for every category and safe persistence, and keep hosted behavior/permissions unchanged.
+- [x] Add a fixed allowlist of structured-response categories for envelope, usage, token counts, metrics/metadata, content, tool-use shape, stop reason, and JSON decoding failures.
+- [x] Attach the category at the exact validation branch and propagate it to hosted run diagnostics without raw provider text, payloads, or arbitrary exception strings. Keep timeout and AWS SDK provider-error categories distinct.
+- [x] Advance generation identity to v95, add regression coverage for malformed-response categories and safe persistence, and keep hosted behavior/permissions unchanged.
 - Use only required GitHub CI. After merge and protected exact-SHA deployment, run read-only preflight and make exactly one fresh plan-only request.
 
 ## Acceptance criteria
 
-- Malformed structured responses expose one fixed branch category; no provider/model response content is persisted. — Pending
-- Provider exceptions remain classified only by existing fixed provider categories; timeouts remain distinct. — Pending
-- Regression coverage verifies branch categories and persistence safety. — Pending
+- Malformed structured responses expose one fixed branch category; no provider/model response content is persisted. — Implemented; CI pending
+- Provider exceptions remain classified only by existing fixed provider categories; timeouts remain distinct. — Implemented; CI pending
+- Regression coverage verifies branch categories and persistence safety. — Implemented; CI pending
 - Required GitHub CI passes; no local test suite is run. — Pending
 - One fresh hosted plan-only request occurs only after exact-SHA deployment and clean preflight. — Pending
 - No customer plan decision, approval, apply, or destroy occurs. — Met
 
 ## Acceptance status
 
-- Bootstrap ticket and v94 hosted evidence are recorded; implementation is in progress.
+- v94 hosted evidence is recorded. Bounded response-category implementation is committed; awaiting final-head GitHub CI.
 
 ## Tests / validation performed
 
-- No local tests, per owner instruction. CI evidence will be recorded here.
+- No local tests, per owner instruction. Required GitHub CI is pending.
 - v94 run `ac109f86-13f9-4f5a-b4df-7fddd0e59aa0` is historical evidence only and must never be retried.
 
 ## Evidence files produced
