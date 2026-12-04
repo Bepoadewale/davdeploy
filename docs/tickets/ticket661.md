@@ -41,8 +41,8 @@ preserving strict validation and the review-only boundary.
 
 In progress. The TLS regression now targets `aws_route53_record`, which is allowed for
 `tls_certificate`, and the Python job passed on run `47409294343`. That run's PR report check used
-the older event payload. The PR description now includes the required verification-report section;
-a new synchronize run must confirm it along with remaining checks.
+the older event payload. The PR description now includes the required verification-report section
+and all three subsections; a new synchronize run must confirm it along with remaining checks.
 
 ## Tests / validation performed
 

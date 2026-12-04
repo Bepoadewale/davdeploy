@@ -3,7 +3,7 @@
 Date: 2026-12-04
 Execution type: Hosted production generation diagnostic; review-only request
 Customer repository: None; DavDeploy control plane only
-Commit: `d2fdfb53` implementation, `38a1d209` test correction, `6c28bd0a` CI evidence
+Commit: `d2fdfb53` implementation, `38a1d209` test correction, `627fae7f` CI evidence
 AWS account: 654654474502
 AWS region: us-east-1
 
@@ -30,7 +30,8 @@ AWS region: us-east-1
   since been corrected. That run ended before the current head's checks completed.
 - Run `47409294343` includes the corrected resource target and its Python job passed. Its docs check
   still received the older PR event body, before the required verification-report section was
-  added. The PR description now includes the report; a later synchronize run must verify it.
+  added. The PR description now includes all three required report subsections; a synchronize run
+  must verify the corrected report.
 
 ## Observed result
 
