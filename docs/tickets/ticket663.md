@@ -27,13 +27,13 @@ The terminal v110 run `e705cece-9ad6-46ca-ab64-b75a61414fc9` reported only sanit
 - [x] Both exact v110 findings receive one consistent, value-free repair instruction.
 - [x] Binding guidance names an existing inline `aws_iam_role_policy`, not an `aws_iam_policy`.
 - [x] Regression coverage protects the exact pair and schema contract.
-- [x] Required GitHub checks pass on the implementation head; the final evidence-only head still needs CI.
+- [x] Required GitHub checks passed on exact implementation head `8d8ab3a5` and evidence head `317b4162`.
 - [ ] One post-release hosted review-only request reaches the first acceptance gate; the terminal v110 run is not replayed.
 - [x] No customer decision, approval, workload apply, or destroy occurs.
 
 ## Acceptance status
 
-Implementation and regression coverage passed all eight required hosted checks on code head `8d8ab3a5` in run `47436027971`. The final evidence-only head still needs CI. Protected release and the next single review-only request remain outstanding.
+Implementation and regression coverage passed all eight required hosted checks on code head `8d8ab3a5` in run `47436027971`; the evidence head `317b4162` passed all eight in run `47437136507`. This ticket-only update is pending its own GitHub checks. Protected release and the next single review-only request remain outstanding.
 
 ## Tests / validation performed
 
@@ -41,7 +41,8 @@ Implementation and regression coverage passed all eight required hosted checks o
 - `git diff --check` passed before push.
 - First hosted CI run `47433883937` on `32deaab9`: docs conventions, cloud contracts, policy, secrets, supply-chain, and Terraform security passed. Python and local end-to-end failed at Ruff’s import-order check for the new test constant.
 - Second hosted CI run `47434848640` on `1234046e`: docs conventions, cloud contracts, policy, secrets, supply-chain, and Terraform security passed. Python reported 2,345 passed and one failed assertion because the test expected different wording from the fixed guidance; end-to-end reached the same assertion. The expectation is corrected in the follow-up commit; final-head CI is pending.
-- Final implementation-head CI run `47436027971` on `8d8ab3a5`: all eight required checks passed, including Python and local end-to-end. Python reported 2,346 passed, one Starlette deprecation warning, and no known vulnerabilities from pip-audit.
+- Final implementation-head CI run `47436027971` on `8d8ab3a5`: all eight required checks passed, including Python and local end-to-end. Python reported 2,346 passed, one Starlette deprecation warning, and no known vulnerabilities from pip-audit; the private `davdeploy` package was skipped because it is not published on PyPI.
+- Evidence-head CI run `47437136507` on `317b4162`: all eight required checks passed. The current ticket-only record update is pending its own CI run.
 
 ## Evidence files produced
 
