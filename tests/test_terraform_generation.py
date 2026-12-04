@@ -5047,7 +5047,7 @@ def test_iam_role_policy_name_reference_is_repaired_without_mutating_source():
                     "role": {
                         "kind": "resource_reference",
                         "resource_id": "execution-role",
-                        "output_name": "unknown-role-output",
+                        "output_name": "unknown_role_output",
                         "value_type": "resource_name",
                     }
                 },
@@ -5078,7 +5078,7 @@ def test_iam_role_policy_reference_is_normalized_before_strict_generation_valida
         result = proposal(
             request,
             document,
-            source_revision=request.source_revision,
+            source_revision="iam-role-policy-name-reference-1",
         )
         result["resources"] = [
             {
@@ -5097,7 +5097,7 @@ def test_iam_role_policy_reference_is_normalized_before_strict_generation_valida
                     "role": {
                         "kind": "resource_reference",
                         "resource_id": "execution-role",
-                        "output_name": "unknown-role-output",
+                        "output_name": "unknown_role_output",
                         "value_type": "resource_name",
                     }
                 },
@@ -5144,7 +5144,7 @@ def test_iam_role_policy_normalizer_reuses_existing_valid_name_output():
                     "role": {
                         "kind": "resource_reference",
                         "resource_id": "execution-role",
-                        "output_name": "unknown-role-output",
+                        "output_name": "unknown_role_output",
                         "value_type": "resource_name",
                     }
                 },
@@ -5265,7 +5265,7 @@ def test_iam_role_policy_normalizer_leaves_unrelated_or_ambiguous_graphs_unchang
                     field: {
                         "kind": "resource_reference",
                         "resource_id": "execution-role",
-                        "output_name": "unknown-role-output",
+                        "output_name": "unknown_role_output",
                         "value_type": value_type,
                     }
                 },
@@ -5297,7 +5297,7 @@ def test_unknown_iam_role_policy_output_feedback_uses_exact_safe_field_category(
                     "role": {
                         "kind": "resource_reference",
                         "resource_id": "execution-role",
-                        "output_name": "private-output-marker",
+                        "output_name": "private_output_marker",
                         "value_type": "resource_name",
                     }
                 },
@@ -5316,7 +5316,7 @@ def test_unknown_iam_role_policy_output_feedback_uses_exact_safe_field_category(
         "reference_field_category": "iam_role_policy_role",
         "declared_output_type_categories": "aws_arn",
     }
-    assert "private-output-marker" not in repr(categories)
+    assert "private_output_marker" not in repr(categories)
 
 
 def test_unknown_iam_role_policy_output_feedback_gets_exact_name_guidance():
@@ -5344,7 +5344,7 @@ def test_unknown_iam_role_policy_output_feedback_gets_exact_name_guidance():
                 "role": {
                     "kind": "resource_reference",
                     "resource_id": "execution-role",
-                    "output_name": "private-output-marker",
+                    "output_name": "private_output_marker",
                     "value_type": "resource_name",
                 }
             },
@@ -5362,7 +5362,7 @@ def test_unknown_iam_role_policy_output_feedback_gets_exact_name_guidance():
     assert feedback[0]["consumer_resource_type"] == "aws_iam_role_policy"
     assert feedback[0]["reference_field_category"] == "iam_role_policy_role"
     assert feedback[0]["guidance"] == _IAM_ROLE_REFERENCE_GUIDANCE
-    assert "private-output-marker" not in repr(feedback)
+    assert "private_output_marker" not in repr(feedback)
 
 
 def test_api_to_api_unknown_output_feedback_does_not_guess_from_coarse_category():
