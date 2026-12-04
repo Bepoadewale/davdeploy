@@ -20,7 +20,7 @@ Advance the contract to v100 with explicit, value-free repair guidance, precise 
 - The customer source plan remains `APPROVAL_REQUIRED`. Do not approve, apply, or destroy the customer workload.
 - Owner instruction: no local test suites for the active Nova goal. Use GitHub CI and the one hosted request after release and preflight.
 
-## Research / evidence used
+## Research / references used
 
 - Safe API diagnostics for run `2feb0058-a08e-452b-b0a6-666aa3441346`; no raw model output or customer payload was accessed.
 - `apps/api/src/davdeploy/terraform_generation.py`: managed RDS secret consumer compilation, fixed repair guidance, diagnostics, and prompt identity.
@@ -51,6 +51,7 @@ Advance the contract to v100 with explicit, value-free repair guidance, precise 
 
 - Regression cases were added to `tests/test_terraform_generation.py` and `tests/test_queue_and_model_gateway.py`.
 - Initial PR CI run `47280170993` had 3 failures (docs-conventions, Python, and GitHub Docker end-to-end) and 4 passes. It exposed one missing `PR:` document marker and two assertions whose expected phrases did not match the fixed guidance; the same assertions failed in both Python and Docker end-to-end. These are corrected in the follow-up commit; record the final-head run before merge.
+- Follow-up CI run `47280825828` passed cloud-contracts, local-e2e, policy, Python, secrets, and supply-chain; docs-conventions required the exact heading `## Research / references used`. That heading is corrected in the next commit.
 - No local tests were run, per owner instruction. GitHub CI results will be recorded here after dispatch.
 - v99 failure diagnostics and deployment evidence are recorded in `docs/test/test650.md`.
 
