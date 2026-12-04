@@ -271,15 +271,15 @@ def test_nova_generation_uses_typed_contract_and_stays_plan_only():
     assert "minLength" not in resource_properties["rationale"]
     assert "maxLength" not in resource_properties["rationale"]
     assert schema["properties"]["resources"]["items"]["required"][0] == "rationale"
-    assert "Write this field first" in resource_properties["rationale"]["description"]
-    assert "required_capabilities" in resource_properties["rationale"]["description"]
+    assert "First field" in resource_properties["rationale"]["description"]
+    assert "required capability" in resource_properties["rationale"]["description"]
     assert resource_properties["resource_id"]["pattern"] == r"^[a-z][a-z0-9-]{0,23}$"
     assert resource_properties["name"]["pattern"] == r"^[a-z][a-z0-9_]{0,62}$"
     assert resource_properties["resource_type"]["enum"] == sorted(
         SUPPORTED_PLAN_RESOURCE_TYPES
     )
     assert resource_properties["arguments"]["additionalProperties"] is True
-    assert "Do not put secret references" in resource_properties["arguments"]["description"]
+    assert "Keep secret references" in resource_properties["arguments"]["description"]
     secret_binding = schema["properties"]["managed_rds_secret_consumers"]["items"]
     assert set(secret_binding["required"]) == {
         "database_resource_id",
@@ -4044,8 +4044,8 @@ def test_resource_rationale_is_prominent_in_prompt_and_tool_schema():
     rationale_schema = resource_schema["properties"]["rationale"]
     assert "minLength" not in rationale_schema
     assert "maxLength" not in rationale_schema
-    assert "write this field first" in rationale_schema["description"].lower()
-    assert "required_capabilities" in rationale_schema["description"]
+    assert "first field" in rationale_schema["description"].lower()
+    assert "required capability" in rationale_schema["description"].lower()
 
 
 def test_extra_health_assertion_operation_gets_fixed_typed_field_guidance():

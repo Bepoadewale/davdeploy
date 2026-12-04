@@ -39,8 +39,11 @@ AWS region: us-east-1
 
 ## CI evidence
 
-Pending. This file will be updated with exact commands, outcomes, relevant logs, and unverified
-behavior before the PR is marked ready.
+- Run `47422310718` on head `1d5eadb8` failed `docs-conventions` on the ticket heading and failed
+  Python/local end-to-end on two stale v107 prompt-version expectations plus the 7,500-byte schema
+  size guard (observed size 7,629 bytes). These findings were corrected in the next candidate head.
+- Cloud contracts, policy, secrets, supply chain, and Terraform security passed in that run.
+- The corrected head's GitHub Actions results remain pending. No local test suite was run.
 
 ## Teardown
 

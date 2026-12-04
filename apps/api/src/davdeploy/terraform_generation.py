@@ -1378,9 +1378,7 @@ def _nova_terraform_tool_schema(context: dict[str, str], digest: str) -> dict[st
             "rationale": {
                 "type": "string",
                 "description": (
-                    "Write this field first. Required, concise, nonempty reason naming one "
-                    "matching capability from approved_plan.architecture.required_capabilities "
-                    "and explaining this resource's role in meeting it."
+                    "First field: name the matching required capability and this resource's role."
                 ),
             },
             "resource_id": {
@@ -1404,10 +1402,10 @@ def _nova_terraform_tool_schema(context: dict[str, str], digest: str) -> dict[st
                 "type": "object",
                 "additionalProperties": True,
                 "description": (
-                    "Literal AWS resource arguments; provider-validated locally. Do not put "
-                    "secret references or secret IAM policy objects here. Express supported "
-                    "RDS secret consumers in managed_rds_secret_consumers; trusted code inserts "
-                    "only the fixed Lambda environment reference and role-policy grant."
+                    "Literal provider-validated AWS arguments only. Keep secret references and "
+                    "secret IAM policy out; express supported RDS consumers in "
+                    "managed_rds_secret_consumers. Trusted code adds the fixed Lambda reference "
+                    "and role-policy grant."
                 ),
             },
             "depends_on": {"type": "array", "items": {"type": "string"}},

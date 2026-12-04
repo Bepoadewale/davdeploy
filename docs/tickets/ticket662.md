@@ -60,12 +60,18 @@ hosted generation behavior remains unverified.
 ## Tests / validation performed
 
 - No local test suite run, per the active Nova goal owner preference.
-- GitHub Actions checks have not yet completed on the substantive head.
+- `git diff --check` passed.
+- GitHub Actions run `47422310718` on `1d5eadb8` failed documentation conventions because the ticket
+  lacked the exact `Evidence files produced` heading. Python and local end-to-end each reported three
+  failures: two stale v107 prompt-version expectations and the generation-schema size limit at 7,629
+  bytes. The ticket heading and both runtime expectations are corrected; the new schema description
+  is shorter and the argument description is concise. Other completed checks (cloud contracts,
+  policy, secrets, supply chain, Terraform security) passed. The corrected head has not completed CI.
 - Hosted acceptance run `46b35c73-8f67-4cf7-baaf-e39188db2095` failed before proposal creation with
   four `missing` findings at `resources[*].rationale`; sanitized evidence is recorded in
   `docs/test/test662.md`.
 
-## Evidence files
+## Evidence files produced
 
 - `docs/test/test662.md`
 
