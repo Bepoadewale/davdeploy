@@ -45,15 +45,16 @@ Make CI-enforced validation and PR evidence explicit for AI agents, engineers, a
 
 - `docs/QUALITY_GATES.md` distinguishes existing gates, new gates, their coverage limits, and future gaps.
 - New PR report check and tests pass in CI run `47320739929` on implementation head `550ceaa3`.
-- Pyright and selected Checkov checks passed in run `47323690869`; TFLint itself could not load its config because recursive runs resolved a relative path from each child directory. The config path is now absolute and TFLint awaits rerun.
 - First full scan in run `47321758465` found 77 TFLint warnings (68 from version checks on reusable modules; 9 unused declarations) and 225 Checkov failures across 865 passes. Small unused declarations were removed; TFLint now disables only the two child-module version checks. Checkov uses a positive high-risk rule list. Full-default findings include the operations role policy at `terraform-operations-bootstrap/main.tf:563-835` (`CKV_AWS_111`, `CKV_AWS_356`) and remain a separate review item.
+- Latest head `1e909ebf09ebf702a9a4e9052d6b125959f2473e` passed all eight GitHub Actions checks in run `47324788341`, including Pyright, OpenTofu validation, TFLint, Checkov, Python, and integration jobs.
 
 ## Tests / validation performed
 
 - No local test suite was run; the PR checker tests passed in GitHub Actions.
 - Bootstrap commit `e61fabae` and ticket commit `8662d6da` are pushed before the implementation commits.
-- `git diff --check` passed before the current tooling changes.
-- GitHub Actions run `47320739929` passed all seven existing checks on `550ceaa3`; run `47321758465` validated Pyright and the existing suite, but found TFLint and full-default Checkov baseline findings. Run `47323690869` passed Pyright, selected Checkov, and all other completed checks; the TFLint config path error is corrected and awaits rerun.
+- `git diff --check` passed before the latest CI run.
+- GitHub Actions run `47320739929` passed all seven existing checks on `550ceaa3`; run `47321758465` validated Pyright and the existing suite, but found TFLint and full-default Checkov baseline findings. Run `47323690869` passed Pyright and selected Checkov; its TFLint config-path failure was corrected in `1e909ebf`.
+- GitHub Actions run `47324788341` passed 8/8 checks on the exact current head `1e909ebf09ebf702a9a4e9052d6b125959f2473e`.
 
 ## Evidence files produced
 
