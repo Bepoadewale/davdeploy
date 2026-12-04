@@ -46,6 +46,29 @@ def test_malformed_resource_id_and_every_declared_reference_are_rewritten():
     assert original["resources"][0]["resource_id"] == "Primary_Database"
 
 
+def test_opaque_punctuation_id_is_canonicalized_without_echoing_source_text():
+    source_id = "aws::lambda/function"
+    output = {
+        "resources": [
+            {"resource_id": source_id},
+            {"resource_id": "api", "depends_on": [source_id]},
+        ],
+        "health_assertions": [{"target_resource_id": source_id}],
+        "cost_assumptions": [{"resource_id": source_id}],
+    }
+
+    normalized = normalize_generated_resource_ids(output)
+    canonical = normalized["resources"][0]["resource_id"]
+
+    assert canonical == "resource"
+    assert RESOURCE_ID.fullmatch(canonical)
+    assert source_id not in repr(normalized)
+    assert normalized["resources"][1]["depends_on"] == [canonical]
+    assert normalized["health_assertions"][0]["target_resource_id"] == canonical
+    assert normalized["cost_assumptions"][0]["resource_id"] == canonical
+    assert output["resources"][0]["resource_id"] == source_id
+
+
 def test_valid_ids_are_returned_unchanged():
     output = {"resources": [{"resource_id": "db-primary"}]}
 
@@ -103,7 +126,12 @@ def test_duplicate_source_ids_fail_closed_without_guessing_reference_targets():
 
 
 def test_secret_like_or_oversized_source_ids_fail_closed():
-    for source_id in ("Password Secret", "API token", "123456789012", "x" * 65):
+    for source_id in (
+        "Password Secret",
+        "API token",
+        "123456789012",
+        "x" * 257,
+    ):
         output = {"resources": [{"resource_id": source_id}]}
         assert normalize_generated_resource_ids(output) is output
 

@@ -19,6 +19,7 @@ _SAFE_SOURCE_RESOURCE_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,125}$")
 _OUTPUT_PATH = re.compile(GENERATED_OUTPUT_PATH_PATTERN)
 _LAMBDA_SECRET_ARN_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,62}_SECRET_ARN$")
 _SAFE_SOURCE_ID = re.compile(r"^[A-Za-z][A-Za-z0-9 _.-]{0,63}$")
+_MAX_SOURCE_RESOURCE_ID_LENGTH = 256
 _SENSITIVE_SOURCE_ID = re.compile(
     r"(?i)(?:secret|password|credential|access.?key|session.?token|api.?token|arn)"
 )
@@ -42,18 +43,22 @@ def normalize_generated_resource_ids(output: Any) -> Any:
         source_ids.append(resource["resource_id"])
     if len(source_ids) != len(set(source_ids)):
         return output
+    invalid_ids = [value for value in source_ids if not _RESOURCE_ID.fullmatch(value)]
     if any(
-        not _SAFE_SOURCE_ID.fullmatch(value)
+        len(value) > _MAX_SOURCE_RESOURCE_ID_LENGTH
         or _SENSITIVE_SOURCE_ID.search(value)
         or _ACCOUNT_NUMBER.search(value)
-        for value in source_ids
-        if not _RESOURCE_ID.fullmatch(value)
+        for value in invalid_ids
     ):
         return output
 
     valid_ids = {value for value in source_ids if _RESOURCE_ID.fullmatch(value)}
-    invalid_ids = [value for value in source_ids if not _RESOURCE_ID.fullmatch(value)]
-    slugs = {value: _resource_id_slug(value) for value in invalid_ids}
+    # Slug ordinary labels. For unusual punctuation or non-ASCII text, use a
+    # generic slug so untrusted model text never leaks into diagnostics or IDs.
+    slugs = {
+        value: _resource_id_slug(value) if _SAFE_SOURCE_ID.fullmatch(value) else "resource"
+        for value in invalid_ids
+    }
     slug_counts: dict[str, int] = {}
     for slug in slugs.values():
         slug_counts[slug] = slug_counts.get(slug, 0) + 1
