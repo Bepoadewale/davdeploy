@@ -911,8 +911,8 @@ def test_unrelated_token_location_does_not_select_secret_binding_repair():
     combined = _apply_combined_repair_guidance(feedback)
 
     assert combined[0]["guidance"] == _RESOURCE_CREDENTIAL_CATEGORY_GUIDANCE["token_field"]
-    assert combined[1]["guidance"] != _COMBINED_SECRET_BINDING_AND_RATIONALE_GUIDANCE
-    assert combined[2]["guidance"] != _COMBINED_SECRET_BINDING_AND_RATIONALE_GUIDANCE
+    assert combined[1].get("guidance") != _COMBINED_SECRET_BINDING_AND_RATIONALE_GUIDANCE
+    assert combined[2].get("guidance") != _COMBINED_SECRET_BINDING_AND_RATIONALE_GUIDANCE
 
 
 def test_duplicate_resource_ids_get_fixed_guidance_without_source_values():
