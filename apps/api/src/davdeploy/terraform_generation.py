@@ -178,12 +178,23 @@ _RESOURCE_REQUIRED_FIELD_GUIDANCE = {
         "credentials, provider/backend settings, or shell operations."
     ),
     "rationale": (
-        "Add a nonempty `rationale` string explaining how this resource supports an explicit "
-        "customer requirement. Include it on every resource in the complete regenerated proposal, "
-        "including resources whose other fields were already valid. Keep it concise and do not "
-        "invent or weaken requirements."
+        "Add a nonempty `rationale` to every resource object in the complete proposal. In one "
+        "concise sentence, name the matching capability from the trusted "
+        "`approved_plan.architecture.required_capabilities` list and explain this resource's role "
+        "in meeting it. Repeat this for resources whose other fields were already valid. Do not "
+        "invent capabilities, omit resources, or weaken requirements."
     ),
 }
+_RESOURCE_RATIONALE_TASK_GUIDANCE = (
+    "Every object in `resources` must include all five required keys: `resource_id`, "
+    "`resource_type`, `name`, `arguments`, and `rationale`. Write a concise, nonempty rationale "
+    "for each resource that names one matching capability from the trusted "
+    "`approved_plan.architecture.required_capabilities` list and explains the resource's role "
+    "in satisfying it. Example: an SQS queue selected for the required asynchronous-processing "
+    "capability can say, `Provides the required asynchronous work queue.` Do not add a resource "
+    "unless it contributes to a required capability. On every repair, return the complete graph "
+    "and include a rationale on every resource, even when that resource has no other reported error."
+)
 _COMBINED_SECRET_RESOURCE_REPAIR_GUIDANCE = (
     "When one repair attempt reports both `invalid_secret_reference_location` and "
     "an extra `proposal` field, repair every issue together in one complete response. Preserve "
@@ -614,7 +625,9 @@ _PROPOSAL_GRAPH_CHECKLIST = (
 )
 
 NOVA_TERRAFORM_GENERATION_TASK = (
-    _TOP_LEVEL_PROPOSAL_WRAPPER_GUIDANCE
+    _RESOURCE_RATIONALE_TASK_GUIDANCE
+    + " "
+    + _TOP_LEVEL_PROPOSAL_WRAPPER_GUIDANCE
     + " "
     "The approved_plan.architecture.required_capabilities list is the allowlisted normalized set "
     "of capability requirements from the trusted workload specification. For each listed "
@@ -809,7 +822,7 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "service. If unsupported_resource_types is present, those labels identify rejected proposal "
     "types; use a supported type only when it meets the same explicit requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v95"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v96"
 
 
 _NOVA_HEALTH_ASSERTION_SCHEMA_FIELDS: dict[str, dict[str, dict[str, Any]]] = {
@@ -1245,7 +1258,14 @@ def _nova_terraform_tool_schema(context: dict[str, str], digest: str) -> dict[st
             },
             "depends_on": {"type": "array", "items": {"type": "string"}},
             "outputs": {"type": "array", "items": {"type": "object"}},
-            "rationale": {"type": "string"},
+            "rationale": {
+                "type": "string",
+                "description": (
+                    "Required on every resource. Write one concise sentence naming a matching "
+                    "capability from approved_plan.architecture.required_capabilities and "
+                    "explaining this resource's role in meeting it."
+                ),
+            },
         },
         "required": ["resource_id", "resource_type", "name", "arguments", "rationale"],
         "additionalProperties": False,
