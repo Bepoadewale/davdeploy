@@ -24,6 +24,8 @@ AWS region: us-east-1
   failed because their test resources were incompatible with the assertion kinds. Local end-to-end
   verification failed on the same tests. The docs check required the PR-numbered ticket file. No
   local test suite was run.
+- Follow-up run `47408133338`: the PR-numbered ticket existed, but documentation checks found three
+  required sections missing. That run was still executing other jobs when the ticket was corrected.
 
 ## Observed result
 

@@ -3,6 +3,18 @@
 PR: #661
 Branch: `fix/nova-v109-health-operation-661`
 
+## Current repo state
+
+The control-plane release at main SHA `32b40f03d783653718621e172064bd7e5bc13acc` is deployed.
+Nova remains enabled for review-only plan generation, while hosted certification is false. The
+customer revision is submitted without a decision or execution authorization.
+
+## Research / references used
+
+- Sanitized feedback from hosted run `03c244dc-cb45-4515-88fc-821789ffa05d`.
+- `GeneratedDeploymentProposal` assertion-kind and target-resource contracts.
+- `scripts/check_doc_conventions.py` requirements for PR evidence and ticket files.
+
 ## Problem / goal
 
 The hosted v108 generation run failed after five attempts because the model returned the
@@ -48,3 +60,10 @@ now use resource types compatible with their assertion kinds; the next hosted ru
 
 No customer workload is planned, approved, applied, or destroyed by this PR. Resume the hosted
 acceptance run only after merge, protected control-plane deployment, and read-only preflight.
+
+## Follow-up work
+
+After this PR passes hosted checks and merges, deploy the exact main commit through the protected
+control-plane plan/apply workflow. Run the read-only Bedrock, IAM, configuration, and product
+preflight, then submit at most one new review-only generation request. Stop at the first valid,
+inspectable, costed, policy-checked review artifact.
