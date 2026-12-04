@@ -22,7 +22,7 @@ AWS region: `us-east-1`
 - No local test suite or direct Bedrock probe.
 - Positive exact-edge, negative unrelated/malformed-edge, and sanitized-category regression coverage was added; tests are not run locally under the active Nova owner preference.
 - GitHub Actions code-head run `47361573603` passed all eight jobs. Python reported 2,342 passing tests and one Starlette/httpx deprecation warning; local E2E and cloud contracts passed. `pip-audit` found no known vulnerabilities and noted the local `davdeploy` package is not on PyPI.
-- Final updated-head CI, merged-main CI, protected release, fresh read-only preflight, and at most one v106 hosted request are pending.
+- Final updated-head status is recorded in the PR verification report. Merged-main CI, protected release, fresh read-only preflight, and at most one v106 hosted request remain pending.
 
 ## Observed result
 
