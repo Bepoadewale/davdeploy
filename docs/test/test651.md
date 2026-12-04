@@ -51,6 +51,10 @@ AWS region: `us-east-1`
 
 No customer workload resources were created. No teardown was required. The customer revision remains undecided and unexecuted.
 
+## Teardown
+
+No teardown was needed because the v99 hosted run produced no artifact and created no customer workload resources.
+
 ## Final boundary
 
 No customer approval, apply, or destroy occurred. The v99 run is terminal. The v100 candidate adds precise repair guidance and bounded diagnostics; it must pass CI, protected release, and fresh read-only preflight before one new hosted request.

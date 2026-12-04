@@ -60,6 +60,19 @@ Advance the contract to v100 with explicit, value-free repair guidance, precise 
 - `docs/test/test650.md` records v99 release, preflight, and failure.
 - This ticket records the v100 implementation and CI/release evidence as it completes.
 
+## Acceptance status
+
+- The v100 implementation, regression coverage, and v99 hosted evidence are in draft PR #651.
+- The final-head GitHub CI run is pending; no local tests were run.
+- No customer workload approval, apply, or destroy occurred.
+
 ## Boundaries
 
 This is plan-only customer acceptance. No customer workload approval, apply, or destroy. Do not inspect or persist raw Nova output, credentials, signed URLs, or saved-plan/state bytes.
+
+## Follow-up work
+
+- Resolve all required GitHub CI findings, then merge PR #651 only after every check passes.
+- Release only through the protected exact-SHA plan/apply workflows and inspect the sanitized plan summary.
+- Run a fresh read-only preflight and at most one v100 hosted request; never replay terminal failures.
+- Stop at the customer decision boundary if a valid proposal artifact is produced.
