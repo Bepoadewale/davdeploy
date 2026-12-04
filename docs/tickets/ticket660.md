@@ -26,7 +26,7 @@ The single hosted v107 request failed terminally with `unknown_reference_output`
 - [x] Add full generation-failure regression coverage proving those categories survive to `validation_feedback`, while IDs, output names, and literal role names remain absent.
 - [x] Keep the prompt at v107 because prompt behavior and request schema did not change.
 - [x] Record v107 terminal evidence and create the v108 hosted acceptance record in `docs/test/test660.md`.
-- [ ] Pass all required GitHub Actions checks on the final PR head and merged `main`.
+- [x] Pass all eight required GitHub Actions checks on implementation head `f6f5d95bd3fd7cb79af8e91591b45efe9fc4e069` in run `47394841802`; exact docs-evidence head and merged `main` remain to be verified.
 - [x] Bound OpenTelemetry API/SDK/exporter below 1.46 and FastAPI instrumentation below 0.67b0; update `uv.lock` to keep package metadata consistent.
 - [x] Fix the first docs-conventions failure by adding the required `Commit:` marker.
 - [ ] Deploy the exact merged control-plane SHA, perform the read-only preflight, and send at most one fresh hosted plan-only request.
@@ -41,7 +41,7 @@ The single hosted v107 request failed terminally with `unknown_reference_output`
 
 ## Acceptance status
 
-- Implementation is in CI; no local test suite was run. The first three CI runs reproduced the FastAPI/OpenTelemetry logger signature error and executor readiness timeout. Run `47393002235` resolved OpenTelemetry 1.46.0 versus 1.45.3 in the earlier passing run. Compatibility constraints and lockfile update are now included; CI must confirm the fix.
+- Implementation head `f6f5d95bd3fd7cb79af8e91591b45efe9fc4e069` passed all eight required CI checks in run `47394841802`; no local test suite was run. OpenTelemetry resolved to 1.45.3 / instrumentation 0.66b3, the Python suite passed (2,343), and local end-to-end and cloud contracts passed. Exact docs-evidence head and merged-main CI remain pending.
 - Hosted acceptance is pending exact-head CI, merge, protected control-plane release, and read-only preflight.
 
 ## Tests / validation performed
