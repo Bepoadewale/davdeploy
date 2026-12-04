@@ -12,9 +12,9 @@ Add narrowly scoped, schema-checked guidance for this exact graph edge: declare 
 
 ## Current repo state
 
-- Main/deployed control-plane SHA: `dcef67b54d45d315344197b3479549f475dcf604` (v98).
-- Protected control-plane apply `47263589215` succeeded for plan `47262793331`; migrations completed and all six Lambdas match the v98 package.
-- v98 hosted run `3a95b613-0421-4107-b3dd-c910ac286c33` is terminal `FAILED` / `proposal_invalid`; no artifact or Terraform plan was produced. It must not be replayed.
+- Main/deployed control-plane SHA: `8ccdcb3f7ee9ac9a02a260c5c59faf9be4dcd2e3` (v99).
+- Protected control-plane apply `47272815492` succeeded for plan `47272009327`; migrations completed and all six Lambdas match the v99 package.
+- v98 hosted run `3a95b613-0421-4107-b3dd-c910ac286c33` and v99 hosted run `2feb0058-a08e-452b-b0a6-666aa3441346` are terminal failures with no artifact or Terraform plan. Neither may be replayed.
 - Owner instruction: do not run local test suites for the active Nova hosted goal. Required GitHub CI and the authorized hosted gate are the validation path.
 
 ## Research / references used
@@ -33,7 +33,7 @@ Add narrowly scoped, schema-checked guidance for this exact graph edge: declare 
 - [x] Advance the Nova prompt contract to v99 and add regression coverage for repair plus nonmatching fields and value-free diagnostics.
 - [x] Record the v98 preflight and hosted failure in `docs/test/test650.md`.
 - [x] Use required GitHub CI only; run no local tests.
-- [ ] After merge and protected exact-SHA release, run read-only preflight and at most one fresh v99 hosted plan-only request.
+- [x] After merge and protected exact-SHA release, run read-only preflight and one fresh v99 hosted plan-only request; it failed with no artifact and is documented in `docs/test/test650.md`.
 
 ## Acceptance criteria
 
@@ -41,25 +41,25 @@ Add narrowly scoped, schema-checked guidance for this exact graph edge: declare 
 - Other resource pairs and reference fields do not receive the special repair. — Implemented; CI passed
 - Provider-schema validation remains authoritative and rejects unsupported output paths. — Existing validator remains unchanged; CI passed
 - Prompt identity advances to v99 and GitHub CI passes on the final head. — CI run `47269659924` passed all seven jobs on `12edffda458aa6e4809fa59ff4617a5bc3439ad2`
-- One fresh v99 hosted plan-only request follows merged CI, protected deployment, and clean read-only preflight. — Pending
+- One fresh v99 hosted plan-only request followed merged CI, protected deployment, and clean read-only preflight; it failed with bounded diagnostics and produced no artifact. — Complete
 - No local test suite runs. No customer plan approval, apply, or destroy occurs. — Required boundary
 
 ## Tests / validation performed
 
-- `docs/test/test650.md` records the v98 preflight and terminal hosted result.
+- `docs/test/test650.md` records the v98 and v99 release, preflight, and terminal hosted results.
 - GitHub CI run `47268954280` on initial implementation head `52859c7d` found the missing required ticket heading, two stale v98 fixture expectations, a test ID changed by normalization, and a wrong-field regression case that activated credential validation. These findings are corrected in the current candidate.
 - Final-head GitHub CI run `47269659924` passed docs-conventions, cloud-contracts, local-e2e, policy, Python, secrets, and supply-chain on `12edffda458aa6e4809fa59ff4617a5bc3439ad2`.
-- No local tests have been run. Required PR checks are pending.
+- No local tests were run. All seven required checks passed on final PR head `305d40a095316485045d042a9b8586966f239270` in run `47270403699`; PR #650 is merged.
 
 ## Evidence files produced
 
 - `docs/test/test650.md` records the v98 release, preflight, and hosted run.
-- Sanitized diagnostics are documented in this ticket and the evidence file; raw model output was not accessed.
+- Sanitized diagnostics are documented in this ticket and the evidence file; raw model output was not accessed. Ticket651 tracks the v100 follow-up.
 
 ## Acceptance status
 
 - v99 implementation and regression coverage are in place; final-head GitHub CI run `47269659924` passed 7/7.
-- The v99 hosted acceptance gate remains pending merge, protected deployment, and clean preflight.
+- The v99 hosted acceptance gate was run once after protected deployment and clean preflight, then failed with no artifact. Its terminal run is recorded in `docs/test/test650.md`; the next candidate is tracked in ticket651.
 - Customer approval/apply/destroy boundaries remain unchanged.
 
 ## Boundaries
@@ -70,4 +70,4 @@ This is plan-only acceptance. Do not approve, apply, or destroy the customer wor
 
 - Merge only after current-head GitHub CI and review findings are clear.
 - Release only through the protected exact-SHA control-plane plan/apply workflows after reviewing the sanitized saved-plan summary.
-- Submit no more than one fresh v99 hosted request after clean preflight; do not replay terminal failures.
+- The single v99 hosted request is complete and terminal; never replay it. Batch the next fixes in the v100 candidate and submit one fresh request only after CI, protected deployment, and clean preflight.

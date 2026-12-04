@@ -348,7 +348,58 @@ def test_terraform_generation_rejects_text_only_response_even_with_valid_json():
     assert client.calls[0]["toolConfig"]["toolChoice"] == {
         "tool": {"name": "submit_terraform_proposal"}
     }
-    assert error.value.structured_response_category == "tool_use_shape_invalid"
+    assert error.value.structured_response_category == "tool_use_stop_reason_invalid"
+
+
+@pytest.mark.parametrize(
+    ("content", "stop_reason", "expected_category"),
+    [
+        ([{"text": "unused"}], "tool_use", "tool_use_count_invalid"),
+        (
+            [
+                {"toolUse": {"name": "submit_terraform_proposal", "input": {}}},
+                {"text": "extra"},
+            ],
+            "tool_use",
+            "tool_use_content_blocks_invalid",
+        ),
+        (
+            [{"toolUse": {"name": "unexpected_tool", "input": {}}}],
+            "tool_use",
+            "tool_use_name_invalid",
+        ),
+        (
+            [{"toolUse": {"name": "submit_terraform_proposal", "input": []}}],
+            "tool_use",
+            "tool_use_input_invalid",
+        ),
+    ],
+)
+def test_terraform_tool_use_shape_failures_get_specific_safe_categories(
+    content, stop_reason, expected_category
+):
+    class ToolShapeRuntime:
+        def converse(self, **kwargs):
+            return {
+                "output": {"message": {"content": content}},
+                "stopReason": stop_reason,
+                "usage": {"inputTokens": 10, "outputTokens": 2},
+                "metrics": {"latencyMs": 1},
+                "ResponseMetadata": {"RequestId": "safe-shape-test"},
+            }
+
+    gateway = BedrockNovaGateway(nova_config(), ToolShapeRuntime())
+    with pytest.raises(ModelGatewayUnavailable) as error:
+        gateway.generate_structured(
+            nova_request(
+                {"task": "propose an API"},
+                purpose=ModelPurpose.TERRAFORM_GENERATION,
+                prompt_version="terraform-nova2-contract-v100",
+            ),
+            {"task": "propose an API"},
+            GeneratedDeploymentProposal.model_json_schema(),
+        )
+    assert error.value.structured_response_category == expected_category
 
 
 def test_nova_gateway_shares_request_timeout_across_json_repair_calls(monkeypatch):

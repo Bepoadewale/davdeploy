@@ -85,6 +85,11 @@ _STRUCTURED_RESPONSE_CATEGORIES = frozenset(
         "stop_reason_invalid",
         "content_blocks_invalid",
         "tool_use_shape_invalid",
+        "tool_use_stop_reason_invalid",
+        "tool_use_count_invalid",
+        "tool_use_content_blocks_invalid",
+        "tool_use_name_invalid",
+        "tool_use_input_invalid",
         "stop_reason_incomplete",
         "structured_json_invalid",
     }
@@ -577,15 +582,21 @@ class BedrockNovaGateway:
                     block.get("toolUse") for block in content
                     if isinstance(block, dict) and isinstance(block.get("toolUse"), dict)
                 ]
-                if (
-                    stop_reason != "tool_use"
-                    or len(content) != 1
-                    or len(tool_uses) != 1
-                    or tool_uses[0].get("name") != tool_name
-                    or not isinstance(tool_uses[0].get("input"), dict)
-                ):
+                if stop_reason != "tool_use":
+                    tool_use_failure = "tool_use_stop_reason_invalid"
+                elif len(tool_uses) != 1:
+                    tool_use_failure = "tool_use_count_invalid"
+                elif len(content) != 1:
+                    tool_use_failure = "tool_use_content_blocks_invalid"
+                elif tool_uses[0].get("name") != tool_name:
+                    tool_use_failure = "tool_use_name_invalid"
+                elif not isinstance(tool_uses[0].get("input"), dict):
+                    tool_use_failure = "tool_use_input_invalid"
+                else:
+                    tool_use_failure = None
+                if tool_use_failure:
                     raise malformed_response_failure(
-                        "tool_use_shape_invalid",
+                        tool_use_failure,
                         attempt + 1,
                         total_input_tokens,
                         total_output_tokens,

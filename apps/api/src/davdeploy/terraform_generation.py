@@ -71,7 +71,9 @@ _RESOURCE_CREDENTIAL_EXAMPLE = (
     "`password` or `master_password` arguments. When a Lambda needs the secret, express the "
     "relationship only in `managed_rds_secret_consumers`, using the declared database, Lambda, "
     "and matching `aws_iam_role_policy` resource IDs plus an environment variable ending in "
-    "`_SECRET_ARN`. Trusted code inserts the fixed typed reference into the Lambda environment "
+    "`_SECRET_ARN`. Omit that selected variable key from the Lambda `environment.variables` map; "
+    "preserve the other entries in one environment block. Trusted code inserts the fixed typed "
+    "reference into the Lambda environment "
     "and the fixed RDS-managed secret grant into that role policy. Do not author the reference "
     "or IAM policy inside `arguments`; do not embed a username/password in `DATABASE_URL`. "
     "If the required application cannot consume this safe reference, report the limitation "
@@ -223,7 +225,10 @@ _RDS_SECRET_OUTPUT_AND_RESOURCE_COMPLETENESS_GUIDANCE = (
     '"sensitive":true}`. Keep every resource object complete with `resource_id`, `resource_type`, '
     "`name`, `arguments`, and a concise nonempty `rationale`; only `depends_on` and `outputs` "
     "are optional. Return all resources and typed links in one complete proposal. Do not add or "
-    "remove resources, change requirements, or use a secret output on any other resource type."
+    "remove resources, change requirements, or use a secret output on any other resource type. "
+    "For each bound Lambda, keep its environment as one block and omit the binding-selected "
+    "`_SECRET_ARN` variable key from `arguments.environment.variables`; trusted code inserts the "
+    "typed reference while preserving unrelated environment entries."
 )
 _COMBINED_RDS_OUTPUT_AND_PROPOSAL_REPAIR_GUIDANCE = (
     "Repair every reported issue in one complete response. Return exactly one tool envelope with "
@@ -295,10 +300,22 @@ _UNCLASSIFIED_PROPOSAL_FIELD_GUIDANCE = (
 _SECRET_CONSUMER_BINDING_NOT_COMPILED_GUIDANCE = (
     "The typed `managed_rds_secret_consumers` binding was not compiled, so its fixed locations "
     "were not checked. Keep the database cluster with `manage_master_user_password` true. Keep the "
-    "Lambda `environment` as one block with `variables`. On the designated `aws_iam_role_policy`, "
+    "Lambda `environment` as one block with `variables`; omit the binding-selected `_SECRET_ARN` "
+    "variable key from `arguments.environment.variables` entirely so trusted code can insert its "
+    "reference. Preserve every other environment variable. On the designated "
+    "`aws_iam_role_policy`, "
     "omit `arguments.policy` entirely so trusted code can compile the fixed grant; do not author "
     "an IAM policy document or typed secret reference there. Correct every other reported issue "
     "in the same complete response."
+)
+_SECRET_CONSUMER_ENVIRONMENT_REPAIR_GUIDANCE = (
+    "Repair the selected managed RDS secret consumer without changing the resource graph. Keep "
+    "the Lambda `environment` as exactly one block with a literal `variables` map. Preserve all "
+    "unrelated variable names and values, but omit the binding-selected `_SECRET_ARN` variable key "
+    "from `arguments.environment.variables` entirely; do not put a literal, placeholder, or typed "
+    "reference under that key. Trusted code inserts the declared RDS secret reference there. Keep "
+    "the exact database, Lambda, role-policy IDs and binding. If the existing environment shape "
+    "cannot be represented safely, preserve the requirement and report the limitation."
 )
 _COMBINED_SECRET_BINDING_AND_RATIONALE_GUIDANCE = (
     "Repair the typed secret binding and every missing resource rationale in one complete "
@@ -315,7 +332,9 @@ _COMBINED_SECRET_BINDING_AND_RATIONALE_GUIDANCE = (
     "exact sensitive `master_user_secret[0].secret_arn` output. Describe the relationship once in "
     "the top-level `managed_rds_secret_consumers` list, using those existing resource IDs and an "
     "existing Lambda environment variable name ending in `_SECRET_ARN`. Keep the Lambda "
-    "`environment` as one block with `variables`. Omit `arguments.policy` on the designated "
+    "`environment` as one block with `variables`, but omit that binding-selected variable key from "
+    "the variables map entirely so trusted code inserts the reference. Preserve unrelated entries. "
+    "Omit `arguments.policy` on the designated "
     "`aws_iam_role_policy`; trusted code compiles the fixed grant. Do not author an IAM policy, "
     "secret reference, secret value, or ARN in resource arguments. Add a concise nonempty "
     "`rationale` to every resource. Preserve all other resources, requirements, typed links, "
@@ -333,6 +352,10 @@ _SECRET_BINDING_DIAGNOSTIC_CATEGORIES = frozenset(
         "resource_arguments_invalid",
         "policy_placeholder_conflict",
         "lambda_environment_conflict",
+        "lambda_environment_block_count_invalid",
+        "lambda_environment_block_shape_invalid",
+        "lambda_environment_variables_shape_invalid",
+        "lambda_bound_environment_variable_conflict",
     }
 )
 _UNKNOWN_ARGUMENTS_FIELD_GUIDANCE = (
@@ -854,7 +877,7 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "service. If unsupported_resource_types is present, those labels identify rejected proposal "
     "types; use a supported type only when it meets the same explicit requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v99"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v100"
 
 
 _NOVA_HEALTH_ASSERTION_SCHEMA_FIELDS: dict[str, dict[str, dict[str, Any]]] = {
@@ -1199,16 +1222,16 @@ def _normalize_nova_managed_rds_secret_consumers(
             # One environment block may be written as an object; it is the same block.
             environment = [environment]
         if not isinstance(environment, list) or len(environment) > 1:
-            return reject("lambda_environment_conflict")
+            return reject("lambda_environment_block_count_invalid")
         cloned_environment = [dict(block) for block in environment if isinstance(block, dict)]
         if len(cloned_environment) != len(environment):
-            return reject("lambda_environment_conflict")
+            return reject("lambda_environment_block_shape_invalid")
         block = cloned_environment[0] if cloned_environment else {}
         variables = block.get("variables", {})
         if not isinstance(variables, dict):
-            return reject("lambda_environment_conflict")
+            return reject("lambda_environment_variables_shape_invalid")
         if variable_name in variables and variables[variable_name] != secret_reference:
-            return reject("lambda_environment_conflict")
+            return reject("lambda_bound_environment_variable_conflict")
         block["variables"] = {**variables, variable_name: secret_reference}
         if cloned_environment:
             cloned_environment[0] = block
@@ -1903,6 +1926,7 @@ _ALLOWED_FEEDBACK_GUIDANCE = frozenset(
         _RESOURCE_TYPE_GUIDANCE,
         _GENERIC_VALIDATION_GUIDANCE,
         _SECRET_CONSUMER_BINDING_NOT_COMPILED_GUIDANCE,
+        _SECRET_CONSUMER_ENVIRONMENT_REPAIR_GUIDANCE,
         _COMBINED_SECRET_BINDING_AND_RATIONALE_GUIDANCE,
         _COMBINED_RESOURCE_COMPLETENESS_AND_IDENTIFIERS_GUIDANCE,
         _RESOURCE_GRAPH_GUIDANCE,
@@ -2641,7 +2665,20 @@ def _sanitize_pydantic_feedback(
         elif issue == "proposal_field_extra_unclassified":
             guidance = _UNCLASSIFIED_PROPOSAL_FIELD_GUIDANCE
         elif issue == "secret_consumer_binding_not_compiled":
-            guidance = _SECRET_CONSUMER_BINDING_NOT_COMPILED_GUIDANCE
+            categories = entry.get("secret_binding_issue_categories", [])
+            if any(
+                category in {
+                    "lambda_environment_conflict",
+                    "lambda_environment_block_count_invalid",
+                    "lambda_environment_block_shape_invalid",
+                    "lambda_environment_variables_shape_invalid",
+                    "lambda_bound_environment_variable_conflict",
+                }
+                for category in categories
+            ):
+                guidance = _SECRET_CONSUMER_ENVIRONMENT_REPAIR_GUIDANCE
+            else:
+                guidance = _SECRET_CONSUMER_BINDING_NOT_COMPILED_GUIDANCE
         if guidance:
             entry["guidance"] = guidance
         if (
