@@ -10,7 +10,7 @@ Hosted run `2e641c0b-2f0b-4503-92a1-37d34ad4f5ff` failed proposal validation aft
 ## Current repo state
 
 - Main is `d7796a0da7571e2b84c46825d432a604de3d7102` (PR #646).
-- Candidate head is `c3f649b125a96b9d62b103804c69090a218d9112`; changes are confined to generation guidance, its prompt identity, regression coverage, and this ticket/evidence.
+- Candidate head is being revised from `b999ecb37b23fe5c0cf3c9f69bda93d6aad9cc4b`; changes remain confined to generation guidance, its prompt identity, regression coverage, and this ticket/evidence.
 - No local test suite is run for the active Nova goal; GitHub Actions is the validation gate.
 
 ## Research / references used
@@ -20,13 +20,13 @@ Hosted run `2e641c0b-2f0b-4503-92a1-37d34ad4f5ff` failed proposal validation aft
 - `apps/api/src/davdeploy/generated_deployment_contract.py`: `GeneratedResource.rationale` remains required and nonempty.
 - `docs/DEVELOPMENT_WORKFLOW.md`.
 
-## Work to be done
+## Work planned for the PR
 
 - [x] Put a concise per-resource rationale rule at the beginning of the generation task, tied to trusted required capabilities, with a bounded example.
 - [x] Add an explicit rationale description to the structured tool schema.
 - [x] Make missing-rationale repair feedback require every resource to name a matching required capability.
 - [x] Advance prompt identity to v96 and add regression coverage for task position, schema requiredness, and schema description.
-- [ ] Run required GitHub CI only; fix any CI failures through the PR.
+- [x] Run required GitHub CI only; fix reported CI failures through the PR.
 - [ ] After merge and exact-SHA protected deployment, run the read-only preflight and at most one fresh plan-only hosted request; update evidence with its terminal result.
 
 ## Acceptance criteria
@@ -38,13 +38,31 @@ Hosted run `2e641c0b-2f0b-4503-92a1-37d34ad4f5ff` failed proposal validation aft
 - One fresh hosted request occurs only after exact-SHA deployment and clean preflight. — Pending
 - No customer approval, apply, or destroy occurs. — Required boundary
 
-## Validation
+## Acceptance status
+
+- Rationale remains required and fail-closed; stronger trusted-capability guidance is implemented. — Candidate complete; CI pending
+- GitHub CI passes on the final head with no local test suite. — Pending
+- One hosted v96 request follows merge, exact-SHA deployment, and clean read-only preflight. — Pending
+- No customer approval, apply, or destroy. — Required boundary
+
+## Tests / validation performed
 
 - No local tests, per owner instruction.
 - Hosted baseline v95 outcome is recorded in `docs/test/test647.md`.
-- Initial candidate CI run `47242815827` failed in Python and `local-e2e` on Ruff import ordering and in `docs-conventions` because this heading did not use the required exact marker. Both issues are corrected in the current head; no local tests were run.
+- No local test suite was run.
+- CI run `47242815827` (head `c3f649b`) found Ruff import order and ticket-heading issues.
+- CI run `47244104540` (head `b999ecb`) found two stale v95 assertions, the structured-schema size budget, and remaining required ticket headings. Those are corrected in the current candidate; no local tests were run.
 - Final-head CI and the next hosted result will be recorded here and in the evidence file.
 
-## Boundaries and follow-up
+## Evidence files produced
+
+- `docs/test/test647.md` records the v95 hosted baseline and will be updated with v96 outcome.
+
+## Boundaries
 
 Keep the change plan-only and fail-closed. Do not weaken requirements, synthesize rationales, approve/apply/destroy the customer workload, or replay any previous run. Stop at the customer decision boundary if a valid saved plan is produced.
+
+## Follow-up work
+
+- Merge only after final-head CI and review pass.
+- Deploy only through the protected exact-SHA control-plane plan/apply workflow; then run preflight and one plan-only hosted request.

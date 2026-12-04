@@ -722,7 +722,7 @@ def test_rds_output_and_rationale_guidance_names_the_complete_supported_shape():
     assert '"value_type":"secret_reference"' in _RESOURCE_OUTPUT_GUIDANCE
     assert '"sensitive":true' in _RESOURCE_OUTPUT_GUIDANCE
     assert "arguments.manage_master_user_password=true" in _RESOURCE_OUTPUT_GUIDANCE
-    assert "including resources whose other fields were already valid" in (
+    assert "resources whose other fields were already valid" in (
         _RESOURCE_REQUIRED_FIELD_GUIDANCE["rationale"]
     )
 
@@ -3646,7 +3646,7 @@ def test_resource_rationale_is_prominent_in_prompt_and_tool_schema():
     assert "required_capabilities" in _RESOURCE_RATIONALE_TASK_GUIDANCE
     assert "every resource" in _RESOURCE_REQUIRED_FIELD_GUIDANCE["rationale"]
     assert "rationale" in resource_schema["required"]
-    assert "required on every resource" in resource_schema["properties"]["rationale"][
+    assert "required per-resource" in resource_schema["properties"]["rationale"][
         "description"
     ].lower()
 

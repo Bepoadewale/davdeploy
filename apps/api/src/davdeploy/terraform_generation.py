@@ -1262,9 +1262,7 @@ def _nova_terraform_tool_schema(context: dict[str, str], digest: str) -> dict[st
             "rationale": {
                 "type": "string",
                 "description": (
-                    "Required on every resource. Write one concise sentence naming a matching "
-                    "capability from approved_plan.architecture.required_capabilities and "
-                    "explaining this resource's role in meeting it."
+                    "Required per-resource reason for a required capability."
                 ),
             },
         },
@@ -1322,10 +1320,9 @@ def _nova_terraform_tool_schema(context: dict[str, str], digest: str) -> dict[st
         "managed_rds_secret_consumers": {
             "type": "array",
             "description": (
-                "Optional typed links for an AWS-managed RDS cluster secret. Name one declared database, "
-                "Lambda, matching aws_iam_role_policy, and environment variable ending in "
-                "_SECRET_ARN. DavDeploy constructs the fixed typed references; do not place them "
-                "in resource arguments."
+                "Optional link for an AWS-managed RDS secret: existing database, Lambda, role policy, "
+                "and `_SECRET_ARN` variable. Keep references out of resource arguments; trusted "
+                "code compiles them."
             ),
             "items": {
                 "type": "object",
