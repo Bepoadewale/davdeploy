@@ -6,6 +6,8 @@ Execution type: Hosted Nova plan-only acceptance; no customer AWS workload apply
 
 Customer repository: `Bepoadewale/fitness-backend` synthetic acceptance project
 
+Commit: deployed control-plane SHA `702270664fd35a894c10de6ebcd9068b6bd522f1`; v101 candidate commit `5572c419` is pending review and release
+
 AWS account: `654654474502`
 
 AWS region: `us-east-1`
@@ -18,6 +20,14 @@ AWS region: `us-east-1`
 - Apply logs confirmed `tfplan: OK`, `Apply complete! Resources: 0 added, 8 changed, 0 destroyed`, and successful database migrations.
 - All six control-plane Lambdas are Active/Successful with `CodeSha256=QB+zipwFdh1iYPS2MUEo0e7GOu1mtNi/yvMkzKGTpBg=`. Streaming the exact 46,041,738-byte object version `5Co4J2_Ursbk2EnXctlRHjVWTJacUye2` from the KMS-encrypted release ZIP produced the same SHA-256. `/healthz` returned `{"status":"ok","product":"davdeploy"}`.
 
+## Commands executed
+
+- `gh pr checks 652 --watch --interval 120` (one watcher; final-head CI is still running).
+- Protected Terraform plan/apply workflows with one GitHub Actions watcher per run.
+- Read-only Lambda configuration and package-hash, `/healthz`, Bedrock profile, IAM simulation, quota, CloudWatch, connection, source-plan, and generated-run checks.
+- Authenticated API calls through the repository `ProductApiClient`; one review-only revision was created and submitted, followed by exactly one hosted plan-only request.
+- No local test suite, direct Bedrock request, raw model response, customer payload, saved-plan/state bytes, credentials, or signed URLs were accessed.
+
 ## v100 read-only preflight
 
 - Runtime configuration enabled Nova with model `us.amazon.nova-2-lite-v1:0`, plan runner, reviews, role verification, credential broker, and Terraform state; hosted certification remained false.
@@ -26,7 +36,9 @@ AWS region: `us-east-1`
 - Connection `3964addb-9f00-4c87-b829-2c3cd3b0b48c` was VERIFIED / PROFILE_VERIFIED for account `654654474502`; `credentials_stored=false` and deployment permission was not granted.
 - Source plan `17caa57d-a5f1-4ab9-9f30-9eb1179789cb` remained `APPROVAL_REQUIRED` with digest `0000592406b0c0ab957b4cce5ac893f2fbaa9831b0991a098ffa934054129505`. All 98 existing generated-plan runs were terminal before the fresh request.
 
-## Observed result — v100
+## Observed result
+
+### v100
 
 - Review revision `936a90fa-6464-4108-baf5-d21f67daeee3` was submitted with the expected digest, no decision, and `UNEXECUTED_APPROVAL_ONLY`.
 - Exactly one hosted plan-only request was accepted: run `914f27fc-f87f-4252-9db8-c0673d1b01b8`; idempotency key `nova-v100-ebf62f4a-1a33-4f38-a397-5eefd05a4df0`.

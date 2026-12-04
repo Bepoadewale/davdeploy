@@ -1,6 +1,7 @@
 # ticket652 — diagnose managed RDS secret binding resource types
 
 PR: https://github.com/Bepoadewale/davdeploy/pull/652
+Branch: `fix/nova-secret-binding-diagnostics-652`
 
 ## Problem / goal
 
@@ -8,7 +9,7 @@ The single v100 hosted plan-only request `914f27fc-f87f-4252-9db8-c0673d1b01b8` 
 
 Advance the next candidate with precise value-free mismatch diagnostics and fixed repair guidance. Preserve strict proposal validation, tenant boundaries, and plan-only/customer approval boundaries.
 
-## Current repo and hosted state
+## Current repo state
 
 - v100 is deployed at main SHA `702270664fd35a894c10de6ebcd9068b6bd522f1`; its protected Terraform apply succeeded and the release package, migrations, and API health were verified.
 - The source customer plan remains `APPROVAL_REQUIRED`; source digest `0000592406b0c0ab957b4cce5ac893f2fbaa9831b0991a098ffa934054129505`.
@@ -25,7 +26,7 @@ Advance the next candidate with precise value-free mismatch diagnostics and fixe
 - `apps/api/src/davdeploy/generated_deployment_contract.py`: supported resource contract and strict output validation.
 - `docs/DEVELOPMENT_WORKFLOW.md`: batch related fixes, perform read-only preflight before one hosted request, and keep one watcher per run.
 
-## Work planned
+## Work planned for the PR
 
 - [x] Split `resource_type_mismatch` into database, Lambda, and role-policy mismatch categories without exposing resource IDs or model values.
 - [x] Give the mismatch a fixed repair naming the required types: `aws_rds_cluster`, `aws_lambda_function`, and `aws_iam_role_policy`.
@@ -44,11 +45,27 @@ Advance the next candidate with precise value-free mismatch diagnostics and fixe
 - At most one fresh hosted plan-only request is made after release and preflight; no direct Bedrock request occurs.
 - No customer plan approval, workload apply, or destroy occurs. If a valid artifact is produced, stop at the customer decision boundary.
 
-## Validation / evidence
+## Acceptance status
 
-- Pending implementation and GitHub CI.
-- `docs/test/test652.md` holds v100 release, preflight, and hosted-failure evidence; it will be extended with v101 release and hosted results.
+- The v101 implementation and evidence are in draft PR #652.
+- Final-head GitHub CI, protected release, and v101 hosted acceptance remain pending.
 
-## Boundaries and follow-up
+## Tests / validation performed
+
+- No local test suite was run, per the active Nova owner preference.
+- `git diff --check` passed.
+- The first PR CI run found missing documentation convention markers; these are being corrected while the other checks run.
+
+## Evidence files produced
+
+- `docs/test/test652.md` records the v100 release, preflight, and terminal hosted failure. It will be extended with v101 release and hosted results.
+
+## Boundaries
 
 Do not inspect or persist raw Nova output, credentials, signed URLs, saved-plan bytes, or Terraform state. The generated plan remains review-only. Diagnose and batch all actionable failures before preparing a later candidate.
+
+## Follow-up work
+
+- Correct the required evidence/ticket markers, then keep the single PR checks watcher active until all final-head checks pass.
+- Merge only after final-head CI passes, release only through the protected exact-SHA plan/apply workflow, and make at most one fresh hosted request after read-only preflight.
+- Never approve, apply, or destroy the customer workload; stop at the customer decision boundary if a valid artifact appears.
