@@ -21,6 +21,9 @@ AWS region: us-east-1
   before the new request.
 - No local test suite was run.
 - `git diff --check` passed for the implementation, regression coverage, and evidence updates.
+- The structured-output schema intentionally omits JSON Schema `minLength` and `maxLength` because
+  Bedrock rejects these unsupported constraints; typed validation still enforces the rationale
+  length limit.
 
 ## Observed result
 

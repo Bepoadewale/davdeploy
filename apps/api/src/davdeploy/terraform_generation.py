@@ -1377,8 +1377,6 @@ def _nova_terraform_tool_schema(context: dict[str, str], digest: str) -> dict[st
         "properties": {
             "rationale": {
                 "type": "string",
-                "minLength": 1,
-                "maxLength": 500,
                 "description": (
                     "Write this field first. Required, concise, nonempty reason naming one "
                     "matching capability from approved_plan.architecture.required_capabilities "

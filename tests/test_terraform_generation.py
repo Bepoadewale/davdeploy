@@ -268,8 +268,8 @@ def test_nova_generation_uses_typed_contract_and_stays_plan_only():
     resource_properties = schema["properties"]["resources"]["items"]["properties"]
     assert next(iter(resource_properties)) == "rationale"
     assert resource_properties["rationale"]["type"] == "string"
-    assert resource_properties["rationale"]["minLength"] == 1
-    assert resource_properties["rationale"]["maxLength"] == 500
+    assert "minLength" not in resource_properties["rationale"]
+    assert "maxLength" not in resource_properties["rationale"]
     assert schema["properties"]["resources"]["items"]["required"][0] == "rationale"
     assert "Write this field first" in resource_properties["rationale"]["description"]
     assert "required_capabilities" in resource_properties["rationale"]["description"]
@@ -4042,8 +4042,8 @@ def test_resource_rationale_is_prominent_in_prompt_and_tool_schema():
     assert resource_schema["required"][0] == "rationale"
     assert next(iter(resource_schema["properties"])) == "rationale"
     rationale_schema = resource_schema["properties"]["rationale"]
-    assert rationale_schema["minLength"] == 1
-    assert rationale_schema["maxLength"] == 500
+    assert "minLength" not in rationale_schema
+    assert "maxLength" not in rationale_schema
     assert "write this field first" in rationale_schema["description"].lower()
     assert "required_capabilities" in rationale_schema["description"]
 

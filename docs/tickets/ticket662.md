@@ -15,6 +15,7 @@ false. The v109 review revision is submitted with no decision and no execution a
 - `GeneratedDeploymentProposal` requires a nonempty rationale on each generated resource.
 - `NOVA_TERRAFORM_GENERATION_TASK`, the structured generation schema, and `_sanitize_pydantic_feedback`
   in `apps/api/src/davdeploy/terraform_generation.py`.
+- [Amazon Bedrock structured-output JSON Schema support](https://docs.aws.amazon.com/bedrock/latest/userguide/structured-output.html): `minLength` and `maxLength` are unsupported in its schema subset.
 - Repository CI checks and the PR verification-report requirements in `docs/QUALITY_GATES.md`.
 
 ## Problem / goal
@@ -28,8 +29,9 @@ weakening typed validation, or changing the review-only boundary.
 ## Work completed for the PR
 
 - Put the rationale field first in each resource's structured-output schema and strengthened its
-  schema description with the exact capability-linked, nonempty requirement and 1–500 character
-  bounds.
+  schema description with the exact capability-linked, nonempty requirement. Omitted unsupported
+  `minLength`/`maxLength` schema keywords; the typed proposal model continues to enforce 1–500
+  characters.
 - Kept rationale required by the typed proposal model; deterministic code does not generate or fill
   rationale text.
 - Added focused regression coverage for schema ordering/constraints. Existing regression coverage
