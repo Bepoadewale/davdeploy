@@ -6,7 +6,7 @@ Execution type: Hosted Nova plan-only acceptance; no customer AWS workload apply
 
 Customer repository: `Bepoadewale/fitness-backend` synthetic acceptance project
 
-Commit: deployed control-plane SHA `702270664fd35a894c10de6ebcd9068b6bd522f1`; v101 candidate commit `5572c419` is pending review and release
+Commit: deployed control-plane SHA `702270664fd35a894c10de6ebcd9068b6bd522f1`; v101 code commit `413377e9` passed CI and is pending review and release
 
 AWS account: `654654474502`
 
@@ -50,6 +50,12 @@ AWS region: `us-east-1`
 ## v101 candidate
 
 PR #652 splits safe mismatch categories across the selected database, Lambda, and inline role-policy references, and categorizes unsupported typed secret outputs without exposing values or resource IDs. The workflow guide records the supported API client and the exact-run pending-deployment check discovered during this cycle. GitHub CI and v101 hosted acceptance are pending; no local test suite was run.
+
+## v101 CI evidence
+
+- Code commit `413377e9` passed all seven required PR checks in run `47300382050`: docs conventions, cloud contracts, local-e2e, policy, Python, secrets, and supply chain. The evidence follow-up commit requires its own final-head CI check.
+- Earlier CI rounds exposed the missing ticket/evidence markers, a missing test import, and three incorrect test expectations. Each finding is recorded in `docs/tickets/ticket652.md` and was corrected before the 7/7 run.
+- No local test suite was run.
 
 ## Resources created
 

@@ -48,7 +48,8 @@ Advance the next candidate with precise value-free mismatch diagnostics and fixe
 ## Acceptance status
 
 - The v101 implementation and evidence are in draft PR #652.
-- Final-head GitHub CI, protected release, and v101 hosted acceptance remain pending.
+- All seven required CI checks passed on code commit `413377e9` in run `47300382050`; the evidence update is receiving its own final-head check.
+- Protected release and v101 hosted acceptance remain pending.
 
 ## Tests / validation performed
 
@@ -57,6 +58,7 @@ Advance the next candidate with precise value-free mismatch diagnostics and fixe
 - Initial PR run `47298433633` found missing documentation markers; the ticket and evidence file were corrected.
 - PR run `47298697774` passed docs conventions, policy, cloud contracts, secrets, and supply chain; Python and local-e2e stopped at Ruff `F821` for a missing fixed-guidance test import. That import was added.
 - PR run `47299538239` passed docs conventions, policy, cloud contracts, secrets, and supply chain; Python and local-e2e found three test expectation issues: an assertion requiring normalized input where the test intentionally passed none, combined guidance taking precedence when test rationales were missing, and exact expected feedback omitting the new safe categories. Those expectations are corrected; final-head checks are pending.
+- Code commit `413377e9` passed docs conventions, cloud contracts, local-e2e, policy, Python, secrets, and supply chain (7/7) in run `47300382050`. The evidence update has not yet received its own final-head run. No local test suite was run.
 
 ## Evidence files produced
 
