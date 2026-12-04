@@ -1,0 +1,7 @@
+{
+  "include": ["apps/api/src/davdeploy/state.py"],
+  "pythonVersion": "3.12",
+  "typeCheckingMode": "basic",
+  "venvPath": ".",
+  "venv": ".venv"
+}

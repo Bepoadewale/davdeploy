@@ -9,12 +9,12 @@ CI runs it.
 
 | Area | Enforced today | Remaining work |
 | --- | --- | --- |
-| Infrastructure | `terraform fmt`, backend-free init/validate for listed roots, Kubernetes render, OPA tests, and Terraform plan policy tests | Add TFLint and Checkov coverage; run OpenTofu validation in CI |
-| Python | Ruff, the full pytest suite, and dependency audit in GitHub Actions | Add an explicit type-checking gate; keep unit and integration outcomes traceable |
+| Infrastructure | `terraform fmt`, backend-free Terraform and OpenTofu init/validate for listed roots, recursive TFLint with pinned Terraform rules, Checkov on deployable Terraform roots, Kubernetes render, OPA tests, and Terraform plan policy tests | The `module-validation` fixture tree is excluded from Checkov; keep this exclusion limited to fixtures and test newly added modules explicitly |
+| Python | Ruff, the full pytest suite, dependency audit, and Pyright basic-mode check for the lifecycle transition core in GitHub Actions | Expand Pyright coverage to the backend in manageable slices; full unit and fresh-runner integration suites already run in CI |
 | Control-plane state | Existing tests cover immutable generated-plan records, lease recovery, lock claims, and reclaim/acquisition races | Keep these tests grouped and easy to review when state code changes |
-| PR evidence | A PR template asks for tests and CI results | Require actual commands, outcomes, log links, and unverified behavior in the PR body |
+| PR evidence | A PR template and pull-request CI check require commands/outcomes, relevant logs, and unverified behavior | Keep the report accurate as checks finish; CI rejects missing sections, placeholders, and a commandless report |
 | Frontend | This repository enforces the separation boundary; the user interface lives in a separate private repository | Frontend PRs should attach browser evidence, screenshots, and accessibility results in that repository |
-| Reusable workflows | Make targets and focused scripts cover local demos, Terraform validation, API contracts, and plan workflows | Prefer small reusable scripts/skills when the same procedure is repeated; avoid duplicating gate logic in prose |
+| Reusable workflows | Make targets and focused scripts cover local demos, Terraform validation, API contracts, plan workflows, and PR report validation | Add scripts/skills when they replace a repeated manual procedure; keep the automated script authoritative |
 
 ## Change verification record
 
@@ -25,6 +25,13 @@ Every PR must state:
 - behavior that was not verified and why.
 
 For frontend changes, include the tested browser and route, a screenshot or recording, and the accessibility check result. A skipped or unavailable check must be marked unverified rather than implied to have passed.
+
+Infrastructure CI uses pinned OpenTofu, TFLint, and Checkov versions and performs
+static checks only. Checkov skips `infrastructure/terraform/module-validation`,
+which contains test fixtures rather than deployable roots; all deployable roots
+under `infrastructure/terraform` remain in scope. Pyright initially checks the
+small lifecycle transition core; it does not yet establish type safety for the
+whole backend.
 
 ## Safe rollout
 

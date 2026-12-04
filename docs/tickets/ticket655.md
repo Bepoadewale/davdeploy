@@ -26,7 +26,8 @@ Make CI-enforced validation and PR evidence explicit for AI agents, engineers, a
 - [x] Add a repository quality-gates map that distinguishes enforced checks from gaps.
 - [x] Require a structured PR verification report with commands/outcomes, relevant logs, and unverified behavior; enforce it in pull-request CI.
 - [x] Add tested, reusable validation tooling without duplicating state-safety checks.
-- [ ] Add infrastructure lint/security gates only if clean-runner validation is practical and baseline findings can be addressed in scope.
+- [x] Add clean-runner OpenTofu validation, pinned recursive TFLint, and pinned Checkov scanning of deployable Terraform roots; keep fixture exclusion explicit.
+- [x] Add a pinned Pyright check for the lifecycle transition core and document its current coverage boundary.
 - [x] Record that browser screenshots and accessibility checks belong to the separate frontend repository.
 - [x] Update `AGENTS.md` with concise links/rules instead of copying policy prose.
 
@@ -40,14 +41,16 @@ Make CI-enforced validation and PR evidence explicit for AI agents, engineers, a
 
 ## Acceptance status
 
-- Bootstrap: `docs/QUALITY_GATES.md` describes the verified current gates and gaps.
-- Implementation and CI verification pending.
+- `docs/QUALITY_GATES.md` distinguishes existing gates, new gates, their coverage limits, and future gaps.
+- New PR report check and tests pass in CI run `47320739929` on implementation head `550ceaa3`.
+- OpenTofu, TFLint, Checkov, and Pyright additions are in the current PR head and awaiting CI validation.
 
 ## Tests / validation performed
 
-- No local test suite was run; the new checker tests will run in GitHub Actions.
+- No local test suite was run; the PR checker tests passed in GitHub Actions.
 - Bootstrap commit `e61fabae` and ticket commit `8662d6da` are pushed before the implementation commits.
-- Required GitHub checks are pending for the PR head.
+- `git diff --check` passed before the current tooling changes.
+- GitHub Actions run `47320739929` passed all seven existing checks on `550ceaa3`; new tooling checks are pending on the updated head.
 
 ## Evidence files produced
 
@@ -62,4 +65,4 @@ No cloud apply/destroy, customer workload operation, credentials, customer data,
 
 ## Follow-up work
 
-- Add or refine type checking, TFLint, and Checkov after a reproducible clean-runner configuration and baseline are established.
+- Expand Pyright to more backend modules after collecting and resolving baseline findings in focused batches.
