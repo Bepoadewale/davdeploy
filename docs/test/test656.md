@@ -6,7 +6,7 @@ Execution type: hosted Nova plan-only acceptance; no customer AWS workload apply
 
 Customer repository: `Bepoadewale/fitness-backend` synthetic acceptance project
 
-Commit: v104 PR #656 head; protected merged-main release pending
+Commit: v104 control-plane merge SHA `3d699a8190562553d71f96cb77f47d9072cbf826`
 
 AWS account: `654654474502`
 

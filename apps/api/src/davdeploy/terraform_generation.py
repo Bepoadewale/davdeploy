@@ -919,7 +919,7 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "service. If unsupported_resource_types is present, those labels identify rejected proposal "
     "types; use a supported type only when it meets the same explicit requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v104"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v105"
 
 
 _NOVA_HEALTH_ASSERTION_SCHEMA_FIELDS: dict[str, dict[str, dict[str, Any]]] = {
@@ -2608,6 +2608,31 @@ def _apply_combined_repair_guidance(feedback: list[dict[str, str]]) -> list[dict
         and item.get("credential_location_category") == "database_password_argument"
         for item in feedback
     )
+    has_secret_field_resource_credential = any(
+        item.get("issue") == "credential_value"
+        and item.get("credential_value_category") == "secret_field"
+        and item.get("credential_location_category") == "resource_argument"
+        for item in feedback
+    )
+    if (
+        has_secret_field_resource_credential
+        and has_misplaced_secret_reference
+        and has_missing_rationale
+    ):
+        for item in feedback:
+            if (
+                item.get("issue") == "credential_value"
+                and item.get("credential_value_category") == "secret_field"
+                and item.get("credential_location_category") == "resource_argument"
+            ) or (
+                item.get("issue") == "invalid_secret_reference_location"
+                and item.get("secret_reference_location")
+                in {"lambda_other_argument", "non_lambda_resource"}
+            ) or (
+                item.get("code") == "missing"
+                and item.get("field") == "resources[*].rationale"
+            ):
+                item["guidance"] = _COMBINED_SECRET_BINDING_AND_RATIONALE_GUIDANCE
     if has_missing_rationale and has_resource_identifier_pattern_error:
         for item in feedback:
             if (

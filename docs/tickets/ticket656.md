@@ -26,7 +26,7 @@ The single hosted v103 request failed with a typed reference to an unknown outpu
 - [x] Fail closed for malformed or ambiguous IDs, wrong consumer/target/field/type, or invalid, sensitive, or duplicate ARN output declarations.
 - [x] Advance the prompt contract to v104 and add regression cases including source immutability.
 - [x] Required GitHub Actions passed on the PR head; merged-main CI passed after #655.
-- [ ] Complete exact-SHA protected release, fresh read-only preflight, and one v104 hosted plan-only request.
+- [x] Exact-SHA protected release, fresh read-only preflight, and one v104 hosted plan-only request completed.
 
 ## Acceptance criteria
 
@@ -40,7 +40,7 @@ The single hosted v103 request failed with a typed reference to an unknown outpu
 - The narrow normalizer, prompt bump, regression coverage, and required ticket/evidence headings are implemented.
 - PR head `d62b1753` passed all eight checks in run `47328423366`; merged-main CI for #655 passed all eight jobs in run `47328023004`.
 - Initial CI findings are recorded in the PR verification report: stale prompt-version fixtures, an outdated retry expectation, required documentation headings, and one subsequently removed unused import.
-- The v103 failure is recorded, terminal, and will not be replayed.
+- v103 and v104 failures are recorded and terminal; neither run will be replayed. The v104 outcome and next combined repair are tracked in PR #657.
 
 ## Tests / validation performed
 
