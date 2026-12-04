@@ -6,7 +6,7 @@ Execution type: hosted Nova plan-only acceptance; no customer AWS workload apply
 
 Customer repository: `Bepoadewale/fitness-backend` synthetic acceptance project
 
-Commit: `f910a5b1414e53cb2f7f2b6fac490057881fb943` (PR #660 candidate)
+Commit: `e77f92c35d72e129d093211a5c96747d575b7764` (PR #660 candidate)
 
 AWS account: `654654474502`
 
@@ -24,7 +24,7 @@ AWS region: `us-east-1`
 
 ## Observed result
 
-- Initial PR CI run `47390120225` had five passes, including cloud contracts, and three failures: docs conventions required the `Commit:` marker (fixed in the current head); the Python suite had 2,342 passes and one unrelated FastAPI telemetry `get_logger` signature failure in the CORS test; local end-to-end smoke reported that the hosted executor did not become ready. The latter two require confirmation on the corrected head before they are classified as transient or broader blockers.
+- Initial PR CI run `47390120225` had five passes, including cloud contracts, and three failures: docs conventions required the `Commit:` marker (fixed in the current head); the Python suite had 2,342 passes and one unrelated FastAPI telemetry `get_logger` signature failure in the CORS test; local end-to-end smoke reported that the hosted executor did not become ready. Corrected-head run `47391435465` repeated the Python telemetry initialization failure (2,342 passed, 1 failed) and executor readiness timeout. Cloud contracts, policy, secrets, supply-chain, and Terraform security passed. The report check used the old PR body because the verification report was added after that run started. The current PR description includes the required report; a fresh final-head run is pending.
 
 - v107 produced no artifact or proposal hash and performed no customer workload action.
 - Safe feedback identified an unknown output on an `aws_iam_role` to `aws_iam_role_policy.arguments.role` edge, with `resource_name` reference type and declared output type `aws_arn`.
