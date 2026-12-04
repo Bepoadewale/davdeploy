@@ -394,7 +394,7 @@ def test_terraform_tool_use_shape_failures_get_specific_safe_categories(
             nova_request(
                 {"task": "propose an API"},
                 purpose=ModelPurpose.TERRAFORM_GENERATION,
-                prompt_version="terraform-nova2-contract-v100",
+                prompt_version="terraform-nova2-contract-v101",
             ),
             {"task": "propose an API"},
             GeneratedDeploymentProposal.model_json_schema(),
