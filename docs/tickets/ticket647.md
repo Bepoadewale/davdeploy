@@ -10,7 +10,7 @@ Hosted run `2e641c0b-2f0b-4503-92a1-37d34ad4f5ff` failed proposal validation aft
 ## Current repo state
 
 - Main is `d7796a0da7571e2b84c46825d432a604de3d7102` (PR #646).
-- Candidate head is being revised from `6f4260102ecc0cb9d6bd57b041bd1c1af94d105b`; changes remain confined to generation guidance, its prompt identity, regression coverage, and this ticket/evidence.
+- Implementation candidate `b35e69fda19e5c4a01f9292be778cee7d07bf5e0` passed all seven GitHub CI jobs in run `47246092475`. The final documentation update is pending its own CI.
 - No local test suite is run for the active Nova goal; GitHub Actions is the validation gate.
 
 ## Research / references used
@@ -31,17 +31,17 @@ Hosted run `2e641c0b-2f0b-4503-92a1-37d34ad4f5ff` failed proposal validation aft
 
 ## Acceptance criteria
 
-- Every resource rationale remains mandatory and nonempty. — Implemented in candidate; CI pending
-- Initial and repair prompts clearly tie each rationale to a trusted required capability. — Implemented in candidate; CI pending
+- Every resource rationale remains mandatory and nonempty. — Implemented; CI passed
+- Initial and repair prompts clearly tie each rationale to a trusted required capability. — Implemented; CI passed
 - No model-authored rationale is synthesized or silently accepted when omitted. — Met by preserving fail-closed contract
-- GitHub CI passes; no local test suite is run. — Pending
+- GitHub CI passes; no local test suite is run. — Pass, implementation head `b35e69f`, run `47246092475` (7/7)
 - One fresh hosted request occurs only after exact-SHA deployment and clean preflight. — Pending
 - No customer approval, apply, or destroy occurs. — Required boundary
 
 ## Acceptance status
 
-- Rationale remains required and fail-closed; stronger trusted-capability guidance is implemented. — Candidate complete; CI pending
-- GitHub CI passes on the final head with no local test suite. — Pending
+- Rationale remains required and fail-closed; stronger trusted-capability guidance is implemented. — Implemented; CI passed
+- GitHub CI passes on the implementation head with no local test suite. — Pass, `47246092475` 7/7
 - One hosted v96 request follows merge, exact-SHA deployment, and clean read-only preflight. — Pending
 - No customer approval, apply, or destroy. — Required boundary
 
@@ -53,7 +53,8 @@ Hosted run `2e641c0b-2f0b-4503-92a1-37d34ad4f5ff` failed proposal validation aft
 - CI run `47242815827` (head `c3f649b`) found Ruff import order and ticket-heading issues.
 - CI run `47244104540` (head `b999ecb`) found two stale v95 assertions, the structured-schema size budget, and remaining required ticket headings. Those are corrected in the current candidate; no local tests were run.
 - CI run `47245260703` (head `6f42601`) found that the existing wrapper instruction must remain first in the generation task and that test evidence requires a `Commit:` marker. Both issues are corrected in the current candidate; no local tests were run.
-- Final-head CI and the next hosted result will be recorded here and in the evidence file.
+- Final implementation-head CI: run `47246092475`, all seven jobs passed on `b35e69fda19e5c4a01f9292be778cee7d07bf5e0`. No local tests were run.
+- Documentation-update CI and the next hosted result will be recorded here and in the evidence file.
 
 ## Evidence files produced
 
