@@ -1097,19 +1097,12 @@ def test_nova_health_assertion_normalizer_drops_database_operation_from_other_ki
         "trusted_generation_context": {"context_digest": "a" * 64, "region": "us-east-1"}
     }
     output = proposal(None, context)
+    output["resources"][0]["resource_type"] = "aws_acm_certificate"
     output["health_assertions"] = [
         {
-            "kind": "http_response",
+            "kind": "tls_certificate",
             "target_resource_id": "application",
-            "description": "The health endpoint responds.",
-            "path": "/health",
-            "operation": "write_read_delete",
-        },
-        {
-            "kind": "event_processing",
-            "target_resource_id": "application",
-            "source_resource_id": "queue",
-            "description": "A queued event is processed.",
+            "description": "The certificate remains valid.",
             "operation": "write_read_delete",
         },
     ]
@@ -1118,10 +1111,9 @@ def test_nova_health_assertion_normalizer_drops_database_operation_from_other_ki
     proposal_result = GeneratedDeploymentProposal.model_validate(normalized)
 
     assert normalized is not output
-    assert all("operation" not in item for item in normalized["health_assertions"])
-    assert proposal_result.health_assertions[0].path == "/health"
-    assert proposal_result.health_assertions[1].source_resource_id == "queue"
-    assert all("operation" in item for item in output["health_assertions"])
+    assert "operation" not in normalized["health_assertions"][0]
+    assert proposal_result.health_assertions[0].kind == "tls_certificate"
+    assert output["health_assertions"][0]["operation"] == "write_read_delete"
 
 
 def test_nova_health_operation_normalizer_preserves_database_operation():
@@ -1129,6 +1121,7 @@ def test_nova_health_operation_normalizer_preserves_database_operation():
         "trusted_generation_context": {"context_digest": "a" * 64, "region": "us-east-1"}
     }
     valid = proposal(None, context)
+    valid["resources"][0]["resource_type"] = "aws_rds_cluster"
     valid["health_assertions"] = [
         {
             "kind": "database_roundtrip",
