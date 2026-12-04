@@ -3,7 +3,7 @@
 Date: 2026-12-04
 Execution type: Hosted production generation diagnostic; review-only request
 Customer repository: None; DavDeploy control plane only
-Commit: `d2fdfb53` implementation, `12785337` corrected regression tests
+Commit: `d2fdfb53` implementation, `38a1d209` final regression-test correction
 AWS account: 654654474502
 AWS region: us-east-1
 
@@ -25,7 +25,9 @@ AWS region: us-east-1
   verification failed on the same tests. The docs check required the PR-numbered ticket file. No
   local test suite was run.
 - Follow-up run `47408133338`: the PR-numbered ticket existed, but documentation checks found three
-  required sections missing. That run was still executing other jobs when the ticket was corrected.
+  required sections missing. Python and local end-to-end checks also failed; Python identified one
+  remaining assertion-target mismatch for the TLS test. The ticket sections and target type have
+  since been corrected. That run ended before the current head's checks completed.
 
 ## Observed result
 

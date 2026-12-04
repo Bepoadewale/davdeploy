@@ -39,9 +39,10 @@ preserving strict validation and the review-only boundary.
 
 ## Acceptance status
 
-In progress. The first hosted run found two gaps in the candidate: evidence for PR #661 was missing,
-and both new tests used assertion target types that the typed contract correctly rejects. The tests
-now use resource types compatible with their assertion kinds; the next hosted run must confirm this.
+In progress. The first hosted run found missing PR evidence and incompatible test target types. A
+follow-up run found that the TLS test target was still incompatible; it now uses
+`aws_route53_record`, an allowed target for `tls_certificate`. Hosted CI must confirm the corrected
+test and documentation.
 
 ## Tests / validation performed
 
@@ -51,6 +52,9 @@ now use resource types compatible with their assertion kinds; the next hosted ru
   their resource types were incompatible with the assertion kinds. Local end-to-end verification
   failed on the same tests. Documentation checks required `docs/tickets/ticket661.md`. Policy,
   secrets, supply-chain, cloud-contracts, and Terraform security passed. No local tests were run.
+- Hosted CI run `47408133338`: documentation still lacked required ticket sections, and Python
+  identified the TLS target type as incompatible; the other jobs were still active when this
+  correction was prepared. No local tests were run.
 
 ## Evidence files produced
 
