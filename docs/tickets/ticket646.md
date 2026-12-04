@@ -42,11 +42,12 @@ One v94 hosted plan-only request passed the Bedrock/IAM/configuration preflight 
 
 ## Tests / validation performed
 
-- No local tests, per owner instruction. Final-head CI run `47233497278`
-  exposed a missing forwarding parameter between the malformed-response
-  classifier and the bounded failure builder; all 11 failures shared that root
-  cause. The allowlisted category is now passed through the builder. This run's
-  remaining jobs are still pending; the fix will be validated by a fresh CI run.
+- No local tests, per owner instruction. GitHub CI run `47233497278` failed in
+  both Python and local-e2e jobs: all 11 test failures shared a missing
+  forwarding parameter between the malformed-response classifier and the
+  bounded failure builder. The allowlisted category is now passed through the
+  builder. The remaining checks passed; the fix will be validated by a fresh CI
+  run.
 - v94 run `ac109f86-13f9-4f5a-b4df-7fddd0e59aa0` is historical evidence only and must never be retried.
 
 ## Evidence files produced
