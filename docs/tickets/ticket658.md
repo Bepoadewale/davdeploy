@@ -51,6 +51,7 @@ The single hosted v105 request failed terminally with a typed reference from an 
 - `git diff --check` passed after implementation.
 - Initial complete-head CI run `47357689638`: docs conventions, policy, cloud contracts, secrets, supply chain, and Terraform security passed; Python and local E2E failed at Ruff import sorting in `tests/test_terraform_generation.py` before behavioral tests ran. The import ordering is corrected; a fresh complete-head CI run is pending.
 - Follow-up complete-head CI run `47358964126`: lint passed; Python and local E2E reached the full test suite and found four new regression-fixture issues (invalid hyphenated output labels, a nonexistent request attribute, and an assertion against a sanitized field omitted for the invalid label). The fixtures now use valid but undeclared output paths and the supplied source revision; CI is pending again.
+- Run `47360337423` passed docs conventions, policy, secrets, supply chain, cloud contracts, and Terraform security; Python and local E2E each found the same final test assertion treating arbitrary resource arguments as an attribute model instead of a dictionary. The assertion now checks the full typed-reference dictionary; a new complete-head run is pending.
 - Record exact CI run IDs, outcomes, relevant logs, and unverified behavior in this section before review-ready.
 
 ## Evidence files produced

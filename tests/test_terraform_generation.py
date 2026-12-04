@@ -5121,8 +5121,12 @@ def test_iam_role_policy_reference_is_normalized_before_strict_generation_valida
         "arn": "aws_arn",
         "name": "resource_name",
     }
-    assert policy.arguments["role"].output_name == "name"
-    assert policy.arguments["role"].resource_id == "execution-role"
+    assert policy.arguments["role"] == {
+        "kind": "resource_reference",
+        "resource_id": "execution-role",
+        "output_name": "name",
+        "value_type": "resource_name",
+    }
 
 
 def test_iam_role_policy_normalizer_reuses_existing_valid_name_output():
