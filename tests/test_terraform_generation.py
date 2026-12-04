@@ -769,7 +769,7 @@ def test_lambda_secret_location_and_inline_policy_type_errors_share_one_repair()
     )
     guidance = combined[0]["guidance"]
     assert "every Lambda argument" in guidance
-    assert "existing inline `aws_iam_role_policy`" in guidance
+    assert "already-declared inline `aws_iam_role_policy`" in guidance
     assert "not an `aws_iam_policy`" in guidance
     assert "do not change or invent resource IDs" in guidance
     assert "preserve the graph" in guidance

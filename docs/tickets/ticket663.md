@@ -39,7 +39,8 @@ Implementation and regression coverage are ready for GitHub-hosted validation. H
 
 - Local test suites were not run, following the owner’s preference for the active Nova goal.
 - `git diff --check` passed before push.
-- First hosted CI run `47433883937` on `32deaab9`: docs conventions, cloud contracts, policy, secrets, supply-chain, and Terraform security passed. Python and local end-to-end failed at Ruff’s import-order check for the new test constant; no test assertion failure was reported. The import order is corrected in the follow-up commit; final-head CI is pending.
+- First hosted CI run `47433883937` on `32deaab9`: docs conventions, cloud contracts, policy, secrets, supply-chain, and Terraform security passed. Python and local end-to-end failed at Ruff’s import-order check for the new test constant.
+- Second hosted CI run `47434848640` on `1234046e`: docs conventions, cloud contracts, policy, secrets, supply-chain, and Terraform security passed. Python reported 2,345 passed and one failed assertion because the test expected different wording from the fixed guidance; end-to-end reached the same assertion. The expectation is corrected in the follow-up commit; final-head CI is pending.
 
 ## Evidence files produced
 
