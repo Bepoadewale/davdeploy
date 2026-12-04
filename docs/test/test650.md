@@ -6,7 +6,7 @@ Execution type: Hosted Nova plan-only acceptance; no customer AWS workload apply
 
 Customer repository: `Bepoadewale/fitness-backend` synthetic acceptance project
 
-Commit: deployed control-plane release `dcef67b54d45d315344197b3479549f475dcf604` (v98); PR #650 candidate follows
+Commit: deployed control-plane release `8ccdcb3f7ee9ac9a02a260c5c59faf9be4dcd2e3` (v99); PR #651 candidate follows
 
 AWS account: `654654474502`
 
@@ -17,7 +17,7 @@ AWS region: `us-east-1`
 - GitHub merged-main CI, protected control-plane plan and exact saved-plan apply.
 - Read-only Lambda package/configuration, Bedrock profile, IAM simulation, service quota, CloudWatch, connection, plan, revision, and active-run checks.
 - Authenticated read-only DavDeploy API calls using the existing macOS Keychain CLI session.
-- One hosted generated-plan request after the clean v98 preflight.
+- One hosted generated-plan request after the clean v99 preflight.
 - No local test suite, raw model output, customer payload, saved-plan/state bytes, credentials, or signed URLs were accessed.
 - No direct Bedrock probe was made.
 
@@ -59,4 +59,25 @@ No teardown was needed because the hosted run produced no artifact and created n
 
 ## Final boundary
 
-No customer approval, apply, or destroy occurred. The v98 run is terminal and must not be replayed. The next step is a reviewed v99 candidate, followed by required GitHub CI, protected release, clean read-only preflight, and at most one new plan-only hosted request. If a valid proposal is produced, stop at the customer decision boundary.
+No customer approval, apply, or destroy occurred. The v98 and v99 runs are terminal and must not be replayed. The v99 control-plane release and preflight completed, but its one hosted request failed. The next step is the reviewed v100 candidate, followed by required GitHub CI, protected release, clean read-only preflight, and at most one new plan-only hosted request. If a valid proposal is produced, stop at the customer decision boundary.
+
+
+## v99 protected release evidence
+
+- Merged control-plane SHA `8ccdcb3f7ee9ac9a02a260c5c59faf9be4dcd2e3` passed all seven main CI jobs in run `47271102411`.
+- Protected plan `47272009327` was complete/applyable: 0 additions, 8 in-place changes, 0 destroys/replacements, one existing inline-policy drift, and 8 no-op outputs. Hosted certification remained disabled. The exact manifest bound merge SHA, plan run and attempt; saved plan and manifest were KMS-encrypted under `05e9ba01-576f-45a7-85a2-cf53d59a52c5`.
+- Exact saved-plan apply `47272815492` succeeded. It verified `tfplan: OK`, applied 8 changes with 0 additions/destroys, and completed the database migration check. All six Lambdas are Active/Successful and match the streamed SHA-256 of the exact versioned KMS-encrypted release ZIP. `https://api.davdeploy.tech/healthz` returned `{"status":"ok","product":"davdeploy"}`.
+
+## v99 read-only preflight
+
+- Authenticated `/api/v1/me` returned HTTP 200. Runtime configuration enabled Nova with `us.amazon.nova-2-lite-v1:0`, plan runner, reviews, role verification, credential broker, and Terraform state; hosted certification remained false.
+- Inference profile `us.amazon.nova-2-lite-v1:0` was ACTIVE. IAM simulation allowed `bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream` for `davdeploy-api`. Nova 2 Lite quotas were 2,000 cross-region requests/minute and 8,000,000 cross-region tokens/minute. Sampled API Lambda Errors and Throttles were zero. No direct Bedrock probe was made.
+- Connection `3964addb-9f00-4c87-b829-2c3cd3b0b48c` remained VERIFIED / PROFILE_VERIFIED for account `654654474502`; no customer credentials were stored and deployment permission was not granted. Source plan `17caa57d-a5f1-4ab9-9f30-9eb1179789cb` remained `APPROVAL_REQUIRED` with unchanged digest. All 97 existing generated-plan runs were terminal.
+
+## Observed result — v99
+
+- Fresh review revision `f04518fa-6ad7-4613-a64d-b389147c36c3` was submitted with no decision and `UNEXECUTED_APPROVAL_ONLY`.
+- Exactly one hosted plan-only run was accepted: `2feb0058-a08e-452b-b0a6-666aa3441346`; idempotency key `nova-v99-c7325e22-ada5-4534-88fa-fc4ad7905812`.
+- Terminal state `FAILED`, error `NOVA_GENERATION_FAILED`, failure `structured_response_invalid`, structured-response category `tool_use_shape_invalid`, prompt `terraform-nova2-contract-v99`; 3 attempts / 2 retries, 28,000 input and 4,440 output tokens, 51,642 ms, cost unavailable.
+- Sanitized validation feedback identified a credential value and `secret_binding_issue_categories=[lambda_environment_conflict]`. No proposal hash, artifact or Terraform plan was produced. Raw model output and customer payload were not accessed. Do not replay this run.
+- No customer approval, apply or destroy occurred. The v100 candidate tracks the specific Lambda environment binding conflict and improves bounded tool-use diagnostics.

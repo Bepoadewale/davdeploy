@@ -1,0 +1,61 @@
+# ticket651 — Nova managed RDS secret environment repair
+
+Branch: `fix/nova-v100-secret-env-guidance-651`
+
+## Problem / goal
+
+The single v99 hosted plan-only request `2feb0058-a08e-452b-b0a6-666aa3441346` failed without producing a proposal artifact. Safe diagnostics report `structured_response_invalid` / `tool_use_shape_invalid` and a credential validation issue with `secret_binding_issue_categories=[lambda_environment_conflict]`.
+
+The trusted normalizer grouped several Lambda environment failures under `lambda_environment_conflict`: an invalid block count, invalid block/map shape, or a conflicting value under the selected environment variable. The v99 diagnostic did not expose which cause occurred, and its feedback says to keep one Lambda environment block without telling the model to omit the selected key so trusted code can insert the reference. The tool-use failure category also does not identify which safe shape check failed.
+
+Advance the contract to v100 with explicit, value-free repair guidance, precise bounded categories for Lambda environment conflicts, and specific categories for tool-use response shape failures. Preserve the strict proposal/security checks and customer graph.
+
+## Current repo state
+
+- Main/deployed control-plane SHA: `8ccdcb3f7ee9ac9a02a260c5c59faf9be4dcd2e3` (v99).
+- Protected exact-SHA plan `47272009327` and apply `47272815492` succeeded; the v99 release and migrations are verified. Hosted certification remains disabled.
+- v99 hosted run `2feb0058-a08e-452b-b0a6-666aa3441346` is terminal `FAILED`; no proposal hash, artifact, or Terraform plan exists. Never replay it.
+- The customer source plan remains `APPROVAL_REQUIRED`. Do not approve, apply, or destroy the customer workload.
+- Owner instruction: no local test suites for the active Nova goal. Use GitHub CI and the one hosted request after release and preflight.
+
+## Research / evidence used
+
+- Safe API diagnostics for run `2feb0058-a08e-452b-b0a6-666aa3441346`; no raw model output or customer payload was accessed.
+- `apps/api/src/davdeploy/terraform_generation.py`: managed RDS secret consumer compilation, fixed repair guidance, diagnostics, and prompt identity.
+- `apps/api/src/davdeploy/model_gateway.py`: strict tool-use response validation. v100 adds only fixed subcategories; it does not relax validation or retain provider response content.
+- The normalizer’s existing tests already cover a conflicting selected environment variable; v100 makes that failure category precise and tells the model to omit that one key while preserving all other environment values.
+
+## Work planned for the PR
+
+- [x] Record v99 plan, apply, read-only preflight, and terminal hosted result in `docs/test/test650.md`; mark ticket650's v99 gate complete.
+- [x] Tell the proposal generator to omit the binding-selected `_SECRET_ARN` key from the Lambda environment map so trusted code supplies its typed reference.
+- [x] Split Lambda environment diagnostic categories into block count, block shape, variables-map shape, and selected-variable conflict.
+- [x] Split tool-use response diagnostics into stop reason, tool count, content block count, tool name, and input shape.
+- [x] Advance prompt identity and current fixtures to v100; add regression coverage for safe repair guidance and diagnostic categories.
+- [x] No local test suite was run.
+- [ ] Open/review the focused PR, pass required GitHub CI, and merge only after all checks pass.
+- [ ] Run protected exact-SHA plan/apply, then fresh read-only preflight and at most one v100 plan-only request.
+
+## Acceptance criteria
+
+- A conflicting selected secret variable receives fixed instructions to omit only that key while preserving unrelated variables; no model-authored reference or secret value is retained.
+- Invalid Lambda environment shapes emit bounded subcategories without exposing variable names or values.
+- Tool-use response failures identify a fixed structural cause while preserving strict schema checks.
+- Prompt identity is v100 and all required GitHub CI checks pass on the final PR head.
+- One v100 hosted request follows merge, protected release, and clean read-only preflight. No direct Bedrock probe occurs.
+- No customer plan approval, apply, or destroy occurs. If a valid artifact is produced, stop at the customer decision boundary.
+
+## Tests / validation performed
+
+- Regression cases were added to `tests/test_terraform_generation.py` and `tests/test_queue_and_model_gateway.py`.
+- No local tests were run, per owner instruction. GitHub CI results will be recorded here after dispatch.
+- v99 failure diagnostics and deployment evidence are recorded in `docs/test/test650.md`.
+
+## Evidence files produced
+
+- `docs/test/test650.md` records v99 release, preflight, and failure.
+- This ticket records the v100 implementation and CI/release evidence as it completes.
+
+## Boundaries
+
+This is plan-only customer acceptance. No customer workload approval, apply, or destroy. Do not inspect or persist raw Nova output, credentials, signed URLs, or saved-plan/state bytes.
