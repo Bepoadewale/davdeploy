@@ -3,7 +3,7 @@
 Date: 2026-12-04
 Execution type: Hosted production generation diagnostic; review-only request
 Customer repository: None; DavDeploy control plane only
-Commit: `d2fdfb53` implementation, `38a1d209` test correction, `627fae7f` CI evidence
+Commit: `d2fdfb53` implementation, `38a1d209` test correction, `a21228ed` final checked head
 AWS account: 654654474502
 AWS region: us-east-1
 
@@ -36,6 +36,9 @@ AWS region: us-east-1
   jobs: docs conventions, Python, policy, secrets, cloud contracts, local end-to-end, supply chain,
   and Terraform security. Python reported 2,345 passed with one Starlette deprecation warning;
   `pip-audit` found no known vulnerabilities. See the linked GitHub run for the exact logs.
+- Evidence-complete exact head `a21228ed` passed all eight checks in run `47411839050`, including
+  the PR verification-report check and the same Python, local end-to-end, cloud-contract, and
+  security gates. No local test suite was run.
 
 ## Observed result
 

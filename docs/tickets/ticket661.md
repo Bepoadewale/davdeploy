@@ -39,10 +39,10 @@ preserving strict validation and the review-only boundary.
 
 ## Acceptance status
 
-In progress. The implementation and corrected evidence passed all eight required CI jobs in run
-`47410741561` on implementation SHA `e6aec1b0`. This includes the `aws_route53_record` TLS target,
-Python suite, local end-to-end workflow, cloud contracts, and the completed PR report. The evidence
-refresh is being checked on its final commit before merge.
+Ready to merge. Exact evidence-complete head `a21228ed` passed all eight required CI jobs in run
+`47411839050`. This includes the `aws_route53_record` TLS target, Python suite, local end-to-end
+workflow, cloud contracts, and PR verification report. The PR remains draft until final PR state is
+updated.
 
 ## Tests / validation performed
 
@@ -61,6 +61,8 @@ refresh is being checked on its final commit before merge.
 - Hosted CI run `47410741561` on `e6aec1b0`: all eight required jobs passed. Python: 2,345 passed,
   one Starlette deprecation warning, and no known vulnerabilities from `pip-audit`. The local
   end-to-end and cloud-contract jobs passed.
+- Hosted CI run `47411839050` on exact evidence-complete head `a21228ed`: all eight required jobs
+  passed, including documentation conventions and PR verification report. No local tests were run.
 
 ## Evidence files produced
 
