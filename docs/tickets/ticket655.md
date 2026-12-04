@@ -21,14 +21,14 @@ Make CI-enforced validation and PR evidence explicit for AI agents, engineers, a
 - `tests/test_generated_plan_review.py`, `tests/test_terraform_state.py`, `tests/test_generated_plan_apply.py` and related existing approval/lease tests.
 - `docs/DEVELOPMENT_WORKFLOW.md` and root `AGENTS.md`.
 
-## Work planned
+## Work planned for the PR
 
-- [ ] Add a repository quality-gates map that distinguishes enforced checks from gaps.
-- [ ] Require a structured PR verification report with commands/outcomes, relevant logs, and unverified behavior; enforce it in pull-request CI.
-- [ ] Add tested, reusable validation tooling without duplicating state-safety checks.
+- [x] Add a repository quality-gates map that distinguishes enforced checks from gaps.
+- [x] Require a structured PR verification report with commands/outcomes, relevant logs, and unverified behavior; enforce it in pull-request CI.
+- [x] Add tested, reusable validation tooling without duplicating state-safety checks.
 - [ ] Add infrastructure lint/security gates only if clean-runner validation is practical and baseline findings can be addressed in scope.
-- [ ] Record that browser screenshots and accessibility checks belong to the separate frontend repository.
-- [ ] Update `AGENTS.md` with concise links/rules instead of copying policy prose.
+- [x] Record that browser screenshots and accessibility checks belong to the separate frontend repository.
+- [x] Update `AGENTS.md` with concise links/rules instead of copying policy prose.
 
 ## Acceptance criteria
 
@@ -43,18 +43,23 @@ Make CI-enforced validation and PR evidence explicit for AI agents, engineers, a
 - Bootstrap: `docs/QUALITY_GATES.md` describes the verified current gates and gaps.
 - Implementation and CI verification pending.
 
-## Tests / validation
+## Tests / validation performed
 
-- Bootstrap documentation commit only; no local test suite run.
+- No local test suite was run; the new checker tests will run in GitHub Actions.
+- Bootstrap commit `e61fabae` and ticket commit `8662d6da` are pushed before the implementation commits.
+- Required GitHub checks are pending for the PR head.
 
-## Evidence files
+## Evidence files produced
 
-- `docs/QUALITY_GATES.md`.
+- `docs/QUALITY_GATES.md` records current and planned coverage.
+- `.github/PULL_REQUEST_TEMPLATE.md` records the required report format.
+- `scripts/check_pr_verification.py` enforces non-empty report fields on PR events.
+- `tests/test_check_pr_verification.py` covers missing, placeholder, and complete reports.
 
 ## Boundaries
 
 No cloud apply/destroy, customer workload operation, credentials, customer data, or changes to the active Nova feature branch. Do not infer that the private frontend has coverage from this repository.
 
-## Follow-up
+## Follow-up work
 
-- Add or refine type checking and Terraform static-security gates after a reproducible clean-runner configuration and baseline are established.
+- Add or refine type checking, TFLint, and Checkov after a reproducible clean-runner configuration and baseline are established.

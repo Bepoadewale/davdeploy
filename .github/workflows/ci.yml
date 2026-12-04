@@ -19,6 +19,12 @@ jobs:
       - run: python scripts/check_doc_conventions.py
         env:
           GITHUB_PR_NUMBER: ${{ github.event.pull_request.number }}
+      - name: Require a PR verification report
+        if: github.event_name == 'pull_request'
+        run: python scripts/check_pr_verification.py
+        env:
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          PR_BODY: ${{ github.event.pull_request.body }}
       - run: python scripts/check_actions_configuration.py
 
   python:
