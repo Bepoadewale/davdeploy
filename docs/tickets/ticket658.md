@@ -48,7 +48,8 @@ The single hosted v105 request failed terminally with a typed reference from an 
 ## Tests / validation performed
 
 - No local test suite under the active Nova owner preference.
-- `git diff --check` passed after implementation; required final-head GitHub Actions are pending.
+- `git diff --check` passed after implementation.
+- Initial complete-head CI run `47357689638`: docs conventions, policy, cloud contracts, secrets, supply chain, and Terraform security passed; Python and local E2E failed at Ruff import sorting in `tests/test_terraform_generation.py` before behavioral tests ran. The import ordering is corrected; a fresh complete-head CI run is pending.
 - Record exact CI run IDs, outcomes, relevant logs, and unverified behavior in this section before review-ready.
 
 ## Evidence files produced
