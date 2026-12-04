@@ -35,7 +35,7 @@ PR #663 is merged at `9841e8bcfceae6a5ff63631624dbb30ed1ec4de5`. Its v111 prompt
 
 ## Acceptance status
 
-Implementation is complete. All eight GitHub CI checks passed on implementation commit `0e853157257c68b7f9742f1f70ca2de97782db12` in run `47446125161`. CI for the final evidence update is pending. Hosted acceptance is pending and will be recorded only after the protected release and the next single hosted run.
+Implementation is complete. All eight GitHub CI checks passed on the complete v112 implementation and evidence commit `1cfc66664588d508899e4d63ee6be443a2c33bc3` in run `47447144239`. Hosted acceptance is pending and will be recorded only after the protected release and the next single hosted run.
 
 ## Tests / validation performed
 
