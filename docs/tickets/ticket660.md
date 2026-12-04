@@ -26,7 +26,8 @@ The single hosted v107 request failed terminally with `unknown_reference_output`
 - [x] Add full generation-failure regression coverage proving those categories survive to `validation_feedback`, while IDs, output names, and literal role names remain absent.
 - [x] Keep the prompt at v107 because prompt behavior and request schema did not change.
 - [x] Record v107 terminal evidence and create the v108 hosted acceptance record in `docs/test/test660.md`.
-- [x] Pass all eight required GitHub Actions checks on implementation head `f6f5d95bd3fd7cb79af8e91591b45efe9fc4e069` in run `47394841802`; exact docs-evidence head and merged `main` remain to be verified.
+- [x] Pass all eight required GitHub Actions checks on exact code-and-evidence head `febbb28e19c319b1258fe27881a975c2f33a8ddd` in run `47396335548`.
+- [ ] Pass required GitHub Actions on the final documentation head and merged `main`.
 - [x] Bound OpenTelemetry API/SDK/exporter below 1.46 and FastAPI instrumentation below 0.67b0; update `uv.lock` to keep package metadata consistent.
 - [x] Fix the first docs-conventions failure by adding the required `Commit:` marker.
 - [ ] Deploy the exact merged control-plane SHA, perform the read-only preflight, and send at most one fresh hosted plan-only request.
@@ -41,7 +42,7 @@ The single hosted v107 request failed terminally with `unknown_reference_output`
 
 ## Acceptance status
 
-- Implementation head `f6f5d95bd3fd7cb79af8e91591b45efe9fc4e069` passed all eight required CI checks in run `47394841802`; no local test suite was run. OpenTelemetry resolved to 1.45.3 / instrumentation 0.66b3, the Python suite passed (2,343), and local end-to-end and cloud contracts passed. Exact docs-evidence head and merged-main CI remain pending.
+- Code-and-evidence head `febbb28e19c319b1258fe27881a975c2f33a8ddd` passed all eight required CI checks in run `47396335548`; no local test suite was run. OpenTelemetry resolved to 1.45.3 / instrumentation 0.66b3, Python passed (2,343), and local end-to-end and cloud contracts passed. This PR update requires an exact-head rerun; merged-main CI remains pending.
 - Hosted acceptance is pending exact-head CI, merge, protected control-plane release, and read-only preflight.
 
 ## Tests / validation performed
