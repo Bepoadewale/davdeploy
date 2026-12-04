@@ -21,8 +21,8 @@ from davdeploy.model_gateway import (
     model_input_digest,
 )
 from davdeploy.nova_contract_generation import (
-    normalize_lambda_apigatewayv2_invoke_arn_reference,
     normalize_generated_resource_ids,
+    normalize_lambda_apigatewayv2_invoke_arn_reference,
 )
 from davdeploy.nova_plan_access import SUPPORTED_PLAN_RESOURCE_TYPES
 from davdeploy.terraform_generation import (
