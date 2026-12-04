@@ -22,7 +22,8 @@ AWS region: `us-east-1`
 - No local test suite or direct Bedrock probe.
 - The implementation adds one exact combination test and one unrelated-token negative test; tests are not run locally under the active Nova owner preference.
 - Initial PR CI run `47341179943` failed the Python and local E2E jobs because the new negative test indexed optional guidance that was absent from two fixture entries; all other six jobs passed. Commit `8641a164` changes those assertions to `.get("guidance")`; no production-code change was needed for this CI finding.
-- CI for the corrected final head, protected release, fresh read-only preflight, and at most one v105 hosted request are pending.
+- Corrected-head PR CI run `47342280780` passed all eight jobs: Python, local E2E, cloud contracts, policy, Terraform security, supply chain, secrets, and docs conventions. Python reported 2,328 passing tests; local E2E passed.
+- The follow-up documentation-only commit still requires final-head CI. Protected release, fresh read-only preflight, and at most one v105 hosted request remain pending.
 
 ## Observed result
 
