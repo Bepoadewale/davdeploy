@@ -41,7 +41,7 @@ The single hosted v104 request failed after five attempts. Safe feedback showed 
 ## Acceptance status
 
 - v104 terminal failure is documented in `docs/test/test656.md` and will not be replayed.
-- v105 implementation and regression coverage are pending.
+- v105 implementation and regression coverage are committed; initial CI found an absent-guidance fixture assertion, fixed in commit `8641a164`. Final-head CI is pending.
 - No v105 hosted request has been sent.
 
 ## Tests / validation performed
