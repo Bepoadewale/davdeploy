@@ -23,6 +23,7 @@ from davdeploy.model_gateway import (
 from davdeploy.nova_contract_generation import (
     normalize_generated_resource_ids,
     normalize_iam_role_lambda_arn_reference,
+    normalize_iam_role_policy_name_reference,
     normalize_lambda_apigatewayv2_invoke_arn_reference,
 )
 from davdeploy.nova_plan_access import SUPPORTED_PLAN_RESOURCE_TYPES
@@ -92,6 +93,7 @@ from davdeploy.terraform_generation import (
     _nova_terraform_tool_schema,
     _prioritize_secret_reference_location_feedback,
     _sanitize_pydantic_feedback,
+    _unknown_reference_output_categories,
     _unwrap_nova_proposal_envelope,
     _validation_guidance,
     _validation_issue,
@@ -365,7 +367,7 @@ def test_nova_generation_uses_typed_contract_and_stays_plan_only():
     assert "append a numeric suffix such as -2 or -3" in document["task"]
     assert "stay within 24 characters" in document["task"]
     assert "without weakening customer requirements or inventing resource IDs" in document["task"]
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v105"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v106"
     assert "master_user_secret[0].secret_arn" in document["task"]
     assert _HEALTH_TARGET_COMPATIBILITY_GUIDANCE in document["task"]
     assert _LAMBDA_HEALTH_ASSERTION_EXAMPLES in document["task"]
@@ -3148,7 +3150,7 @@ def test_secret_location_feedback_precedes_expression_error_without_dropping_fee
     )
     assert "Check the whole graph again after every repair" in NOVA_TERRAFORM_GENERATION_TASK
     assert "keep every other argument a literal JSON value" in NOVA_TERRAFORM_GENERATION_TASK
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v105"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v106"
 
 
 def test_top_level_resources_shape_feedback_is_actionable_and_value_free():
@@ -3435,7 +3437,7 @@ def test_nova_moves_misplaced_secret_reference_to_lambda_environment():
     assert result.proposal.resources[1].arguments == {
         "environment": [{"variables": {"DATABASE_SECRET_ARN": secret_reference}}]
     }
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v105"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v106"
 
 
 def test_nova_repairs_secret_location_and_extra_resource_key_together():
@@ -3528,7 +3530,7 @@ def test_nova_repairs_secret_location_and_extra_resource_key_together():
     assert result.proposal.resources[1].arguments == {
         "environment": [{"variables": {"DATABASE_SECRET_ARN": secret_reference}}]
     }
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v105"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v106"
 
 
 def test_nova_repairs_literal_credential_with_managed_database_secret_reference():
@@ -3893,8 +3895,8 @@ def test_api_gateway_integration_credential_feedback_guides_bounded_repair():
     assert "aws_apigatewayv2_integration" == feedback[0]["observed_resource_type"]
     assert private_key not in str(repair)
     assert private_value not in str(repair)
-    assert gateway.calls[0][0].prompt_version == "terraform-nova2-contract-v105"
-    assert gateway.calls[1][0].prompt_version == "terraform-nova2-contract-v105"
+    assert gateway.calls[0][0].prompt_version == "terraform-nova2-contract-v106"
+    assert gateway.calls[1][0].prompt_version == "terraform-nova2-contract-v106"
     assert "api_gateway_integration_argument" in gateway.calls[1][1]["task"]
 
 
@@ -4039,7 +4041,7 @@ def test_repair_guidance_combines_proposal_wrapper_and_resource_shape_errors():
     assert len(gateway.calls) == 2
     initial_context = gateway.calls[0][1]["trusted_generation_context"]
     repair_request, repair_document, _ = gateway.calls[1]
-    assert repair_request.prompt_version == "terraform-nova2-contract-v105"
+    assert repair_request.prompt_version == "terraform-nova2-contract-v106"
     assert repair_document["trusted_generation_context"] == initial_context
     feedback = repair_document["validation_feedback"]
     by_key = {(item["code"], item["field"]): item for item in feedback}
@@ -4079,7 +4081,7 @@ def test_excessive_proposal_envelope_depth_gets_safe_repair_feedback():
     assert len(gateway.calls) == 2
     initial_context = gateway.calls[0][1]["trusted_generation_context"]
     repair_request, repair_document, _ = gateway.calls[1]
-    assert repair_request.prompt_version == "terraform-nova2-contract-v105"
+    assert repair_request.prompt_version == "terraform-nova2-contract-v106"
     assert repair_document["trusted_generation_context"] == initial_context
     assert repair_document["validation_feedback"] == [
         {
@@ -4114,7 +4116,7 @@ def test_unrecognized_residual_proposal_wrapper_gets_safe_repair_feedback():
     assert len(gateway.calls) == 2
     initial_context = gateway.calls[0][1]["trusted_generation_context"]
     repair_request, repair_document, _ = gateway.calls[1]
-    assert repair_request.prompt_version == "terraform-nova2-contract-v105"
+    assert repair_request.prompt_version == "terraform-nova2-contract-v106"
     assert repair_document["trusted_generation_context"] == initial_context
     assert repair_document["validation_feedback"] == [
         {
@@ -4216,7 +4218,7 @@ def test_generation_normalizes_safe_local_name_before_strict_contract_validation
     assert result.proposal.resources[0].name == "application_api"
     assert result.proposal.resources[0].resource_id == "application"
     assert result.proposal.resources[0].arguments["name"] == "customer-application"
-    assert instance.gateway.calls[0][0].prompt_version == "terraform-nova2-contract-v105"
+    assert instance.gateway.calls[0][0].prompt_version == "terraform-nova2-contract-v106"
 
 
 def _invalid_with_untrusted_extra(request, document):
@@ -4434,7 +4436,7 @@ def test_reference_type_mismatch_stays_strict_and_gets_actionable_bounded_repair
     assert "value_type must exactly equal that output's value_type" in task
     assert "SQS output queue_url/aws_queue_url" in task
     assert "Lambda output arn/aws_arn" in task
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v105"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v106"
 
     rejecting_gateway = SequenceGateway([invalid, invalid])
     with pytest.raises(NovaTerraformGenerationFailed) as failure:
@@ -4591,7 +4593,7 @@ def test_iam_role_arn_output_is_normalized_before_retry():
     assert reference["resource_id"] == "execution-role"
     assert reference["output_name"] == "arn"
     assert reference["value_type"] == "aws_arn"
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v105"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v106"
 
 
 @pytest.mark.parametrize(
@@ -4826,7 +4828,7 @@ def test_api_gateway_unknown_output_feedback_repairs_only_schema_bound_pairs():
     ):
         assert private_marker not in str(feedback)
         assert private_marker not in str(gateway.calls[1][1])
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v105"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v106"
 
     rejecting_gateway = SequenceGateway(
         [
@@ -4885,7 +4887,7 @@ def test_lambda_invoke_arn_reference_is_repaired_before_model_retry():
     assert "`invoke_arn`" in task
     assert "ordinary `arn`" in task
     assert "private_lambda_invoke_arn_xyz" not in result.proposal.model_dump_json()
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v105"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v106"
 
 
 def test_lambda_invoke_arn_guidance_does_not_apply_to_other_integration_fields():
@@ -5027,6 +5029,344 @@ def test_lambda_role_arn_normalizer_leaves_unsafe_graphs_unchanged(
 
     assert normalize_iam_role_lambda_arn_reference(proposal) is proposal
     assert proposal == original
+
+
+def test_iam_role_policy_name_reference_is_repaired_without_mutating_source():
+    proposal = {
+        "resources": [
+            {
+                "resource_id": "execution-role",
+                "resource_type": "aws_iam_role",
+                "arguments": {"name": "application-execution"},
+                "outputs": [{"name": "arn", "value_type": "aws_arn"}],
+            },
+            {
+                "resource_id": "execution-policy",
+                "resource_type": "aws_iam_role_policy",
+                "arguments": {
+                    "role": {
+                        "kind": "resource_reference",
+                        "resource_id": "execution-role",
+                        "output_name": "unknown_role_output",
+                        "value_type": "resource_name",
+                    }
+                },
+            },
+        ]
+    }
+    original = deepcopy(proposal)
+
+    normalized = normalize_iam_role_policy_name_reference(proposal)
+
+    assert proposal == original
+    assert normalized is not proposal
+    role, policy = normalized["resources"]
+    assert role["outputs"] == [
+        {"name": "arn", "value_type": "aws_arn"},
+        {"name": "name", "value_type": "resource_name"},
+    ]
+    assert policy["arguments"]["role"] == {
+        "kind": "resource_reference",
+        "resource_id": "execution-role",
+        "output_name": "name",
+        "value_type": "resource_name",
+    }
+
+
+def test_iam_role_policy_reference_is_normalized_before_strict_generation_validation():
+    def role_policy_proposal(request, document):
+        result = proposal(
+            request,
+            document,
+            source_revision="iam-role-policy-name-reference-1",
+        )
+        result["resources"] = [
+            {
+                "resource_id": "execution-role",
+                "resource_type": "aws_iam_role",
+                "name": "execution_role",
+                "arguments": {"name": "application-execution"},
+                "outputs": [{"name": "arn", "value_type": "aws_arn"}],
+                "rationale": "Provides the application's execution identity.",
+            },
+            {
+                "resource_id": "execution-policy",
+                "resource_type": "aws_iam_role_policy",
+                "name": "execution_policy",
+                "arguments": {
+                    "role": {
+                        "kind": "resource_reference",
+                        "resource_id": "execution-role",
+                        "output_name": "unknown_role_output",
+                        "value_type": "resource_name",
+                    }
+                },
+                "rationale": "Grants the role its required application access.",
+            },
+        ]
+        return result
+
+    result = NovaTerraformGenerator(
+        gateway=SequenceGateway([role_policy_proposal]),
+        max_output_tokens=800,
+        timeout_seconds=30,
+    ).generate(
+        approved_plan={"target": {"region": "us-east-1"}},
+        tenant=scope(),
+        source_revision="iam-role-policy-name-reference-1",
+    )
+
+    role, policy = result.proposal.resources
+    assert {item.name: item.value_type for item in role.outputs} == {
+        "arn": "aws_arn",
+        "name": "resource_name",
+    }
+    assert policy.arguments["role"] == {
+        "kind": "resource_reference",
+        "resource_id": "execution-role",
+        "output_name": "name",
+        "value_type": "resource_name",
+    }
+
+
+def test_iam_role_policy_normalizer_reuses_existing_valid_name_output():
+    proposal = {
+        "resources": [
+            {
+                "resource_id": "execution-role",
+                "resource_type": "aws_iam_role",
+                "arguments": {"name": "application-execution"},
+                "outputs": [
+                    {"name": "arn", "value_type": "aws_arn"},
+                    {"name": "name", "value_type": "resource_name"},
+                ],
+            },
+            {
+                "resource_id": "execution-policy",
+                "resource_type": "aws_iam_role_policy",
+                "arguments": {
+                    "role": {
+                        "kind": "resource_reference",
+                        "resource_id": "execution-role",
+                        "output_name": "unknown_role_output",
+                        "value_type": "resource_name",
+                    }
+                },
+            },
+        ]
+    }
+
+    normalized = normalize_iam_role_policy_name_reference(proposal)
+
+    assert normalized["resources"][0]["outputs"] == proposal["resources"][0]["outputs"]
+    assert normalized["resources"][1]["arguments"]["role"]["output_name"] == "name"
+
+
+@pytest.mark.parametrize(
+    "target_type,consumer_type,field,value_type,duplicate_id,role_name,outputs",
+    [
+        (
+            "aws_iam_policy",
+            "aws_iam_role_policy",
+            "role",
+            "resource_name",
+            False,
+            "role",
+            [{"name": "arn", "value_type": "aws_arn"}],
+        ),
+        (
+            "aws_iam_role",
+            "aws_iam_role_policy_attachment",
+            "role",
+            "resource_name",
+            False,
+            "role",
+            [{"name": "arn", "value_type": "aws_arn"}],
+        ),
+        (
+            "aws_iam_role",
+            "aws_iam_role_policy",
+            "policy",
+            "resource_name",
+            False,
+            "role",
+            [{"name": "arn", "value_type": "aws_arn"}],
+        ),
+        (
+            "aws_iam_role",
+            "aws_iam_role_policy",
+            "role",
+            "aws_arn",
+            False,
+            "role",
+            [{"name": "arn", "value_type": "aws_arn"}],
+        ),
+        (
+            "aws_iam_role",
+            "aws_iam_role_policy",
+            "role",
+            "resource_name",
+            True,
+            "role",
+            [{"name": "arn", "value_type": "aws_arn"}],
+        ),
+        (
+            "aws_iam_role",
+            "aws_iam_role_policy",
+            "role",
+            "resource_name",
+            False,
+            None,
+            [{"name": "arn", "value_type": "aws_arn"}],
+        ),
+        (
+            "aws_iam_role",
+            "aws_iam_role_policy",
+            "role",
+            "resource_name",
+            False,
+            "role",
+            [{"name": "arn", "value_type": "string"}],
+        ),
+        (
+            "aws_iam_role",
+            "aws_iam_role_policy",
+            "role",
+            "resource_name",
+            False,
+            "role",
+            [{"name": "arn", "value_type": "aws_arn", "sensitive": True}],
+        ),
+        (
+            "aws_iam_role",
+            "aws_iam_role_policy",
+            "role",
+            "resource_name",
+            False,
+            "role",
+            [
+                {"name": "arn", "value_type": "aws_arn"},
+                {"name": "name", "value_type": "aws_arn"},
+            ],
+        ),
+    ],
+)
+def test_iam_role_policy_normalizer_leaves_unrelated_or_ambiguous_graphs_unchanged(
+    target_type, consumer_type, field, value_type, duplicate_id, role_name, outputs
+):
+    proposal = {
+        "resources": [
+            {
+                "resource_id": "execution-role",
+                "resource_type": target_type,
+                "arguments": {"name": role_name} if role_name is not None else {},
+                "outputs": deepcopy(outputs),
+            },
+            {
+                "resource_id": "execution-policy",
+                "resource_type": consumer_type,
+                "arguments": {
+                    field: {
+                        "kind": "resource_reference",
+                        "resource_id": "execution-role",
+                        "output_name": "unknown_role_output",
+                        "value_type": value_type,
+                    }
+                },
+            },
+        ]
+    }
+    if duplicate_id:
+        proposal["resources"].append(
+            {"resource_id": "execution-role", "resource_type": "aws_iam_role"}
+        )
+    original = deepcopy(proposal)
+
+    assert normalize_iam_role_policy_name_reference(proposal) is proposal
+    assert proposal == original
+
+
+def test_unknown_iam_role_policy_output_feedback_uses_exact_safe_field_category():
+    proposal = {
+        "resources": [
+            {
+                "resource_id": "execution-role",
+                "resource_type": "aws_iam_role",
+                "outputs": [{"name": "arn", "value_type": "aws_arn"}],
+            },
+            {
+                "resource_id": "execution-policy",
+                "resource_type": "aws_iam_role_policy",
+                "arguments": {
+                    "role": {
+                        "kind": "resource_reference",
+                        "resource_id": "execution-role",
+                        "output_name": "private_output_marker",
+                        "value_type": "resource_name",
+                    }
+                },
+            },
+        ]
+    }
+
+    categories = _unknown_reference_output_categories(proposal)
+
+    assert categories == {
+        "target_resource_category": "identity",
+        "consumer_resource_category": "identity",
+        "reference_value_type_category": "resource_name",
+        "target_resource_type": "aws_iam_role",
+        "consumer_resource_type": "aws_iam_role_policy",
+        "reference_field_category": "iam_role_policy_role",
+        "declared_output_type_categories": "aws_arn",
+    }
+    assert "private_output_marker" not in repr(categories)
+
+
+def test_unknown_iam_role_policy_output_feedback_gets_exact_name_guidance():
+    document = {
+        "trusted_generation_context": {
+            "context_digest": "a" * 64,
+            "region": "us-east-1",
+        }
+    }
+    output = proposal(None, document)
+    output["resources"] = [
+        {
+            "resource_id": "execution-role",
+            "resource_type": "aws_iam_role",
+            "name": "execution_role",
+            "arguments": {"name": "application-execution"},
+            "outputs": [{"name": "arn", "value_type": "aws_arn"}],
+            "rationale": "Provides the application's execution identity.",
+        },
+        {
+            "resource_id": "execution-policy",
+            "resource_type": "aws_iam_role_policy",
+            "name": "execution_policy",
+            "arguments": {
+                "role": {
+                    "kind": "resource_reference",
+                    "resource_id": "execution-role",
+                    "output_name": "private_output_marker",
+                    "value_type": "resource_name",
+                }
+            },
+            "rationale": "Grants the role its required application access.",
+        },
+    ]
+
+    with pytest.raises(ValidationError) as error:
+        GeneratedDeploymentProposal.model_validate(output)
+
+    feedback = _sanitize_pydantic_feedback(error.value, output)
+
+    assert feedback[0]["issue"] == "unknown_reference_output"
+    assert feedback[0]["target_resource_type"] == "aws_iam_role"
+    assert feedback[0]["consumer_resource_type"] == "aws_iam_role_policy"
+    assert feedback[0]["reference_field_category"] == "iam_role_policy_role"
+    assert feedback[0]["guidance"] == _IAM_ROLE_REFERENCE_GUIDANCE
+    assert "private_output_marker" not in repr(feedback)
 
 
 def test_api_to_api_unknown_output_feedback_does_not_guess_from_coarse_category():
@@ -5238,7 +5578,7 @@ def test_iam_role_name_feedback_uses_exact_literal_guidance():
 
     request, document, _ = gateway.calls[1]
     feedback = document["validation_feedback"][0]
-    assert request.prompt_version == "terraform-nova2-contract-v105"
+    assert request.prompt_version == "terraform-nova2-contract-v106"
     assert feedback["plan_access_resource_type"] == "aws_iam_role"
     assert feedback["plan_access_argument_field"] == "name"
     assert "arguments.name" in feedback["guidance"]
@@ -5273,7 +5613,7 @@ def test_lambda_function_name_feedback_uses_exact_literal_guidance():
 
     request, document, _ = gateway.calls[1]
     feedback = document["validation_feedback"][0]
-    assert request.prompt_version == "terraform-nova2-contract-v105"
+    assert request.prompt_version == "terraform-nova2-contract-v106"
     assert feedback["plan_access_resource_type"] == "aws_lambda_function"
     assert feedback["plan_access_argument_field"] == "function_name"
     assert "arguments.function_name" in feedback["guidance"]
@@ -5451,7 +5791,7 @@ def test_terminal_plan_access_feedback_preserves_field_specific_static_guidance(
     )
     assert private_marker not in str(failure.value.validation_feedback)
     assert private_marker not in str(gateway.calls[1][1]["validation_feedback"])
-    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v105"
+    assert NOVA_TERRAFORM_PROMPT_VERSION == "terraform-nova2-contract-v106"
 
 
 def test_optional_monitoring_repair_preserves_all_required_application_behaviors():
@@ -5833,7 +6173,7 @@ def test_semantic_repair_can_use_third_bounded_attempt():
     assert result.proposal.source_revision == "trusted-third-repair"
     assert len(gateway.calls) == 3
     assert [request.prompt_version for request, _, _ in gateway.calls] == [
-        "terraform-nova2-contract-v105"
+        "terraform-nova2-contract-v106"
     ] * 3
     assert gateway.calls[0][1]["trusted_generation_context"] == gateway.calls[2][1][
         "trusted_generation_context"
@@ -5875,7 +6215,7 @@ def test_semantic_repair_can_use_fourth_bounded_attempt():
     assert result.proposal.source_revision == "trusted-fourth-repair"
     assert len(gateway.calls) == 4
     assert [request.prompt_version for request, _, _ in gateway.calls] == [
-        "terraform-nova2-contract-v105"
+        "terraform-nova2-contract-v106"
     ] * 4
     assert gateway.calls[0][1]["trusted_generation_context"] == gateway.calls[3][1][
         "trusted_generation_context"
@@ -5918,7 +6258,7 @@ def test_semantic_repair_can_use_fifth_bounded_attempt():
     assert result.proposal.source_revision == "trusted-fifth-repair"
     assert len(gateway.calls) == 5
     assert [request.prompt_version for request, _, _ in gateway.calls] == [
-        "terraform-nova2-contract-v105"
+        "terraform-nova2-contract-v106"
     ] * 5
     assert gateway.calls[0][1]["trusted_generation_context"] == gateway.calls[4][1][
         "trusted_generation_context"

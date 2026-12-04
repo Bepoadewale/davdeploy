@@ -42,7 +42,7 @@ The single hosted v104 request failed after five attempts. Safe feedback showed 
 
 - v104 terminal failure is documented in `docs/test/test656.md` and will not be replayed.
 - v105 implementation and regression coverage are committed; initial CI found an absent-guidance fixture assertion, fixed in commit `8641a164`. Corrected-head and final-head CI passed all eight jobs in runs `47342280780` and `47343426842` respectively.
-- No v105 hosted request has been sent.
+- Exactly one v105 hosted request ran and failed terminally with `unknown_reference_output` for the safe pair `aws_iam_role` -> `aws_iam_role_policy`; it will not be replayed. Evidence and the v106 follow-up are in PR #658.
 
 ## Tests / validation performed
 
@@ -61,4 +61,4 @@ Never replay v103 run `14fefece-d2e4-43d3-87c0-8e26b8be49a7` or v104 run `ad26a6
 
 ## Follow-up work
 
-After final-head CI, release the exact merged control-plane SHA, redo read-only Bedrock/IAM/API/connection/run-history preflight, and send no more than one v105 hosted request. Batch any new bounded failure findings before the next candidate.
+The v105 release, preflight, and one hosted request are complete. Its safe IAM role-to-inline-policy output finding is batched into v106 PR #658; do not replay v105.
