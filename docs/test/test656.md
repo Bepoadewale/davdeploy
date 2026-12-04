@@ -20,12 +20,13 @@ AWS region: `us-east-1`
 
 - `git diff --check` — passed.
 - No local test suite or direct Bedrock probe. GitHub Actions run `47326882551` failed on an outdated IAM retry expectation, two v103 fixture values, and missing ticket headings; the fixes are in the next PR head.
-- Final-head CI, protected release, fresh read-only preflight, and one v104 hosted plan-only request are pending.
+- PR CI run `47328423366` passed all eight checks on head `d62b1753`; merged-main run `47328023004` passed all eight checks for quality-gates merge SHA `9d8c1cc7`.
+- Protected release, fresh read-only preflight, and one v104 hosted plan-only request remain pending.
 
 ## Observed result
 
 - The v103 baseline failed terminally with `proposal_invalid` on an unknown typed output reference from `aws_iam_role` to a Lambda role argument; details are in `test654.md`.
-- Pending v104 acceptance. No v104 hosted request has been sent.
+- The v104 PR checks passed on head `d62b1753`. No v104 hosted request has been sent; protected release and preflight remain outstanding.
 
 ## Teardown
 

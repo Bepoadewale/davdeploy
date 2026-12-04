@@ -25,7 +25,7 @@ The single hosted v103 request failed with a typed reference to an unknown outpu
 - [x] Add the provider-computed `arn` output only when absent and rewrite only that reference to `arn`.
 - [x] Fail closed for malformed or ambiguous IDs, wrong consumer/target/field/type, or invalid, sensitive, or duplicate ARN output declarations.
 - [x] Advance the prompt contract to v104 and add regression cases including source immutability.
-- [ ] Pass required final-head and merged-main CI.
+- [x] Required GitHub Actions passed on the PR head; merged-main CI passed after #655.
 - [ ] Complete exact-SHA protected release, fresh read-only preflight, and one v104 hosted plan-only request.
 
 ## Acceptance criteria
@@ -37,15 +37,17 @@ The single hosted v103 request failed with a typed reference to an unknown outpu
 
 ## Acceptance status
 
-- The narrow normalizer, prompt bump, and regression coverage are implemented.
-- Initial CI run `47326882551` identified outdated prompt-version fixtures, an outdated expected retry, and missing documentation headings. These are being corrected together; final CI remains pending.
+- The narrow normalizer, prompt bump, regression coverage, and required ticket/evidence headings are implemented.
+- PR head `d62b1753` passed all eight checks in run `47328423366`; merged-main CI for #655 passed all eight jobs in run `47328023004`.
+- Initial CI findings are recorded in the PR verification report: stale prompt-version fixtures, an outdated retry expectation, required documentation headings, and one subsequently removed unused import.
 - The v103 failure is recorded, terminal, and will not be replayed.
 
 ## Tests / validation performed
 
 - `git diff --check` — passed (whitespace only).
 - Local test suites are not run under the active Nova owner preference.
-- The first GitHub CI run reported three test failures (the two stale v103 expectations and the IAM retry expectation) and a documentation-convention failure. The fixed head must pass all required GitHub Actions checks.
+- GitHub Actions run `47328423366` — passed all eight PR checks on head `d62b1753`, including Python, fresh-runner integration, OpenTofu/TFLint, Checkov, policy, docs, secrets, and supply-chain. Run `47328023004` passed all eight merged-main checks on `9d8c1cc7`.
+- Earlier failed run details and logs are linked from the PR verification report; each finding was corrected before the passing head.
 
 ## Evidence files produced
 
