@@ -851,6 +851,7 @@ class BedrockNovaGateway:
         outcome_uncertain: bool = False,
         provider_error_category: str | None = None,
         failure_code: str = "structured_response_invalid",
+        structured_response_category: str | None = None,
     ) -> ModelGatewayUnavailable:
         usage = ModelUsage(
             input_tokens=input_tokens,
@@ -873,6 +874,7 @@ class BedrockNovaGateway:
             outcome_uncertain=outcome_uncertain,
             provider_error_category=provider_error_category,
             failure_code=failure_code,
+            structured_response_category=structured_response_category,
         )
 
     def estimate_cost(self, request: ModelRequest) -> float:
