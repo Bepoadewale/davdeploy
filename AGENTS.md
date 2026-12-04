@@ -50,6 +50,7 @@ Build and maintain **davdeploy**, the private commercial product. Use plain Engl
 ## Validation gate
 
 - Run focused local tests for every runnable change and record the exact commands and results.
+- **PR verification report:** every pull request must list exact validation commands and outcomes, relevant logs or artifacts, and any unverified behavior. CI checks these fields; see [quality gates](docs/QUALITY_GATES.md).
 - **Nova hosted acceptance owner preference:** for the active Nova customer workload goal, do not run local test suites. Use the required GitHub Actions checks and hosted acceptance gates instead, unless the owner changes this instruction. See [development workflow](docs/DEVELOPMENT_WORKFLOW.md).
 - Required GitHub CI is the merge gate for every PR and performs the clean integration proof on a
   fresh GitHub-hosted runner. The `local-e2e` job owns its Compose stack and cleanup.

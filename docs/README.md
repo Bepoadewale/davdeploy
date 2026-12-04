@@ -28,6 +28,9 @@ customer support handoff are in [operations readiness](OPERATIONS_READINESS.md).
 The repeatable [development workflow](DEVELOPMENT_WORKFLOW.md) covers batching hosted acceptance
 fixes, read-only provider preflight, CI/deployment watchers, and the active Nova validation preference.
 
+The [engineering quality gates](QUALITY_GATES.md) page records what CI enforces today, what remains
+planned, and the required PR verification report.
+
 - `product/`: current customer, product, packaging and roadmap material.
 - `architecture/`, `security/`, cloud/reliability/GitOps pages: current technical contracts.
 - `strategy/`: preserved historical strategy and commercial thinking. It is private and not public-repository material.

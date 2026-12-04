@@ -19,6 +19,12 @@ jobs:
       - run: python scripts/check_doc_conventions.py
         env:
           GITHUB_PR_NUMBER: ${{ github.event.pull_request.number }}
+      - name: Require a PR verification report
+        if: github.event_name == 'pull_request'
+        run: python scripts/check_pr_verification.py
+        env:
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          PR_BODY: ${{ github.event.pull_request.body }}
       - run: python scripts/check_actions_configuration.py
 
   python:
@@ -28,6 +34,8 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: '3.12' }
       - run: make install
+      - name: Type-check lifecycle transition core
+        run: .venv/bin/pyright
       - run: .venv/bin/python -m pip install pip-audit
       - run: make lint && make test && .venv/bin/pip-audit
   secrets:
@@ -53,6 +61,35 @@ jobs:
       - uses: hashicorp/setup-terraform@v3
       - uses: azure/setup-kubectl@v4
       - run: make terraform-validate && make kubernetes-render
+      - uses: opentofu/setup-opentofu@v1
+        with:
+          tofu_version: 1.13.11
+          tofu_wrapper: false
+      - name: Validate Terraform roots with OpenTofu
+        run: make terraform-validate DAVDEPLOY_TERRAFORM_BIN=tofu
+      - uses: terraform-linters/setup-tflint@v6
+        with:
+          tflint_version: v0.66.0
+      - name: Initialize pinned Terraform ruleset
+        run: tflint --config=.tflint.hcl --init
+      - name: Lint Terraform configuration
+        run: tflint --config="$GITHUB_WORKSPACE/.tflint.hcl" --recursive
+        working-directory: infrastructure/terraform
+  terraform-security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - name: Install pinned Checkov
+        run: python -m pip install checkov==3.4.14
+      - name: Scan Terraform infrastructure
+        run: >-
+          checkov --directory infrastructure/terraform --framework terraform
+          --skip-path infrastructure/terraform/module-validation
+          --check
+          CKV_AWS_19,CKV_AWS_20,CKV_AWS_21,CKV_AWS_24,CKV_AWS_25,CKV_AWS_53,CKV_AWS_55,CKV_AWS_57,CKV_AWS_63,CKV_AWS_107,CKV_AWS_108,CKV_AWS_109,CKV_AWS_110
+          --compact --quiet
   supply-chain:
     runs-on: ubuntu-latest
     steps:
