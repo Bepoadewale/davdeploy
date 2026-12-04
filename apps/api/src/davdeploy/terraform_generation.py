@@ -192,7 +192,8 @@ _RESOURCE_RATIONALE_TASK_GUIDANCE = (
     "`approved_plan.architecture.required_capabilities` list and explains the resource's role "
     "in satisfying it. Example: an SQS queue selected for the required asynchronous-processing "
     "capability can say, `Provides the required asynchronous work queue.` Do not add a resource "
-    "unless it contributes to a required capability. On every repair, return the complete graph "
+    "unless it directly supports a required capability or is a necessary dependency of one. On "
+    "every repair, return the complete graph "
     "and include a rationale on every resource, even when that resource has no other reported error."
 )
 _COMBINED_SECRET_RESOURCE_REPAIR_GUIDANCE = (

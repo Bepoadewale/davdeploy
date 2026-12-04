@@ -13,7 +13,7 @@ Hosted run `2e641c0b-2f0b-4503-92a1-37d34ad4f5ff` failed proposal validation aft
 - Candidate head is `c3f649b125a96b9d62b103804c69090a218d9112`; changes are confined to generation guidance, its prompt identity, regression coverage, and this ticket/evidence.
 - No local test suite is run for the active Nova goal; GitHub Actions is the validation gate.
 
-## Research / references
+## Research / references used
 
 - Hosted run v95 safe diagnostics and read-only Nova status ledger.
 - `apps/api/src/davdeploy/terraform_generation.py`: required resource schema, initial generation task, and bounded repair feedback.
@@ -42,7 +42,8 @@ Hosted run `2e641c0b-2f0b-4503-92a1-37d34ad4f5ff` failed proposal validation aft
 
 - No local tests, per owner instruction.
 - Hosted baseline v95 outcome is recorded in `docs/test/test647.md`.
-- Candidate CI and the next hosted result will be recorded here and in the evidence file.
+- Initial candidate CI run `47242815827` failed in Python and `local-e2e` on Ruff import ordering and in `docs-conventions` because this heading did not use the required exact marker. Both issues are corrected in the current head; no local tests were run.
+- Final-head CI and the next hosted result will be recorded here and in the evidence file.
 
 ## Boundaries and follow-up
 
