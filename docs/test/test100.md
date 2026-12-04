@@ -1,42 +1,35 @@
-# test100
+# test100: Nova health assertion operation normalization
 
-Date: 2026-10-20
-Execution type: Controlled live production customer journey
-Customer repository: No customer repository write; DavDeploy production control plane only
-Commit: `test/complete-live-customer-journey` worktree before final evidence commit
-AWS account: 654654474502
-AWS region: us-east-1
+Date: 2026-12-04
+Execution type: Hosted production generation diagnostic; review-only request
+Customer workload mutation: None
+Commit: `d2fdfb53`
 
-## Scope
+## Finding
 
-Resume the authenticated production journey created under PR #99 after applying its verified Nova
-repair. Exercise planning, customer review, submission, independent approval, bounded execution,
-observation, audit, usage metering, and governed teardown.
+Hosted run `03c244dc-cb45-4515-88fc-821789ffa05d` for revision
+`73193ab4-e9b0-43ae-9eaf-d2ab965e61a4` failed with `NOVA_GENERATION_FAILED` after five
+attempts. Sanitized validation feedback reported two `extra_forbidden` fields at
+`health_assertions[*].operation`. The run produced no plan artifact or proposal digest. The
+customer revision remains decision-null and `UNEXECUTED_APPROVAL_ONLY`.
 
-## Resources created
+## Change
 
-Pending.
+The typed contract allows `operation` only for `database_roundtrip`. Normalize the model response
+by dropping that field from other health assertion kinds before strict validation. Keep the
+database operation untouched so its allowed value remains validated and invalid values continue to
+fail closed. Regression coverage checks mixed assertion kinds, input immutability, the valid
+database value, and rejection of an invalid database operation.
 
-## Commands executed
+## Verification
 
-Pending.
+- No local test suite was run.
+- `git diff --check` passed before documentation was added.
+- GitHub pull request checks are pending; record their run and results here before merge.
+- No new hosted model request has been sent. Send at most one after this fix passes CI, merges,
+  deploys through the protected control-plane workflow, and the read-only preflight passes.
 
-## Observed result
+## Safety boundary
 
-- Authentication remained healthy after the PR #99 release.
-- The first post-release Nova request failed closed with HTTP 503. Direct production-model
-  diagnostics found that Nova returned `null` for `requires_kubernetes`, a required boolean, on
-  both the initial and repair attempt.
-- A revised extraction instruction was tested directly against the same Nova model and generic
-  workload request. It returned a proposal that passed the exact Pydantic contract.
-- One clean-room cycle passed all demonstrations, contract checks, Terraform validation, lint,
-  OpenAPI drift checking, and 234 tests. One upstream Starlette deprecation warning remains.
-- The remaining live journey is pending the governed release.
-
-## Teardown
-
-Pending.
-
-## Final boundary
-
-This run will not create or delete customer AWS workload resources.
+This failure and candidate fix do not authorize a customer decision, approval, Terraform apply, or
+destroy. Stop at a valid, inspectable, policy-checked, costed review-only plan.
