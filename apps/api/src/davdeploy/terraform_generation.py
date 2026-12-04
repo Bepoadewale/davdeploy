@@ -626,9 +626,9 @@ _PROPOSAL_GRAPH_CHECKLIST = (
 )
 
 NOVA_TERRAFORM_GENERATION_TASK = (
-    _RESOURCE_RATIONALE_TASK_GUIDANCE
+    _TOP_LEVEL_PROPOSAL_WRAPPER_GUIDANCE
     + " "
-    + _TOP_LEVEL_PROPOSAL_WRAPPER_GUIDANCE
+    + _RESOURCE_RATIONALE_TASK_GUIDANCE
     + " "
     "The approved_plan.architecture.required_capabilities list is the allowlisted normalized set "
     "of capability requirements from the trusted workload specification. For each listed "

@@ -3642,7 +3642,10 @@ def test_resource_rationale_is_prominent_in_prompt_and_tool_schema():
         "resources"
     ]["items"]
 
-    assert NOVA_TERRAFORM_GENERATION_TASK.startswith(_RESOURCE_RATIONALE_TASK_GUIDANCE)
+    assert NOVA_TERRAFORM_GENERATION_TASK.startswith(_TOP_LEVEL_PROPOSAL_WRAPPER_GUIDANCE)
+    assert NOVA_TERRAFORM_GENERATION_TASK.index(_RESOURCE_RATIONALE_TASK_GUIDANCE) < (
+        NOVA_TERRAFORM_GENERATION_TASK.index("The approved_plan.architecture.required_capabilities")
+    )
     assert "required_capabilities" in _RESOURCE_RATIONALE_TASK_GUIDANCE
     assert "every resource" in _RESOURCE_REQUIRED_FIELD_GUIDANCE["rationale"]
     assert "rationale" in resource_schema["required"]

@@ -3,17 +3,17 @@
 Date: 2026-12-04 UTC
 Execution type: Hosted Nova plan-only generation baseline; no AWS workload apply
 Customer repository: `Bepoadewale/fitness-backend` synthetic acceptance project
-Candidate under test: v95 control-plane release `d7796a0da7571e2b84c46825d432a604de3d7102`
+Commit: v95 deployed control-plane release `d7796a0da7571e2b84c46825d432a604de3d7102`
 AWS account: `654654474502`
 AWS region: `us-east-1`
 
-## Commands and checks
+## Commands executed
 
 - Read-only hosted run diagnostics fetched through the authenticated DavDeploy API.
 - Only bounded diagnostic fields and allowlisted validation-feedback fields were read. No raw Nova output, payload logs, Terraform plan/state bytes, tokens, or signed URLs were accessed.
 - No local tests or customer workload mutation were performed.
 
-## Observed v95 baseline
+## Observed result — v95 baseline
 
 - Run: `2e641c0b-2f0b-4503-92a1-37d34ad4f5ff`; idempotency key was recorded in the private goal ledger.
 - Terminal state: `FAILED`, error `NOVA_GENERATION_FAILED`, failure `proposal_invalid`.
@@ -26,6 +26,14 @@ AWS region: `us-east-1`
 
 PR #647 strengthens the initial and repair instructions and structured tool description for rationales. It keeps `rationale` required, does not synthesize missing values, and does not relax validation. Candidate CI and one post-deployment hosted run will be appended here after completion.
 
-## Resources and boundary
+## Resources created
 
-No AWS workload resources were created. No approval, apply, or destroy occurred. No teardown was required. The customer review remains undecided and unexecuted; stop at the customer decision boundary if a future run produces an inspectable plan.
+No AWS workload resources were created.
+
+## Teardown
+
+No teardown was required. The customer review remains undecided and unexecuted.
+
+## Final boundary
+
+No approval, apply, or destroy occurred. Stop at the customer decision boundary if a future run produces an inspectable plan.

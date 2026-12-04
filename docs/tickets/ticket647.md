@@ -10,7 +10,7 @@ Hosted run `2e641c0b-2f0b-4503-92a1-37d34ad4f5ff` failed proposal validation aft
 ## Current repo state
 
 - Main is `d7796a0da7571e2b84c46825d432a604de3d7102` (PR #646).
-- Candidate head is being revised from `b999ecb37b23fe5c0cf3c9f69bda93d6aad9cc4b`; changes remain confined to generation guidance, its prompt identity, regression coverage, and this ticket/evidence.
+- Candidate head is being revised from `6f4260102ecc0cb9d6bd57b041bd1c1af94d105b`; changes remain confined to generation guidance, its prompt identity, regression coverage, and this ticket/evidence.
 - No local test suite is run for the active Nova goal; GitHub Actions is the validation gate.
 
 ## Research / references used
@@ -22,7 +22,7 @@ Hosted run `2e641c0b-2f0b-4503-92a1-37d34ad4f5ff` failed proposal validation aft
 
 ## Work planned for the PR
 
-- [x] Put a concise per-resource rationale rule at the beginning of the generation task, tied to trusted required capabilities, with a bounded example.
+- [x] Put a concise per-resource rationale rule near the beginning of the generation task, tied to trusted required capabilities, with a bounded example.
 - [x] Add an explicit rationale description to the structured tool schema.
 - [x] Make missing-rationale repair feedback require every resource to name a matching required capability.
 - [x] Advance prompt identity to v96 and add regression coverage for task position, schema requiredness, and schema description.
@@ -52,6 +52,7 @@ Hosted run `2e641c0b-2f0b-4503-92a1-37d34ad4f5ff` failed proposal validation aft
 - No local test suite was run.
 - CI run `47242815827` (head `c3f649b`) found Ruff import order and ticket-heading issues.
 - CI run `47244104540` (head `b999ecb`) found two stale v95 assertions, the structured-schema size budget, and remaining required ticket headings. Those are corrected in the current candidate; no local tests were run.
+- CI run `47245260703` (head `6f42601`) found that the existing wrapper instruction must remain first in the generation task and that test evidence requires a `Commit:` marker. Both issues are corrected in the current candidate; no local tests were run.
 - Final-head CI and the next hosted result will be recorded here and in the evidence file.
 
 ## Evidence files produced
