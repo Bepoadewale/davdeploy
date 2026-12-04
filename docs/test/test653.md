@@ -86,5 +86,9 @@ AWS region: `us-east-1`
 - Prompt contract version is `terraform-nova2-contract-v102`. Regression
   coverage now expects the exact repair on the first model result and retains
   fail-closed coverage for a different field and value type.
+- Initial PR check run `47310510100` passed docs conventions, policy, cloud
+  contracts, secrets, and supply-chain checks. Python and local-e2e found two
+  test fixtures that still expected prompt version v101; both expectations
+  were corrected before the next final-head run.
 - No local test suite was run. Required GitHub Actions checks and the v102
-  hosted acceptance request are pending.
+  hosted acceptance request are pending on the corrected final head.

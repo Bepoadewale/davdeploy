@@ -56,6 +56,9 @@ the initialized provider-schema, typed-reference, and policy validation gates.
 - Added regression coverage for the exact repair and fail-closed near misses.
 - Recorded the hosted diagnostic and resulting repair behavior in
   `docs/test/test653.md`. No local tests were run.
+- Initial required check run `47310510100` exposed two stale v101 prompt-version
+  expectations in tests; both are updated to v102. The other five required
+  checks passed. Corrected final-head CI remains pending.
 
 ## Acceptance criteria
 
