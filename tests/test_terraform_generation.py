@@ -1093,24 +1093,26 @@ def test_nova_health_assertion_groups_normalize_to_the_shared_typed_contract():
 
 
 def test_nova_health_assertion_normalizer_drops_database_operation_from_other_kinds():
-    output = {
-        "health_assertions": [
-            {
-                "kind": "http_response",
-                "target_resource_id": "api-stage",
-                "description": "The health endpoint responds.",
-                "path": "/health",
-                "operation": "write_read_delete",
-            },
-            {
-                "kind": "event_processing",
-                "target_resource_id": "worker",
-                "source_resource_id": "queue",
-                "description": "A queued event is processed.",
-                "operation": "write_read_delete",
-            },
-        ]
+    context = {
+        "trusted_generation_context": {"context_digest": "a" * 64, "region": "us-east-1"}
     }
+    output = proposal(None, context)
+    output["health_assertions"] = [
+        {
+            "kind": "http_response",
+            "target_resource_id": "application",
+            "description": "The health endpoint responds.",
+            "path": "/health",
+            "operation": "write_read_delete",
+        },
+        {
+            "kind": "event_processing",
+            "target_resource_id": "application",
+            "source_resource_id": "queue",
+            "description": "A queued event is processed.",
+            "operation": "write_read_delete",
+        },
+    ]
 
     normalized = _normalize_nova_health_assertion_operations(output)
     proposal_result = GeneratedDeploymentProposal.model_validate(normalized)
@@ -1123,29 +1125,27 @@ def test_nova_health_assertion_normalizer_drops_database_operation_from_other_ki
 
 
 def test_nova_health_operation_normalizer_preserves_database_operation():
-    valid = {
-        "health_assertions": [
-            {
-                "kind": "database_roundtrip",
-                "target_resource_id": "database",
-                "description": "A bounded database write/read/delete check succeeds.",
-                "operation": "write_read_delete",
-            }
-        ]
+    context = {
+        "trusted_generation_context": {"context_digest": "a" * 64, "region": "us-east-1"}
     }
+    valid = proposal(None, context)
+    valid["health_assertions"] = [
+        {
+            "kind": "database_roundtrip",
+            "target_resource_id": "application",
+            "description": "A bounded database write/read/delete check succeeds.",
+            "operation": "write_read_delete",
+        }
+    ]
     assert _normalize_nova_health_assertion_operations(valid) is valid
     assert GeneratedDeploymentProposal.model_validate(valid).health_assertions[0].operation == (
         "write_read_delete"
     )
 
-    invalid = {
-        "health_assertions": [
-            {
-                **valid["health_assertions"][0],
-                "operation": "delete_all",
-            }
-        ]
-    }
+    invalid = {**valid, "health_assertions": [{
+        **valid["health_assertions"][0],
+        "operation": "delete_all",
+    }]}
     assert _normalize_nova_health_assertion_operations(invalid) is invalid
     with pytest.raises(ValidationError):
         GeneratedDeploymentProposal.model_validate(invalid)
