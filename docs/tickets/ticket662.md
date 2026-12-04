@@ -26,7 +26,7 @@ Terraform plan, price, or policy result was produced. Improve the structured gen
 Nova reliably includes a rationale for every resource without synthesizing customer-facing claims,
 weakening typed validation, or changing the review-only boundary.
 
-## Work completed for the PR
+## Work planned for the PR
 
 - Put the rationale field first in each resource's structured-output schema and strengthened its
   schema description with the exact capability-linked, nonempty requirement. Omitted unsupported

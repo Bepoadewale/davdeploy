@@ -42,7 +42,12 @@ AWS region: us-east-1
 Pending. This file will be updated with exact commands, outcomes, relevant logs, and unverified
 behavior before the PR is marked ready.
 
-## Teardown and boundary
+## Teardown
 
 No customer workload resources were created; no infrastructure teardown was needed. The review
-revision and failed run remain as audit evidence. This is not a customer approval or deployment.
+revision and failed run remain as audit evidence.
+
+## Final boundary
+
+This is a review-only generation diagnostic. It is not a customer approval or deployment and does
+not authorize a customer decision, workload apply, or destroy.
