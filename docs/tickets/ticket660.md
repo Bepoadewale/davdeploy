@@ -1,6 +1,6 @@
 # ticket660 — preserve safe IAM role normalization diagnostics
 
-PR: pending
+PR: https://github.com/Bepoadewale/davdeploy/pull/660
 Branch: `fix/nova-v108-role-diagnostics-660`
 
 ## Problem / goal
@@ -22,10 +22,10 @@ The single hosted v107 request failed terminally with `unknown_reference_output`
 
 ## Work planned for the PR
 
-- [ ] Add strict allowlists for the role-name argument and output categories at the `NovaTerraformGenerationFailed` boundary.
-- [ ] Add full generation-failure regression coverage proving those categories survive to `validation_feedback`, while IDs, output names, and literal role names remain absent.
+- [x] Add strict allowlists for the role-name argument and output categories at the `NovaTerraformGenerationFailed` boundary.
+- [x] Add full generation-failure regression coverage proving those categories survive to `validation_feedback`, while IDs, output names, and literal role names remain absent.
 - [ ] Advance the prompt version and update relevant fixtures only if behavior or model guidance changes.
-- [ ] Record v107 terminal evidence and v108 hosted acceptance in `docs/test/test660.md`.
+- [x] Record v107 terminal evidence and create the v108 hosted acceptance record in `docs/test/test660.md`.
 - [ ] Pass all required GitHub Actions checks on the final PR head and merged `main`.
 - [ ] Deploy the exact merged control-plane SHA, perform the read-only preflight, and send at most one fresh hosted plan-only request.
 
@@ -39,11 +39,13 @@ The single hosted v107 request failed terminally with `unknown_reference_output`
 
 ## Acceptance status
 
-- Draft scope established. Implementation and hosted acceptance are pending.
+- Implementation is ready for hosted CI; no local test suite was run.
+- Hosted acceptance is pending exact-head CI, merge, protected control-plane release, and read-only preflight.
 
 ## Tests / validation performed
 
-- No tests run yet; local test suites are excluded by the active Nova owner preference.
+- `git diff --check` — pending.
+- Regression coverage added but not executed locally under the active Nova owner preference. GitHub Actions is the validation gate.
 
 ## Evidence files produced
 

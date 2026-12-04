@@ -5395,6 +5395,65 @@ def test_unknown_iam_role_policy_output_feedback_gets_exact_name_guidance():
     assert "private_output_marker" not in repr(feedback)
 
 
+def test_unknown_iam_role_policy_name_categories_survive_generation_failure_sanitizer():
+    def invalid_role_name_output(request, document):
+        output = proposal(request, document)
+        output["resources"] = [
+            {
+                "resource_id": "private_execution_role_id",
+                "resource_type": "aws_iam_role",
+                "name": "execution_role",
+                "arguments": {"name": "private_literal_role_name"},
+                "outputs": [{"name": "name", "value_type": "aws_arn"}],
+                "rationale": "Provides the application's execution identity.",
+            },
+            {
+                "resource_id": "private_execution_policy_id",
+                "resource_type": "aws_iam_role_policy",
+                "name": "execution_policy",
+                "arguments": {
+                    "role": {
+                        "kind": "resource_reference",
+                        "resource_id": "private_execution_role_id",
+                        "output_name": "private_role_output_name",
+                        "value_type": "resource_name",
+                    }
+                },
+                "rationale": "Grants the role its required application access.",
+            },
+        ]
+        return output
+
+    gateway = SequenceGateway([invalid_role_name_output, invalid_role_name_output])
+    with pytest.raises(NovaTerraformGenerationFailed) as failure:
+        NovaTerraformGenerator(
+            gateway=gateway,
+            max_output_tokens=800,
+            timeout_seconds=30,
+        ).generate(
+            approved_plan={"target": {"region": "us-east-1"}},
+            tenant=scope(),
+            source_revision="iam-role-policy-invalid-name-output-1",
+        )
+
+    feedback = failure.value.validation_feedback[0]
+    assert feedback["issue"] == "unknown_reference_output"
+    assert feedback["reference_field_category"] == "iam_role_policy_role"
+    assert feedback["iam_role_name_argument_category"] == "nonempty_string"
+    assert feedback["iam_role_name_output_category"] == "invalid_or_ambiguous"
+    assert gateway.calls[1][1]["validation_feedback"][0][
+        "iam_role_name_output_category"
+    ] == "invalid_or_ambiguous"
+    for private_value in (
+        "private_execution_role_id",
+        "private_execution_policy_id",
+        "private_literal_role_name",
+        "private_role_output_name",
+    ):
+        assert private_value not in str(feedback)
+        assert private_value not in str(gateway.calls[1][1]["validation_feedback"])
+
+
 def test_api_to_api_unknown_output_feedback_does_not_guess_from_coarse_category():
     def unknown_stage_output(request, document):
         result = _api_gateway_reference_proposal(request, document, repair=False)

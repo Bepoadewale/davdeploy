@@ -1,0 +1,38 @@
+# test660 — hosted Nova v108 acceptance evidence
+
+Date: 2026-12-04 UTC
+
+Execution type: hosted Nova plan-only acceptance; no customer AWS workload apply
+
+Customer repository: `Bepoadewale/fitness-backend` synthetic acceptance project
+
+Candidate: PR #660; implementation commit pending final CI
+
+AWS account: `654654474502`
+
+AWS region: `us-east-1`
+
+## Resources created
+
+- None as of this record. The v108 hosted request has not been sent and no customer workload resource or saved plan has been created.
+
+## Commands executed
+
+- `git diff --check` — pending.
+- No local test suite or direct Bedrock probe. Regression coverage will run through required GitHub Actions.
+- v107 run `dd9b4b9d-86f1-4a9b-9359-eb08e293c066` was observed through the authenticated product API. It terminated `FAILED` / `NOVA_GENERATION_FAILED` / `proposal_invalid`, prompt `terraform-nova2-contract-v107`, five attempts and four retries, 72,870 input tokens, 12,979 output tokens, and 71,748 ms. Cost was unavailable.
+
+## Observed result
+
+- v107 produced no artifact or proposal hash and performed no customer workload action.
+- Safe feedback identified an unknown output on an `aws_iam_role` to `aws_iam_role_policy.arguments.role` edge, with `resource_name` reference type and declared output type `aws_arn`.
+- The sanitizer omitted the two fixed role-name eligibility categories despite their computation before the error boundary. PR #660 carries only allowlisted category values to the hosted run record.
+- The v108 hosted request is pending exact-head CI, merge, protected control-plane release, and read-only Bedrock/IAM/API preflight. At most one new plan-only request will be sent after those gates.
+
+## Teardown
+
+- None required. No customer workload resource was created.
+
+## Final boundary
+
+No customer decision, approval, workload apply, or destroy is authorized. If one fresh hosted request yields a valid review-only artifact, inspect only safe summaries and stop at the customer decision boundary. Do not inspect or persist raw model output, customer payloads, credentials, signed URLs, saved-plan bytes, or Terraform state.
