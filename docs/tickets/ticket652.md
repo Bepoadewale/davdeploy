@@ -54,7 +54,8 @@ Advance the next candidate with precise value-free mismatch diagnostics and fixe
 
 - No local test suite was run, per the active Nova owner preference.
 - `git diff --check` passed.
-- The first PR CI run found missing documentation convention markers; these are being corrected while the other checks run.
+- Initial PR run `47298433633` found missing documentation markers; the ticket and evidence file were corrected.
+- Follow-up PR run `47298697774` passed docs conventions, policy, cloud contracts, secrets, and supply chain, but Python and local-e2e stopped at Ruff `F821` for the new fixed-guidance test import. The import is corrected; required checks are running again on the next head.
 
 ## Evidence files produced
 
