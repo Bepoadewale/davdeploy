@@ -1,9 +1,34 @@
-# PR #653 hosted Nova v102 acceptance evidence
+# test653 — hosted Nova v102 acceptance evidence
 
-Commit: pending
-Status: v102 implementation and hosted acceptance pending.
+Date: 2026-12-04 UTC
 
-## v101 hosted result
+Execution type: Hosted Nova plan-only acceptance; no customer AWS workload apply
+
+Customer repository: `Bepoadewale/fitness-backend` synthetic acceptance project
+
+Commit: deployed control-plane SHA `e6c940a85e734b712f07ad4bf53f2b4b97b6f7ac`; v102 candidate is under PR #653
+
+AWS account: `654654474502`
+
+AWS region: `us-east-1`
+
+## Resources created
+
+- No customer workload resources were created. The protected control-plane
+  release updated eight existing resources in place.
+
+## Commands executed
+
+- Protected Terraform plan and exact saved-plan apply workflows, one watcher
+  each: `47303597929` and `47304871146`.
+- Read-only AWS package, Lambda, Bedrock, IAM, quota, and CloudWatch checks;
+  hosted API preflight through the repository `ProductApiClient`.
+- Exactly one v101 hosted plan-only request, followed by one status watcher.
+- No local test suite or direct Bedrock probe.
+
+## Observed result
+
+### v101 hosted result
 
 - v101 control-plane source is merged at `e6c940a85e734b712f07ad4bf53f2b4b97b6f7ac`.
 - Protected plan `47303597929` and apply `47304871146` succeeded for that exact
@@ -33,7 +58,12 @@ Status: v102 implementation and hosted acceptance pending.
   consumer as API, and reference field as `lambda_integration_uri`. No artifact
   or proposal hash was produced.
 
-## Boundaries
+## Teardown
+
+- No teardown was needed because the hosted request produced no artifact or
+  customer workload resources.
+
+## Final boundary
 
 - The hosted request was not replayed. No customer plan was approved, applied,
   or destroyed; no customer workload resources were created.
@@ -46,4 +76,15 @@ Status: v102 implementation and hosted acceptance pending.
 
 ## v102 implementation and validation
 
-- Pending.
+- Added a bounded normalizer for the exact typed Lambda-to-API Gateway v2
+  `integration_uri` edge. It declares and selects the provider-computed
+  `invoke_arn` only when the referenced resource is an unambiguous declared
+  Lambda and the reference type is `aws_arn`.
+- Existing initialized provider-schema validation remains downstream and
+  authoritative; malformed graph shapes and wrong reference types remain
+  unchanged for strict rejection.
+- Prompt contract version is `terraform-nova2-contract-v102`. Regression
+  coverage now expects the exact repair on the first model result and retains
+  fail-closed coverage for a different field and value type.
+- No local test suite was run. Required GitHub Actions checks and the v102
+  hosted acceptance request are pending.
