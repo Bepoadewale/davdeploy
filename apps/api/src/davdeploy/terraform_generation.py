@@ -47,6 +47,7 @@ from davdeploy.model_gateway import (
 from davdeploy.nova_contract_generation import (
     _API_GATEWAY_ID_CONSUMERS,
     bind_generation_context,
+    has_duplicate_generated_resource_ids,
     normalize_api_gateway_id_reference,
     normalize_api_gateway_integration_target,
     normalize_api_gateway_stage_deployment_reference,
@@ -401,6 +402,13 @@ _ID_PATTERN_GUIDANCE = (
     "lowercase letter, use only lowercase letters, digits, and hyphens, and stay within 24 characters. "
     "Never use underscores, uppercase, spaces, dots, slashes, or long natural-language labels. Keep "
     "Terraform name as a separate snake_case local label; copy every reference exactly from its declared resource_id."
+)
+_DUPLICATE_RESOURCE_ID_GUIDANCE = (
+    "At least two resources share a source `resource_id`, so their references are ambiguous. "
+    "Regenerate the complete graph with a unique `resource_id` for every resource, then update "
+    "each dependency, typed reference, health assertion, and cost assumption to the exact declared "
+    "ID it targets. Resolve the intended target from trusted workload requirements; do not map "
+    "every ambiguous reference to one resource or remove required behavior."
 )
 _UNKNOWN_COST_FIELD_GUIDANCE = (
     "Correct the indicated cost_assumptions[*] field to the typed cost schema. Reference a declared "
@@ -823,7 +831,7 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "service. If unsupported_resource_types is present, those labels identify rejected proposal "
     "types; use a supported type only when it meets the same explicit requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v97"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v98"
 
 
 _NOVA_HEALTH_ASSERTION_SCHEMA_FIELDS: dict[str, dict[str, dict[str, Any]]] = {
@@ -1867,6 +1875,7 @@ _SECRET_REFERENCE_LOCATION_GUIDANCE = {
 _ALLOWED_FEEDBACK_GUIDANCE = frozenset(
     {
         _ID_PATTERN_GUIDANCE,
+        _DUPLICATE_RESOURCE_ID_GUIDANCE,
         _RESOURCE_NAME_GUIDANCE,
         _RESOURCE_TYPE_GUIDANCE,
         _GENERIC_VALIDATION_GUIDANCE,
@@ -2302,6 +2311,7 @@ class NovaTerraformGenerator:
                     normalized_output, secret_binding_diagnostics
                 )
                 normalized_output = _normalize_managed_rds_cluster_password(normalized_output)
+                has_duplicate_source_ids = has_duplicate_generated_resource_ids(normalized_output)
                 normalized_output = normalize_generated_resource_ids(normalized_output)
                 normalized_output = normalize_generated_resource_names(normalized_output)
                 normalized_output = normalize_api_gateway_id_reference(normalized_output)
@@ -2322,6 +2332,8 @@ class NovaTerraformGenerator:
                         secret_binding_diagnostics=secret_binding_diagnostics,
                     )
                 )
+                if has_duplicate_source_ids:
+                    feedback = _duplicate_resource_id_repair_feedback(feedback)
             else:
                 feedback = _trusted_context_feedback(
                     proposal, context, trusted_context_digest
@@ -2503,6 +2515,23 @@ def _apply_combined_repair_guidance(feedback: list[dict[str, str]]) -> list[dict
             if item.get("issue") == "secret_consumer_binding_not_compiled":
                 item["guidance"] = _COMBINED_SECRET_BINDING_AND_RATIONALE_GUIDANCE
     return feedback
+
+
+def _duplicate_resource_id_repair_feedback(
+    feedback: list[dict[str, str]],
+) -> list[dict[str, str]]:
+    """Replace value-level ID errors with safe guidance when references are ambiguous."""
+    remaining = [
+        item for item in feedback if item.get("field") != "resources[*].resource_id"
+    ]
+    remaining.append(
+        {
+            "code": "value_error",
+            "field": "resources[*].resource_id",
+            "guidance": _DUPLICATE_RESOURCE_ID_GUIDANCE,
+        }
+    )
+    return remaining
 
 
 def _sanitize_pydantic_feedback(

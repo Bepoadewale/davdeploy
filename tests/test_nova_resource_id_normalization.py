@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import re
 
-from davdeploy.nova_contract_generation import normalize_generated_resource_ids
+from davdeploy.nova_contract_generation import (
+    has_duplicate_generated_resource_ids,
+    normalize_generated_resource_ids,
+)
 
 RESOURCE_ID = re.compile(r"^[a-z][a-z0-9-]{0,23}$")
 
@@ -69,6 +72,37 @@ def test_opaque_punctuation_id_is_canonicalized_without_echoing_source_text():
     assert output["resources"][0]["resource_id"] == source_id
 
 
+def test_sensitive_and_account_number_labels_become_generic_ids():
+    source_id = "Secret_ARN_123456789012"
+    output = {
+        "resources": [
+            {"resource_id": source_id},
+            {
+                "resource_id": "api",
+                "arguments": {
+                    "target": {
+                        "kind": "resource_reference",
+                        "resource_id": source_id,
+                        "output_name": "endpoint",
+                        "value_type": "string",
+                    }
+                },
+            },
+        ],
+        "health_assertions": [{"target_resource_id": source_id}],
+    }
+
+    normalized = normalize_generated_resource_ids(output)
+    canonical = normalized["resources"][0]["resource_id"]
+
+    assert canonical == "resource"
+    assert RESOURCE_ID.fullmatch(canonical)
+    assert source_id not in repr(normalized)
+    assert normalized["resources"][1]["arguments"]["target"]["resource_id"] == canonical
+    assert normalized["health_assertions"][0]["target_resource_id"] == canonical
+    assert output["resources"][0]["resource_id"] == source_id
+
+
 def test_valid_ids_are_returned_unchanged():
     output = {"resources": [{"resource_id": "db-primary"}]}
 
@@ -121,19 +155,21 @@ def test_duplicate_source_ids_fail_closed_without_guessing_reference_targets():
     }
 
     assert normalize_generated_resource_ids(output) is output
+    assert has_duplicate_generated_resource_ids(output)
     assert output["resources"][0]["resource_id"] == "Invalid_ID"
     assert output["health_assertions"][0]["target_resource_id"] == "Invalid_ID"
 
 
-def test_secret_like_or_oversized_source_ids_fail_closed():
-    for source_id in (
-        "Password Secret",
-        "API token",
-        "123456789012",
-        "x" * 257,
-    ):
-        output = {"resources": [{"resource_id": source_id}]}
-        assert normalize_generated_resource_ids(output) is output
+def test_nonduplicate_ids_do_not_report_ambiguity():
+    output = {"resources": [{"resource_id": "db"}, {"resource_id": "api"}]}
+
+    assert not has_duplicate_generated_resource_ids(output)
+
+
+def test_oversized_source_ids_fail_closed():
+    output = {"resources": [{"resource_id": "x" * 16_385}]}
+
+    assert normalize_generated_resource_ids(output) is output
 
 
 def test_malformed_output_shape_is_left_for_strict_schema_validation():
