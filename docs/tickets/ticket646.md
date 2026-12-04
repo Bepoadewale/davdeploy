@@ -29,16 +29,16 @@ One v94 hosted plan-only request passed the Bedrock/IAM/configuration preflight 
 
 ## Acceptance criteria
 
-- Malformed structured responses expose one fixed branch category; no provider/model response content is persisted. — Implemented; CI pending
-- Provider exceptions remain classified only by existing fixed provider categories; timeouts remain distinct. — Implemented; CI pending
-- Regression coverage verifies branch categories and persistence safety. — Implemented; CI pending
-- Required GitHub CI passes; no local test suite is run. — Pending
+- Malformed structured responses expose one fixed branch category; no provider/model response content is persisted. — Implemented; CI passed
+- Provider exceptions remain classified only by existing fixed provider categories; timeouts remain distinct. — Implemented; CI passed
+- Regression coverage verifies branch categories and persistence safety. — Implemented; CI passed
+- Required GitHub CI passes; no local test suite is run. — Pass, run `47234212057` (7/7 jobs)
 - One fresh hosted plan-only request occurs only after exact-SHA deployment and clean preflight. — Pending
 - No customer plan decision, approval, apply, or destroy occurs. — Met
 
 ## Acceptance status
 
-- v94 hosted evidence is recorded. Bounded response-category implementation is committed; awaiting final-head GitHub CI.
+- v94 hosted evidence is recorded. Bounded response-category implementation is committed and all seven final-head CI jobs passed; next gate is merge and protected deployment.
 
 ## Tests / validation performed
 
@@ -46,8 +46,8 @@ One v94 hosted plan-only request passed the Bedrock/IAM/configuration preflight 
   both Python and local-e2e jobs: all 11 test failures shared a missing
   forwarding parameter between the malformed-response classifier and the
   bounded failure builder. The allowlisted category is now passed through the
-  builder. The remaining checks passed; the fix will be validated by a fresh CI
-  run.
+  builder. Corrected candidate passed all seven jobs in GitHub CI run
+  `47234212057`.
 - v94 run `ac109f86-13f9-4f5a-b4df-7fddd0e59aa0` is historical evidence only and must never be retried.
 
 ## Evidence files produced
