@@ -39,10 +39,10 @@ preserving strict validation and the review-only boundary.
 
 ## Acceptance status
 
-In progress. The first hosted run found missing PR evidence and incompatible test target types. A
-follow-up run found that the TLS test target was still incompatible; it now uses
-`aws_route53_record`, an allowed target for `tls_certificate`. Hosted CI must confirm the corrected
-test and documentation.
+In progress. The TLS regression now targets `aws_route53_record`, which is allowed for
+`tls_certificate`, and the Python job passed on run `47409294343`. That run's PR report check used
+the older event payload. The PR description now includes the required verification-report section;
+a new synchronize run must confirm it along with remaining checks.
 
 ## Tests / validation performed
 
@@ -55,6 +55,9 @@ test and documentation.
 - Hosted CI run `47408133338`: documentation still lacked required ticket sections, and Python
   identified the TLS target type as incompatible; the other jobs were still active when this
   correction was prepared. No local tests were run.
+- Hosted CI run `47409294343`: Python passed with the corrected target; docs-conventions still saw
+  the PR body from before its verification report was added. The PR body is now corrected and
+  requires a fresh synchronize run.
 
 ## Evidence files produced
 
