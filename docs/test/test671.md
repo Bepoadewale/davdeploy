@@ -4,7 +4,7 @@ Date: 2026-12-05
 Execution type: Hosted control-plane planning diagnostic; no customer workload execution
 Customer repository: `Bepoadewale/fitness-backend` (context only; no customer workload access or execution)
 Candidate: safe Terraform resource-type diagnostic
-Commit: bootstrap `0f7df264`; implementation pending
+Commit: validated PR head `59dffce90b05f4ec2a55041d0cb46030cb574dc4`; this file records its CI result
 AWS account: `654654474502`
 AWS region: `us-east-1`
 
@@ -16,7 +16,9 @@ Protected plan `47479172228` uploaded the workflow's normal versioned control-pl
 
 - `gh run view --job 145545750986 --log | rg "Terraform plan failed; diagnostic_categories="` returned `aws_explicit_access_denial` with no allowlisted AWS action.
 - Read-only CloudTrail lookup for `2026-12-05T04:32:30Z` through `04:33:30Z` showed expected missing optional S3 website/lifecycle configuration and no failed authorization event.
-- Added extraction for only resource types declared in the control-plane Terraform root, with regression coverage for allowlisted types and private-value suppression. GitHub CI is pending.
+- Added extraction for only resource types declared in the control-plane Terraform root, with regression coverage for allowlisted types and private-value suppression.
+- PR-head CI `47479902279` passed all eight jobs: `terraform-security`, `python`, `cloud-contracts`, `secrets`, `supply-chain`, `docs-conventions`, `local-e2e`, and `policy`. Python ran `make lint && make test && .venv/bin/pip-audit`; cloud contracts ran `make terraform-validate && make kubernetes-render`; GitHub-hosted integration completed.
+- `git diff --check` and `git diff --cached --check` passed. No local test suites were run.
 - No local test suites were run.
 
 ## Observed result
