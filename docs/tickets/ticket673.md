@@ -37,13 +37,13 @@ PR #672 merged at `1231cd36d323225fb55edce8b7f970c74e028c8a`. Merged-main CI pas
 
 ## Acceptance status
 
-Implementation is present on PR #673. GitHub CI run `47484908142` exposed a documentation-convention failure because the ticket/evidence files did not use the repository's required section headings. The required-format correction is prepared locally and will be included after that run reaches a terminal state. The Python, policy, secrets, and supply-chain jobs passed; cloud-contracts and local-e2e were still running at last observation. No local test suite ran.
+Implementation and required documentation headings are present on head `7101cf38d36a5977b0caf00a94eec1870219ff82b`. Corrected-head GitHub Actions run `47485470462` passed all eight checks. Its Python job passed 2,357 tests with one existing Starlette deprecation warning; Ruff passed and `pip-audit` found no known vulnerabilities (the private `davdeploy` package is not on PyPI). The earlier run `47484908142` failed only `docs-conventions` due the ticket heading mismatch; that is corrected. PR review/merge, merged-main CI, and the next protected plan remain pending. No local test suite ran.
 
 ## Tests / validation performed
 
-- `git diff --check`: passed before the documentation heading correction.
+- `git diff --check`: passed for implementation and documentation changes.
 - Local test suites: not run, per owner preference for the active Nova hosted acceptance goal.
-- GitHub CI: PR-head run `47484908142`, currently in progress; documentation conventions failed, other jobs were pending or passed at the last watcher update.
+- GitHub CI: `gh pr checks 673 --watch --interval 120`; run `47485470462` passed all eight jobs on head `7101cf38d36a5977b0caf00a94eec1870219ff82b`. Python ran `make lint && make test && .venv/bin/pip-audit`: Ruff passed; 2,357 tests passed with one Starlette deprecation warning; no known vulnerabilities; private `davdeploy` unavailable on PyPI for audit. Cloud contracts ran Terraform validation/TFLint and Kubernetes rendering; hosted integration passed.
 
 ## Evidence files produced
 

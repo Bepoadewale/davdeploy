@@ -3,7 +3,7 @@
 Date: 2026-12-05
 Execution type: Hosted control-plane planning diagnostics; no customer workload execution
 Customer repository: None; no customer repository access or workload execution
-Commit: `dc6bdce9f742af65b97b8e1a3e3d6efdaf36579b`
+Commit: `7101cf38d36a5977b0caf00a94eec1870219ff82b` (implementation and documentation-fix head)
 AWS account: `654654474502`
 AWS region: `us-east-1`
 
@@ -16,7 +16,10 @@ No infrastructure resources were created by this implementation. Protected plan 
 - Read-only `aws iam simulate-principal-policy` for `davdeploy-terraform-plan-github` allowed `lambda:GetFunction` with no missing context.
 - Read-only CloudTrail event history for `2026-12-05T05:29:30Z`–`05:30:25Z` contained no Lambda event; only expected absent S3 settings were reported.
 - Implementation adds an allowlist for six statically declared control-plane Lambda resource addresses and tests for recognized labels, unknown labels, and raw-value suppression.
-- Local test suites were intentionally not run for the active Nova hosted acceptance goal. `git diff --check` passed before the documentation heading correction; CI results are pending/failing documentation conventions at this run.
+- `git diff --check`: passed.
+- Local test suites were intentionally not run for the active Nova hosted acceptance goal.
+- GitHub Actions run `47485470462` passed all eight PR checks on the commit above. The Python job ran `make lint && make test && .venv/bin/pip-audit`: Ruff passed, 2,357 tests passed with one Starlette deprecation warning, no known vulnerabilities were found, and the private `davdeploy` package was unavailable on PyPI for audit. The cloud-contracts job ran `make terraform-validate && make kubernetes-render`, Terraform/TFLint validation, and hosted integration successfully.
+- Earlier run `47484908142` failed `docs-conventions` because the ticket headings did not match repository conventions; that documentation issue is fixed on the commit above.
 
 ## Observed result
 
