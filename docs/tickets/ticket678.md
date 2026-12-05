@@ -37,7 +37,7 @@ Nova currently authors Terraform resource graphs directly. Independent wiring mi
 - [ ] Blueprint compiler produces a complete, deterministic graph for the first synthetic API/storage/database/async workload; all security wiring is trusted code.
 - [ ] At least five representative fixture scenarios, including prior failure classes, pass the deterministic validator and Terraform validation in CI.
 - [ ] All independent safe validator findings are included in one bounded feedback set; final schema/security validation remains strict.
-- [x] Read-only environment canary reports fixed safe service statuses; the protected control-plane plan requires a successful canary run for the same commit.
+- [x] Read-only environment canary reports fixed safe service statuses; at most one protected control-plane plan can start per commit, and it requires a successful canary for that same commit.
 - [x] Release-candidate instructions and one evidence log replace per-finding PR churn; draft PRs skip the full CI matrix until the candidate is ready.
 - [ ] No customer approval, workload execution, apply, or destroy is performed in this PR.
 
