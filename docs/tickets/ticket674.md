@@ -38,13 +38,14 @@ PR #673 merged at `c0d5a5b1a1f531c6d146d2049c4806bd88641a0d`; its safe failure s
 
 ## Acceptance status
 
-The workflow now projects only the configured code-source key, function-configuration key, and code error code from six fixed control-plane Lambda names. A classifier maps only fixed function labels, known key IDs, and error categories to safe output. Failed API calls are non-blocking and emit `api_status=unavailable`; no IAM permissions change. Initial PR CI `47488527549` found Ruff `TRY004` requiring `TypeError` rather than `ValueError` for a non-object response. The hosted local-e2e job's demos passed, then its final `make verify` failed on the same Ruff error. The correction is pushed; new head CI and the next protected plan remain pending.
+The workflow projects only the configured code-source key, function-configuration key, and code error code from six fixed control-plane Lambda names. A classifier maps only fixed function labels, known key IDs, and error categories to safe output. Failed API calls are non-blocking and emit `api_status=unavailable`; no IAM permissions change. Corrected implementation head `1a24ba51ff09688a7fc15a9c67d494aceda864ae` passed all eight GitHub checks in run `47489162066`. Python passed 2,362 tests with one existing Starlette deprecation warning; Ruff passed and `pip-audit` found no known vulnerabilities (private `davdeploy` is not on PyPI). The earlier `TRY004` lint failure and local-e2e verification rerun were corrected. Merged-main CI and the next protected plan remain pending.
 
 ## Tests / validation performed
 
-- `git diff --check`: pending after the Ruff correction.
+- `git diff --check`: passed after the Ruff correction.
 - Local test suites: not run, per owner preference for the active Nova hosted acceptance goal.
-- GitHub Actions run `47488527549`: docs-conventions, cloud-contracts, policy, secrets, supply-chain, and terraform-security passed. Python failed Ruff `TRY004`; local-e2e demos passed but final `make verify` repeated the same lint failure. The correction changes the non-object response exception to `TypeError`.
+- GitHub Actions run `47489162066` passed all eight jobs on head `1a24ba51ff09688a7fc15a9c67d494aceda864ae`. Python ran `make lint && make test && .venv/bin/pip-audit`: Ruff passed; 2,362 tests passed with one Starlette deprecation warning; no known vulnerabilities; private package `davdeploy` could not be audited on PyPI. Cloud contracts and GitHub-hosted integration passed.
+- Earlier run `47488527549` failed Ruff `TRY004`; local-e2e demos passed but its final `make verify` caught the same lint failure. The corrected non-object response exception is `TypeError`.
 
 ## Evidence files produced
 
