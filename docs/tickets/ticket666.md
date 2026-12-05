@@ -35,13 +35,14 @@ PR #665 is merged at `89caa28d539ee744a52a4351f6493181923a3a80`. The v113 hosted
 
 ## Acceptance status
 
-Implementation is complete. Initial CI run `47459764297` exposed that the schema descriptions exceeded the contract's 7,500-byte limit by 52 bytes; the wording has been shortened while the exact type rule remains in fixed repair guidance. Final-head CI and hosted acceptance are pending and will be tracked in the PR verification report.
+Implementation is complete. All eight GitHub CI checks passed on implementation commit `192ef640bbfd18a755b69adbefdf0e00c657fc1a` in run `47460560893`. Initial CI exposed and helped correct a schema-size overage; current PR-head verification is tracked in the PR report. Hosted acceptance is pending.
 
 ## Tests / validation performed
 
 - `git diff --check` — passed before push and after the schema-size correction.
 - Local test suites — intentionally not run for the active hosted acceptance goal.
-- GitHub Actions run `47459764297` — six jobs passed; `python` and `local-e2e` failed on the same schema-size assertion. Correction is committed; final-head CI is pending.
+- GitHub Actions run `47459764297` — six jobs passed; `python` and `local-e2e` failed on the same schema-size assertion (7,552 bytes vs. 7,500).
+- GitHub Actions run `47460560893` — all eight jobs passed on implementation commit `192ef640`; Python reported 2,349 passed and one Starlette deprecation warning; dependency audit found no known vulnerabilities. Current PR-head verification is reported in the PR body.
 
 ## Evidence files produced
 
