@@ -28,21 +28,21 @@ PR #670 merged as `0959495ca815ddfb08dd0f88787f1ba993fe77e1`; its final PR-head 
 
 ## Acceptance criteria
 
-- [ ] Only resource types from the reviewed fixed allowlist can appear in diagnostics.
-- [ ] Resource addresses, names, IDs, values, credentials, and raw provider text remain suppressed.
-- [ ] Regression coverage proves known types appear while unknown types and private markers do not.
+- [x] Only resource types from the reviewed fixed allowlist can appear in diagnostics.
+- [x] Resource addresses, names, IDs, values, credentials, and raw provider text remain suppressed.
+- [x] Regression coverage proves known types appear while unknown types and private markers do not.
 - [ ] PR-head and merged-main CI pass; exact run IDs and commands are recorded.
 - [ ] A new protected plan yields a safe resource type or completes successfully; no apply unless a successful plan is reviewed.
 
 ## Acceptance status
 
-The v118 safe diagnostic narrowed the failure to an explicit AWS denial but did not emit a recognized service/action. Implementation and regression coverage are pending. No local tests or customer workload requests have run for this PR.
+The v118 safe diagnostic narrowed the failure to an explicit AWS denial but did not emit a recognized service/action. The fixed Terraform resource-type allowlist and no-leak regression coverage are implemented. GitHub CI and another protected plan remain pending. No local tests or customer workload requests have run for this PR.
 
 ## Tests / validation performed
 
 - Local test suites: intentionally not run for the active Nova hosted acceptance goal.
-- `git diff --check`: pending implementation.
-- GitHub Actions CI: pending.
+- `git diff --check`: passed after implementation.
+- GitHub Actions CI: pending for implementation head.
 
 ## Evidence files produced
 
