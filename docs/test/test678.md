@@ -15,8 +15,9 @@ None. No AWS resource was created by this release candidate so far.
 
 - `git diff --check` — pending on bootstrap commit
 - GitHub PR CI — pending implementation
-- Blueprint fixture Terraform validation — pending implementation
-- Hosted AWS environment canary — deferred until AWS Support restores account services
+- Blueprint fixture Terraform validation — pending blueprint implementation
+- Hosted AWS environment canary workflow added but not run; deferred until AWS Support restores account services
+- Protected Terraform plan now requires a successful canary run for the same commit
 
 ## Observed result
 
