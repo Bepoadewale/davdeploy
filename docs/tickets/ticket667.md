@@ -11,7 +11,7 @@ The v114 hosted Nova request failed after five attempts because two declared res
 
 PR #666 is merged at `f4de5d0ea5f656757f05dfee8dc6ea3c6a55a543`. Its v114 hosted request is terminally failed with no artifact or plan. Full sanitized evidence is in `/Users/adewale/Projects/DAVDEPLOY_NOVA_GOAL_STATUS.md`.
 
-The v115 draft implementation replaces the one-line duplicate-address repair with an explicit `_2`, `_3` naming rule and graph-preservation constraints. It keeps `resource_id` unchanged and bumps the generation contract to v113.
+The v115 draft implementation replaces the one-line duplicate-address repair with an explicit `_2`, `_3` naming rule and graph-preservation constraints. It keeps `resource_id` unchanged and bumps the generation contract to v113. CI found two existing tests still hardcoded to v112; those expectations are now updated to v113.
 
 ## Research / references used
 
@@ -36,13 +36,15 @@ The v115 draft implementation replaces the one-line duplicate-address repair wit
 
 ## Acceptance status
 
-Implementation and focused sanitizer regression are complete. `git diff --check` passed. GitHub CI, protected release, post-release preflight, and one v115 hosted request remain pending.
+Implementation and focused sanitizer regression are complete. `git diff --check` passed. CI run `47465379730` caught two stale v112 test expectations; the two corresponding assertions are corrected. A fresh exact-head CI run is pending, as are protected release, post-release preflight, and one v115 hosted request.
 
 ## Tests / validation performed
 
 - Local test suites — intentionally not run for the active Nova hosted acceptance goal.
 - `git diff --check` — passed after implementation and evidence edits.
 - Focused test `test_duplicate_terraform_address_feedback_gives_safe_unique_name_repair` added; local test suites are intentionally not run.
+- Bootstrap CI `47464962450` failed docs conventions because the initial `test667.md` lacked the required `Commit:` marker; added it in `6627b75a`.
+- CI `47465249245` and `47465379730` each found two tests hardcoded to prompt v112 after the intended v113 bump: the usage-record filter raised `KeyError: model_calls`, and the safe-diagnostics comparison expected v112. Updated both tests to v113.
 - GitHub CI outcomes will be recorded before the PR is marked ready.
 
 ## Evidence files produced

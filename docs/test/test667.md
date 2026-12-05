@@ -17,11 +17,14 @@ The prior v114 request failed before artifact or plan creation. No customer work
 - Authenticated read-only API preflight used the repository `ProductApiClient` and existing Keychain session; no token was printed.
 - Protected v114 Terraform plan/apply workflow runs `47462826134` / `47463434488` completed for merge SHA `f4de5d0ea5f656757f05dfee8dc6ea3c6a55a543`; exact saved plan was applied.
 - Local test suites are intentionally not run for this hosted acceptance goal.
-- GitHub Actions validation commands and outcomes will be recorded before merge.
+- Bootstrap CI run `47464962450` found the required `Commit:` marker missing from this evidence file; added the implementation SHA in commit `6627b75a`.
+- CI runs `47465249245` and `47465379730` each passed documentation conventions on the latest run but failed Python and local E2E on two stale v112 test expectations after the prompt version bump. Both test expectations have been updated to v113; fresh exact-head CI is pending.
 
 ## Observed result
 
 The single v114 run `907bde2a-d477-4cb3-89f0-9492c31f4a39` failed as `NOVA_GENERATION_FAILED` / `proposal_invalid`, prompt `terraform-nova2-contract-v112`, after five attempts and four retries. Sanitized feedback reported `duplicate_terraform_address`. It used 72,862 input tokens, 9,482 output tokens, and 56,610 ms; estimated cost was unavailable. No artifact, proposal hash, plan, cost estimate, or policy result was produced. The revision decision remains null and execution remains `UNEXECUTED_APPROVAL_ONLY`. Do not replay the run.
+
+The CI failure was in repository tests, not the hosted Nova request: two checks still expected `terraform-nova2-contract-v112` after v115 intentionally bumped the contract to v113. The checks now expect v113.
 
 ## Teardown
 
