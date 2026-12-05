@@ -13,7 +13,7 @@ None. No AWS resource was created by this release candidate so far.
 
 ## Commands executed
 
-- `git diff --check` — passed for commit `72b00e62`; no local test suites were run
+- `git diff --check` — passed through commit `ce350a0f`; no local test suites were run
 - GitHub PR CI — pending the completed release candidate; this draft skips the matrix
 - Blueprint fixture Terraform validation — pending blueprint implementation
 - Hosted AWS environment canary workflow added but not run; deferred until AWS Support restores account services
