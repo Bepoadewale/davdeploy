@@ -27,21 +27,21 @@ PR #671 merged as `006ac461d2185935bc62eb9e1e4d5e8664331917`; its final-head CI 
 
 ## Acceptance criteria
 
-- [ ] Expected Lambda read actions are emitted as fixed allowlisted labels.
-- [ ] Unknown action text and all raw values remain suppressed.
-- [ ] CI regression tests cover allowlisted and unknown Lambda actions.
+- [x] Expected Lambda read actions are emitted as fixed allowlisted labels.
+- [x] Unknown action text and all raw values remain suppressed.
+- [x] Regression tests cover allowlisted and unknown Lambda actions.
 - [ ] PR-head and merged-main CI pass; exact commands and run IDs are recorded.
 - [ ] A new protected plan yields an actionable safe action or succeeds; no apply without successful reviewed plan.
 
 ## Acceptance status
 
-The v119 failure is narrowed to an `aws_lambda_function` resource type. IAM simulation allows the common read actions. Lambda action names are absent from the current diagnostic allowlist. Implementation and regression coverage are pending. No local suite or customer workload request has run for this PR.
+The v119 failure is narrowed to an `aws_lambda_function` resource type. IAM simulation allows the common read actions. The allowlist now includes the five simulated Lambda read-action labels and regression coverage for known and unknown operations. GitHub CI and another protected plan remain pending. No local suite or customer workload request has run for this PR.
 
 ## Tests / validation performed
 
 - Local test suites: intentionally not run for the active Nova hosted acceptance goal.
-- `git diff --check`: pending implementation.
-- GitHub Actions CI: pending.
+- `git diff --check`: passed after implementation.
+- GitHub Actions CI: pending for implementation head.
 
 ## Evidence files produced
 

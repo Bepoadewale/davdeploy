@@ -41,6 +41,12 @@ def test_only_allowlisted_aws_service_actions_are_reported():
     assert allowlisted_aws_actions(
         "operation error PrivateService: GetSecretContents, api error AccessDenied"
     ) == ()
+    assert allowlisted_aws_actions(
+        "operation error Lambda: GetFunction, api error AccessDenied"
+    ) == ("lambda:GetFunction",)
+    assert allowlisted_aws_actions(
+        "operation error Lambda: ReadSecretEnvironment, api error AccessDenied"
+    ) == ()
 
 
 def test_only_control_plane_terraform_resource_types_are_reported():
