@@ -4,7 +4,7 @@ Date: 2026-12-05
 Execution type: Hosted control-plane planning diagnostic; no customer workload execution
 Customer repository: `Bepoadewale/fitness-backend` (context only; no customer workload access or execution)
 Candidate: safe Terraform authorization diagnostic refinement
-Commit: pending
+Commit: bootstrap `0d6a5321`; implementation pending
 AWS account: `654654474502`
 AWS region: `us-east-1`
 
@@ -16,6 +16,7 @@ Protected plan `47476502219` uploaded the workflow's normal versioned control-pl
 
 - `gh run view --job 145537098271 --log | rg "Terraform plan failed; diagnostic_categories="` returned only `aws_authorization_failure`.
 - Read-only CloudTrail lookup for `2026-12-05T04:03:20Z` through `04:04:20Z` showed expected missing optional S3 settings and no failed authorization event.
+- Implemented distinct fixed categories for explicit AWS denial codes and generic authorization wording; added an allowlist for known service/action pairs and no-leak regression coverage. GitHub CI is pending.
 - No local test suites were run.
 
 ## Observed result
