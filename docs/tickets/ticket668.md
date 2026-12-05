@@ -11,6 +11,8 @@ The v115 hosted request failed after five attempts with sanitized credential fin
 
 PR #667 merged as `fce9b575dd61d5506f87294484c7eaef91da1ee3`. Its v115 protected control-plane release and hosted request completed; the request failed before artifact or plan creation. Full sanitized run evidence is in `/Users/adewale/Projects/DAVDEPLOY_NOVA_GOAL_STATUS.md` and `docs/test/test667.md`.
 
+The draft v116 implementation now routes `secret_field` findings from both Lambda and inline role-policy arguments, together with `lambda_bound_environment_variable_conflict`, to one combined repair. That guidance preserves existing IDs/resources, omits the selected Lambda `_SECRET_ARN` key and inline role-policy `arguments.policy`, and keeps secrets/policy content out of model-authored arguments. Contract version is v114.
+
 ## Research / references used
 
 - Hosted run `44810fe6-ecfa-4c8f-9454-d74370329306`; prompt `terraform-nova2-contract-v113`, five attempts, four retries, terminal `NOVA_GENERATION_FAILED`.
@@ -35,12 +37,14 @@ PR #667 merged as `fce9b575dd61d5506f87294484c7eaef91da1ee3`. Its v115 protected
 
 ## Acceptance status
 
-Pending implementation, CI, protected release, post-release preflight, and one v116 hosted request.
+Implementation and focused three-finding sanitizer regression are complete; `git diff --check` passed. GitHub CI, protected release, post-release preflight, and one v116 hosted request remain pending.
 
 ## Tests / validation performed
 
 - Local test suites — intentionally not run for the active Nova hosted acceptance goal.
-- Focused combined-feedback regression and GitHub CI outcomes will be recorded before the PR is marked ready.
+- `git diff --check` — passed after implementation and evidence edits.
+- Extended `test_lambda_secret_value_and_bound_environment_conflict_share_one_repair` to cover the Lambda credential, role-policy credential, and binding conflict together; local test suites are intentionally not run.
+- GitHub CI outcomes will be recorded before the PR is marked ready.
 
 ## Evidence files produced
 
