@@ -294,8 +294,7 @@ def test_nova_generation_uses_typed_contract_and_stays_plan_only():
     assert (
         secret_binding["properties"]["role_policy_resource_id"]["description"]
         == (
-            "resource_id of an existing resource whose type is exactly "
-            "aws_iam_role_policy; not a policy or attachment."
+            "ID of an existing inline aws_iam_role_policy, not a policy or attachment."
         )
     )
     assert secret_binding["properties"]["environment_variable_name"]["description"] == (

@@ -14,9 +14,9 @@ No customer workload resources were created. The v113 request failed before arti
 ## Commands executed
 
 - Read-only inspection of the v113 safe diagnostics, managed-secret binding compiler, feedback guidance, and schema regression locations.
-- `git diff --check` — passed.
+- `git diff --check` — passed before commit and after the schema-size correction.
 - Local test suites — intentionally not run for this hosted acceptance goal.
-- GitHub PR CI — pending.
+- GitHub Actions run `47459764297` — six jobs passed; `python` and `local-e2e` failed on the same schema-size assertion (7,552 bytes versus the 7,500-byte limit). Schema text was shortened; final-head CI is pending.
 
 ## Observed result
 

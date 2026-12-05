@@ -35,13 +35,13 @@ PR #665 is merged at `89caa28d539ee744a52a4351f6493181923a3a80`. The v113 hosted
 
 ## Acceptance status
 
-Implementation and hosted acceptance are pending. Final CI outcomes will be maintained in the PR verification report.
+Implementation is complete. Initial CI run `47459764297` exposed that the schema descriptions exceeded the contract's 7,500-byte limit by 52 bytes; the wording has been shortened while the exact type rule remains in fixed repair guidance. Final-head CI and hosted acceptance are pending and will be tracked in the PR verification report.
 
 ## Tests / validation performed
 
-- `git diff --check` — passed before push.
+- `git diff --check` — passed before push and after the schema-size correction.
 - Local test suites — intentionally not run for the active hosted acceptance goal.
-- GitHub PR CI — pending; one watcher will monitor final-head checks.
+- GitHub Actions run `47459764297` — six jobs passed; `python` and `local-e2e` failed on the same schema-size assertion. Correction is committed; final-head CI is pending.
 
 ## Evidence files produced
 

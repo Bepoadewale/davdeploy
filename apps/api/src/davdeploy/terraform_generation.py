@@ -1512,7 +1512,7 @@ def _nova_terraform_tool_schema(context: dict[str, str], digest: str) -> dict[st
         "managed_rds_secret_consumers": {
             "type": "array",
             "description": (
-                "Existing RDS-managed secret links; IDs must match the declared resource types."
+                "Existing RDS-managed secret consumer links."
             ),
             "items": {
                 "type": "object",
@@ -1522,8 +1522,8 @@ def _nova_terraform_tool_schema(context: dict[str, str], digest: str) -> dict[st
                     "role_policy_resource_id": {
                         "type": "string",
                         "description": (
-                            "resource_id of an existing resource whose type is exactly "
-                            "aws_iam_role_policy; not a policy or attachment."
+                            "ID of an existing inline aws_iam_role_policy, not a policy "
+                            "or attachment."
                         ),
                     },
                     "environment_variable_name": {
