@@ -355,19 +355,20 @@ _COMBINED_LAMBDA_SECRET_AND_ROLE_POLICY_BINDING_GUIDANCE = (
 )
 _COMBINED_LAMBDA_SECRET_VALUE_AND_BINDING_CONFLICT_GUIDANCE = (
     "Repair the Lambda secret-value and managed-secret binding conflict together in one complete "
-    "proposal. Preserve the existing database, Lambda, inline role-policy resources, IDs, outputs, "
-    "requirements, and customer behavior. Remove the model-authored secret-like value from all "
-    "resource arguments; do not copy, transform, or replace it with a placeholder or typed "
-    "`secret_reference`. Express the existing AWS-managed RDS link exactly once in "
-    "`managed_rds_secret_consumers` using the existing database, Lambda, and inline role-policy IDs "
-    "and the existing Lambda variable ending in `_SECRET_ARN`. Omit that binding-selected variable "
-    "key entirely from `arguments.environment.variables` so trusted code can insert the validated "
-    "reference; preserve unrelated environment variables. Keep the database managed password and "
-    "exact sensitive `master_user_secret[0].secret_arn` output, and omit `arguments.policy` from "
-    "the inline role policy so trusted code compiles the fixed grant. Do not add/remove resources, "
-    "change IDs, choose a different variable, author a secret reference or policy document, or "
-    "weaken the requirement. If the existing graph cannot support the binding safely, preserve it "
-    "and report that limitation."
+    "proposal. Preserve the existing database, Lambda, and inline role-policy resources, IDs, "
+    "outputs, requirements, and customer behavior. Remove every model-authored secret-like value "
+    "from both Lambda and role-policy resource arguments; do not copy, transform, or replace a "
+    "secret with a placeholder or typed `secret_reference`. Express the existing AWS-managed RDS "
+    "link exactly once in `managed_rds_secret_consumers` using the existing database, Lambda, and "
+    "inline role-policy IDs and the existing Lambda variable ending in `_SECRET_ARN`. Omit that "
+    "binding-selected variable key entirely from `arguments.environment.variables` so trusted code "
+    "can insert the validated reference; preserve unrelated environment variables. Keep the "
+    "database managed password and exact sensitive `master_user_secret[0].secret_arn` output. On "
+    "the designated `aws_iam_role_policy`, omit `arguments.policy` entirely so trusted code compiles "
+    "the fixed grant; do not author its policy or secret reference. Do not add/remove resources, "
+    "change IDs or types, choose a different variable, author a secret reference or policy document, "
+    "or weaken the requirement. If the existing graph cannot support the binding safely, preserve "
+    "it and report that limitation."
 )
 _SECRET_CONSUMER_ENVIRONMENT_REPAIR_GUIDANCE = (
     "Repair the selected managed RDS secret consumer without changing the resource graph. Keep "
@@ -982,7 +983,7 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "service. If unsupported_resource_types is present, those labels identify rejected proposal "
     "types; use a supported type only when it meets the same explicit requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v113"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v114"
 
 
 _NOVA_HEALTH_ASSERTION_SCHEMA_FIELDS: dict[str, dict[str, dict[str, Any]]] = {
@@ -2856,7 +2857,8 @@ def _apply_combined_repair_guidance(feedback: list[dict[str, str]]) -> list[dict
                 item.get("issue") == "credential_value"
                 and item.get("credential_value_category") == "secret_field"
                 and item.get("credential_location_category") == "resource_argument"
-                and item.get("observed_resource_type") == "aws_lambda_function"
+                and item.get("observed_resource_type")
+                in {"aws_lambda_function", "aws_iam_role_policy"}
             ) or (
                 item.get("issue") == "secret_consumer_binding_not_compiled"
                 and "lambda_bound_environment_variable_conflict"
