@@ -3,6 +3,10 @@
 PR: https://github.com/Bepoadewale/davdeploy/pull/677
 Branch: `fix/plan-role-iam-simulation-preflight`
 
+## Current repo state
+
+PR #676 merged as `edfa2d923ac16f442c89010e5bc9c1c78f04daa8`; merged-main CI `47504051224` passed. Protected plan `47504633036` confirmed generic `AccessDeniedException` for both Lambda read operations under the expected plan role. No saved plan or apply occurred.
+
 ## Problem / goal
 
 Protected plan `47504633036` confirmed the expected GitHub OIDC plan role, but both Lambda `GetFunction` and `GetFunctionConfiguration` were denied for all six control-plane functions with generic, unclassified reasons. Separate read-only IAM simulation allows both actions on those exact function ARNs through AWS-managed `ReadOnlyAccess`; no boundary, SCP, or RCP was found. The workflow configures no session policy. Add a non-blocking IAM policy simulation from the actual assumed role session and emit only fixed, per-function decision labels.
