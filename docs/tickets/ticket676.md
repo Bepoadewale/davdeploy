@@ -18,7 +18,7 @@ PR #675 merged at `68f2acc1f7c3434d5d2df40f458d934170e44407`. Protected plan `47
 - Read-only Organizations checks for account/root service control policies.
 - AWS Lambda `GetFunction` and `GetFunctionConfiguration` read APIs; the latter's output can be restricted to `KMSKeyArn`.
 
-## Work included in the PR
+## Work planned for the PR
 
 - Classify only known authorization-reason phrases: KMS, identity policy, service control policy, permissions boundary, resource policy, endpoint policy, other explicit denial, or unknown.
 - Expand the fixed AWS CLI error pattern to `GetFunction` and `GetFunctionConfiguration`.
