@@ -6,6 +6,7 @@ Terraform; trusted callers must validate a real saved plan before approval.
 
 from __future__ import annotations
 
+import json
 import math
 import re
 import time
@@ -2408,6 +2409,58 @@ class ProposalValidationFeedback:
     plan_access_argument_field: str | None = None
 
 
+def _safe_plan_access_feedback(
+    value: str | ProposalValidationFeedback | tuple[ProposalValidationFeedback, ...],
+) -> list[dict[str, Any]] | None:
+    """Map one validator result or a bounded finding batch to allowlisted hints."""
+    findings = value if isinstance(value, tuple) else (value,)
+    if not findings or len(findings) > 8:
+        return None
+    result: list[dict[str, Any]] = []
+    for finding in findings:
+        if not isinstance(finding, (ProposalValidationFeedback, str)):
+            return None
+        details = finding if isinstance(finding, ProposalValidationFeedback) else None
+        issue = details.code if details is not None else finding
+        safe = _PLAN_ACCESS_VALIDATION_FEEDBACK.get(issue)
+        if safe is None:
+            return None
+        item = dict(safe)
+        if details is not None and issue == "unsupported_resource_type":
+            rejected_types = details.unsupported_resource_types
+            if (
+                1 <= len(rejected_types) <= 8
+                and all(
+                    isinstance(resource_type, str)
+                    and re.fullmatch(r"aws_[a-z0-9_]{2,62}", resource_type)
+                    for resource_type in rejected_types
+                )
+            ):
+                item["unsupported_resource_types"] = sorted(set(rejected_types))
+        if details is not None and issue in {
+            "unsafe_resource_scope",
+            "unsafe_resource_reference",
+        }:
+            if (
+                details.plan_access_resource_type in SUPPORTED_PLAN_RESOURCE_TYPES
+                and details.plan_access_argument_field in PLAN_ACCESS_ARGUMENT_FIELDS
+            ):
+                item["plan_access_resource_type"] = details.plan_access_resource_type
+                item["plan_access_argument_field"] = details.plan_access_argument_field
+                field_guidance = _PLAN_ACCESS_FIELD_GUIDANCE.get(
+                    (details.plan_access_resource_type, details.plan_access_argument_field)
+                )
+                if field_guidance is not None:
+                    item["guidance"] = field_guidance
+        result.append(item)
+    # Deduplicate equivalent findings before they consume Nova's bounded context.
+    unique: dict[str, dict[str, Any]] = {}
+    for item in result:
+        key = json.dumps(item, sort_keys=True, separators=(",", ":"))
+        unique[key] = item
+    return list(unique.values())
+
+
 class NovaTerraformGenerator:
     """Generate a typed proposal; output remains non-executable plan evidence."""
 
@@ -2448,7 +2501,10 @@ class NovaTerraformGenerator:
         proposal_validator: (
             Callable[
                 [GeneratedDeploymentProposal],
-                str | ProposalValidationFeedback | None,
+                str
+                | ProposalValidationFeedback
+                | tuple[ProposalValidationFeedback, ...]
+                | None,
             ]
             | None
         ) = None,
@@ -2616,68 +2672,14 @@ class NovaTerraformGenerator:
                                 proposal=proposal,
                                 response=_aggregate_model_responses(responses),
                             )
-                        validation_details = (
-                            validation_code
-                            if isinstance(validation_code, ProposalValidationFeedback)
-                            else None
-                        )
-                        validation_issue = (
-                            validation_details.code
-                            if validation_details is not None
-                            else validation_code
-                        )
-                        safe_feedback = _PLAN_ACCESS_VALIDATION_FEEDBACK.get(validation_issue)
+                        safe_feedback = _safe_plan_access_feedback(validation_code)
                         if safe_feedback is None:
                             raise _generation_failure(
                                 "Nova proposal validation could not be confirmed safely.",
                                 responses,
                                 failure_code="proposal_invalid",
                             ) from None
-                        feedback_item = dict(safe_feedback)
-                        if (
-                            validation_details is not None
-                            and validation_issue == "unsupported_resource_type"
-                        ):
-                            rejected_types = validation_details.unsupported_resource_types
-                            if (
-                                1 <= len(rejected_types) <= 8
-                                and all(
-                                    isinstance(resource_type, str)
-                                    and re.fullmatch(r"aws_[a-z0-9_]{2,62}", resource_type)
-                                    for resource_type in rejected_types
-                                )
-                            ):
-                                feedback_item["unsupported_resource_types"] = sorted(
-                                    set(rejected_types)
-                                )
-                        if (
-                            validation_details is not None
-                            and validation_issue
-                            in {"unsafe_resource_scope", "unsafe_resource_reference"}
-                        ):
-                            if (
-                                validation_details.plan_access_resource_type
-                                in SUPPORTED_PLAN_RESOURCE_TYPES
-                            ):
-                                feedback_item["plan_access_resource_type"] = (
-                                    validation_details.plan_access_resource_type
-                                )
-                            if (
-                                validation_details.plan_access_argument_field
-                                in PLAN_ACCESS_ARGUMENT_FIELDS
-                            ):
-                                feedback_item["plan_access_argument_field"] = (
-                                    validation_details.plan_access_argument_field
-                                )
-                            field_guidance = _PLAN_ACCESS_FIELD_GUIDANCE.get(
-                                (
-                                    validation_details.plan_access_resource_type,
-                                    validation_details.plan_access_argument_field,
-                                )
-                            )
-                            if field_guidance is not None:
-                                feedback_item["guidance"] = field_guidance
-                        feedback = [feedback_item]
+                        feedback = safe_feedback
 
         raise _generation_failure(
             "Nova could not produce a valid deployment proposal within the bounded "
