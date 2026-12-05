@@ -924,7 +924,11 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "secret, express its source database, existing Lambda, matching role policy, and `_SECRET_ARN` "
     "variable name in managed_rds_secret_consumers. Preserve the resource IDs and output. Do not "
     "add a Lambda solely to pass validation or weaken a customer requirement. "
-    "If no supported location preserves that architecture and requirement, report the limitation "
+    "For `aws_lambda_event_source_mapping`, preserve its existing source and function bindings; "
+    "the plan contract does not accept typed secret references in mapping arguments. If that "
+    "event source requires secret-backed authentication that cannot be represented, report the "
+    "limitation without changing the mapping or graph. If no supported location preserves that "
+    "architecture and requirement, report the limitation "
     "instead of inventing a resource. "
     "Before returning the complete proposal, reconcile every resource_reference with its target's "
     "declared outputs. "
@@ -966,7 +970,7 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "service. If unsupported_resource_types is present, those labels identify rejected proposal "
     "types; use a supported type only when it meets the same explicit requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v110"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v111"
 
 
 _NOVA_HEALTH_ASSERTION_SCHEMA_FIELDS: dict[str, dict[str, dict[str, Any]]] = {
@@ -2051,6 +2055,19 @@ _SECRET_REFERENCE_LOCATION_GUIDANCE = {
         "environment and role-policy locations. Do not change outputs or add resources."
     ),
 }
+_LAMBDA_EVENT_SOURCE_MAPPING_SECRET_REFERENCE_GUIDANCE = (
+    "This plan contract does not support typed secret references in "
+    "`aws_lambda_event_source_mapping` arguments. Preserve the declared mapping, its "
+    "function/source bindings, resource IDs, and customer requirements; remove the "
+    "model-authored `secret_reference` from the mapping without copying, transforming, "
+    "wrapping, or replacing it with a literal ARN, placeholder, or other credential, and "
+    "without moving it to another argument or resource. Keep all other required mapping "
+    "settings. Only the supported RDS-managed master secret consumed by an "
+    "existing Lambda may use `managed_rds_secret_consumers` and its fixed Lambda "
+    "environment binding. If the event source requires secret-backed authentication that "
+    "this contract cannot represent, preserve the graph and report that limitation. Do not "
+    "add or remove resources, substitute credentials, or weaken the requirement."
+)
 _ALLOWED_FEEDBACK_GUIDANCE = frozenset(
     {
         _ID_PATTERN_GUIDANCE,
@@ -2076,6 +2093,7 @@ _ALLOWED_FEEDBACK_GUIDANCE = frozenset(
         _COMBINED_SECRET_RATIONALE_AND_PROPOSAL_REPAIR_GUIDANCE,
         _RDS_SECRET_OUTPUT_AND_RESOURCE_COMPLETENESS_GUIDANCE,
         *_SECRET_REFERENCE_LOCATION_GUIDANCE.values(),
+        _LAMBDA_EVENT_SOURCE_MAPPING_SECRET_REFERENCE_GUIDANCE,
         _TOP_LEVEL_PROPOSAL_WRAPPER_GUIDANCE,
         _PROPOSAL_EXTRA_CHILD_GUIDANCE,
         _PROPOSAL_WRAPPER_SHAPE_GUIDANCE,
@@ -3074,6 +3092,13 @@ def _sanitize_pydantic_feedback(
             if isinstance(location, str) and location in SECRET_REFERENCE_LOCATION_CATEGORIES:
                 entry["guidance"] = _SECRET_REFERENCE_LOCATION_GUIDANCE[location]
                 entry["secret_reference_location"] = location
+                if (
+                    location == "non_lambda_resource"
+                    and cause.resource_type == "aws_lambda_event_source_mapping"
+                ):
+                    entry["guidance"] = (
+                        _LAMBDA_EVENT_SOURCE_MAPPING_SECRET_REFERENCE_GUIDANCE
+                    )
             else:
                 entry["guidance"] = _RESOURCE_CREDENTIAL_GUIDANCE
             if re.fullmatch(r"aws_[a-z0-9_]{2,120}", cause.resource_type):
