@@ -31,7 +31,7 @@ The draft v116 implementation now routes `secret_field` findings from both Lambd
 
 - The Lambda credential, role-policy credential, and environment-binding conflict receive one actionable, fixed combined repair.
 - Regression coverage proves the sanitizer preserves all three safe categories without values or IDs.
-- Final PR-head and merged-main CI pass; exact commands, outcomes, and logs are reported. Pre-evidence-update PR-head run `47470570079` passed all eight required jobs; final-head CI after this documentation update and merged-main CI remain pending.
+- Final PR-head and merged-main CI pass; exact commands, outcomes, and logs are reported. PR-head runs `47470570079` and `47471198783` passed all eight required jobs; merged-main CI remains pending.
 - Protected control-plane plan/apply and release verification complete; read-only preflight is clean.
 - One fresh v116 request reaches an inspectable, costed, policy-checked review-only plan. No customer decision, approval, workload execution, apply, or destroy occurs.
 
@@ -44,7 +44,7 @@ Implementation and focused three-finding sanitizer regression are complete; `git
 - Local test suites — intentionally not run for the active Nova hosted acceptance goal.
 - `git diff --check` — passed after implementation and evidence edits.
 - Extended `test_lambda_secret_value_and_bound_environment_conflict_share_one_repair` to cover the Lambda credential, role-policy credential, and binding conflict together; local test suites are intentionally not run.
-- Bootstrap CI `47470130933` and implementation-head CI `47470312280` reported that the PR description lacked the required `### Commands and outcomes`, `### Relevant logs`, and `### Unverified behavior` subsections. Added those exact sections. PR-head CI run `47470570079` passed all eight required jobs: `terraform-security`, `python`, `cloud-contracts`, `secrets`, `supply-chain`, `docs-conventions`, `local-e2e`, and `policy`. Python ran `make lint && make test && .venv/bin/pip-audit`; cloud contracts ran `make terraform-validate && make kubernetes-render`; `local-e2e` ran `make bootstrap-local` on GitHub-hosted infrastructure. This evidence update requires another final-head CI run before merge.
+- Bootstrap CI `47470130933` and implementation-head CI `47470312280` reported that the PR description lacked the required `### Commands and outcomes`, `### Relevant logs`, and `### Unverified behavior` subsections. Added those exact sections. PR-head runs `47470570079` and `47471198783` passed all eight required jobs: `terraform-security`, `python`, `cloud-contracts`, `secrets`, `supply-chain`, `docs-conventions`, `local-e2e`, and `policy`. Python ran `make lint && make test && .venv/bin/pip-audit`; cloud contracts ran `make terraform-validate && make kubernetes-render`; `local-e2e` ran `make bootstrap-local` on GitHub-hosted infrastructure.
 
 ## Evidence files produced
 
