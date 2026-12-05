@@ -131,10 +131,14 @@ jobs:
             -backend-config="encrypt=true"
           terraform fmt -check -recursive
           terraform validate
-          if ! terraform plan -input=false -out=tfplan -no-color >/dev/null 2>/dev/null; then
-            echo "Terraform planning failed; raw plan diagnostics were suppressed." >&2
+          terraform_diagnostics="$(mktemp)"
+          trap 'rm -f "${terraform_diagnostics}"' EXIT
+          if ! terraform plan -input=false -out=tfplan -no-color >/dev/null 2>"${terraform_diagnostics}"; then
+            python ../../../scripts/summarize_terraform_failure.py "${terraform_diagnostics}"
             exit 1
           fi
+          rm -f "${terraform_diagnostics}"
+          trap - EXIT
           if ! terraform show -json -no-color tfplan 2>/dev/null | python ../../../scripts/summarize_terraform_plan.py; then
             echo "Terraform plan summary failed closed; no saved plan was published." >&2
             exit 1
