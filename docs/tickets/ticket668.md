@@ -44,6 +44,7 @@ Implementation and focused three-finding sanitizer regression are complete; `git
 - Local test suites — intentionally not run for the active Nova hosted acceptance goal.
 - `git diff --check` — passed after implementation and evidence edits.
 - Extended `test_lambda_secret_value_and_bound_environment_conflict_share_one_repair` to cover the Lambda credential, role-policy credential, and binding conflict together; local test suites are intentionally not run.
+- Bootstrap CI `47470130933` and implementation-head CI `47470312280` report that the PR description lacks the required `### Commands and outcomes`, `### Relevant logs`, and `### Unverified behavior` subsections. Added those exact sections to the PR description; a fresh exact-head CI run will verify the correction.
 - GitHub CI outcomes will be recorded before the PR is marked ready.
 
 ## Evidence files produced
