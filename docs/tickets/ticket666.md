@@ -11,6 +11,8 @@ The v113 hosted request failed after five attempts because its managed RDS secre
 
 PR #665 is merged at `89caa28d539ee744a52a4351f6493181923a3a80`. The v113 hosted request is terminally failed with no artifact or plan. Full sanitized evidence is in `/Users/adewale/Projects/DAVDEPLOY_NOVA_GOAL_STATUS.md`.
 
+PR #666 merged as `f4de5d0ea5f656757f05dfee8dc6ea3c6a55a543`. The single v114 hosted request also failed before artifact or plan creation, with sanitized `duplicate_terraform_address` feedback; PR #667 tracks the next candidate.
+
 ## Research / references used
 
 - Hosted run `07927d76-f055-4929-b314-fd529563460e`; prompt v111, five attempts, four retries, terminal `NOVA_GENERATION_FAILED`.
@@ -35,7 +37,7 @@ PR #665 is merged at `89caa28d539ee744a52a4351f6493181923a3a80`. The v113 hosted
 
 ## Acceptance status
 
-Implementation is complete. All eight GitHub CI checks passed on implementation commit `192ef640bbfd18a755b69adbefdf0e00c657fc1a` in run `47460560893`. Initial CI exposed and helped correct a schema-size overage; current PR-head verification is tracked in the PR report. Hosted acceptance is pending.
+Implementation and protected v114 control-plane release are complete. Final PR-head CI passed on `0953c62e2d760fd2b0229274912af475469db7a3` in run `47461358195`; merged-main CI passed in run `47462052222`. Plan `47462826134` and exact saved-plan apply `47463434488` completed with 0 additions, 8 changes, and 0 destroys; all six Lambda packages and `/healthz` were verified. The single v114 hosted request failed with `duplicate_terraform_address`; hosted acceptance remains pending under PR #667.
 
 ## Tests / validation performed
 
@@ -43,6 +45,9 @@ Implementation is complete. All eight GitHub CI checks passed on implementation 
 - Local test suites — intentionally not run for the active hosted acceptance goal.
 - GitHub Actions run `47459764297` — six jobs passed; `python` and `local-e2e` failed on the same schema-size assertion (7,552 bytes vs. 7,500).
 - GitHub Actions run `47460560893` — all eight jobs passed on implementation commit `192ef640`; Python reported 2,349 passed and one Starlette deprecation warning; dependency audit found no known vulnerabilities. Current PR-head verification is reported in the PR body.
+- Final PR-head CI `47461358195` and merged-main CI `47462052222` — all eight jobs passed.
+- Protected v114 plan/apply `47462826134` / `47463434488` — exact saved plan passed integrity verification; 0 added / 8 changed / 0 destroyed; migrations completed after an Aurora resume retry.
+- Hosted v114 run `907bde2a-d477-4cb3-89f0-9492c31f4a39` — terminal `proposal_invalid`, five attempts/four retries, sanitized `duplicate_terraform_address`; no artifact or plan.
 
 ## Evidence files produced
 
@@ -56,4 +61,4 @@ This work stops at a valid review-only plan. No customer decision, approval, wor
 
 ## Follow-up work
 
-After final CI, merge the correction, release through the protected control-plane workflow, repeat read-only preflight, then send exactly one fresh hosted request. Never replay a terminally failed run.
+Do not replay v113 or v114. PR #667 strengthens the duplicate-address repair; after its CI, merge, protected release and read-only preflight, send exactly one fresh hosted v115 request.
