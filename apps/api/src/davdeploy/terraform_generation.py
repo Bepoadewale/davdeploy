@@ -982,7 +982,7 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "service. If unsupported_resource_types is present, those labels identify rejected proposal "
     "types; use a supported type only when it meets the same explicit requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v112"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v113"
 
 
 _NOVA_HEALTH_ASSERTION_SCHEMA_FIELDS: dict[str, dict[str, dict[str, Any]]] = {
@@ -1806,8 +1806,12 @@ _GRAPH_VALIDATION_FEEDBACK = {
     "Terraform resource addresses must be unique": (
         "duplicate_terraform_address",
         (
-            "Give each resource a unique Terraform name within its resource type. Keep each stable "
-            "resource_id separate from that local name."
+            "Each (resource_type, name) pair must be unique. For distinct resources of the same "
+            "type, keep every resource_id and assign valid distinct snake_case labels: retain the "
+            "first label and suffix a later collision with _2, then _3 as needed (for example, "
+            "worker and worker_2). Do not change resource IDs, resource types, references, "
+            "dependencies, or customer requirements. If distinct labels would change the intended "
+            "graph, preserve it and report the limitation."
         ),
     ),
     "references must target a declared resource": (

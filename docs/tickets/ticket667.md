@@ -11,6 +11,8 @@ The v114 hosted Nova request failed after five attempts because two declared res
 
 PR #666 is merged at `f4de5d0ea5f656757f05dfee8dc6ea3c6a55a543`. Its v114 hosted request is terminally failed with no artifact or plan. Full sanitized evidence is in `/Users/adewale/Projects/DAVDEPLOY_NOVA_GOAL_STATUS.md`.
 
+The v115 draft implementation replaces the one-line duplicate-address repair with an explicit `_2`, `_3` naming rule and graph-preservation constraints. It keeps `resource_id` unchanged and bumps the generation contract to v113.
+
 ## Research / references used
 
 - Hosted run `907bde2a-d477-4cb3-89f0-9492c31f4a39`; prompt `terraform-nova2-contract-v112`, five attempts, four retries, terminal `NOVA_GENERATION_FAILED`.
@@ -34,12 +36,14 @@ PR #666 is merged at `f4de5d0ea5f656757f05dfee8dc6ea3c6a55a543`. Its v114 hosted
 
 ## Acceptance status
 
-Pending implementation, GitHub CI, protected release, post-release preflight, and one v115 hosted request.
+Implementation and focused sanitizer regression are complete. `git diff --check` passed. GitHub CI, protected release, post-release preflight, and one v115 hosted request remain pending.
 
 ## Tests / validation performed
 
 - Local test suites — intentionally not run for the active Nova hosted acceptance goal.
-- Focused checks and GitHub CI outcomes will be recorded before the PR is marked ready.
+- `git diff --check` — passed after implementation and evidence edits.
+- Focused test `test_duplicate_terraform_address_feedback_gives_safe_unique_name_repair` added; local test suites are intentionally not run.
+- GitHub CI outcomes will be recorded before the PR is marked ready.
 
 ## Evidence files produced
 
