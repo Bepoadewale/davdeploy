@@ -11,6 +11,13 @@ PR #676 merged as `edfa2d923ac16f442c89010e5bc9c1c78f04daa8`; merged-main CI `47
 
 Protected plan `47504633036` confirmed the expected GitHub OIDC plan role, but both Lambda `GetFunction` and `GetFunctionConfiguration` were denied for all six control-plane functions with generic, unclassified reasons. Separate read-only IAM simulation allows both actions on those exact function ARNs through AWS-managed `ReadOnlyAccess`; no boundary, SCP, or RCP was found. The workflow configures no session policy. Add a non-blocking IAM policy simulation from the actual assumed role session and emit only fixed, per-function decision labels.
 
+## Research / references used
+
+- Protected plan `47504633036` safe preflight and Terraform diagnostic summaries.
+- Read-only IAM role, policy, Organizations, and exact resource/action simulation results.
+- [AWS IAM policy simulator documentation](https://docs.aws.amazon.com/IAM/latest/UserGuide/access_policies_testing-policies.html) notes simulator coverage and known differences from live authorization decisions.
+- [AWS IAM policy evaluation logic](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_evaluation-logic.html) covering identity policies, boundaries, Organizations SCPs, and RCPs.
+
 ## Work planned for the PR
 
 - Invoke IAM simulation from the protected plan role session for `lambda:GetFunction` and `lambda:GetFunctionConfiguration` on six fixed Lambda resource ARNs.
@@ -35,6 +42,26 @@ Protected plan `47504633036` confirmed the expected GitHub OIDC plan role, but b
 - External IAM simulation allowed both APIs on all six exact resource ARNs. The role has AWS `ReadOnlyAccess`, no permissions boundary, and one inline operations policy. No SCP or RCP is attached to the account or its root; the account is directly under root.
 - No IAM permission change is included. The first Nova acceptance gate remains a valid, inspectable, costed, policy-checked hosted review-only plan.
 
+## Acceptance status
+
+- [x] Same-session simulation code emits 12 safe action/function decision rows or a fixed unavailable status.
+- [x] Invalid action/resource entries and raw errors never appear in output.
+- [x] Preflight remains non-blocking and changes no AWS permissions.
+- [ ] PR-head and merged-main CI pass with exact run IDs recorded.
+- [ ] One protected plan determines whether actual-session IAM simulation differs from the external simulation.
+
+## Tests / validation performed
+
+- No local test suites run; GitHub CI is the validation path.
+- `git diff --check` passed before the ticket convention update.
+- PR CI run `47506054083` exposed a missing required ticket marker; the ticket is being corrected.
+
+## Evidence files produced
+
+- `docs/tickets/ticket677.md`
+- `docs/test/test677.md`
+- Private ledger: `/Users/adewale/Projects/DAVDEPLOY_NOVA_GOAL_STATUS.md`
+
 ## Verification report
 
 ### Commands and outcomes
@@ -53,3 +80,7 @@ Protected plan `47504633036` confirmed the expected GitHub OIDC plan role, but b
 ## Boundaries
 
 This is a read-only control-plane diagnostic. No customer decision, approval, workload execution, apply, or destroy is included.
+
+## Follow-up work
+
+Use the protected role-session simulation and live Lambda API outcomes to identify the remaining authorization gap. Only change permissions if a concrete missing action or deny layer is verified.
