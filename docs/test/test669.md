@@ -2,6 +2,7 @@
 
 Date: 2026-12-05
 Execution type: Hosted control-plane planning diagnostic; no customer workload execution
+Customer repository: `Bepoadewale/fitness-backend` (context only; no customer workload access or execution)
 Candidate: protected Terraform plan safe-failure summary
 Commit: `1384fc68` bootstrap; implementation pending
 AWS account: `654654474502`
