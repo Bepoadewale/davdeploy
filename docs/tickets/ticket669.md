@@ -24,17 +24,17 @@ PR #668 merged as `d6412eb99fb0a60833464a816e909dda2b1bd530`. Final PR-head and 
 
 ## Acceptance criteria
 
-- [ ] Protected plan failures emit only one or more fixed, allowlisted category names plus an explicit unknown category.
-- [ ] Raw diagnostics are never printed, uploaded, or retained as a workflow artifact; the temporary file is removed on success and failure.
-- [ ] CI covers classification and verifies input diagnostic text is absent from output.
+- [x] Protected plan failures emit only fixed, allowlisted category names plus an explicit unknown category.
+- [x] The diagnostic file is kept in the ephemeral runner filesystem, never uploaded, and removed by an exit trap on success or failure.
+- [x] Regression coverage classifies representative failures and verifies diagnostic text, an account ID, and a secret marker are absent from output.
 - [ ] PR-head and merged-main CI pass; exact run IDs and outcomes are recorded.
 - [ ] A subsequent protected plan yields an inspectable result or actionable safe category; no apply starts unless the plan is successful and reviewed.
 
 ## Validation
 
 - Local test suites: intentionally not run for the active Nova hosted acceptance goal.
-- `git diff --check`: pending implementation.
-- GitHub Actions CI: pending.
+- `git diff --check`: passed after implementation.
+- GitHub Actions CI: pending for the implementation head.
 
 ## Evidence
 
@@ -47,4 +47,4 @@ No customer hosted request, approval, workload execution, Terraform apply, or de
 
 ## Follow-up
 
-After CI and merge, run the protected plan for the exact merged SHA, inspect exact action counts and scope, then use the established exact-saved-plan apply path only if the plan is complete and safe.
+After CI and merge, run the protected plan for the exact merged SHA and record the safe diagnostic category if it fails. If it succeeds, inspect exact action counts and scope, then use the established exact-saved-plan apply path only if the plan is complete and safe.

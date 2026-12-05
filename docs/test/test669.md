@@ -3,7 +3,7 @@
 Date: 2026-12-05
 Execution type: Hosted control-plane planning diagnostic; no customer workload execution
 Candidate: protected Terraform plan safe-failure summary
-Commit: pending
+Commit: `1384fc68` bootstrap; implementation pending
 AWS account: `654654474502`
 AWS region: `us-east-1`
 
@@ -17,6 +17,7 @@ No customer workload resources or Terraform apply resources were created by the 
 - Protected Terraform plan `47473288105` failed during `terraform plan`; no apply was dispatched.
 - `gh run view 47473288105 --log-failed` showed raw diagnostics were suppressed by the workflow.
 - Read-only CloudTrail review of the run interval showed AWS refresh activity and only expected absent optional S3 configuration (`ObjectLockConfigurationNotFoundError`, `ReplicationConfigurationNotFoundError`, `NoSuchLifecycleConfiguration`, `NoSuchCORSConfiguration`); no access-denied error was observed.
+- Added an allowlisted failure classifier to the protected plan workflow and regression coverage for fixed categories and raw-value suppression. GitHub CI for the implementation head is pending.
 - No local test suites were run.
 
 ## Observed result
