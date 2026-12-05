@@ -11,6 +11,7 @@ SPEC.loader.exec_module(lambda_kms_preflight_summary)
 key_label = lambda_kms_preflight_summary.key_label
 summarize = lambda_kms_preflight_summary.summarize
 classify_cli_error = lambda_kms_preflight_summary.classify_cli_error
+classify_denial_reason = lambda_kms_preflight_summary.classify_denial_reason
 classify_caller_role = lambda_kms_preflight_summary.classify_caller_role
 
 
@@ -29,6 +30,7 @@ def test_unknown_key_arn_does_not_leak_identifier():
     unknown_key = "arn:aws:kms:us-east-1:654654474502:key/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
     summary = summarize(
         "policy",
+        "get_function",
         "ok",
         {"Code": {"SourceKMSKeyArn": unknown_key}, "Configuration": {}},
     )
@@ -41,6 +43,7 @@ def test_unknown_key_arn_does_not_leak_identifier():
 def test_fixed_lambda_label_and_safe_error_classification():
     summary = summarize(
         "cognito_email_sender",
+        "get_function",
         "ok",
         {
             "Code": {
@@ -55,22 +58,24 @@ def test_fixed_lambda_label_and_safe_error_classification():
     )
 
     assert summary == (
-        "resource=aws_lambda_function.cognito_email_sender api_status=ok "
+        "resource=aws_lambda_function.cognito_email_sender api_operation=get_function "
+        "api_status=ok denial_reason=none "
         "code_error=kms_access_denied code_kms_key=cognito_email config_kms_key=none"
     )
 
 
 def test_unavailable_api_and_invalid_payload_emit_only_safe_labels():
-    summary = summarize("cognito_link", "unavailable", {})
+    summary = summarize("cognito_link", "get_function_configuration", "unavailable", {})
     assert summary == (
-        "resource=aws_lambda_function.cognito_link api_status=unavailable "
+        "resource=aws_lambda_function.cognito_link api_operation=get_function_configuration "
+        "api_status=unavailable denial_reason=none "
         "code_error=none code_kms_key=none config_kms_key=none"
     )
 
 
 def test_unknown_function_label_is_rejected():
     try:
-        summarize("customer-secret-function", "ok", {})
+        summarize("customer-secret-function", "get_function", "ok", {})
     except ValueError as error:
         assert str(error) == "unknown function label"
     else:
@@ -84,10 +89,30 @@ def test_cli_errors_map_to_fixed_safe_categories():
     )
     assert classify_cli_error(raw_error) == "access_denied"
     assert classify_cli_error(
-        "An error occurred (ResourceNotFoundException) when calling the GetFunction operation"
+        "An error occurred (KMSAccessDeniedException) when calling the GetFunction operation"
+    ) == "kms_access_denied"
+    assert classify_cli_error(
+        "An error occurred (ResourceNotFoundException) when calling the GetFunctionConfiguration operation"
     ) == "resource_not_found"
     assert classify_cli_error("unrecognized private error secret-marker") == "other_error"
     assert "secret-marker" not in classify_cli_error(raw_error)
+
+
+def test_denial_reason_classification_uses_fixed_labels_and_suppresses_private_text():
+    cases = {
+        "explicit deny in a service control policy": "service_control_policy_deny",
+        "no identity-based policy allows the action": "identity_policy_no_allow",
+        "explicit deny in a permissions boundary": "permissions_boundary_deny",
+        "explicit deny in a VPC endpoint policy": "endpoint_policy_deny",
+        "explicit deny in a resource-based policy": "resource_policy_deny",
+        "KMS access is denied for kms:Decrypt": "kms_access_denied",
+        "explicit deny from unknown policy secret-marker": "explicit_deny_unclassified",
+        "opaque private failure secret-marker": "unclassified",
+    }
+    for message, expected in cases.items():
+        actual = classify_denial_reason(message)
+        assert actual == expected
+        assert "secret-marker" not in actual
 
 
 def test_caller_role_is_classified_without_emitting_arn():
