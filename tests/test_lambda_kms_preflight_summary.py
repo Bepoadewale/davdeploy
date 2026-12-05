@@ -10,6 +10,8 @@ lambda_kms_preflight_summary = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(lambda_kms_preflight_summary)
 key_label = lambda_kms_preflight_summary.key_label
 summarize = lambda_kms_preflight_summary.summarize
+classify_cli_error = lambda_kms_preflight_summary.classify_cli_error
+classify_caller_role = lambda_kms_preflight_summary.classify_caller_role
 
 
 def test_known_kms_key_arns_map_to_fixed_labels():
@@ -73,3 +75,27 @@ def test_unknown_function_label_is_rejected():
         assert str(error) == "unknown function label"
     else:
         raise AssertionError("unknown function label was accepted")
+
+
+def test_cli_errors_map_to_fixed_safe_categories():
+    raw_error = (
+        "An error occurred (AccessDeniedException) when calling the GetFunction operation: "
+        "User arn:aws:sts::654654474502:assumed-role/private/session cannot access secret-marker"
+    )
+    assert classify_cli_error(raw_error) == "access_denied"
+    assert classify_cli_error(
+        "An error occurred (ResourceNotFoundException) when calling the GetFunction operation"
+    ) == "resource_not_found"
+    assert classify_cli_error("unrecognized private error secret-marker") == "other_error"
+    assert "secret-marker" not in classify_cli_error(raw_error)
+
+
+def test_caller_role_is_classified_without_emitting_arn():
+    expected_arn = (
+        "arn:aws:sts::654654474502:assumed-role/"
+        "davdeploy-terraform-plan-github/GitHubActions"
+    )
+    wrong_arn = "arn:aws:iam::654654474502:user/private-user"
+    assert classify_caller_role(expected_arn, "654654474502") == "expected_plan_role"
+    assert classify_caller_role(wrong_arn, "654654474502") == "unexpected_role"
+    assert expected_arn not in classify_caller_role(expected_arn, "654654474502")

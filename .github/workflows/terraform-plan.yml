@@ -90,12 +90,16 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          caller_arn="$(aws sts get-caller-identity --query Arn --output text)"
+          python scripts/summarize_lambda_kms_preflight.py --caller "${caller_arn}" "${EXPECTED_AWS_ACCOUNT_ID}"
+          lambda_cli_error="$(mktemp)"
+          trap 'rm -f "${lambda_cli_error}"' EXIT
           while IFS=: read -r function_label function_name; do
             if ! response="$(aws lambda get-function \
               --function-name "${function_name}" \
               --query '{Code:{SourceKMSKeyArn:Code.SourceKMSKeyArn,ErrorCode:Code.Error.ErrorCode},Configuration:{KMSKeyArn:Configuration.KMSKeyArn}}' \
-              --output json 2>/dev/null)"; then
-              printf '{}' | python scripts/summarize_lambda_kms_preflight.py "${function_label}" unavailable
+              --output json 2>"${lambda_cli_error}")"; then
+              python scripts/summarize_lambda_kms_preflight.py "${function_label}" error <"${lambda_cli_error}"
               continue
             fi
             printf '%s\n' "${response}" | python scripts/summarize_lambda_kms_preflight.py "${function_label}" ok

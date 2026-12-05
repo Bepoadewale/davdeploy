@@ -30,6 +30,35 @@ SAFE_ERROR_LABELS = {
     "kmsaccessdeniedexception": "kms_access_denied",
     "kmskeynotfoundexception": "kms_key_not_found",
 }
+MAX_CLI_ERROR_BYTES = 16 * 1024
+AWS_CLI_ERROR_PATTERN = re.compile(
+    r"An error occurred \(([A-Za-z0-9]+)\) when calling the GetFunction operation",
+    re.IGNORECASE,
+)
+SAFE_API_ERROR_LABELS = {
+    "accessdeniedexception": "access_denied",
+    "invalidparametervalueexception": "invalid_request",
+    "resourcenotfoundexception": "resource_not_found",
+    "too many requests": "throttled",
+    "toomanyrequestsexception": "throttled",
+}
+
+
+def classify_cli_error(error_text: str) -> str:
+    """Extract only an allowlisted AWS CLI error category."""
+    match = AWS_CLI_ERROR_PATTERN.search(error_text[:MAX_CLI_ERROR_BYTES])
+    if match is None:
+        return "other_error"
+    return SAFE_API_ERROR_LABELS.get(match.group(1).lower(), "other_error")
+
+
+def classify_caller_role(caller_arn: str, expected_account_id: str) -> str:
+    """Return whether the caller is the expected protected plan role."""
+    expected_prefix = (
+        f"arn:aws:sts::{expected_account_id}:assumed-role/"
+        "davdeploy-terraform-plan-github/"
+    )
+    return "expected_plan_role" if caller_arn.startswith(expected_prefix) else "unexpected_role"
 
 
 def key_label(value: Any) -> str:
@@ -53,7 +82,15 @@ def summarize(function_label: str, api_status: str, response: dict[str, Any]) ->
     """Summarize only fixed function, API, error, and KMS key labels."""
     if function_label not in FUNCTION_LABELS:
         raise ValueError("unknown function label")
-    if api_status not in {"ok", "unavailable"}:
+    if api_status not in {
+        "ok",
+        "unavailable",
+        "access_denied",
+        "invalid_request",
+        "resource_not_found",
+        "throttled",
+        "other_error",
+    }:
         raise ValueError("unknown API status")
     code = response.get("Code")
     configuration = response.get("Configuration")
@@ -68,13 +105,24 @@ def summarize(function_label: str, api_status: str, response: dict[str, Any]) ->
 
 
 def main() -> int:
+    if len(sys.argv) == 4 and sys.argv[1] == "--caller":
+        _, caller_arn, expected_account_id = sys.argv[1:]
+        print(f"preflight_identity={classify_caller_role(caller_arn, expected_account_id)}")
+        return 0
     if len(sys.argv) != 3:
+        print("Invalid Lambda KMS preflight arguments.", file=sys.stderr)
+        return 2
+    label, api_status = sys.argv[1:]
+    if label not in FUNCTION_LABELS:
         print(
-            "Usage: summarize_lambda_kms_preflight.py <function-label> <api-status>",
+            "Lambda KMS preflight failed; unknown function label suppressed.",
             file=sys.stderr,
         )
         return 2
-    label, api_status = sys.argv[1:]
+    if api_status == "error":
+        error_text = sys.stdin.read(MAX_CLI_ERROR_BYTES)
+        print(summarize(label, classify_cli_error(error_text), {}))
+        return 0
     try:
         response = json.load(sys.stdin)
         if not isinstance(response, dict):
