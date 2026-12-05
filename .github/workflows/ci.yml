@@ -11,6 +11,7 @@ permissions:
 
 jobs:
   docs-conventions:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -28,6 +29,7 @@ jobs:
       - run: python scripts/check_actions_configuration.py
 
   python:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -39,6 +41,7 @@ jobs:
       - run: .venv/bin/python -m pip install pip-audit
       - run: make lint && make test && .venv/bin/pip-audit
   secrets:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -48,6 +51,7 @@ jobs:
         with:
           args: detect --source . --no-banner --redact --exit-code 1
   policy:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -55,6 +59,7 @@ jobs:
         with: { version: '1.0.0' }
       - run: opa test platform/opa
   cloud-contracts:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -80,6 +85,7 @@ jobs:
         run: tflint --config="$GITHUB_WORKSPACE/.tflint.hcl" --recursive
         working-directory: infrastructure/terraform
   terraform-security:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -95,6 +101,7 @@ jobs:
           CKV_AWS_19,CKV_AWS_20,CKV_AWS_21,CKV_AWS_24,CKV_AWS_25,CKV_AWS_53,CKV_AWS_55,CKV_AWS_57,CKV_AWS_63,CKV_AWS_107,CKV_AWS_108,CKV_AWS_109,CKV_AWS_110
           --compact --quiet
   supply-chain:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -111,6 +118,7 @@ jobs:
       - name: Build Lambda release package
         run: bash scripts/build_lambda_packages.sh && unzip -t dist/lambda/davdeploy-control-plane.zip
   local-e2e:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

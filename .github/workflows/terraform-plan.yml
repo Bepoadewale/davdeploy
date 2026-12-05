@@ -7,9 +7,14 @@ on:
         description: Type PLAN_SERVERLESS_CONTROL_PLANE
         required: true
         type: string
+      canary_run_id:
+        description: Successful same-commit Hosted environment canary run ID
+        required: true
+        type: string
 
 permissions:
   contents: read
+  actions: read
   id-token: write
 
 concurrency:
@@ -65,6 +70,21 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+      - name: Require a successful same-commit environment canary
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANARY_RUN_ID: ${{ inputs.canary_run_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$CANARY_RUN_ID" =~ ^[0-9]+$ ]] || { echo 'Invalid canary run ID' >&2; exit 1; }
+          run="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${CANARY_RUN_ID}")"
+          jq -e --arg sha "$GITHUB_SHA" '
+            .head_sha == $sha and
+            .status == "completed" and
+            .conclusion == "success" and
+            (.path | startswith(".github/workflows/hosted-environment-canary.yml"))
+          ' <<<"$run" >/dev/null || { echo 'Canary must pass for this exact commit before planning' >&2; exit 1; }
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
