@@ -19,8 +19,14 @@ Nova currently authors Terraform resource graphs directly. Independent wiring mi
 - `apps/api/src/davdeploy/terraform_generation.py` — current resource-level schema, retries, sanitization, and repair feedback.
 - `apps/api/src/davdeploy/generated_deployment_contract.py` — typed proposal, resource graph, secret and health constraints.
 - `apps/api/src/davdeploy/nova_plan_access.py` — fixed plan permission profile and resource scoping.
+- `apps/api/src/davdeploy/generated_plan_policy.py` — the exact-plan policy requires a source-bound Lambda ZIP path, hash, and complete known configuration; these must remain bound when a blueprint renders the graph.
+- `apps/api/src/davdeploy/cloud_execution.py` — the registered CodeBuild renderer selects one module instance per run. A blueprint cannot assume that several existing module roots can be composed into one saved plan without extending this contract.
 - `docs/product/COMPOSED_EXECUTION_GOAL.md` and `/Users/adewale/Projects/DAVDEPLOY_NOVA_SESSION_PROMPT.md` — first workload requirements and acceptance boundary.
 - Owner's 2026-12-05 release-candidate advice in conversation.
+
+## Implementation constraint discovered
+
+The blueprint compiler must feed the existing generated-proposal, source-bound Lambda artifact, cost, policy, saved-plan, and approval pipeline. The separate module CodeBuild path currently dispatches one module instance per run, so using it as if it already produced one composed reviewable plan would skip or weaken the required hosted plan gate. The blueprint work must either render a full typed graph into the current generated-plan path or make a reviewed extension to the plan-input contract before changing dispatch.
 
 ## Work planned for the PR
 
@@ -39,7 +45,7 @@ Nova currently authors Terraform resource graphs directly. Independent wiring mi
 - [ ] All independent safe validator findings are included in one bounded feedback set; final schema/security validation remains strict.
 - [x] Read-only environment canary reports fixed safe service statuses; at most one protected control-plane plan can start per commit, and it requires a successful canary for that same commit.
 - [x] Release-candidate instructions and one evidence log replace per-finding PR churn; draft PRs skip the full CI matrix until the candidate is ready.
-- [ ] No customer approval, workload execution, apply, or destroy is performed in this PR.
+- [x] No customer approval, workload execution, apply, or destroy has been performed in this PR.
 
 ## Acceptance status
 
