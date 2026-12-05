@@ -1,0 +1,31 @@
+# test678 — Nova blueprint release candidate evidence
+
+Date: 2026-12-05
+Execution type: GitHub CI fixture validation only; no customer workload run
+Customer repository: None; representative synthetic workload cases
+Commit: Bootstrap documentation commit; final RC commit pending
+AWS account: Not used
+AWS region: us-east-1 is the configured target; no AWS API was called by this evidence log
+
+## Resources created
+
+None. No AWS resource was created by this release candidate so far.
+
+## Commands executed
+
+- `git diff --check` — pending on bootstrap commit
+- GitHub PR CI — pending implementation
+- Blueprint fixture Terraform validation — pending implementation
+- Hosted AWS environment canary — deferred until AWS Support restores account services
+
+## Observed result
+
+No customer workload was submitted or deployed. The current RC will validate synthetic proposal fixtures in GitHub CI. Live Bedrock benchmarking, protected planning, and customer workload execution remain unverified while the account-level AWS service restriction is active.
+
+## Teardown
+
+Not applicable. No resources were created.
+
+## Final boundary
+
+This is one release-candidate evidence log, not evidence of a real AWS customer workload. No approval, apply, or destroy was performed. Preserve the protected control-plane state and all existing test/audit evidence.
