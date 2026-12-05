@@ -3,7 +3,7 @@
 Date: 2026-12-05
 Execution type: Hosted control-plane plan diagnostics; no customer workload execution
 Customer repository: None; no customer repository access or workload execution
-Commit: `4d710ead19cecfc18647ee94f05cce2ea837ea79`
+Commit: `1b65c606938338535326f221c8dbb681d521b3c7`
 AWS account: `654654474502`
 AWS region: `us-east-1`
 
@@ -21,7 +21,7 @@ None by this PR. Protected plan `47493926656` uploaded the normal immutable cont
 
 ## GitHub CI
 
-- PR run `47502187525` passed all eight checks on head `4d710ead19cecfc18647ee94f05cce2ea837ea79`.
+- PR run `47502788356` passed all eight checks on head `1b65c606938338535326f221c8dbb681d521b3c7`.
 - Python lint, type checking, tests, and dependency audit passed.
 - Terraform/OpenTofu validation, TFLint, security scan, policy checks, secret scan, documentation conventions, cloud contracts, and local-e2e CI jobs passed.
 - No protected plan was run by PR CI; the next protected plan remains pending.
