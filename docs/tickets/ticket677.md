@@ -32,7 +32,7 @@ Protected plan `47504633036` confirmed the expected GitHub OIDC plan role, but b
 - [x] Same-session simulation emits 12 safe action/function decision rows or a fixed unavailable status.
 - [x] Invalid action/resource entries and raw errors never appear in output.
 - [x] Preflight remains non-blocking and changes no AWS permissions.
-- [ ] PR-head and merged-main CI pass with exact run IDs recorded.
+- [x] PR-head CI passed on head `e7ec9a42860072fa305bafac3bbf309583e7def8`, run `47507203066`; merged-main CI pending.
 - [ ] One protected plan determines whether actual-session IAM simulation differs from the earlier external simulation. No apply or customer action.
 
 ## Current evidence
@@ -54,7 +54,8 @@ Protected plan `47504633036` confirmed the expected GitHub OIDC plan role, but b
 
 - No local test suites run; GitHub CI is the validation path.
 - `git diff --check` passed before the ticket convention update.
-- PR CI run `47506054083` exposed a missing required ticket marker; the ticket is being corrected.
+- PR CI runs `47506054083` and `47506606530` exposed missing ticket markers; those required sections are now present.
+- PR CI run `47507203066` passed all eight checks on head `e7ec9a42860072fa305bafac3bbf309583e7def8`.
 
 ## Evidence files produced
 
