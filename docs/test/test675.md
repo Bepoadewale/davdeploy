@@ -3,7 +3,7 @@
 Date: 2026-12-05
 Execution type: Hosted control-plane plan diagnostics; no customer workload execution
 Customer repository: None; no customer repository access or workload execution
-Commit: pending implementation commit
+Commit: `9b6241719d66336da094f4e3f402b0d0f1751911` (implementation head)
 AWS account: `654654474502`
 AWS region: `us-east-1`
 
@@ -18,7 +18,8 @@ None by this PR. Protected plan `47490797618` uploaded the normal immutable cont
 - The preflight captures CLI stderr in an ephemeral, EXIT-cleaned file and maps only known AWS error codes to fixed labels.
 - It classifies the caller ARN as `expected_plan_role` or `unexpected_role` without printing the ARN.
 - Regression tests cover `AccessDeniedException`, not-found, unknown errors, expected/unexpected roles, and output suppression.
-- No local test suites have been run. GitHub-hosted validation is pending.
+- Implementation-head GitHub Actions run `47491528891` passed all eight PR checks. Python ran `make lint && make test && .venv/bin/pip-audit`: Ruff passed, 2,364 tests passed with one Starlette deprecation warning, no known vulnerabilities, and the private `davdeploy` package could not be audited because it is not on PyPI. Cloud-contracts and GitHub-hosted integration passed.
+- No local test suites have been run.
 
 ## Observed result
 

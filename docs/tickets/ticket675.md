@@ -38,14 +38,14 @@ PR #674 merged at `19881b8a55eca2f4de6c3bca87afcafc5f943663`. The protected plan
 
 ## Acceptance status
 
-Implementation now captures AWS CLI errors in a temporary file with EXIT cleanup, maps only known error codes to fixed labels, and emits the expected/unexpected plan-role label without outputting the caller ARN. All Lambda queries remain fixed, non-blocking, and permission-neutral. Regression tests cover error categories and role labels. GitHub CI remains pending.
+Implementation now captures AWS CLI errors in a temporary file with EXIT cleanup, maps only known error codes to fixed labels, and emits the expected/unexpected plan-role label without outputting the caller ARN. All Lambda queries remain fixed, non-blocking, and permission-neutral. Regression tests cover error categories and role labels. Implementation head `9b6241719d66336da094f4e3f402b0d0f1751911` passed all eight GitHub checks in run `47491528891`. Python passed 2,364 tests with one existing Starlette deprecation warning; Ruff passed and `pip-audit` found no known vulnerabilities (private `davdeploy` is unavailable on PyPI). Final evidence-head CI, merge, and the next protected plan remain pending.
 
 ## Tests / validation performed
 
 - No local test suites run.
-- `git diff --check`: pending before commit.
+- `git diff --check`: passed.
 - Local test suites: not run, per owner preference for the active Nova hosted acceptance goal.
-- GitHub Actions: pending.
+- GitHub Actions run `47491528891` passed all eight jobs. Python ran `make lint && make test && .venv/bin/pip-audit`: Ruff passed, 2,364 tests passed with one Starlette deprecation warning, no known vulnerabilities; the private `davdeploy` package is not on PyPI. Cloud-contracts and GitHub-hosted integration passed.
 
 ## Evidence files produced
 
