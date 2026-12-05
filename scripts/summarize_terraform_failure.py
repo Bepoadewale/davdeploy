@@ -98,6 +98,9 @@ AWS_OPERATION_PATTERN = re.compile(
     r"operation error\s+([A-Za-z0-9_-]+):\s*([A-Za-z0-9_]+)", re.IGNORECASE
 )
 TERRAFORM_RESOURCE_PATTERN = re.compile(r"\baws_[a-z0-9_]+\b", re.IGNORECASE)
+TERRAFORM_RESOURCE_ADDRESS_PATTERN = re.compile(
+    r"\b(aws_[a-z0-9_]+)\.([a-zA-Z0-9_-]+)\b", re.IGNORECASE
+)
 SAFE_TERRAFORM_RESOURCE_TYPES = {
     "aws_apigatewayv2_api",
     "aws_apigatewayv2_authorizer",
@@ -140,6 +143,14 @@ SAFE_TERRAFORM_RESOURCE_TYPES = {
     "aws_subnet",
     "aws_vpc",
 }
+SAFE_TERRAFORM_RESOURCE_ADDRESSES = {
+    "aws_lambda_function.api",
+    "aws_lambda_function.cognito_email_sender",
+    "aws_lambda_function.cognito_link",
+    "aws_lambda_function.migrate",
+    "aws_lambda_function.policy",
+    "aws_lambda_function.worker",
+}
 
 
 def classify_diagnostic_categories(diagnostics: str) -> tuple[str, ...]:
@@ -174,6 +185,16 @@ def allowlisted_terraform_resource_types(diagnostics: str) -> tuple[str, ...]:
     return tuple(sorted(resource_types))
 
 
+def allowlisted_terraform_resource_addresses(diagnostics: str) -> tuple[str, ...]:
+    """Return only statically declared addresses from the control-plane root."""
+    addresses = {
+        f"{resource_type.lower()}.{label.lower()}"
+        for resource_type, label in TERRAFORM_RESOURCE_ADDRESS_PATTERN.findall(diagnostics)
+        if f"{resource_type.lower()}.{label.lower()}" in SAFE_TERRAFORM_RESOURCE_ADDRESSES
+    }
+    return tuple(sorted(addresses))
+
+
 def summarize_file(path: Path) -> str:
     with path.open("rb") as diagnostic_file:
         raw = diagnostic_file.read(MAX_DIAGNOSTIC_BYTES)
@@ -181,11 +202,14 @@ def summarize_file(path: Path) -> str:
     categories = ",".join(classify_diagnostic_categories(diagnostics))
     actions = allowlisted_aws_actions(diagnostics)
     resource_types = allowlisted_terraform_resource_types(diagnostics)
+    resource_addresses = allowlisted_terraform_resource_addresses(diagnostics)
     safe_details = []
     if actions:
         safe_details.append(f"aws_actions={','.join(actions)}")
     if resource_types:
         safe_details.append(f"terraform_resource_types={','.join(resource_types)}")
+    if resource_addresses:
+        safe_details.append(f"terraform_resource_addresses={','.join(resource_addresses)}")
     detail_suffix = f"; {'; '.join(safe_details)}" if safe_details else ""
     suffix = ",diagnostic_truncated=true" if len(raw) == MAX_DIAGNOSTIC_BYTES else ""
     return (
