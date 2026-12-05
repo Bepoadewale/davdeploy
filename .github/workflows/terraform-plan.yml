@@ -95,14 +95,22 @@ jobs:
           lambda_cli_error="$(mktemp)"
           trap 'rm -f "${lambda_cli_error}"' EXIT
           while IFS=: read -r function_label function_name; do
-            if ! response="$(aws lambda get-function \
+            if response="$(aws lambda get-function \
               --function-name "${function_name}" \
               --query '{Code:{SourceKMSKeyArn:Code.SourceKMSKeyArn,ErrorCode:Code.Error.ErrorCode},Configuration:{KMSKeyArn:Configuration.KMSKeyArn}}' \
               --output json 2>"${lambda_cli_error}")"; then
-              python scripts/summarize_lambda_kms_preflight.py "${function_label}" error <"${lambda_cli_error}"
-              continue
+              printf '%s\n' "${response}" | python scripts/summarize_lambda_kms_preflight.py "${function_label}" get_function ok
+            else
+              python scripts/summarize_lambda_kms_preflight.py "${function_label}" get_function error <"${lambda_cli_error}"
             fi
-            printf '%s\n' "${response}" | python scripts/summarize_lambda_kms_preflight.py "${function_label}" ok
+            if response="$(aws lambda get-function-configuration \
+              --function-name "${function_name}" \
+              --query '{Configuration:{KMSKeyArn:KMSKeyArn}}' \
+              --output json 2>"${lambda_cli_error}")"; then
+              printf '%s\n' "${response}" | python scripts/summarize_lambda_kms_preflight.py "${function_label}" get_function_configuration ok
+            else
+              python scripts/summarize_lambda_kms_preflight.py "${function_label}" get_function_configuration error <"${lambda_cli_error}"
+            fi
           done <<'FUNCTIONS'
           api:davdeploy-api
           cognito_email_sender:davdeploy-cognito-email-sender
