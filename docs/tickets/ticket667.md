@@ -36,7 +36,7 @@ The v115 draft implementation replaces the one-line duplicate-address repair wit
 
 ## Acceptance status
 
-Implementation and focused sanitizer regression are complete. Final PR-head CI run `47466138307` passed all eight jobs on `fd36bd5b12f84de6828f0cba1a940a43c03f8052`; Python reported 2,350 passed and one Starlette deprecation warning, and pip-audit found no known vulnerabilities (the private package is not on PyPI). The bootstrap marker and stale v112 test failures were corrected and recorded. Protected release, post-release preflight, and one v115 hosted request remain pending.
+Implementation, final PR-head/merged-main CI, and protected v115 control-plane release are complete. Exact-head CI `47466932648` and merged-main CI `47467678331` passed all eight jobs. The single v115 hosted request failed before artifact or plan creation with a combined secret-field/binding conflict. PR #668 tracks the next correction; hosted acceptance remains pending.
 
 ## Tests / validation performed
 
@@ -46,6 +46,9 @@ Implementation and focused sanitizer regression are complete. Final PR-head CI r
 - Bootstrap CI `47464962450` failed docs conventions because the initial `test667.md` lacked the required `Commit:` marker; added it in `6627b75a`.
 - CI `47465249245` and `47465379730` each found two tests hardcoded to prompt v112 after the intended v113 bump: the usage-record filter raised `KeyError: model_calls`, and the safe-diagnostics comparison expected v112. Updated both tests to v113.
 - Final PR-head CI `47466138307` — all eight jobs passed on exact head `fd36bd5b12f84de6828f0cba1a940a43c03f8052`; Python reported 2,350 passed and one Starlette deprecation warning; pip-audit found no known vulnerabilities, with private `davdeploy` not present on PyPI. E2E and cloud contracts passed.
+- Final evidence-head CI `47466932648` and merged-main CI `47467678331` — all eight jobs passed.
+- Protected v115 plan/apply `47468389054` / `47468922526` — exact saved plan integrity passed; 0 added / 8 changed / 0 destroyed; all six Lambda packages and `/healthz` verified.
+- Hosted v115 run `44810fe6-ecfa-4c8f-9454-d74370329306` — terminal `proposal_invalid`, five attempts/four retries, sanitized combined Lambda/role-policy secret credential and binding-environment conflict; no artifact or plan.
 
 ## Evidence files produced
 
@@ -59,4 +62,4 @@ This work stops at a valid review-only plan. No customer decision, approval, wor
 
 ## Follow-up work
 
-After CI, merge the correction, release through the protected control-plane workflow, repeat read-only preflight, then send exactly one fresh hosted v115 request. Never replay a terminally failed request.
+Do not replay v114 or v115. PR #668 covers the next combined secret-binding failure; after its CI, merge, protected release, and read-only preflight, send exactly one fresh hosted v116 request.
