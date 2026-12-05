@@ -4,7 +4,7 @@ Date: 2026-12-05
 Execution type: Hosted control-plane planning diagnostic; no customer workload execution
 Customer repository: `Bepoadewale/fitness-backend` (context only; no customer workload access or execution)
 Candidate: safe Terraform authorization diagnostic refinement
-Commit: bootstrap `0d6a5321`; implementation pending
+Commit: validated PR head `def29adc31343a3745795e1d1fe2ade205abfb50`; this file records its CI result
 AWS account: `654654474502`
 AWS region: `us-east-1`
 
@@ -16,8 +16,9 @@ Protected plan `47476502219` uploaded the workflow's normal versioned control-pl
 
 - `gh run view --job 145537098271 --log | rg "Terraform plan failed; diagnostic_categories="` returned only `aws_authorization_failure`.
 - Read-only CloudTrail lookup for `2026-12-05T04:03:20Z` through `04:04:20Z` showed expected missing optional S3 settings and no failed authorization event.
-- Implemented distinct fixed categories for explicit AWS denial codes and generic authorization wording; added an allowlist for known service/action pairs and no-leak regression coverage. GitHub CI is pending.
-- No local test suites were run.
+- Implemented distinct fixed categories for explicit AWS denial codes and generic authorization wording; added an allowlist for known service/action pairs and no-leak regression coverage.
+- PR-head CI `47477325140` passed all eight jobs: `terraform-security`, `python`, `cloud-contracts`, `secrets`, `supply-chain`, `docs-conventions`, `local-e2e`, and `policy`. Python ran `make lint && make test && .venv/bin/pip-audit`; cloud contracts ran `make terraform-validate && make kubernetes-render`; GitHub-hosted integration completed. `pip-audit` found no known vulnerabilities, but could not audit the private `davdeploy` package because it is not on PyPI.
+- `git diff --check` and `git diff --cached --check` passed. No local test suites were run.
 
 ## Observed result
 

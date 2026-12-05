@@ -31,18 +31,18 @@ PR #669 merged as `84e9cdd8450f3e39ba34b278cd687222179cbdf4`; final PR-head CI `
 - [x] Explicit AWS denial and generic authorization wording produce distinct fixed categories.
 - [x] Only allowlisted AWS service/action identifiers can appear in summaries.
 - [x] Regression coverage proves raw diagnostics and private markers never appear.
-- [ ] PR-head and merged-main CI pass; exact commands and run IDs are recorded.
+- [ ] PR-head and merged-main CI pass; exact commands and run IDs are recorded. PR-head run `47477325140` passed all eight jobs; merged-main CI remains pending.
 - [ ] A new protected plan either succeeds or yields a more actionable safe category; no apply occurs without reviewing a successful plan.
 
 ## Acceptance status
 
-Investigation identified that the v117 failure category was too broad to locate an operation. Refined fixed categories, an allowlist for AWS service/action pairs, and regression coverage are implemented. GitHub CI and another protected plan remain pending. No local tests or customer workload requests have run for this PR.
+Investigation identified that the v117 failure category was too broad to locate an operation. Refined fixed categories, an allowlist for AWS service/action pairs, and regression coverage are implemented. PR-head CI `47477325140` passed; merged-main CI and another protected plan remain pending. No local tests or customer workload requests have run for this PR.
 
 ## Tests / validation performed
 
 - Local test suites: intentionally not run for the active Nova hosted acceptance goal.
-- `git diff --check`: pending implementation commit.
-- GitHub Actions CI: pending for implementation head.
+- `git diff --check` and `git diff --cached --check`: passed.
+- GitHub Actions CI: final implementation head `47477325140` passed all eight jobs. `pip-audit` found no known vulnerabilities but could not audit the private `davdeploy` package, which is not on PyPI. Merged-main CI is pending.
 
 ## Evidence files produced
 
