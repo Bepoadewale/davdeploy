@@ -30,19 +30,20 @@ PR #668 merged as `d6412eb99fb0a60833464a816e909dda2b1bd530`. Final PR-head and 
 - [x] Protected plan failures emit only fixed, allowlisted category names plus an explicit unknown category.
 - [x] The diagnostic file is kept in the ephemeral runner filesystem, never uploaded, and removed by an exit trap on success or failure.
 - [x] Regression coverage classifies representative failures and verifies diagnostic text, an account ID, and a secret marker are absent from output.
-- [ ] PR-head and merged-main CI pass; exact run IDs and outcomes are recorded.
+- [ ] PR-head and merged-main CI pass; exact run IDs and outcomes are recorded. PR-head run `47474603749` passed all eight jobs; merged-main CI remains pending.
 - [ ] A subsequent protected plan yields an inspectable result or actionable safe category; no apply starts unless the plan is successful and reviewed.
 
 ## Acceptance status
 
-Implementation and regression coverage are committed. `git diff --check` passed. GitHub CI is pending on the implementation head. No local test suites were run.
+Implementation and regression coverage are committed. PR-head CI `47474603749` passed all eight jobs, including Python and cloud contracts. `git diff --check` passed. Merged-main CI and a fresh protected plan remain pending. No local test suites were run.
 
 ## Tests / validation performed
 
 - Local test suites: intentionally not run for the active Nova hosted acceptance goal.
 - `git diff --check` and `git diff --cached --check`: passed.
-- Bootstrap CI `47474054951` identified that this ticket lacked the required repository ticket headings; corrected in the follow-up evidence commit.
-- Final-head CI and merged-main CI: pending.
+- Bootstrap CI `47474054951` identified missing required repository ticket markers; corrected in commit `5ce6e86d`.
+- Final validated PR-head CI: `47474603749` passed all eight jobs. Python ran `make lint && make test && .venv/bin/pip-audit`; cloud contracts ran `make terraform-validate && make kubernetes-render`; `local-e2e` ran on GitHub-hosted infrastructure.
+- Merged-main CI: pending.
 
 ## Evidence files produced
 

@@ -4,7 +4,7 @@ Date: 2026-12-05
 Execution type: Hosted control-plane planning diagnostic; no customer workload execution
 Customer repository: `Bepoadewale/fitness-backend` (context only; no customer workload access or execution)
 Candidate: protected Terraform plan safe-failure summary
-Commit: `1384fc68` bootstrap; implementation pending
+Commit: validated PR head `5ce6e86d05d8f38c9c15f03a76b691c07ae80680`; this file records its CI result
 AWS account: `654654474502`
 AWS region: `us-east-1`
 
@@ -18,7 +18,9 @@ No customer workload resources or Terraform apply resources were created by the 
 - Protected Terraform plan `47473288105` failed during `terraform plan`; no apply was dispatched.
 - `gh run view 47473288105 --log-failed` showed raw diagnostics were suppressed by the workflow.
 - Read-only CloudTrail review of the run interval showed AWS refresh activity and only expected absent optional S3 configuration (`ObjectLockConfigurationNotFoundError`, `ReplicationConfigurationNotFoundError`, `NoSuchLifecycleConfiguration`, `NoSuchCORSConfiguration`); no access-denied error was observed.
-- Added an allowlisted failure classifier to the protected plan workflow and regression coverage for fixed categories and raw-value suppression. GitHub CI for the implementation head is pending.
+- Bootstrap CI `47474054951` caught missing required ticket markers; the ticket and test evidence were corrected.
+- Final validated PR-head CI `47474603749` passed all eight jobs: `terraform-security`, `python`, `cloud-contracts`, `secrets`, `supply-chain`, `docs-conventions`, `local-e2e`, and `policy`. Python ran `make lint && make test && .venv/bin/pip-audit`; cloud contracts ran `make terraform-validate && make kubernetes-render`; the full integration sequence ran on GitHub-hosted infrastructure.
+- `git diff --check` and `git diff --cached --check` passed. No local test suites were run.
 - No local test suites were run.
 
 ## Observed result
