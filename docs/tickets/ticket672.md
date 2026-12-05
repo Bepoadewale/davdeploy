@@ -30,18 +30,18 @@ PR #671 merged as `006ac461d2185935bc62eb9e1e4d5e8664331917`; its final-head CI 
 - [x] Expected Lambda read actions are emitted as fixed allowlisted labels.
 - [x] Unknown action text and all raw values remain suppressed.
 - [x] Regression tests cover allowlisted and unknown Lambda actions.
-- [ ] PR-head and merged-main CI pass; exact commands and run IDs are recorded.
+- [ ] PR-head and merged-main CI pass; exact commands and run IDs are recorded. PR-head run `47482246597` passed all eight jobs; merged-main CI remains pending.
 - [ ] A new protected plan yields an actionable safe action or succeeds; no apply without successful reviewed plan.
 
 ## Acceptance status
 
-The v119 failure is narrowed to an `aws_lambda_function` resource type. IAM simulation allows the common read actions. The allowlist now includes the five simulated Lambda read-action labels and regression coverage for known and unknown operations. GitHub CI and another protected plan remain pending. No local suite or customer workload request has run for this PR.
+The v119 failure is narrowed to an `aws_lambda_function` resource type. IAM simulation allows the common read actions. The allowlist now includes the five simulated Lambda read-action labels and regression coverage for known and unknown operations. PR-head CI `47482246597` passed; merged-main CI and another protected plan remain pending. No local suite or customer workload request has run for this PR.
 
 ## Tests / validation performed
 
 - Local test suites: intentionally not run for the active Nova hosted acceptance goal.
 - `git diff --check`: passed after implementation.
-- GitHub Actions CI: pending for implementation head.
+- GitHub Actions CI: implementation head `47482246597` passed all eight jobs; `make lint && make test && .venv/bin/pip-audit` reported 2,355 passed and no known vulnerabilities. The private `davdeploy` package could not be audited because it is not on PyPI. Merged-main CI is pending.
 
 ## Evidence files produced
 
