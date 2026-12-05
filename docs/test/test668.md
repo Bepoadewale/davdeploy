@@ -17,8 +17,8 @@ No customer workload resources were created. The v115 request failed before arti
 - v115 protected Terraform plan/apply runs `47468389054` / `47468922526` completed on the baseline merge SHA; exact saved plan was applied.
 - Read-only AWS and API preflight used the `ai-platform-pilot-key` profile and the repository `ProductApiClient`; no tokens, raw proposals, customer payloads, or saved-plan bytes were printed or retrieved.
 - Local test suites are intentionally not run for this hosted acceptance goal.
-- Bootstrap CI `47470130933` and implementation-head CI `47470312280` caught missing required PR verification report subsection headings. Added the exact `Commands and outcomes`, `Relevant logs`, and `Unverified behavior` headings to the PR description; fresh exact-head CI is pending.
-- GitHub Actions validation commands and outcomes will be recorded before merge.
+- Bootstrap CI `47470130933` and implementation-head CI `47470312280` caught missing required PR verification report subsection headings. Added the exact `Commands and outcomes`, `Relevant logs`, and `Unverified behavior` headings to the PR description. PR-head CI run `47470570079` then passed all eight required jobs: `terraform-security`, `python`, `cloud-contracts`, `secrets`, `supply-chain`, `docs-conventions`, `local-e2e`, and `policy`.
+- In run `47470570079`, Python ran `make lint && make test && .venv/bin/pip-audit`; cloud contracts ran `make terraform-validate && make kubernetes-render`; `local-e2e` ran `make bootstrap-local` on the GitHub-hosted runner. No local test suite was run. This was the pre-evidence-update head; a final-head CI run is required after this documentation commit.
 
 ## Observed result
 
