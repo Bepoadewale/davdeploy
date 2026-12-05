@@ -14,9 +14,9 @@ No customer workload resources were created. The v112 request failed before arti
 ## Commands executed
 
 - Read-only inspection of v112 sanitized hosted diagnostics, secret-reference validation, fixed feedback allowlist, and existing regression cases.
-- `git diff --check` — pending before push.
+- `git diff --check` — passed before commit and after the import-order correction.
 - Local test suites — intentionally not run for this hosted acceptance goal.
-- GitHub PR CI — pending.
+- GitHub Actions run `47453766578` — six jobs passed. `python` and `local-e2e` both reported the same Ruff import-order finding; the import order is corrected and final-head CI is pending.
 
 ## Observed result
 

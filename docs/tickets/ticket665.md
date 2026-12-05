@@ -35,13 +35,13 @@ PR #664 is merged at `ba185334f784022f5b1476cbb07b7214b974da35`. The v112 reques
 
 ## Acceptance status
 
-Implementation and hosted acceptance are pending. Final CI status and outcomes will be maintained in the PR verification report.
+Implementation is complete. Initial CI run `47453766578` found Ruff import ordering in the regression test; that issue is corrected. The final-head CI result and hosted acceptance are tracked in the PR verification report and remain pending.
 
 ## Tests / validation performed
 
-- `git diff --check` — pending before push.
+- `git diff --check` — passed before the initial commit; passed again after correcting the import order.
 - Local test suites — not run for this hosted acceptance goal.
-- GitHub CI — pending; use one watcher for the final PR-head run.
+- GitHub CI run `47453766578` — six jobs passed; `python` and `local-e2e` failed on the same Ruff import-order finding. Correction is committed; final-head CI is pending.
 
 ## Evidence files produced
 
