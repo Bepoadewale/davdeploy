@@ -326,6 +326,18 @@ _SECRET_CONSUMER_RESOURCE_TYPE_REPAIR_GUIDANCE = (
     "grant. Preserve all unrelated resources and values; do not add resources or author secret "
     "references or IAM policy documents."
 )
+_SECRET_CONSUMER_ROLE_POLICY_TYPE_REPAIR_GUIDANCE = (
+    "The `role_policy_resource_type_mismatch` category means the binding currently selects a "
+    "declared resource whose `resource_type` is not `aws_iam_role_policy`. Inspect the complete "
+    "`resources` list and set `role_policy_resource_id` to the `resource_id` of an existing "
+    "resource whose type is exactly `aws_iam_role_policy`. Do not select `aws_iam_policy`, "
+    "`aws_iam_role_policy_attachment`, or `aws_iam_role`. Preserve the binding's existing "
+    "database and Lambda IDs, environment variable, resource graph, outputs, and customer "
+    "requirements. Do not add, convert, rename, or remove resources to satisfy this binding. "
+    "If no declared inline role policy exists, keep the graph and report that limitation. Keep "
+    "`arguments.policy` omitted from the selected inline policy so trusted code compiles the "
+    "fixed grant; do not author the policy or secret reference."
+)
 _COMBINED_LAMBDA_SECRET_AND_ROLE_POLICY_BINDING_GUIDANCE = (
     "Repair both reported secret-link issues in one complete proposal. Preserve the existing "
     "database, Lambda, inline role-policy resources, resource IDs, outputs, requirements, and "
@@ -970,7 +982,7 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "service. If unsupported_resource_types is present, those labels identify rejected proposal "
     "types; use a supported type only when it meets the same explicit requirement."
 )
-NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v111"
+NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v112"
 
 
 _NOVA_HEALTH_ASSERTION_SCHEMA_FIELDS: dict[str, dict[str, dict[str, Any]]] = {
@@ -1500,7 +1512,7 @@ def _nova_terraform_tool_schema(context: dict[str, str], digest: str) -> dict[st
         "managed_rds_secret_consumers": {
             "type": "array",
             "description": (
-                "Existing RDS-managed secret consumer links."
+                "Existing RDS-managed secret links; IDs must match the declared resource types."
             ),
             "items": {
                 "type": "object",
@@ -1509,7 +1521,10 @@ def _nova_terraform_tool_schema(context: dict[str, str], digest: str) -> dict[st
                     "lambda_resource_id": {"type": "string"},
                     "role_policy_resource_id": {
                         "type": "string",
-                        "description": "ID of an existing inline aws_iam_role_policy.",
+                        "description": (
+                            "resource_id of an existing resource whose type is exactly "
+                            "aws_iam_role_policy; not a policy or attachment."
+                        ),
                     },
                     "environment_variable_name": {
                         "type": "string",
@@ -2077,6 +2092,7 @@ _ALLOWED_FEEDBACK_GUIDANCE = frozenset(
         _GENERIC_VALIDATION_GUIDANCE,
         _SECRET_CONSUMER_BINDING_NOT_COMPILED_GUIDANCE,
         _SECRET_CONSUMER_RESOURCE_TYPE_REPAIR_GUIDANCE,
+        _SECRET_CONSUMER_ROLE_POLICY_TYPE_REPAIR_GUIDANCE,
         _SECRET_CONSUMER_ENVIRONMENT_REPAIR_GUIDANCE,
         _COMBINED_SECRET_BINDING_AND_RATIONALE_GUIDANCE,
         _COMBINED_RDS_PASSWORD_AND_RATIONALE_GUIDANCE,
@@ -2999,11 +3015,12 @@ def _sanitize_pydantic_feedback(
                 category in {
                     "database_resource_type_mismatch",
                     "lambda_resource_type_mismatch",
-                    "role_policy_resource_type_mismatch",
                 }
                 for category in categories
             ):
                 guidance = _SECRET_CONSUMER_RESOURCE_TYPE_REPAIR_GUIDANCE
+            elif "role_policy_resource_type_mismatch" in categories:
+                guidance = _SECRET_CONSUMER_ROLE_POLICY_TYPE_REPAIR_GUIDANCE
             else:
                 guidance = _SECRET_CONSUMER_BINDING_NOT_COMPILED_GUIDANCE
         if guidance:
