@@ -34,7 +34,7 @@ PR #675 merged at `68f2acc1f7c3434d5d2df40f458d934170e44407`. Protected plan `47
 - [x] Separate configuration API identifies safe key labels when available.
 - [x] The preflight reports expected/unexpected role and operation labels only; raw stderr and identifiers remain suppressed.
 - [x] Preflight remains non-blocking and changes no IAM permissions.
-- [ ] PR-head and merged-main CI pass with exact run IDs recorded.
+- [x] PR-head CI passed on head `4d710ead19cecfc18647ee94f05cce2ea837ea79`, run `47502187525`; merged-main CI pending.
 - [ ] One protected plan provides an actionable safe authorization cause; no apply/customer workload action.
 
 ## Acceptance status
