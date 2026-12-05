@@ -10,6 +10,9 @@ terraform_plan_failure_summary = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(terraform_plan_failure_summary)
 classify_diagnostic_categories = terraform_plan_failure_summary.classify_diagnostic_categories
 allowlisted_aws_actions = terraform_plan_failure_summary.allowlisted_aws_actions
+allowlisted_terraform_resource_types = (
+    terraform_plan_failure_summary.allowlisted_terraform_resource_types
+)
 summarize_file = terraform_plan_failure_summary.summarize_file
 
 
@@ -40,6 +43,12 @@ def test_only_allowlisted_aws_service_actions_are_reported():
     ) == ()
 
 
+def test_only_control_plane_terraform_resource_types_are_reported():
+    assert allowlisted_terraform_resource_types(
+        "Error at aws_iam_role_policy.deploy: aws_lambda_function and aws_private_secret"
+    ) == ("aws_iam_role_policy", "aws_lambda_function")
+
+
 def test_summary_never_emits_raw_diagnostic_text(tmp_path: Path):
     marker = "private-secret-marker-123"
     diagnostics = tmp_path / "terraform.stderr"
@@ -55,3 +64,18 @@ def test_summary_never_emits_raw_diagnostic_text(tmp_path: Path):
     assert marker not in summary
     assert "123456789012" not in summary
     assert "AccessDeniedException" not in summary
+
+
+def test_summary_reports_resource_type_but_not_resource_address_or_value(tmp_path: Path):
+    marker = "private-secret-marker-456"
+    diagnostics = tmp_path / "terraform.stderr"
+    diagnostics.write_text(
+        f"Error: reading aws_iam_role_policy.secret_policy: {marker}",
+        encoding="utf-8",
+    )
+
+    summary = summarize_file(diagnostics)
+
+    assert "terraform_resource_types=aws_iam_role_policy" in summary
+    assert "secret_policy" not in summary
+    assert marker not in summary

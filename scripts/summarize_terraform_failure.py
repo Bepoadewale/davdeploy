@@ -92,6 +92,49 @@ SAFE_AWS_ACTIONS = {
 AWS_OPERATION_PATTERN = re.compile(
     r"operation error\s+([A-Za-z0-9_-]+):\s*([A-Za-z0-9_]+)", re.IGNORECASE
 )
+TERRAFORM_RESOURCE_PATTERN = re.compile(r"\baws_[a-z0-9_]+\b", re.IGNORECASE)
+SAFE_TERRAFORM_RESOURCE_TYPES = {
+    "aws_apigatewayv2_api",
+    "aws_apigatewayv2_authorizer",
+    "aws_apigatewayv2_integration",
+    "aws_apigatewayv2_route",
+    "aws_apigatewayv2_stage",
+    "aws_budgets_budget",
+    "aws_cloudtrail",
+    "aws_cloudwatch_event_rule",
+    "aws_cloudwatch_event_target",
+    "aws_cloudwatch_log_group",
+    "aws_cloudwatch_log_metric_filter",
+    "aws_cloudwatch_metric_alarm",
+    "aws_codebuild_project",
+    "aws_cognito_user_pool",
+    "aws_cognito_user_pool_client",
+    "aws_cognito_user_pool_domain",
+    "aws_db_subnet_group",
+    "aws_iam_role",
+    "aws_iam_role_policy",
+    "aws_iam_role_policy_attachment",
+    "aws_kms_alias",
+    "aws_kms_key",
+    "aws_lambda_event_source_mapping",
+    "aws_lambda_function",
+    "aws_lambda_permission",
+    "aws_rds_cluster",
+    "aws_rds_cluster_instance",
+    "aws_s3_bucket",
+    "aws_s3_bucket_ownership_controls",
+    "aws_s3_bucket_policy",
+    "aws_s3_bucket_public_access_block",
+    "aws_s3_bucket_server_side_encryption_configuration",
+    "aws_s3_bucket_versioning",
+    "aws_security_group",
+    "aws_sns_topic",
+    "aws_sns_topic_subscription",
+    "aws_sqs_queue",
+    "aws_sqs_queue_policy",
+    "aws_subnet",
+    "aws_vpc",
+}
 
 
 def classify_diagnostic_categories(diagnostics: str) -> tuple[str, ...]:
@@ -116,16 +159,32 @@ def allowlisted_aws_actions(diagnostics: str) -> tuple[str, ...]:
     return tuple(sorted(actions))
 
 
+def allowlisted_terraform_resource_types(diagnostics: str) -> tuple[str, ...]:
+    """Return only resource types declared in the control-plane Terraform root."""
+    resource_types = {
+        token.lower()
+        for token in TERRAFORM_RESOURCE_PATTERN.findall(diagnostics)
+        if token.lower() in SAFE_TERRAFORM_RESOURCE_TYPES
+    }
+    return tuple(sorted(resource_types))
+
+
 def summarize_file(path: Path) -> str:
     with path.open("rb") as diagnostic_file:
         raw = diagnostic_file.read(MAX_DIAGNOSTIC_BYTES)
     diagnostics = raw.decode("utf-8", errors="replace")
     categories = ",".join(classify_diagnostic_categories(diagnostics))
     actions = allowlisted_aws_actions(diagnostics)
-    action_detail = f"; aws_actions={','.join(actions)}" if actions else ""
+    resource_types = allowlisted_terraform_resource_types(diagnostics)
+    safe_details = []
+    if actions:
+        safe_details.append(f"aws_actions={','.join(actions)}")
+    if resource_types:
+        safe_details.append(f"terraform_resource_types={','.join(resource_types)}")
+    detail_suffix = f"; {'; '.join(safe_details)}" if safe_details else ""
     suffix = ",diagnostic_truncated=true" if len(raw) == MAX_DIAGNOSTIC_BYTES else ""
     return (
-        f"Terraform plan failed; diagnostic_categories={categories}{action_detail}{suffix}. "
+        f"Terraform plan failed; diagnostic_categories={categories}{detail_suffix}{suffix}. "
         "Raw diagnostic text suppressed."
     )
 
