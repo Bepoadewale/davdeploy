@@ -78,9 +78,9 @@ def main() -> int:
     try:
         response = json.load(sys.stdin)
         if not isinstance(response, dict):
-            raise ValueError("response must be an object")
+            raise TypeError("response must be an object")
         print(summarize(label, api_status, response))
-    except (json.JSONDecodeError, ValueError):
+    except (json.JSONDecodeError, TypeError, ValueError):
         if label not in FUNCTION_LABELS:
             print(
                 "Lambda KMS preflight failed; unknown function label suppressed.",

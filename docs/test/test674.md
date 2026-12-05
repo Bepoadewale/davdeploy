@@ -18,7 +18,8 @@ None. Protected plan `47487060133` uploaded its normal immutable control-plane L
 - AWS key metadata identified the unaliased key created 2026-10-27 with description `DavDeploy Cognito custom-email sender code encryption`; it is referenced by Cognito `lambda_config.kms_key_id`.
 - Read-only preflight code projects only code-source KMS key ARN, function KMS key ARN, and code error code from AWS CLI responses; it does not print raw responses.
 - Unit regression cases cover known and unknown KMS key references, fixed labels, API failure status, and safe error categories.
-- No local test suites have been run. GitHub-hosted validation is pending.
+- First GitHub CI run `47488527549`: docs-conventions, cloud-contracts, policy, secrets, supply-chain, and terraform-security passed. Python failed Ruff `TRY004` (`TypeError` required for invalid response type); local-e2e's demos passed but its final `make verify` failed on the same Ruff result. That correction is pushed; corrected-head CI is pending.
+- No local test suites have been run.
 
 ## Observed result
 

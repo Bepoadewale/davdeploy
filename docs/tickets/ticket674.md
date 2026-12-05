@@ -38,13 +38,13 @@ PR #673 merged at `c0d5a5b1a1f531c6d146d2049c4806bd88641a0d`; its safe failure s
 
 ## Acceptance status
 
-The workflow now projects only the configured code-source key, function-configuration key, and code error code from six fixed control-plane Lambda names. A classifier maps only fixed function labels, known key IDs, and error categories to safe output. Failed API calls are non-blocking and emit `api_status=unavailable`; no IAM permissions change. GitHub CI and the next protected plan remain pending.
+The workflow now projects only the configured code-source key, function-configuration key, and code error code from six fixed control-plane Lambda names. A classifier maps only fixed function labels, known key IDs, and error categories to safe output. Failed API calls are non-blocking and emit `api_status=unavailable`; no IAM permissions change. Initial PR CI `47488527549` found Ruff `TRY004` requiring `TypeError` rather than `ValueError` for a non-object response. The hosted local-e2e job's demos passed, then its final `make verify` failed on the same Ruff error. The correction is pushed; new head CI and the next protected plan remain pending.
 
 ## Tests / validation performed
 
-- `git diff --check`: pending before commit.
+- `git diff --check`: pending after the Ruff correction.
 - Local test suites: not run, per owner preference for the active Nova hosted acceptance goal.
-- GitHub Actions: pending.
+- GitHub Actions run `47488527549`: docs-conventions, cloud-contracts, policy, secrets, supply-chain, and terraform-security passed. Python failed Ruff `TRY004`; local-e2e demos passed but final `make verify` repeated the same lint failure. The correction changes the non-object response exception to `TypeError`.
 
 ## Evidence files produced
 
