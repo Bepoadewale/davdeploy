@@ -13,6 +13,9 @@ allowlisted_aws_actions = terraform_plan_failure_summary.allowlisted_aws_actions
 allowlisted_terraform_resource_types = (
     terraform_plan_failure_summary.allowlisted_terraform_resource_types
 )
+allowlisted_terraform_resource_addresses = (
+    terraform_plan_failure_summary.allowlisted_terraform_resource_addresses
+)
 summarize_file = terraform_plan_failure_summary.summarize_file
 
 
@@ -55,6 +58,15 @@ def test_only_control_plane_terraform_resource_types_are_reported():
     ) == ("aws_iam_role_policy", "aws_lambda_function")
 
 
+def test_only_declared_lambda_resource_addresses_are_reported():
+    assert allowlisted_terraform_resource_addresses(
+        "Error reading aws_lambda_function.api and aws_lambda_function.unknown_secret"
+    ) == ("aws_lambda_function.api",)
+    assert allowlisted_terraform_resource_addresses(
+        "Error reading aws_iam_role.secret_customer_role"
+    ) == ()
+
+
 def test_summary_never_emits_raw_diagnostic_text(tmp_path: Path):
     marker = "private-secret-marker-123"
     diagnostics = tmp_path / "terraform.stderr"
@@ -84,4 +96,20 @@ def test_summary_reports_resource_type_but_not_resource_address_or_value(tmp_pat
 
     assert "terraform_resource_types=aws_iam_role_policy" in summary
     assert "secret_policy" not in summary
+    assert marker not in summary
+
+
+def test_summary_reports_only_allowlisted_resource_addresses(tmp_path: Path):
+    marker = "private-secret-marker-789"
+    diagnostics = tmp_path / "terraform.stderr"
+    diagnostics.write_text(
+        f"AccessDeniedException for aws_lambda_function.api and {marker} "
+        "aws_lambda_function.unknown_secret",
+        encoding="utf-8",
+    )
+
+    summary = summarize_file(diagnostics)
+
+    assert "terraform_resource_addresses=aws_lambda_function.api" in summary
+    assert "unknown_secret" not in summary
     assert marker not in summary
