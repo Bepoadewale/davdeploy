@@ -60,3 +60,19 @@ Build and maintain **davdeploy**, the private commercial product. Use plain Engl
   GitHub Actions job on a fresh runner and make its result part of the PR checks. Satisfy reviewer
   requests for additional integration evidence through GitHub Actions or the relevant hosted
   environment, not by starting a clean-room stack on the developer's machine.
+
+## Nova release-candidate workflow
+
+- Batch related Nova changes into one release candidate (RC); do not open a PR for each isolated
+  validator failure. Keep one evidence log for the RC and update it with the final CI run and any
+  hosted run that becomes possible.
+- Draft PRs skip the full CI matrix. Mark a candidate ready only after its implementation is
+  complete, then let one CI run validate that candidate.
+- Before a protected plan or hosted request, run a read-only environment canary for the required
+  AWS services. If a failure occurs without a repository change, record the evidence and stop; do
+  not create a code PR for an account or provider failure.
+- After three PRs without a hosted request advancing to a new acceptance gate, stop and reassess
+  the approach before opening another PR.
+- Report the furthest hosted workload gate reached: proposal valid, plan saved, plan approved,
+  apply succeeded, health check passed, or lifecycle observed. Never imply a later gate from an
+  earlier one.

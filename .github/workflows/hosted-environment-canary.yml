@@ -1,0 +1,81 @@
+name: Hosted environment canary
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: Type CHECK_HOSTED_ENVIRONMENT
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: hosted-environment-canary
+  cancel-in-progress: false
+
+jobs:
+  canary:
+    if: github.ref == 'refs/heads/main' && inputs.confirmation == 'CHECK_HOSTED_ENVIRONMENT'
+    environment: terraform-plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      EXPECTED_AWS_ACCOUNT_ID: ${{ vars.EXPECTED_AWS_ACCOUNT_ID }}
+      TF_PLAN_BUCKET: ${{ vars.TF_PLAN_BUCKET }}
+      TF_PLAN_KMS_KEY_ARN: ${{ vars.TF_PLAN_KMS_KEY_ARN }}
+      TF_RELEASE_BUCKET: ${{ vars.TF_RELEASE_BUCKET }}
+      TF_RELEASE_KMS_KEY_ARN: ${{ vars.TF_RELEASE_KMS_KEY_ARN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_TERRAFORM_PLAN_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Check fixed read-only service canaries
+        shell: bash
+        run: |
+          set -uo pipefail
+          failed=0
+          status() { printf '%s=%s\n' "$1" "$2" >>"$GITHUB_STEP_SUMMARY"; }
+          check() {
+            label="$1"
+            shift
+            if "$@" >/dev/null 2>&1; then status "$label" pass; else status "$label" fail; failed=1; fi
+          }
+          check_lambda() {
+            label="$1"
+            function_name="$2"
+            state="$(aws lambda get-function-configuration --function-name "$function_name" --query State --output text 2>/dev/null || true)"
+            if [[ "$state" == "Active" ]]; then status "$label" pass; else status "$label" fail; failed=1; fi
+          }
+          check_kms() {
+            label="$1"
+            key_arn="$2"
+            key_state="$(aws kms describe-key --key-id "$key_arn" --query KeyMetadata.KeyState --output text 2>/dev/null || true)"
+            if [[ "$key_state" == "Enabled" ]]; then status "$label" pass; else status "$label" fail; failed=1; fi
+          }
+          actual_account="$(aws sts get-caller-identity --query Account --output text 2>/dev/null || true)"
+          if [[ "$actual_account" == "$EXPECTED_AWS_ACCOUNT_ID" ]]; then status account pass; else status account fail; failed=1; fi
+          for function_name in davdeploy-api davdeploy-worker; do
+            check_lambda "lambda_${function_name}" "$function_name"
+          done
+          if model_status="$(aws bedrock get-foundation-model-availability --model-id amazon.nova-2-lite-v1:0 --output json 2>/dev/null)" \
+            && jq -e '.authorizationStatus == "AUTHORIZED" and .entitlementAvailability == "AVAILABLE" and .regionAvailability == "AVAILABLE" and .agreementAvailability.status == "AVAILABLE"' <<<"$model_status" >/dev/null; then
+            status bedrock_model pass
+          else
+            status bedrock_model fail
+            failed=1
+          fi
+          check s3_plan_bucket aws s3api head-bucket --bucket "$TF_PLAN_BUCKET"
+          check s3_release_bucket aws s3api head-bucket --bucket "$TF_RELEASE_BUCKET"
+          check_kms kms_plan_key "$TF_PLAN_KMS_KEY_ARN"
+          check_kms kms_release_key "$TF_RELEASE_KMS_KEY_ARN"
+          if (( failed )); then
+            echo 'Hosted environment canary failed. No protected plan or customer request should run.' >&2
+            exit 1
+          fi
+          echo 'All read-only hosted environment canaries passed for this commit.' >>"$GITHUB_STEP_SUMMARY"

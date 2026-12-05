@@ -149,6 +149,17 @@ SUPPORTED_PLAN_RESOURCE_TYPES = frozenset(
 )
 
 
+@dataclass(frozen=True)
+class NovaPlanAccessFinding:
+    """One safe resource-scoping issue suitable for a bounded repair hint."""
+
+    code: str
+    message: str
+    resource_type: str | None
+    argument_field: str | None
+    unsupported_resource_types: tuple[str, ...] = ()
+
+
 class NovaPlanAccessError(ValueError):
     """A proposal cannot run under the fixed customer plan permission profile."""
 
@@ -159,11 +170,13 @@ class NovaPlanAccessError(ValueError):
         unsupported_resource_types: tuple[str, ...] = (),
         resource_type: str | None = None,
         argument_field: str | None = None,
+        findings: tuple[NovaPlanAccessFinding, ...] = (),
     ) -> None:
         super().__init__(message)
         self.unsupported_resource_types = unsupported_resource_types
         self.resource_type = resource_type
         self.argument_field = argument_field
+        self.findings = findings
 
 
 PLAN_ACCESS_ARGUMENT_FIELDS = frozenset(
@@ -246,7 +259,7 @@ def build_nova_plan_access_policy(
             if item.resource_type not in SUPPORTED_PLAN_RESOURCE_TYPES
         }
     )
-    if unsupported:
+    if len(unsupported) > 8:
         raise NovaPlanAccessError(
             "proposal contains unsupported plan resource types",
             unsupported_resource_types=tuple(unsupported),
@@ -323,263 +336,315 @@ def build_nova_plan_access_policy(
         "rds-subnet-group": set(),
     }
     resources_by_service["lambda-event-source-mapping"] = set()
+    access_findings: list[NovaPlanAccessFinding] = (
+        [
+            NovaPlanAccessFinding(
+                code="unsupported_resource_type",
+                message="proposal contains unsupported plan resource types",
+                resource_type=None,
+                argument_field=None,
+                unsupported_resource_types=tuple(unsupported),
+            )
+        ]
+        if unsupported
+        else []
+    )
     for resource in proposal.resources:
-        kind = resource.resource_type
-        if kind == "aws_db_subnet_group":
-            name_value = resource.arguments.get("name")
+        scoped_before = {service: set(values) for service, values in resources_by_service.items()}
+        try:
+            kind = resource.resource_type
+            if kind == "aws_db_subnet_group":
+                name_value = resource.arguments.get("name")
 
-            def exact_subnet_group_name(candidate: object) -> str | None:
-                if (
-                    isinstance(candidate, str)
-                    and re.fullmatch(r"[A-Za-z][A-Za-z0-9_.-]{0,254}", candidate)
-                    and candidate.casefold() != "default"
-                ):
-                    return candidate.lower()
-                return None
-
-            subnet_group_name = exact_subnet_group_name(name_value)
-            if isinstance(name_value, dict) and name_value.get("kind") == "resource_reference":
-                target = by_id.get(name_value.get("resource_id"))
-                declared_outputs = (
-                    {output.name: output.value_type for output in target.outputs}
-                    if target is not None
-                    else {}
-                )
-                if (
-                    target is not None
-                    and target.resource_type == "aws_db_subnet_group"
-                    and name_value.get("output_name") in {"name", "id"}
-                    and declared_outputs.get(name_value.get("output_name")) == "resource_name"
-                    and name_value.get("value_type") == "resource_name"
-                ):
-                    subnet_group_name = exact_subnet_group_name(target.arguments.get("name"))
-            if subnet_group_name is None:
-                raise NovaPlanAccessError(
-                    "RDS subnet-group name cannot be safely scoped",
-                    resource_type=kind,
-                    argument_field="name",
-                )
-            resources_by_service["rds-subnet-group"].add(
-                f"arn:{partition}:rds:{region}:{account_id}:subgrp:{subnet_group_name}"
-            )
-        elif kind in {"aws_db_instance", "aws_rds_cluster", "aws_rds_cluster_instance"}:
-            field = "cluster_identifier" if kind == "aws_rds_cluster" else "identifier"
-            value = resource.arguments.get(field)
-
-            def exact_rds_identifier(candidate: object) -> str | None:
-                if (
-                    isinstance(candidate, str)
-                    and re.fullmatch(r"[A-Za-z][A-Za-z0-9-]{0,62}", candidate)
-                    and not candidate.endswith("-")
-                    and "--" not in candidate
-                ):
-                    return candidate
-                return None
-
-            identifier = exact_rds_identifier(value)
-            if isinstance(value, dict) and value.get("kind") == "resource_reference":
-                target = by_id.get(value.get("resource_id"))
-                expected_type = kind
-                target_field = field
-                declared_outputs = (
-                    {output.name: output.value_type for output in target.outputs}
-                    if target is not None
-                    else {}
-                )
-                if (
-                    target is not None
-                    and target.resource_type == expected_type
-                    and value.get("output_name") in {target_field, "id"}
-                    and declared_outputs.get(value.get("output_name")) == "resource_name"
-                    and value.get("value_type") == "resource_name"
-                ):
-                    identifier = exact_rds_identifier(target.arguments.get(target_field))
-            if identifier is None:
-                raise NovaPlanAccessError(
-                    "RDS identifier cannot be safely scoped",
-                    resource_type=kind,
-                    argument_field=field,
-                )
-            resource_type = "cluster" if kind == "aws_rds_cluster" else "db"
-            profile = "rds-cluster" if kind == "aws_rds_cluster" else "rds-instance"
-            resources_by_service[profile].add(
-                f"arn:{partition}:rds:{region}:{account_id}:{resource_type}:{identifier}"
-            )
-        elif kind.startswith("aws_s3_bucket"):
-            bucket = known_name(
-                resource,
-                "bucket",
-                allowed_reference_targets={"aws_s3_bucket": frozenset({"bucket", "id"})},
-            )
-            resources_by_service["s3"].add(f"arn:{partition}:s3:::{bucket}")
-        elif kind == "aws_dynamodb_table" or kind.startswith("aws_dynamodb_table_"):
-            table = known_name(
-                resource,
-                "name",
-                allowed_reference_targets={"aws_dynamodb_table": frozenset({"name", "id"})},
-            )
-            resources_by_service["dynamodb"].add(
-                f"arn:{partition}:dynamodb:{region}:{account_id}:table/{table}"
-            )
-        elif kind == "aws_sqs_queue" or kind == "aws_sqs_queue_policy":
-            queue = known_name(
-                resource,
-                "name" if kind == "aws_sqs_queue" else "queue_url",
-                allowed_reference_targets={"aws_sqs_queue": frozenset({"name", "id", "url"})},
-                target_field="name",
-            )
-            queue_resource = (
-                resource
-                if kind == "aws_sqs_queue"
-                else by_id.get(resource.arguments.get("queue_url", {}).get("resource_id"))
-                if isinstance(resource.arguments.get("queue_url"), dict)
-                else None
-            )
-            if (
-                queue_resource is not None
-                and queue_resource.arguments.get("fifo_queue") is True
-                and not queue.endswith(".fifo")
-            ):
-                queue += ".fifo"
-            resources_by_service["sqs"].add(f"arn:{partition}:sqs:{region}:{account_id}:{queue}")
-        elif kind.startswith("aws_lambda_"):
-            function = known_name(
-                resource,
-                "function_name",
-                allowed_reference_targets={
-                    "aws_lambda_function": frozenset({"function_name", "arn"})
-                },
-            )
-            resources_by_service["lambda"].add(
-                f"arn:{partition}:lambda:{region}:{account_id}:function:{function}"
-            )
-            if kind == "aws_lambda_event_source_mapping":
-                resources_by_service["lambda-event-source-mapping"].add(
-                    f"arn:{partition}:lambda:{region}:{account_id}:event-source-mapping:*"
-                )
-        elif kind == "aws_iam_role":
-            role = known_name(
-                resource,
-                "name",
-                allowed_reference_targets={"aws_iam_role": frozenset({"name", "id"})},
-            )
-            path = resource.arguments.get("path", "/")
-            if (
-                not isinstance(path, str)
-                or not path.startswith("/")
-                or (path != "/" and not path.endswith("/"))
-                or any(marker in path for marker in ("*", "?", "%{", "${"))
-            ):
-                raise NovaPlanAccessError(
-                    "IAM role path cannot be safely scoped",
-                    resource_type=kind,
-                    argument_field="path",
-                )
-            resources_by_service["iam-role"].add(
-                f"arn:{partition}:iam::{account_id}:role/{path.lstrip('/')}{role}"
-            )
-        elif kind in {"aws_iam_role_policy", "aws_iam_role_policy_attachment"}:
-            if not isinstance(resource.arguments.get("role"), dict):
-                raise NovaPlanAccessError(
-                    "IAM role references must target a declared role",
-                    resource_type=kind,
-                    argument_field="role",
-                )
-            role = known_name(
-                resource,
-                "role",
-                allowed_reference_targets={"aws_iam_role": frozenset({"name", "id"})},
-                target_field="name",
-            )
-            role_value = resource.arguments.get("role")
-            target = (
-                by_id.get(role_value.get("resource_id")) if isinstance(role_value, dict) else None
-            )
-            path = target.arguments.get("path", "/") if target is not None else "/"
-            if (
-                not isinstance(path, str)
-                or not path.startswith("/")
-                or (path != "/" and not path.endswith("/"))
-                or any(marker in path for marker in ("*", "?", "%{", "${"))
-            ):
-                raise NovaPlanAccessError(
-                    "IAM role path cannot be safely scoped",
-                    resource_type=target.resource_type if target is not None else kind,
-                    argument_field="path",
-                )
-            resources_by_service["iam-role"].add(
-                f"arn:{partition}:iam::{account_id}:role/{path.lstrip('/')}{role.lstrip('/')}"
-            )
-            if kind == "aws_iam_role_policy_attachment":
-                policy_value = resource.arguments.get("policy_arn")
-                policy_arn = None
-                if (
-                    isinstance(policy_value, dict)
-                    and policy_value.get("kind") == "resource_reference"
-                ):
-                    policy_target = by_id.get(policy_value.get("resource_id"))
+                def exact_subnet_group_name(candidate: object) -> str | None:
                     if (
-                        policy_target is not None
-                        and policy_target.resource_type == "aws_iam_policy"
+                        isinstance(candidate, str)
+                        and re.fullmatch(r"[A-Za-z][A-Za-z0-9_.-]{0,254}", candidate)
+                        and candidate.casefold() != "default"
                     ):
-                        policy_name = known_name(
-                            policy_target,
-                            "name",
-                            allowed_reference_targets={},
-                        )
-                        policy_path = policy_target.arguments.get("path", "/")
-                        if (
-                            not isinstance(policy_path, str)
-                            or not policy_path.startswith("/")
-                            or (policy_path != "/" and not policy_path.endswith("/"))
-                            or any(
-                                marker in policy_path for marker in ("*", "?", "%{", "${")
-                            )
-                        ):
-                            raise NovaPlanAccessError(
-                                "IAM policy path cannot be safely scoped",
-                                resource_type=policy_target.resource_type,
-                                argument_field="path",
-                            )
-                        if (
-                            isinstance(policy_path, str)
-                            and policy_path.startswith("/")
-                            and (policy_path == "/" or policy_path.endswith("/"))
-                            and not any(marker in policy_path for marker in ("*", "?", "%{", "${"))
-                        ):
-                            policy_arn = (
-                                f"arn:{partition}:iam::{account_id}:policy/"
-                                f"{policy_path.lstrip('/')}{policy_name}"
-                            )
-                elif isinstance(policy_value, str) and re.fullmatch(
-                    rf"arn:{re.escape(partition)}:iam::(?:{account_id}|aws):policy/[A-Za-z0-9/_.+=,@-]+",
-                    policy_value,
-                ):
-                    policy_arn = policy_value
-                if policy_arn is None:
-                    raise NovaPlanAccessError(
-                        "IAM attached policy cannot be safely scoped",
-                        resource_type=kind,
-                        argument_field="policy_arn",
+                        return candidate.lower()
+                    return None
+
+                subnet_group_name = exact_subnet_group_name(name_value)
+                if isinstance(name_value, dict) and name_value.get("kind") == "resource_reference":
+                    target = by_id.get(name_value.get("resource_id"))
+                    declared_outputs = (
+                        {output.name: output.value_type for output in target.outputs}
+                        if target is not None
+                        else {}
                     )
-                resources_by_service["iam-policy"].add(policy_arn)
-        elif kind == "aws_iam_policy":
-            name = known_name(resource, "name", allowed_reference_targets={})
-            path = resource.arguments.get("path", "/")
-            if (
-                not isinstance(path, str)
-                or not path.startswith("/")
-                or (path != "/" and not path.endswith("/"))
-                or any(marker in path for marker in ("*", "?", "%{", "${"))
-            ):
-                raise NovaPlanAccessError(
-                    "IAM policy path cannot be safely scoped",
-                    resource_type=kind,
-                    argument_field="path",
+                    if (
+                        target is not None
+                        and target.resource_type == "aws_db_subnet_group"
+                        and name_value.get("output_name") in {"name", "id"}
+                        and declared_outputs.get(name_value.get("output_name")) == "resource_name"
+                        and name_value.get("value_type") == "resource_name"
+                    ):
+                        subnet_group_name = exact_subnet_group_name(target.arguments.get("name"))
+                if subnet_group_name is None:
+                    raise NovaPlanAccessError(
+                        "RDS subnet-group name cannot be safely scoped",
+                        resource_type=kind,
+                        argument_field="name",
+                    )
+                resources_by_service["rds-subnet-group"].add(
+                    f"arn:{partition}:rds:{region}:{account_id}:subgrp:{subnet_group_name}"
                 )
-            resources_by_service["iam-policy"].add(
-                f"arn:{partition}:iam::{account_id}:policy/{path.lstrip('/')}{name}"
+            elif kind in {"aws_db_instance", "aws_rds_cluster", "aws_rds_cluster_instance"}:
+                field = "cluster_identifier" if kind == "aws_rds_cluster" else "identifier"
+                value = resource.arguments.get(field)
+
+                def exact_rds_identifier(candidate: object) -> str | None:
+                    if (
+                        isinstance(candidate, str)
+                        and re.fullmatch(r"[A-Za-z][A-Za-z0-9-]{0,62}", candidate)
+                        and not candidate.endswith("-")
+                        and "--" not in candidate
+                    ):
+                        return candidate
+                    return None
+
+                identifier = exact_rds_identifier(value)
+                if isinstance(value, dict) and value.get("kind") == "resource_reference":
+                    target = by_id.get(value.get("resource_id"))
+                    expected_type = kind
+                    target_field = field
+                    declared_outputs = (
+                        {output.name: output.value_type for output in target.outputs}
+                        if target is not None
+                        else {}
+                    )
+                    if (
+                        target is not None
+                        and target.resource_type == expected_type
+                        and value.get("output_name") in {target_field, "id"}
+                        and declared_outputs.get(value.get("output_name")) == "resource_name"
+                        and value.get("value_type") == "resource_name"
+                    ):
+                        identifier = exact_rds_identifier(target.arguments.get(target_field))
+                if identifier is None:
+                    raise NovaPlanAccessError(
+                        "RDS identifier cannot be safely scoped",
+                        resource_type=kind,
+                        argument_field=field,
+                    )
+                resource_type = "cluster" if kind == "aws_rds_cluster" else "db"
+                profile = "rds-cluster" if kind == "aws_rds_cluster" else "rds-instance"
+                resources_by_service[profile].add(
+                    f"arn:{partition}:rds:{region}:{account_id}:{resource_type}:{identifier}"
+                )
+            elif kind.startswith("aws_s3_bucket"):
+                bucket = known_name(
+                    resource,
+                    "bucket",
+                    allowed_reference_targets={"aws_s3_bucket": frozenset({"bucket", "id"})},
+                )
+                resources_by_service["s3"].add(f"arn:{partition}:s3:::{bucket}")
+            elif kind == "aws_dynamodb_table" or kind.startswith("aws_dynamodb_table_"):
+                table = known_name(
+                    resource,
+                    "name",
+                    allowed_reference_targets={"aws_dynamodb_table": frozenset({"name", "id"})},
+                )
+                resources_by_service["dynamodb"].add(
+                    f"arn:{partition}:dynamodb:{region}:{account_id}:table/{table}"
+                )
+            elif kind == "aws_sqs_queue" or kind == "aws_sqs_queue_policy":
+                queue = known_name(
+                    resource,
+                    "name" if kind == "aws_sqs_queue" else "queue_url",
+                    allowed_reference_targets={"aws_sqs_queue": frozenset({"name", "id", "url"})},
+                    target_field="name",
+                )
+                queue_resource = (
+                    resource
+                    if kind == "aws_sqs_queue"
+                    else by_id.get(resource.arguments.get("queue_url", {}).get("resource_id"))
+                    if isinstance(resource.arguments.get("queue_url"), dict)
+                    else None
+                )
+                if (
+                    queue_resource is not None
+                    and queue_resource.arguments.get("fifo_queue") is True
+                    and not queue.endswith(".fifo")
+                ):
+                    queue += ".fifo"
+                resources_by_service["sqs"].add(f"arn:{partition}:sqs:{region}:{account_id}:{queue}")
+            elif kind.startswith("aws_lambda_"):
+                function = known_name(
+                    resource,
+                    "function_name",
+                    allowed_reference_targets={
+                        "aws_lambda_function": frozenset({"function_name", "arn"})
+                    },
+                )
+                resources_by_service["lambda"].add(
+                    f"arn:{partition}:lambda:{region}:{account_id}:function:{function}"
+                )
+                if kind == "aws_lambda_event_source_mapping":
+                    resources_by_service["lambda-event-source-mapping"].add(
+                        f"arn:{partition}:lambda:{region}:{account_id}:event-source-mapping:*"
+                    )
+            elif kind == "aws_iam_role":
+                role = known_name(
+                    resource,
+                    "name",
+                    allowed_reference_targets={"aws_iam_role": frozenset({"name", "id"})},
+                )
+                path = resource.arguments.get("path", "/")
+                if (
+                    not isinstance(path, str)
+                    or not path.startswith("/")
+                    or (path != "/" and not path.endswith("/"))
+                    or any(marker in path for marker in ("*", "?", "%{", "${"))
+                ):
+                    raise NovaPlanAccessError(
+                        "IAM role path cannot be safely scoped",
+                        resource_type=kind,
+                        argument_field="path",
+                    )
+                resources_by_service["iam-role"].add(
+                    f"arn:{partition}:iam::{account_id}:role/{path.lstrip('/')}{role}"
+                )
+            elif kind in {"aws_iam_role_policy", "aws_iam_role_policy_attachment"}:
+                if not isinstance(resource.arguments.get("role"), dict):
+                    raise NovaPlanAccessError(
+                        "IAM role references must target a declared role",
+                        resource_type=kind,
+                        argument_field="role",
+                    )
+                role = known_name(
+                    resource,
+                    "role",
+                    allowed_reference_targets={"aws_iam_role": frozenset({"name", "id"})},
+                    target_field="name",
+                )
+                role_value = resource.arguments.get("role")
+                target = (
+                    by_id.get(role_value.get("resource_id")) if isinstance(role_value, dict) else None
+                )
+                path = target.arguments.get("path", "/") if target is not None else "/"
+                if (
+                    not isinstance(path, str)
+                    or not path.startswith("/")
+                    or (path != "/" and not path.endswith("/"))
+                    or any(marker in path for marker in ("*", "?", "%{", "${"))
+                ):
+                    raise NovaPlanAccessError(
+                        "IAM role path cannot be safely scoped",
+                        resource_type=target.resource_type if target is not None else kind,
+                        argument_field="path",
+                    )
+                resources_by_service["iam-role"].add(
+                    f"arn:{partition}:iam::{account_id}:role/{path.lstrip('/')}{role.lstrip('/')}"
+                )
+                if kind == "aws_iam_role_policy_attachment":
+                    policy_value = resource.arguments.get("policy_arn")
+                    policy_arn = None
+                    if (
+                        isinstance(policy_value, dict)
+                        and policy_value.get("kind") == "resource_reference"
+                    ):
+                        policy_target = by_id.get(policy_value.get("resource_id"))
+                        if (
+                            policy_target is not None
+                            and policy_target.resource_type == "aws_iam_policy"
+                        ):
+                            policy_name = known_name(
+                                policy_target,
+                                "name",
+                                allowed_reference_targets={},
+                            )
+                            policy_path = policy_target.arguments.get("path", "/")
+                            if (
+                                not isinstance(policy_path, str)
+                                or not policy_path.startswith("/")
+                                or (policy_path != "/" and not policy_path.endswith("/"))
+                                or any(
+                                    marker in policy_path for marker in ("*", "?", "%{", "${")
+                                )
+                            ):
+                                raise NovaPlanAccessError(
+                                    "IAM policy path cannot be safely scoped",
+                                    resource_type=policy_target.resource_type,
+                                    argument_field="path",
+                                )
+                            if (
+                                isinstance(policy_path, str)
+                                and policy_path.startswith("/")
+                                and (policy_path == "/" or policy_path.endswith("/"))
+                                and not any(marker in policy_path for marker in ("*", "?", "%{", "${"))
+                            ):
+                                policy_arn = (
+                                    f"arn:{partition}:iam::{account_id}:policy/"
+                                    f"{policy_path.lstrip('/')}{policy_name}"
+                                )
+                    elif isinstance(policy_value, str) and re.fullmatch(
+                        rf"arn:{re.escape(partition)}:iam::(?:{account_id}|aws):policy/[A-Za-z0-9/_.+=,@-]+",
+                        policy_value,
+                    ):
+                        policy_arn = policy_value
+                    if policy_arn is None:
+                        raise NovaPlanAccessError(
+                            "IAM attached policy cannot be safely scoped",
+                            resource_type=kind,
+                            argument_field="policy_arn",
+                        )
+                    resources_by_service["iam-policy"].add(policy_arn)
+            elif kind == "aws_iam_policy":
+                name = known_name(resource, "name", allowed_reference_targets={})
+                path = resource.arguments.get("path", "/")
+                if (
+                    not isinstance(path, str)
+                    or not path.startswith("/")
+                    or (path != "/" and not path.endswith("/"))
+                    or any(marker in path for marker in ("*", "?", "%{", "${"))
+                ):
+                    raise NovaPlanAccessError(
+                        "IAM policy path cannot be safely scoped",
+                        resource_type=kind,
+                        argument_field="path",
+                    )
+                resources_by_service["iam-policy"].add(
+                    f"arn:{partition}:iam::{account_id}:policy/{path.lstrip('/')}{name}"
+                )
+        except NovaPlanAccessError as error:
+            resources_by_service.update(scoped_before)
+            code = _PLAN_ACCESS_REPAIR_CODES.get(str(error))
+            if code is None:
+                raise
+            access_findings.append(
+                NovaPlanAccessFinding(
+                    code=code,
+                    message=str(error),
+                    resource_type=error.resource_type,
+                    argument_field=error.argument_field,
+                )
             )
+    access_findings = list(dict.fromkeys(access_findings))[:8]
+    if access_findings:
+        unsupported_types = tuple(
+            sorted(
+                {
+                    resource_type
+                    for finding in access_findings
+                    for resource_type in finding.unsupported_resource_types
+                }
+            )
+        )
+        first_finding = access_findings[0]
+        message = (
+            first_finding.message
+            if len(access_findings) == 1
+            else "proposal contains multiple independently unscopable resources"
+        )
+        raise NovaPlanAccessError(
+            message,
+            unsupported_resource_types=unsupported_types,
+            resource_type=first_finding.resource_type,
+            argument_field=first_finding.argument_field,
+            findings=tuple(access_findings),
+        )
     statements: list[dict[str, object]] = []
     scoped_resources = sorted(
         {resource for values in resources_by_service.values() for resource in values}

@@ -5931,6 +5931,47 @@ def test_fixed_plan_access_profile_feedback_repairs_without_changing_trusted_inp
     assert result.proposal.source_revision == "trusted-access-profile-revision"
 
 
+def test_multiple_plan_access_findings_are_sent_together_with_safe_labels():
+    gateway = SequenceGateway([_valid_proposal, _valid_proposal])
+    validations = iter(
+        [
+            (
+                ProposalValidationFeedback(
+                    "unsafe_resource_scope",
+                    plan_access_resource_type="aws_s3_bucket",
+                    plan_access_argument_field="bucket",
+                ),
+                ProposalValidationFeedback(
+                    "unsafe_resource_reference",
+                    plan_access_resource_type="aws_lambda_function",
+                    plan_access_argument_field="function_name",
+                ),
+            ),
+            None,
+        ]
+    )
+
+    result = NovaTerraformGenerator(gateway=gateway).generate(
+        approved_plan={"target": {"account_id": "123456789012", "region": "us-east-1"}},
+        tenant=scope(),
+        source_revision="trusted-batched-access-findings",
+        proposal_validator=lambda _proposal: next(validations),
+    )
+
+    feedback = gateway.calls[1][1]["validation_feedback"]
+    assert len(feedback) == 2
+    assert [item["plan_access_resource_type"] for item in feedback] == [
+        "aws_s3_bucket",
+        "aws_lambda_function",
+    ]
+    assert [item["plan_access_argument_field"] for item in feedback] == [
+        "bucket",
+        "function_name",
+    ]
+    assert "trusted-batched-access-findings" not in str(feedback)
+    assert result.proposal.source_revision == "trusted-batched-access-findings"
+
+
 def test_iam_role_name_feedback_uses_exact_literal_guidance():
     gateway = SequenceGateway([_valid_proposal, _valid_proposal])
     validations = iter(

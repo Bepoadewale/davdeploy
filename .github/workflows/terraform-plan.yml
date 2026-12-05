@@ -7,9 +7,14 @@ on:
         description: Type PLAN_SERVERLESS_CONTROL_PLANE
         required: true
         type: string
+      canary_run_id:
+        description: Successful same-commit Hosted environment canary run ID
+        required: true
+        type: string
 
 permissions:
   contents: read
+  actions: read
   id-token: write
 
 concurrency:
@@ -65,6 +70,29 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+      - name: Require a successful same-commit environment canary
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANARY_RUN_ID: ${{ inputs.canary_run_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$CANARY_RUN_ID" =~ ^[0-9]+$ ]] || { echo 'Invalid canary run ID' >&2; exit 1; }
+          [[ "$GITHUB_RUN_ATTEMPT" == "1" ]] || { echo 'A protected plan cannot be rerun for this release candidate' >&2; exit 1; }
+          run="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${CANARY_RUN_ID}")"
+          jq -e --arg sha "$GITHUB_SHA" '
+            .head_sha == $sha and
+            .status == "completed" and
+            .conclusion == "success" and
+            (.path | startswith(".github/workflows/hosted-environment-canary.yml"))
+          ' <<<"$run" >/dev/null || { echo 'Canary must pass for this exact commit before planning' >&2; exit 1; }
+          prior_plans="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/terraform-plan.yml/runs?branch=main&per_page=100")"
+          if jq -e --arg sha "$GITHUB_SHA" --arg run_id "$GITHUB_RUN_ID" \
+            'any(.workflow_runs[]; .head_sha == $sha and (.id | tostring) != $run_id)' \
+            <<<"$prior_plans" >/dev/null; then
+            echo 'A protected plan has already been started for this release-candidate commit' >&2
+            exit 1
+          fi
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'

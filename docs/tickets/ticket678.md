@@ -1,0 +1,76 @@
+# ticket678 — Nova blueprint release candidate
+
+PR: https://github.com/Bepoadewale/davdeploy/pull/678
+Branch: `feat/nova-blueprint-rc-678`
+
+## Problem / goal
+
+Nova currently authors Terraform resource graphs directly. Independent wiring mistakes consume multiple model retries, hosted runs, and PRs. Replace resource-by-resource authoring on the hosted customer-plan path with a bounded blueprint choice and typed parameters, then compile the chosen blueprint deterministically. Batch historical failure cases in CI and keep approval, cost, policy, tenant, and apply controls unchanged.
+
+## Current repo state
+
+- `origin/main` is `d2bbc89dd0ed4cac0629b9833b9b3f34a6e3bf37` (PR #677).
+- The latest hosted Nova attempt is v115 and failed `proposal_invalid` before a proposal artifact or customer plan was produced.
+- The latest protected control-plane Terraform plan is run `47509006190`; it failed on Lambda reads. Owner reports AWS Support disabled Lambda, Bedrock, and other services pending an open case. No further protected plan or Bedrock invocation is authorized until a read-only environment canary succeeds.
+- `NovaTerraformGenerator.generate` asks the model for individual `resources[*]` and current plan-access validation feedback is singular.
+
+## Research / references used
+
+- `apps/api/src/davdeploy/terraform_generation.py` — current resource-level schema, retries, sanitization, and repair feedback.
+- `apps/api/src/davdeploy/generated_deployment_contract.py` — typed proposal, resource graph, secret and health constraints.
+- `apps/api/src/davdeploy/nova_plan_access.py` — fixed plan permission profile and resource scoping.
+- `apps/api/src/davdeploy/generated_plan_policy.py` — the exact-plan policy requires a source-bound Lambda ZIP path, hash, and complete known configuration; these must remain bound when a blueprint renders the graph.
+- `apps/api/src/davdeploy/cloud_execution.py` — the registered CodeBuild renderer selects one module instance per run. A blueprint cannot assume that several existing module roots can be composed into one saved plan without extending this contract.
+- `docs/product/COMPOSED_EXECUTION_GOAL.md` and `/Users/adewale/Projects/DAVDEPLOY_NOVA_SESSION_PROMPT.md` — first workload requirements and acceptance boundary.
+- Owner's 2026-12-05 release-candidate advice in conversation.
+
+## Implementation constraint discovered
+
+The blueprint compiler must feed the existing generated-proposal, source-bound Lambda artifact, cost, policy, saved-plan, and approval pipeline. The separate module CodeBuild path currently dispatches one module instance per run, so using it as if it already produced one composed reviewable plan would skip or weaken the required hosted plan gate. The blueprint work must either render a full typed graph into the current generated-plan path or make a reviewed extension to the plan-input contract before changing dispatch.
+
+## Work planned for the PR
+
+- Add vetted serverless API/data/async blueprint definitions. Nova chooses a blueprint and fills bounded typed workload parameters and rationale; trusted code renders all resource references, IAM wiring, secret locations, and security settings.
+- Route the hosted customer-plan generation path through blueprint selection and the existing strict proposal, pricing, policy, and saved-plan pipeline.
+- Add 5–10 representative replay fixtures, including historical hosted failures, and run deterministic blueprint compilation, typed validation, plan-access validation, and `terraform validate` in GitHub CI. Add a separate opt-in live Nova benchmark for after AWS service access returns; do not invoke Bedrock while the account restriction is active.
+- Return all independent allowlisted validator findings in one bounded feedback set per model attempt, within the existing five-attempt and time limits.
+- Add an environment canary for Lambda, Bedrock model availability, S3, and KMS reads; require a successful same-commit canary before a protected Terraform plan.
+- Document the release-candidate loop: batch findings, keep one RC evidence log, do not issue a PR for an isolated finding, stop after three PRs without a new hosted gate, and track the furthest hosted workload gate.
+
+## Acceptance criteria
+
+- [ ] Hosted generation asks Nova for a blueprint and typed parameters, not Terraform resource-by-resource wiring.
+- [ ] Blueprint compiler produces a complete, deterministic graph for the first synthetic API/storage/database/async workload; all security wiring is trusted code.
+- [ ] At least five representative fixture scenarios, including prior failure classes, pass the deterministic validator and Terraform validation in CI.
+- [x] Up to eight independent plan-access findings are collected and returned in one sanitized feedback set; final schema/security validation remains strict.
+- [x] Read-only environment canary reports fixed safe service statuses; at most one protected control-plane plan can start per commit, and it requires a successful canary for that same commit.
+- [x] Release-candidate instructions and one evidence log replace per-finding PR churn; draft PRs skip the full CI matrix until the candidate is ready.
+- [x] No customer approval, workload execution, apply, or destroy has been performed in this PR.
+
+## Acceptance status
+
+- [ ] Implementation complete.
+- [ ] PR-head GitHub CI passes on the final candidate commit.
+- [ ] Merged-main CI passes.
+- [ ] Protected plan is deferred until AWS Support restores the account services and the same-commit canary passes.
+
+## Tests / validation performed
+
+- No local test suites will be run. GitHub CI is the validation path.
+- `git diff --check` — pending for the complete RC.
+- GitHub CI and generated Terraform validation — pending implementation.
+- The canary has not been run; AWS services remain restricted per owner report.
+
+## Evidence files produced
+
+- `docs/tickets/ticket678.md`
+- `docs/test/test678.md` — the single RC evidence log; no customer workload has been run.
+- Private ledger: `/Users/adewale/Projects/DAVDEPLOY_NOVA_GOAL_STATUS.md`
+
+## Boundaries
+
+No credentials, customer data, AWS resource mutations, approval decisions, apply, or destroy. Blueprint output remains untrusted until typed validation, exact policy/cost evaluation, saved-plan review, and customer approval. The existing protected apply boundary is unchanged.
+
+## Follow-up work
+
+After AWS Support restores Lambda, Bedrock, and related service access, run the read-only environment canary, one protected plan for the RC, then one hosted blueprint workload request. Continue from its furthest newly achieved acceptance gate.

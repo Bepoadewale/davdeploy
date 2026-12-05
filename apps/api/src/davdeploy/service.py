@@ -230,11 +230,21 @@ def _model_evidence_summary(evidence: EvidenceRef) -> dict[str, Any]:
 
 def _nova_plan_access_repair_code(
     proposal: GeneratedDeploymentProposal, *, account_id: str, region: str
-) -> str | ProposalValidationFeedback | None:
+) -> str | ProposalValidationFeedback | tuple[ProposalValidationFeedback, ...] | None:
     """Classify model-correctable profile failures without retaining raw details."""
     try:
         build_nova_plan_access_policy(proposal, account_id=account_id, region=region)
     except NovaPlanAccessError as error:
+        if error.findings:
+            return tuple(
+                ProposalValidationFeedback(
+                    code=finding.code,
+                    unsupported_resource_types=finding.unsupported_resource_types,
+                    plan_access_resource_type=finding.resource_type,
+                    plan_access_argument_field=finding.argument_field,
+                )
+                for finding in error.findings
+            )
         code = nova_plan_access_repair_code(error)
         if code is None:
             raise ValueError("trusted plan access validation failed") from None
