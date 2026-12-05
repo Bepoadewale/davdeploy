@@ -18,7 +18,7 @@ None by this PR. Protected plan `47490797618` uploaded the normal immutable cont
 - The preflight captures CLI stderr in an ephemeral, EXIT-cleaned file and maps only known AWS error codes to fixed labels.
 - It classifies the caller ARN as `expected_plan_role` or `unexpected_role` without printing the ARN.
 - Regression tests cover `AccessDeniedException`, not-found, unknown errors, expected/unexpected roles, and output suppression.
-- Implementation-head GitHub Actions run `47491528891` passed all eight PR checks. Python ran `make lint && make test && .venv/bin/pip-audit`: Ruff passed, 2,364 tests passed with one Starlette deprecation warning, no known vulnerabilities, and the private `davdeploy` package could not be audited because it is not on PyPI. Cloud-contracts and GitHub-hosted integration passed.
+- Implementation-head GitHub Actions run `47491528891` passed all eight PR checks. The final evidence-head `c86da4c536e003f12663cb78d002cddb003a04cd` also passed all eight in `47492150593`. Python ran `make lint && make test && .venv/bin/pip-audit`: Ruff passed, 2,364 tests passed with one Starlette deprecation warning, no known vulnerabilities, and the private `davdeploy` package could not be audited because it is not on PyPI. Cloud-contracts and GitHub-hosted integration passed.
 - No local test suites have been run.
 
 ## Observed result
