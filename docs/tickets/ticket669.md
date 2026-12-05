@@ -1,0 +1,50 @@
+# ticket669 — classify protected Terraform plan failures safely
+
+## Goal
+
+Make the protected serverless control-plane plan workflow report a useful, fixed diagnostic category when `terraform plan` fails, without exposing raw Terraform/provider output, resource values, credentials, or state data.
+
+## Current repository state
+
+PR #668 merged as `d6412eb99fb0a60833464a816e909dda2b1bd530`. Final PR-head and merged-main CI passed. Its protected v116 Terraform plan run `47473288105` failed during `terraform plan`; the workflow intentionally suppressed raw stdout/stderr, leaving only a generic message. No apply ran. Read-only CloudTrail showed normal refresh calls and expected absent optional S3 configuration events, with no authorization denial. The specific Terraform failure remains unknown.
+
+## Research and references
+
+- `.github/workflows/terraform-plan.yml`, step `Initialize and create saved plan`.
+- `scripts/summarize_terraform_plan.py` demonstrates the repository's fail-closed summary approach.
+- Failed workflow `47473288105`; sanitized CloudTrail event review around 2026-12-05 03:27 UTC.
+
+## Work
+
+- Add a deterministic allowlist classifier for common Terraform/AWS failure families.
+- Capture the failing plan's stderr only in the ephemeral runner filesystem, print only fixed category labels, and remove the file on exit.
+- Add unit coverage proving representative families classify correctly and raw diagnostic text, including secret-like markers, never appears in output.
+- Run required GitHub CI; do not run local test suites or another customer hosted request in this PR.
+- After merge, rerun the protected control-plane plan on the exact main SHA. Review its full action summary before any apply.
+
+## Acceptance criteria
+
+- [ ] Protected plan failures emit only one or more fixed, allowlisted category names plus an explicit unknown category.
+- [ ] Raw diagnostics are never printed, uploaded, or retained as a workflow artifact; the temporary file is removed on success and failure.
+- [ ] CI covers classification and verifies input diagnostic text is absent from output.
+- [ ] PR-head and merged-main CI pass; exact run IDs and outcomes are recorded.
+- [ ] A subsequent protected plan yields an inspectable result or actionable safe category; no apply starts unless the plan is successful and reviewed.
+
+## Validation
+
+- Local test suites: intentionally not run for the active Nova hosted acceptance goal.
+- `git diff --check`: pending implementation.
+- GitHub Actions CI: pending.
+
+## Evidence
+
+- `docs/test/test669.md`
+- Private incident and goal ledger: `/Users/adewale/Projects/DAVDEPLOY_NOVA_GOAL_STATUS.md`
+
+## Boundaries
+
+No customer hosted request, approval, workload execution, Terraform apply, or destroy is part of this diagnostic change. The Terraform plan workflow may read existing control-plane state and create encrypted release/plan artifacts only through its existing protected path.
+
+## Follow-up
+
+After CI and merge, run the protected plan for the exact merged SHA, inspect exact action counts and scope, then use the established exact-saved-plan apply path only if the plan is complete and safe.
