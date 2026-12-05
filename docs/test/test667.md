@@ -18,7 +18,8 @@ The prior v114 request failed before artifact or plan creation. No customer work
 - Protected v114 Terraform plan/apply workflow runs `47462826134` / `47463434488` completed for merge SHA `f4de5d0ea5f656757f05dfee8dc6ea3c6a55a543`; exact saved plan was applied.
 - Local test suites are intentionally not run for this hosted acceptance goal.
 - Bootstrap CI run `47464962450` found the required `Commit:` marker missing from this evidence file; added the implementation SHA in commit `6627b75a`.
-- CI runs `47465249245` and `47465379730` each passed documentation conventions on the latest run but failed Python and local E2E on two stale v112 test expectations after the prompt version bump. Both test expectations have been updated to v113; fresh exact-head CI is pending.
+- CI runs `47465249245` and `47465379730` failed Python and local E2E on two stale v112 test expectations after the prompt version bump. Both test expectations were updated to v113.
+- Final PR-head CI run `47466138307` passed all eight jobs on `fd36bd5b12f84de6828f0cba1a940a43c03f8052`: Python 2,350 passed with one Starlette deprecation warning; pip-audit found no known vulnerabilities (private package unavailable on PyPI); local E2E and cloud contracts passed.
 
 ## Observed result
 

@@ -36,7 +36,7 @@ The v115 draft implementation replaces the one-line duplicate-address repair wit
 
 ## Acceptance status
 
-Implementation and focused sanitizer regression are complete. `git diff --check` passed. CI run `47465379730` caught two stale v112 test expectations; the two corresponding assertions are corrected. A fresh exact-head CI run is pending, as are protected release, post-release preflight, and one v115 hosted request.
+Implementation and focused sanitizer regression are complete. Final PR-head CI run `47466138307` passed all eight jobs on `fd36bd5b12f84de6828f0cba1a940a43c03f8052`; Python reported 2,350 passed and one Starlette deprecation warning, and pip-audit found no known vulnerabilities (the private package is not on PyPI). The bootstrap marker and stale v112 test failures were corrected and recorded. Protected release, post-release preflight, and one v115 hosted request remain pending.
 
 ## Tests / validation performed
 
@@ -45,7 +45,7 @@ Implementation and focused sanitizer regression are complete. `git diff --check`
 - Focused test `test_duplicate_terraform_address_feedback_gives_safe_unique_name_repair` added; local test suites are intentionally not run.
 - Bootstrap CI `47464962450` failed docs conventions because the initial `test667.md` lacked the required `Commit:` marker; added it in `6627b75a`.
 - CI `47465249245` and `47465379730` each found two tests hardcoded to prompt v112 after the intended v113 bump: the usage-record filter raised `KeyError: model_calls`, and the safe-diagnostics comparison expected v112. Updated both tests to v113.
-- GitHub CI outcomes will be recorded before the PR is marked ready.
+- Final PR-head CI `47466138307` — all eight jobs passed on exact head `fd36bd5b12f84de6828f0cba1a940a43c03f8052`; Python reported 2,350 passed and one Starlette deprecation warning; pip-audit found no known vulnerabilities, with private `davdeploy` not present on PyPI. E2E and cloud contracts passed.
 
 ## Evidence files produced
 
