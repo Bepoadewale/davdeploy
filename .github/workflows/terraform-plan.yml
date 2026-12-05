@@ -120,6 +120,24 @@ jobs:
           worker:davdeploy-worker
           FUNCTIONS
 
+          iam_simulation_error="$(mktemp)"
+          trap 'rm -f "${lambda_cli_error}" "${iam_simulation_error}"' EXIT
+          if iam_simulation="$(aws iam simulate-principal-policy \
+            --policy-source-arn "arn:aws:iam::${EXPECTED_AWS_ACCOUNT_ID}:role/davdeploy-terraform-plan-github" \
+            --action-names lambda:GetFunction lambda:GetFunctionConfiguration \
+            --resource-arns \
+              "arn:aws:lambda:${AWS_REGION}:${EXPECTED_AWS_ACCOUNT_ID}:function:davdeploy-api" \
+              "arn:aws:lambda:${AWS_REGION}:${EXPECTED_AWS_ACCOUNT_ID}:function:davdeploy-cognito-email-sender" \
+              "arn:aws:lambda:${AWS_REGION}:${EXPECTED_AWS_ACCOUNT_ID}:function:davdeploy-cognito-link" \
+              "arn:aws:lambda:${AWS_REGION}:${EXPECTED_AWS_ACCOUNT_ID}:function:davdeploy-migrate" \
+              "arn:aws:lambda:${AWS_REGION}:${EXPECTED_AWS_ACCOUNT_ID}:function:davdeploy-policy" \
+              "arn:aws:lambda:${AWS_REGION}:${EXPECTED_AWS_ACCOUNT_ID}:function:davdeploy-worker" \
+            --output json 2>"${iam_simulation_error}")"; then
+            printf '%s\n' "${iam_simulation}" | python scripts/summarize_plan_role_iam_simulation.py "${EXPECTED_AWS_ACCOUNT_ID}" "${AWS_REGION}"
+          else
+            python scripts/summarize_plan_role_iam_simulation.py --error <"${iam_simulation_error}"
+          fi
+
       - name: Build and publish immutable Lambda package
         id: release
         shell: bash
