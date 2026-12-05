@@ -19,6 +19,7 @@ None. No AWS resource was created by this release candidate so far.
 - Hosted AWS environment canary workflow added but not run; deferred until AWS Support restores account services
 - Protected Terraform plan now requires a successful canary run for the same commit
 - Protected Terraform plan rejects reruns and a second plan run for the same candidate commit
+- Added regression coverage for batched independent plan-access findings and one-attempt model feedback; not run locally, awaiting the final RC GitHub CI run
 
 ## Observed result
 

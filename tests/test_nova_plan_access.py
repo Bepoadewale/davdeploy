@@ -135,6 +135,32 @@ def test_session_policy_is_read_only_proposal_scoped_and_bounded():
     assert "arn:aws:rds:us-east-1:123456789012:subgrp:app-db-subnets" in allow["Resource"]
 
 
+def test_plan_access_batches_independent_resource_scoping_findings():
+    with pytest.raises(NovaPlanAccessError) as error:
+        build_nova_plan_access_policy(
+            proposal(
+                resource("storage", "aws_s3_bucket", {}),
+                resource("database", "aws_dynamodb_table", {}),
+            ),
+            account_id=ACCOUNT_ID,
+            region=REGION,
+        )
+
+    assert len(error.value.findings) == 2
+    assert [finding.code for finding in error.value.findings] == [
+        "unsafe_resource_scope",
+        "unsafe_resource_scope",
+    ]
+    assert [finding.resource_type for finding in error.value.findings] == [
+        "aws_s3_bucket",
+        "aws_dynamodb_table",
+    ]
+    assert [finding.argument_field for finding in error.value.findings] == [
+        "bucket",
+        "name",
+    ]
+
+
 def test_fixed_role_action_patterns_cover_provider_reads_without_data_actions():
     assert all(action in PLAN_ROLE_READ_ACTIONS for action in PLAN_NETWORK_METADATA_ACTIONS)
     for actions in PLAN_SCOPED_READ_ACTIONS.values():

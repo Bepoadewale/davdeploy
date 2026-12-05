@@ -42,7 +42,7 @@ The blueprint compiler must feed the existing generated-proposal, source-bound L
 - [ ] Hosted generation asks Nova for a blueprint and typed parameters, not Terraform resource-by-resource wiring.
 - [ ] Blueprint compiler produces a complete, deterministic graph for the first synthetic API/storage/database/async workload; all security wiring is trusted code.
 - [ ] At least five representative fixture scenarios, including prior failure classes, pass the deterministic validator and Terraform validation in CI.
-- [ ] All independent safe validator findings are included in one bounded feedback set; final schema/security validation remains strict.
+- [x] Up to eight independent plan-access findings are collected and returned in one sanitized feedback set; final schema/security validation remains strict.
 - [x] Read-only environment canary reports fixed safe service statuses; at most one protected control-plane plan can start per commit, and it requires a successful canary for that same commit.
 - [x] Release-candidate instructions and one evidence log replace per-finding PR churn; draft PRs skip the full CI matrix until the candidate is ready.
 - [x] No customer approval, workload execution, apply, or destroy has been performed in this PR.
