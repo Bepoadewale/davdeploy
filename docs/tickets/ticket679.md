@@ -1,6 +1,6 @@
 # ticket679
 
-PR: #679 (draft)
+PR: https://github.com/Bepoadewale/davdeploy/pull/679
 Branch: `fix/aurora-idle-session-679`
 
 ## Problem / goal
@@ -9,7 +9,7 @@ Allow the production Aurora Serverless v2 control-plane cluster to reach zero ca
 
 ## Current repo state
 
-`infrastructure/terraform/serverless-control-plane/main.tf` defines the control-plane Aurora PostgreSQL cluster and enables auto-pause when `aurora_min_capacity` is zero. It does not define a custom cluster parameter group or an idle-session timeout. The engine version variable defaults to Aurora PostgreSQL 16.15.
+`infrastructure/terraform/serverless-control-plane/main.tf` defines the control-plane Aurora PostgreSQL cluster and enables auto-pause when `aurora_min_capacity` is zero. It did not define a custom cluster parameter group or an idle-session timeout. The engine version variable defaults to Aurora PostgreSQL 16.15.
 
 ## Research / references used
 
@@ -26,19 +26,21 @@ Allow the production Aurora Serverless v2 control-plane cluster to reach zero ca
 
 ## Acceptance criteria
 
-- [ ] The parameter group family follows the configured Aurora PostgreSQL major version.
-- [ ] The cluster parameter group sets `idle_session_timeout` to 900000 ms.
-- [ ] The auto-pausing control-plane cluster is associated with that parameter group.
+- [x] The parameter group family follows the configured Aurora PostgreSQL major version.
+- [x] The cluster parameter group sets `idle_session_timeout` to 900000 ms.
+- [x] The auto-pausing control-plane cluster is associated with that parameter group.
 - [ ] GitHub CI validates the Terraform change.
-- [ ] No AWS apply or customer workload run occurs in this PR.
+- [x] No AWS apply or customer workload run occurs in this PR.
 
 ## Acceptance status
 
-Not yet met; implementation and GitHub CI are pending.
+Partially met. Terraform implementation is complete; required GitHub CI is pending.
 
 ## Tests / validation performed
 
 - No local tests run, per the project owner's instruction to use hosted CI instead.
+- `git diff --check` — passed.
+- GitHub Actions PR checks — pending.
 
 ## Evidence files produced
 

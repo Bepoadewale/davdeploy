@@ -60,6 +60,19 @@ resource "aws_db_subnet_group" "control_plane" {
   tags       = local.common_tags
 }
 
+resource "aws_rds_cluster_parameter_group" "control_plane" {
+  name        = "${local.name}-aurora-postgresql${split(".", var.aurora_engine_version)[0]}"
+  family      = "aurora-postgresql${split(".", var.aurora_engine_version)[0]}"
+  description = "Aurora PostgreSQL parameters for the DavDeploy control plane"
+  tags        = local.common_tags
+
+  parameter {
+    name         = "idle_session_timeout"
+    value        = "900000"
+    apply_method = "immediate"
+  }
+}
+
 resource "aws_security_group" "database" {
   name        = "${local.name}-database"
   description = "Aurora has no network clients; application access uses the Data API"
@@ -77,6 +90,7 @@ resource "aws_rds_cluster" "control_plane" {
   manage_master_user_password     = true
   enable_http_endpoint            = true
   db_subnet_group_name            = aws_db_subnet_group.control_plane.name
+  db_cluster_parameter_group_name = aws_rds_cluster_parameter_group.control_plane.name
   vpc_security_group_ids          = [aws_security_group.database.id]
   backup_retention_period         = 7
   preferred_backup_window         = "03:00-04:00"
