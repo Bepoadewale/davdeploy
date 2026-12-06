@@ -29,18 +29,18 @@ Allow the production Aurora Serverless v2 control-plane cluster to reach zero ca
 - [x] The parameter group family follows the configured Aurora PostgreSQL major version.
 - [x] The cluster parameter group sets `idle_session_timeout` to 900000 ms.
 - [x] The auto-pausing control-plane cluster is associated with that parameter group.
-- [ ] GitHub CI validates the Terraform change.
+- [x] GitHub CI validates the Terraform change.
 - [x] No AWS apply or customer workload run occurs in this PR.
 
 ## Acceptance status
 
-Partially met. Terraform implementation is complete; required GitHub CI is pending.
+Met. All acceptance criteria are satisfied. The Terraform implementation is complete, and the required GitHub CI run passed.
 
 ## Tests / validation performed
 
 - No local tests run, per the project owner's instruction to use hosted CI instead.
 - `git diff --check` — passed.
-- GitHub Actions PR checks — pending.
+- GitHub Actions run [47656978677](https://github.com/Bepoadewale/davdeploy/actions/runs/47656978677) — all eight jobs passed, including Terraform/OpenTofu validation and formatting, TFLint, Checkov, repository tests, and documentation conventions.
 
 ## Evidence files produced
 
