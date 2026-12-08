@@ -27,6 +27,13 @@ class _RejectRedirects(HTTPRedirectHandler):
         return None
 
 
+def _signed_body(body: object) -> bytes:
+    """Return the SigV4-signed request body, which these clients always build as bytes."""
+    if not isinstance(body, bytes):
+        raise TerraformStateBootstrapError("signed request body must be bytes")
+    return body
+
+
 def _open_without_redirects(request: Request, *, timeout: int):
     return build_opener(_RejectRedirects()).open(request, timeout=timeout)
 
@@ -120,7 +127,7 @@ def request_terraform_http_backend(
     prepared = aws_request.prepare()
     request = Request(
         prepared.url,
-        data=prepared.body,
+        data=_signed_body(prepared.body),
         headers=dict(prepared.headers.items()),
         method=prepared.method,
     )
@@ -181,6 +188,8 @@ def _validate_backend_document(
         raise TerraformStateBootstrapError("short-lived state credentials are invalid")
     expires_value = document.get("expires_at")
     try:
+        if not isinstance(expires_value, str):
+            raise TypeError
         expires_at = datetime.fromisoformat(expires_value)
         if expires_at.tzinfo is None:
             raise ValueError
@@ -192,9 +201,9 @@ def _validate_backend_document(
     return TerraformHTTPBackend(
         state_id=state_id,
         scope_sha256=scope_sha256,
-        address=address,
-        lock_address=lock_address,
-        unlock_address=unlock_address,
+        address=expected_address,
+        lock_address=f"{expected_address}/lock",
+        unlock_address=f"{expected_address}/unlock",
         username=username,
         password=password,
         expires_at=expires_at,

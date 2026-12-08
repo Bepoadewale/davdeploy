@@ -8,6 +8,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -57,6 +58,13 @@ class _RejectRedirects(HTTPRedirectHandler):
         return None
 
 
+def _signed_body(body: object) -> bytes:
+    """Return the SigV4-signed request body, which these clients always build as bytes."""
+    if not isinstance(body, bytes):
+        raise NovaPlanCredentialError("signed request body must be bytes")
+    return body
+
+
 def _open_without_redirects(request: Request, *, timeout: int):
     return build_opener(_RejectRedirects()).open(request, timeout=timeout)
 
@@ -71,7 +79,7 @@ def request_nova_plan_credentials(
     expected_policy_version: str,
     expected_policy_sha256: str,
     credentials,
-    opener: Callable[..., object] = _open_without_redirects,
+    opener: Callable[..., Any] = _open_without_redirects,
     sleeper: Callable[[float], None] = time.sleep,
 ) -> NovaPlanRoleCredentials:
     """Request one exact customer role session from the authenticated API."""
@@ -119,7 +127,7 @@ def request_nova_plan_credentials(
     prepared = aws_request.prepare()
     request = Request(
         prepared.url,
-        data=prepared.body,
+        data=_signed_body(prepared.body),
         headers=dict(prepared.headers.items()),
         method=prepared.method,
     )
@@ -213,7 +221,10 @@ def _validate_credentials_document(
     ):
         raise NovaPlanCredentialError("temporary Nova plan credentials are malformed")
     try:
-        expires_at = datetime.fromisoformat(credentials.get("expires_at"))
+        expires_value = credentials.get("expires_at")
+        if not isinstance(expires_value, str):
+            raise TypeError
+        expires_at = datetime.fromisoformat(expires_value)
         if expires_at.tzinfo is None:
             raise ValueError
     except (AttributeError, TypeError, ValueError):
