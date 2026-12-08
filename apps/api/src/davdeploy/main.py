@@ -109,6 +109,7 @@ from davdeploy.security import (
     IdentityClaims,
     Principal,
     issue_local_token,
+    require_local_fixture_auth,
     verify_identity_token,
     verify_token,
 )
@@ -1736,9 +1737,11 @@ def edit_team_blog_post(
 
 @app.post("/api/v1/auth/local-login")
 def local_login(request: LocalLoginRequest):
-    """Local fixture only. Production uses a trusted external OIDC issuer."""
-    if os.getenv("DAVDEPLOY_HOSTED_MODE", "false").lower() == "true":
-        raise HTTPException(404, "local fixture login is disabled in hosted mode")
+    """Local fixture only, and only when DAVDEPLOY_LOCAL_FIXTURE_AUTH=true outside hosted mode.
+
+    Production uses a trusted external OIDC issuer.
+    """
+    require_local_fixture_auth()
     return {
         "access_token": issue_local_token(request.username),
         "token_type": "bearer",

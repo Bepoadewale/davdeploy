@@ -2,6 +2,8 @@
 
 Local V1 uses a signed development token. Production uses the `JwksIdentityVerifier` interface with a trusted issuer, exact issuer/audience checks and JWKS signature verification.
 
+Local fixture identities are off by default. The `/api/v1/auth/local-login` endpoint, the local token issuer and the local token verifier work only when `DAVDEPLOY_LOCAL_FIXTURE_AUTH=true` and hosted mode is off. Docker Compose and the test suite set it; deployed environments must not. With neither OIDC settings nor the opt-in, every authenticated request fails with `503`, and `scripts/validate_environment.py` rejects the opt-in in hosted mode.
+
 The static browser client is owned by the private
 `Bepoadewale/davdeploy-frontend` repository. Its OIDC client lists only the
 exact redirect and logout URLs for `https://davdeploy.tech`. The same exact

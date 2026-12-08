@@ -27,6 +27,8 @@ def main() -> int:
             errors.append(f"hosted mode requires an HTTPS {name}")
     if hosted and os.getenv("DAVDEPLOY_LOCAL_SIGNING_KEY"):
         errors.append("hosted mode must not use DAVDEPLOY_LOCAL_SIGNING_KEY")
+    if hosted and os.getenv("DAVDEPLOY_LOCAL_FIXTURE_AUTH", "false").lower() == "true":
+        errors.append("hosted mode must not enable DAVDEPLOY_LOCAL_FIXTURE_AUTH")
     errors.extend(ProviderConfiguration.from_environment().validation_errors(hosted=hosted))
     if errors:
         print("Environment validation failed:")

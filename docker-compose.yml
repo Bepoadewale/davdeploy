@@ -33,6 +33,7 @@ services:
     command: ["uvicorn", "davdeploy.main:app", "--host", "0.0.0.0", "--port", "8080"]
     environment:
       DAVDEPLOY_DATABASE_URL: postgresql+psycopg://davdeploy:davdeploy@postgres:5432/davdeploy
+      DAVDEPLOY_LOCAL_FIXTURE_AUTH: "true"
       DAVDEPLOY_OPA_URL: http://opa:8181/v1/data/davdeploy/decision
       DAVDEPLOY_EXECUTOR_URL: http://fixture-executor:8090
       DAVDEPLOY_LOCAL_SIGNING_KEY: local-compose-fixture-signing-key-at-least-32-bytes
@@ -60,6 +61,7 @@ services:
     command: ["python", "-m", "davdeploy.worker"]
     environment:
       DAVDEPLOY_DATABASE_URL: postgresql+psycopg://davdeploy:davdeploy@postgres:5432/davdeploy
+      DAVDEPLOY_LOCAL_FIXTURE_AUTH: "true"
       DAVDEPLOY_OPA_URL: http://opa:8181/v1/data/davdeploy/decision
       DAVDEPLOY_EXECUTOR_URL: http://fixture-executor:8090
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318

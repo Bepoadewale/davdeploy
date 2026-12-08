@@ -2077,7 +2077,7 @@
     },
     "/api/v1/auth/local-login": {
       "post": {
-        "description": "Local fixture only. Production uses a trusted external OIDC issuer.",
+        "description": "Local fixture only, and only when DAVDEPLOY_LOCAL_FIXTURE_AUTH=true outside hosted mode.\n\nProduction uses a trusted external OIDC issuer.",
         "operationId": "local_login_api_v1_auth_local_login_post",
         "requestBody": {
           "content": {
