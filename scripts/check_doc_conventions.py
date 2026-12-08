@@ -10,6 +10,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 TICKETS = ROOT / "docs" / "tickets"
 TESTS = ROOT / "docs" / "test"
+DEPENDABOT = "dependabot[bot]"
 
 
 def fail(message: str) -> None:
@@ -19,6 +20,11 @@ def fail(message: str) -> None:
 
 def read(path: Path) -> str:
     return path.read_text(encoding="utf-8")
+
+
+def is_dependabot_pr() -> bool:
+    """Dependency-update PRs from Dependabot cannot write tickets; humans still review them."""
+    return os.getenv("PR_AUTHOR") == DEPENDABOT
 
 
 def validate_ticket_files() -> None:
@@ -61,6 +67,9 @@ def validate_ticket_files() -> None:
 
     github_pr_number = os.getenv("GITHUB_PR_NUMBER") or os.getenv("PR_NUMBER")
     github_event_name = os.getenv("GITHUB_EVENT_NAME")
+    if is_dependabot_pr():
+        print("Dependabot update PR: per-PR ticket not required.")
+        return
     if github_event_name == "pull_request" and github_pr_number:
         expected = TICKETS / f"ticket{github_pr_number}.md"
         if not expected.is_file():

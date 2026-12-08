@@ -40,7 +40,7 @@ Build and maintain **davdeploy**, the private commercial product. Use plain Engl
 
 ## PR tickets
 
-- Every PR must have a PR-numbered ticket file under `docs/tickets/`.
+- Every PR must have a PR-numbered ticket file under `docs/tickets/`. The only exception is a Dependabot dependency-update PR, which CI identifies by its `dependabot[bot]` author; it still needs green checks and owner review before merge.
 - Use the GitHub PR number as the filename: PR #42 uses `ticket42.md`, PR #43 uses `ticket43.md`, and so on.
 - Create the ticket file before implementation work starts whenever the PR number is already known. If the PR does not exist yet, create the branch, open a draft PR early to get the number, then add the matching ticket before substantive implementation.
 - Do not overwrite, rename, or renumber older tickets.

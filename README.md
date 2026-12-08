@@ -33,6 +33,11 @@ The local administrator experience includes filtered queues for pending, approve
 
 ## Local development (optional)
 
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/) first. `make install`
+builds `.venv` from `uv.lock`, so local, CI, Docker and Lambda builds use the same
+hash-checked dependency versions. To change a dependency, edit `pyproject.toml` and run
+`uv lock`; `make audit` checks the locked versions for known vulnerabilities.
+
 ```bash
 make help
 make install
