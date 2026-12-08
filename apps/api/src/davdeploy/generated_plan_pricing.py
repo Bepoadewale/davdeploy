@@ -13,7 +13,7 @@ import json
 import re
 import threading
 import time
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal, InvalidOperation
 from enum import StrEnum
@@ -1503,26 +1503,248 @@ def evaluate_generated_plan_pricing(
     resources = _planned_managed_resources(document)
     changes = _changes_by_address(document)
     transitions, transition_findings = _classify_aws_transitions(resources, changes)
-    pricing_catalog = catalog
     lines: list[PlanCostLine] = []
     findings: list[PlanPricingFinding] = list(transition_findings)
-    unavailable = False
-    s3_buckets: list[dict[str, Any]] = []
-    sqs_queues: list[dict[str, Any]] = []
-    rds_instances: list[dict[str, Any]] = []
-    aurora_clusters: list[dict[str, Any]] = []
-    aurora_instances: list[dict[str, Any]] = []
-    dynamodb_tables: list[dict[str, Any]] = []
-    nat_gateways: list[dict[str, Any]] = []
-    elastic_ips: list[dict[str, Any]] = []
-    interface_vpc_endpoints: list[dict[str, Any]] = []
-    planned_subnets: list[dict[str, Any]] = []
-    lambda_functions: list[dict[str, Any]] = []
-    http_apis: list[dict[str, Any]] = []
-    lambda_log_groups: list[dict[str, Any]] = []
-    ecr_repositories: list[dict[str, Any]] = []
-    ecs_express_services: list[dict[str, Any]] = []
-    priced_ecr_addresses: set[str] = set()
+    run = _PricingRun(lines=lines, findings=findings, catalog=catalog)
+    groups = _PlanResourceGroups()
+    _group_priced_resources(
+        run,
+        groups,
+        changes=changes,
+        region=region,
+        resources=resources,
+    )
+
+    ecs_express_shape_valid = False
+    if groups.ecs_express_services:
+        ecs_express_shape_valid = _validate_ecs_express_pricing_shape(
+            document,
+            resources,
+            groups.ecs_express_services,
+            groups.ecr_repositories,
+            groups.lambda_log_groups,
+            region,
+        )
+
+    ecr_usage_document = trusted_context.ecr_usage_assumptions
+    _price_ecr_repositories(
+        run,
+        ecr_repositories=groups.ecr_repositories,
+        ecr_usage_document=ecr_usage_document,
+        ecs_express_shape_valid=ecs_express_shape_valid,
+        priced_ecr_addresses=groups.priced_ecr_addresses,
+        region=region,
+    )
+
+    ecs_express_usage_document = trusted_context.ecs_express_usage_assumptions
+    _price_ecs_express_services(
+        run,
+        ecs_express_services=groups.ecs_express_services,
+        ecs_express_shape_valid=ecs_express_shape_valid,
+        ecs_express_usage_document=ecs_express_usage_document,
+        region=region,
+    )
+
+    _price_batch(
+        run,
+        changes=changes,
+        ecr_repositories=groups.ecr_repositories,
+        ecs_express_shape_valid=ecs_express_shape_valid,
+        http_apis=groups.http_apis,
+        lambda_functions=groups.lambda_functions,
+        lambda_log_groups=groups.lambda_log_groups,
+        priced_ecr_addresses=groups.priced_ecr_addresses,
+        region=region,
+        resources=resources,
+        trusted_context=trusted_context,
+    )
+
+    _price_s3_buckets(
+        run,
+        changes=changes,
+        region=region,
+        s3_buckets=groups.s3_buckets,
+        trusted_context=trusted_context,
+    )
+
+    _price_sqs_queues(
+        run,
+        changes=changes,
+        region=region,
+        sqs_queues=groups.sqs_queues,
+        trusted_context=trusted_context,
+    )
+
+    _price_aurora(
+        run,
+        aurora_clusters=groups.aurora_clusters,
+        aurora_instances=groups.aurora_instances,
+        changes=changes,
+        rds_instances=groups.rds_instances,
+        region=region,
+        trusted_context=trusted_context,
+    )
+
+    _price_rds_instances(
+        run,
+        changes=changes,
+        rds_instances=groups.rds_instances,
+        region=region,
+        trusted_context=trusted_context,
+    )
+
+    serverless_document = trusted_context.serverless_usage_assumptions
+    _price_serverless(
+        run,
+        changes=changes,
+        http_apis=groups.http_apis,
+        lambda_functions=groups.lambda_functions,
+        lambda_log_groups=groups.lambda_log_groups,
+        region=region,
+        serverless_document=serverless_document,
+    )
+
+    dynamodb_document = trusted_context.dynamodb_usage_assumptions
+    _price_dynamodb_tables(
+        run,
+        changes=changes,
+        dynamodb_document=dynamodb_document,
+        dynamodb_tables=groups.dynamodb_tables,
+        region=region,
+    )
+
+    vpc_usage_document = trusted_context.vpc_usage_assumptions
+    _price_nat_gateways(
+        run,
+        changes=changes,
+        document=document,
+        elastic_ips=groups.elastic_ips,
+        nat_gateways=groups.nat_gateways,
+        region=region,
+        vpc_usage_document=vpc_usage_document,
+    )
+    _price_interface_vpc_endpoints(
+        run,
+        interface_vpc_endpoints=groups.interface_vpc_endpoints,
+        planned_subnets=groups.planned_subnets,
+        region=region,
+        vpc_usage_document=vpc_usage_document,
+    )
+    if groups.elastic_ips and not groups.nat_gateways:
+        findings.append(PlanPricingFinding(
+            "resource_pricing_unavailable", groups.elastic_ips[0]["address"],
+            "Elastic IP pricing is only supported when the address is bound to a priced NAT Gateway.",
+        ))
+
+    total_max_minor = sum(
+        item.monthly_cost_minor
+        if item.monthly_cost_max_minor is None
+        else item.monthly_cost_max_minor
+        for item in lines
+    )
+    within_budget = None if monthly_budget_minor is None else total_max_minor <= monthly_budget_minor
+    if within_budget is False:
+        findings.append(
+            PlanPricingFinding(
+                "monthly_budget_exceeded",
+                None,
+                "The verified monthly estimate exceeds the stated budget ceiling.",
+            )
+        )
+    has_pricing_blocker = any(finding.code != "monthly_budget_exceeded" for finding in findings)
+    status = (
+        PlanPricingStatus.UNAVAILABLE
+        if run.unavailable
+        else PlanPricingStatus.INCOMPLETE
+        if has_pricing_blocker
+        else PlanPricingStatus.COMPLETE
+    )
+    return _evidence(
+        status,
+        region,
+        currency,
+        captured_at_text,
+        monthly_budget_minor,
+        document,
+        tuple(lines),
+        tuple(sorted(findings, key=lambda item: (item.code, item.address or ""))),
+        within_budget=within_budget,
+        proposal_declared_budget_minor=proposal_declared_budget_minor,
+        proposal_declared_currency=proposal_declared_currency,
+        persisted_context_sha256=persisted_context_sha256,
+        usage_assumptions=trusted_context.usage_assumptions,
+        sqs_usage_assumptions=trusted_context.sqs_usage_assumptions,
+        rds_usage_assumptions=trusted_context.rds_usage_assumptions,
+        serverless_usage_assumptions=trusted_context.serverless_usage_assumptions,
+        dynamodb_usage_assumptions=trusted_context.dynamodb_usage_assumptions,
+        vpc_usage_assumptions=trusted_context.vpc_usage_assumptions,
+        batch_usage_assumptions=trusted_context.batch_usage_assumptions,
+        ecr_usage_assumptions=trusted_context.ecr_usage_assumptions,
+        ecs_express_usage_assumptions=trusted_context.ecs_express_usage_assumptions,
+        transitions=transitions,
+    )
+
+
+@dataclass
+class _PricingRun:
+    """Results shared by the pricing sections of one plan evaluation."""
+
+    lines: list[PlanCostLine]
+    findings: list[PlanPricingFinding]
+    catalog: AwsPriceListCatalog | None
+    unavailable: bool = False
+
+
+@dataclass
+class _PlanResourceGroups:
+    """Planned resources grouped by the pricing section that handles them."""
+
+    s3_buckets: list[dict[str, Any]] = field(default_factory=list)
+    sqs_queues: list[dict[str, Any]] = field(default_factory=list)
+    rds_instances: list[dict[str, Any]] = field(default_factory=list)
+    aurora_clusters: list[dict[str, Any]] = field(default_factory=list)
+    aurora_instances: list[dict[str, Any]] = field(default_factory=list)
+    dynamodb_tables: list[dict[str, Any]] = field(default_factory=list)
+    nat_gateways: list[dict[str, Any]] = field(default_factory=list)
+    elastic_ips: list[dict[str, Any]] = field(default_factory=list)
+    interface_vpc_endpoints: list[dict[str, Any]] = field(default_factory=list)
+    planned_subnets: list[dict[str, Any]] = field(default_factory=list)
+    lambda_functions: list[dict[str, Any]] = field(default_factory=list)
+    http_apis: list[dict[str, Any]] = field(default_factory=list)
+    lambda_log_groups: list[dict[str, Any]] = field(default_factory=list)
+    ecr_repositories: list[dict[str, Any]] = field(default_factory=list)
+    ecs_express_services: list[dict[str, Any]] = field(default_factory=list)
+    priced_ecr_addresses: set[str] = field(default_factory=set)
+
+
+def _group_priced_resources(
+    run: _PricingRun,
+    groups: _PlanResourceGroups,
+    *,
+    changes: dict[str, dict[str, Any]],
+    region: str,
+    resources: tuple[dict[str, Any], ...],
+) -> None:
+    """Sort planned resources into the families priced below; price EBS volumes directly."""
+    s3_buckets = groups.s3_buckets
+    sqs_queues = groups.sqs_queues
+    rds_instances = groups.rds_instances
+    aurora_clusters = groups.aurora_clusters
+    aurora_instances = groups.aurora_instances
+    dynamodb_tables = groups.dynamodb_tables
+    nat_gateways = groups.nat_gateways
+    elastic_ips = groups.elastic_ips
+    interface_vpc_endpoints = groups.interface_vpc_endpoints
+    planned_subnets = groups.planned_subnets
+    lambda_functions = groups.lambda_functions
+    http_apis = groups.http_apis
+    lambda_log_groups = groups.lambda_log_groups
+    ecr_repositories = groups.ecr_repositories
+    ecs_express_services = groups.ecs_express_services
+    lines = run.lines
+    findings = run.findings
+    pricing_catalog = run.catalog
+    unavailable = run.unavailable
     for resource in resources:
         address = resource["address"]
         resource_type = resource["type"]
@@ -1661,19 +1883,23 @@ def evaluate_generated_plan_pricing(
                 catalog_effective_at=rate.effective_at,
             )
         )
+    run.catalog = pricing_catalog
+    run.unavailable = unavailable
 
-    ecs_express_shape_valid = False
-    if ecs_express_services:
-        ecs_express_shape_valid = _validate_ecs_express_pricing_shape(
-            document,
-            resources,
-            ecs_express_services,
-            ecr_repositories,
-            lambda_log_groups,
-            region,
-        )
 
-    ecr_usage_document = trusted_context.ecr_usage_assumptions
+def _price_ecr_repositories(
+    run: _PricingRun,
+    *,
+    ecr_repositories: list[dict[str, Any]],
+    ecr_usage_document: dict[str, Any] | None,
+    ecs_express_shape_valid: bool,
+    priced_ecr_addresses: set[str],
+    region: str,
+) -> None:
+    lines = run.lines
+    findings = run.findings
+    pricing_catalog = run.catalog
+    unavailable = run.unavailable
     if ecr_repositories:
         if not ecs_express_shape_valid:
             findings.append(PlanPricingFinding(
@@ -1764,8 +1990,22 @@ def evaluate_generated_plan_pricing(
             "ecr_storage_assumptions_stale", None,
             "ECR storage usage assumptions do not match any ECR repository in this plan.",
         ))
+    run.catalog = pricing_catalog
+    run.unavailable = unavailable
 
-    ecs_express_usage_document = trusted_context.ecs_express_usage_assumptions
+
+def _price_ecs_express_services(
+    run: _PricingRun,
+    *,
+    ecs_express_services: list[dict[str, Any]],
+    ecs_express_shape_valid: bool,
+    ecs_express_usage_document: dict[str, Any] | None,
+    region: str,
+) -> None:
+    lines = run.lines
+    findings = run.findings
+    pricing_catalog = run.catalog
+    unavailable = run.unavailable
     if ecs_express_services:
         if not ecs_express_shape_valid:
             findings.append(PlanPricingFinding(
@@ -1927,7 +2167,28 @@ def evaluate_generated_plan_pricing(
             "ecs_express_usage_assumptions_stale", None,
             "ECS Express usage assumptions do not match any ECS Express service in this plan.",
         ))
+    run.catalog = pricing_catalog
+    run.unavailable = unavailable
 
+
+def _price_batch(
+    run: _PricingRun,
+    *,
+    changes: dict[str, dict[str, Any]],
+    ecr_repositories: list[dict[str, Any]],
+    ecs_express_shape_valid: bool,
+    http_apis: list[dict[str, Any]],
+    lambda_functions: list[dict[str, Any]],
+    lambda_log_groups: list[dict[str, Any]],
+    priced_ecr_addresses: set[str],
+    region: str,
+    resources: tuple[dict[str, Any], ...],
+    trusted_context: TrustedPlanPricingContext,
+) -> None:
+    lines = run.lines
+    findings = run.findings
+    pricing_catalog = run.catalog
+    unavailable = run.unavailable
     batch_jobs = [
         item for item in resources if item["type"] == "aws_batch_job_definition"
     ]
@@ -2410,7 +2671,22 @@ def evaluate_generated_plan_pricing(
             "batch_usage_assumptions_stale", None,
             "Batch usage assumptions do not match any Batch resources in this plan.",
         ))
+    run.catalog = pricing_catalog
+    run.unavailable = unavailable
 
+
+def _price_s3_buckets(
+    run: _PricingRun,
+    *,
+    changes: dict[str, dict[str, Any]],
+    region: str,
+    s3_buckets: list[dict[str, Any]],
+    trusted_context: TrustedPlanPricingContext,
+) -> None:
+    lines = run.lines
+    findings = run.findings
+    pricing_catalog = run.catalog
+    unavailable = run.unavailable
     if s3_buckets:
         if trusted_context.usage_assumptions is None:
             findings.append(
@@ -2522,7 +2798,22 @@ def evaluate_generated_plan_pricing(
                             "Persisted S3 usage assumptions are invalid for pricing.",
                         )
                     )
+    run.catalog = pricing_catalog
+    run.unavailable = unavailable
 
+
+def _price_sqs_queues(
+    run: _PricingRun,
+    *,
+    changes: dict[str, dict[str, Any]],
+    region: str,
+    sqs_queues: list[dict[str, Any]],
+    trusted_context: TrustedPlanPricingContext,
+) -> None:
+    lines = run.lines
+    findings = run.findings
+    pricing_catalog = run.catalog
+    unavailable = run.unavailable
     if sqs_queues:
         assumptions = trusted_context.sqs_usage_assumptions
         if assumptions is None:
@@ -2610,7 +2901,24 @@ def evaluate_generated_plan_pricing(
                                 "regional_price_ambiguous", sqs_queues[0]["address"],
                                 "DavDeploy could not identify one exact regional SQS request price.",
                             ))
+    run.catalog = pricing_catalog
+    run.unavailable = unavailable
 
+
+def _price_aurora(
+    run: _PricingRun,
+    *,
+    aurora_clusters: list[dict[str, Any]],
+    aurora_instances: list[dict[str, Any]],
+    changes: dict[str, dict[str, Any]],
+    rds_instances: list[dict[str, Any]],
+    region: str,
+    trusted_context: TrustedPlanPricingContext,
+) -> None:
+    lines = run.lines
+    findings = run.findings
+    pricing_catalog = run.catalog
+    unavailable = run.unavailable
     if aurora_clusters or aurora_instances:
         address = aurora_clusters[0]["address"] if aurora_clusters else aurora_instances[0]["address"]
         if rds_instances:
@@ -2694,7 +3002,22 @@ def evaluate_generated_plan_pricing(
             "aurora_usage_assumptions_stale", None,
             "Aurora usage assumptions do not match any cluster in this plan.",
         ))
+    run.catalog = pricing_catalog
+    run.unavailable = unavailable
 
+
+def _price_rds_instances(
+    run: _PricingRun,
+    *,
+    changes: dict[str, dict[str, Any]],
+    rds_instances: list[dict[str, Any]],
+    region: str,
+    trusted_context: TrustedPlanPricingContext,
+) -> None:
+    lines = run.lines
+    findings = run.findings
+    pricing_catalog = run.catalog
+    unavailable = run.unavailable
     if rds_instances:
         usage_document = trusted_context.rds_usage_assumptions
         if usage_document is None:
@@ -2856,8 +3179,24 @@ def evaluate_generated_plan_pricing(
                                 "DavDeploy could not identify exact regional RDS prices.",
                             )
                         )
+    run.catalog = pricing_catalog
+    run.unavailable = unavailable
 
-    serverless_document = trusted_context.serverless_usage_assumptions
+
+def _price_serverless(
+    run: _PricingRun,
+    *,
+    changes: dict[str, dict[str, Any]],
+    http_apis: list[dict[str, Any]],
+    lambda_functions: list[dict[str, Any]],
+    lambda_log_groups: list[dict[str, Any]],
+    region: str,
+    serverless_document: dict[str, Any] | None,
+) -> None:
+    lines = run.lines
+    findings = run.findings
+    pricing_catalog = run.catalog
+    unavailable = run.unavailable
     if lambda_functions or http_apis:
         if serverless_document is None:
             findings.append(
@@ -3115,8 +3454,22 @@ def evaluate_generated_plan_pricing(
                                 "DavDeploy could not identify exact regional serverless prices.",
                             )
                         )
+    run.catalog = pricing_catalog
+    run.unavailable = unavailable
 
-    dynamodb_document = trusted_context.dynamodb_usage_assumptions
+
+def _price_dynamodb_tables(
+    run: _PricingRun,
+    *,
+    changes: dict[str, dict[str, Any]],
+    dynamodb_document: dict[str, Any] | None,
+    dynamodb_tables: list[dict[str, Any]],
+    region: str,
+) -> None:
+    lines = run.lines
+    findings = run.findings
+    pricing_catalog = run.catalog
+    unavailable = run.unavailable
     if dynamodb_tables:
         if dynamodb_document is None:
             findings.append(
@@ -3309,8 +3662,24 @@ def evaluate_generated_plan_pricing(
                 "DynamoDB usage assumptions do not match any table in this plan.",
             )
         )
+    run.catalog = pricing_catalog
+    run.unavailable = unavailable
 
-    vpc_usage_document = trusted_context.vpc_usage_assumptions
+
+def _price_nat_gateways(
+    run: _PricingRun,
+    *,
+    changes: dict[str, dict[str, Any]],
+    document: dict[str, Any],
+    elastic_ips: list[dict[str, Any]],
+    nat_gateways: list[dict[str, Any]],
+    region: str,
+    vpc_usage_document: dict[str, Any] | None,
+) -> None:
+    lines = run.lines
+    findings = run.findings
+    pricing_catalog = run.catalog
+    unavailable = run.unavailable
     if nat_gateways:
         if vpc_usage_document is None:
             findings.append(PlanPricingFinding(
@@ -3508,6 +3877,22 @@ def evaluate_generated_plan_pricing(
                     "vpc_usage_assumptions_stale", None,
                     "NAT Gateway usage assumptions do not match any NAT Gateway in this plan.",
                 ))
+    run.catalog = pricing_catalog
+    run.unavailable = unavailable
+
+
+def _price_interface_vpc_endpoints(
+    run: _PricingRun,
+    *,
+    interface_vpc_endpoints: list[dict[str, Any]],
+    planned_subnets: list[dict[str, Any]],
+    region: str,
+    vpc_usage_document: dict[str, Any] | None,
+) -> None:
+    lines = run.lines
+    findings = run.findings
+    pricing_catalog = run.catalog
+    unavailable = run.unavailable
     vpc_endpoint_usage = None
     if interface_vpc_endpoints:
         endpoint_address = interface_vpc_endpoints[0]["address"]
@@ -3642,59 +4027,8 @@ def evaluate_generated_plan_pricing(
                         "vpc_endpoint_usage_assumptions_stale", None,
                         "Interface endpoint usage assumptions do not match any interface endpoint in this plan.",
                     ))
-    if elastic_ips and not nat_gateways:
-        findings.append(PlanPricingFinding(
-            "resource_pricing_unavailable", elastic_ips[0]["address"],
-            "Elastic IP pricing is only supported when the address is bound to a priced NAT Gateway.",
-        ))
-
-    total_max_minor = sum(
-        item.monthly_cost_minor
-        if item.monthly_cost_max_minor is None
-        else item.monthly_cost_max_minor
-        for item in lines
-    )
-    within_budget = None if monthly_budget_minor is None else total_max_minor <= monthly_budget_minor
-    if within_budget is False:
-        findings.append(
-            PlanPricingFinding(
-                "monthly_budget_exceeded",
-                None,
-                "The verified monthly estimate exceeds the stated budget ceiling.",
-            )
-        )
-    has_pricing_blocker = any(finding.code != "monthly_budget_exceeded" for finding in findings)
-    status = (
-        PlanPricingStatus.UNAVAILABLE
-        if unavailable
-        else PlanPricingStatus.INCOMPLETE
-        if has_pricing_blocker
-        else PlanPricingStatus.COMPLETE
-    )
-    return _evidence(
-        status,
-        region,
-        currency,
-        captured_at_text,
-        monthly_budget_minor,
-        document,
-        tuple(lines),
-        tuple(sorted(findings, key=lambda item: (item.code, item.address or ""))),
-        within_budget=within_budget,
-        proposal_declared_budget_minor=proposal_declared_budget_minor,
-        proposal_declared_currency=proposal_declared_currency,
-        persisted_context_sha256=persisted_context_sha256,
-        usage_assumptions=trusted_context.usage_assumptions,
-        sqs_usage_assumptions=trusted_context.sqs_usage_assumptions,
-        rds_usage_assumptions=trusted_context.rds_usage_assumptions,
-        serverless_usage_assumptions=trusted_context.serverless_usage_assumptions,
-        dynamodb_usage_assumptions=trusted_context.dynamodb_usage_assumptions,
-        vpc_usage_assumptions=trusted_context.vpc_usage_assumptions,
-        batch_usage_assumptions=trusted_context.batch_usage_assumptions,
-        ecr_usage_assumptions=trusted_context.ecr_usage_assumptions,
-        ecs_express_usage_assumptions=trusted_context.ecs_express_usage_assumptions,
-        transitions=transitions,
-    )
+    run.catalog = pricing_catalog
+    run.unavailable = unavailable
 
 
 def pricing_evidence_is_fresh(captured_at: str, *, now: datetime | None = None) -> bool:
