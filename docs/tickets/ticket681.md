@@ -53,6 +53,7 @@ Goal: local fixture login, token issuing and token verification work only with a
 - `.venv/bin/python -m pytest -q` — full suite passed (count in the PR verification report).
 - `.venv/bin/python -m ruff check apps/api/src tests scripts` — passed.
 - `.venv/bin/pyright` — 0 errors.
+- `python scripts/export_openapi.py --write` — regenerated `contracts/openapi-v1.json` after CI run `48109550440` failed `make openapi-check` on the changed endpoint description.
 
 ## Evidence files produced
 
