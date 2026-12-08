@@ -601,7 +601,7 @@ def workspace_invitations(
     principal: Principal = Depends(verify_token), service: ProductService = Depends(product_service)
 ):
     try:
-        return service.list_workspace_invitations(principal)
+        return service.invitations.list_for_workspace(principal)
     except PermissionError as error:
         translate(error)
 
@@ -613,7 +613,7 @@ def resend_workspace_invitation(
     service: ProductService = Depends(product_service),
 ):
     try:
-        return service.resend_workspace_invitation(principal, invitation_id)
+        return service.invitations.resend(principal, invitation_id)
     except (PermissionError, KeyError, ValueError, InvitationDeliveryUnavailable) as error:
         translate(error)
 
@@ -625,7 +625,7 @@ def cancel_workspace_invitation(
     service: ProductService = Depends(product_service),
 ):
     try:
-        return service.cancel_workspace_invitation(principal, invitation_id)
+        return service.invitations.cancel(principal, invitation_id)
     except (PermissionError, KeyError, ValueError) as error:
         translate(error)
 
@@ -661,7 +661,7 @@ def invite_workspace_member(
     service: ProductService = Depends(product_service),
 ):
     try:
-        return service.invite_workspace_member(principal, request.email, request.role)
+        return service.invitations.invite(principal, request.email, request.role)
     except (PermissionError, ValueError, InvitationDeliveryUnavailable) as error:
         translate(error)
 
@@ -825,7 +825,7 @@ def github_connection_status(
 ):
     REQUESTS.labels("github.connection_status").inc()
     try:
-        return service.github_connection_status(principal)
+        return service.github_app.connection_status(principal)
     except ValueError as error:
         translate(error)
 
@@ -843,7 +843,7 @@ async def github_webhook(
     try:
         if len(body) > GITHUB_WEBHOOK_MAX_BODY_BYTES:
             raise ValueError("GitHub webhook payload is too large")
-        return service.receive_github_webhook(
+        return service.github_app.receive_webhook(
             event=event,
             delivery_id=delivery_id,
             signature=signature,
@@ -861,7 +861,7 @@ def github_repositories(
 ):
     REQUESTS.labels("github.repositories").inc()
     try:
-        return service.github_repositories(principal, installation_id)
+        return service.github_app.repositories(principal, installation_id)
     except (PermissionError, ValueError) as error:
         translate(error)
 
@@ -874,7 +874,7 @@ def public_github_repository(
 ):
     REQUESTS.labels("github.public_repository").inc()
     try:
-        return service.public_github_repository(principal, repository_url)
+        return service.github_app.public_repository(principal, repository_url)
     except (PermissionError, ValueError) as error:
         translate(error)
 
@@ -888,7 +888,7 @@ def github_branches(
 ):
     REQUESTS.labels("github.branches").inc()
     try:
-        return {"branches": service.github_branches(principal, installation_id, repository)}
+        return {"branches": service.github_app.branches(principal, installation_id, repository)}
     except (PermissionError, ValueError) as error:
         translate(error)
 

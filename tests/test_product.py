@@ -207,7 +207,7 @@ def test_unverified_identity_cannot_create_a_workspace():
 
 def test_verified_identity_can_accept_only_its_workspace_invitation():
     service, _ = make_service()
-    invitation = service.invite_workspace_member(
+    invitation = service.invitations.invite(
         Principal("user-administrator", "org-demo", "administrator"),
         "invitee@example.com",
         "developer",
@@ -224,33 +224,33 @@ def test_verified_identity_can_accept_only_its_workspace_invitation():
 def test_workspace_administrator_can_list_resend_and_cancel_invitations():
     service, _ = make_service()
     administrator = Principal("user-administrator", "org-demo", "administrator")
-    invitation = service.invite_workspace_member(administrator, "invitee@example.com", "developer")
+    invitation = service.invitations.invite(administrator, "invitee@example.com", "developer")
 
-    listed = service.list_workspace_invitations(administrator)
+    listed = service.invitations.list_for_workspace(administrator)
     assert listed[0]["id"] == invitation["id"]
     assert listed[0]["delivery_state"] == "SENT"
     assert listed[0]["send_count"] == 1
     assert "invite_token" not in listed[0]
 
-    resent = service.resend_workspace_invitation(administrator, invitation["id"])
+    resent = service.invitations.resend(administrator, invitation["id"])
     assert resent["send_count"] == 2
     assert resent["invite_token"] != invitation["invite_token"]
 
-    cancelled = service.cancel_workspace_invitation(administrator, invitation["id"])
+    cancelled = service.invitations.cancel(administrator, invitation["id"])
     assert cancelled["state"] == "CANCELLED"
     with pytest.raises(ValueError, match="pending"):
-        service.resend_workspace_invitation(administrator, invitation["id"])
+        service.invitations.resend(administrator, invitation["id"])
 
 
 def test_workspace_invitation_controls_are_tenant_scoped_and_admin_only():
     service, _ = make_service()
     administrator = Principal("user-administrator", "org-demo", "administrator")
-    invitation = service.invite_workspace_member(administrator, "invitee@example.com", "developer")
+    invitation = service.invitations.invite(administrator, "invitee@example.com", "developer")
 
     with pytest.raises(PermissionError, match="administrator"):
-        service.list_workspace_invitations(founder())
+        service.invitations.list_for_workspace(founder())
     with pytest.raises(KeyError, match="not found"):
-        service.cancel_workspace_invitation(
+        service.invitations.cancel(
             Principal("user-other", "org-other", "administrator"), invitation["id"]
         )
 
@@ -260,7 +260,7 @@ def test_failed_invitation_delivery_is_visible_and_recoverable():
     administrator = Principal("user-administrator", "org-demo", "administrator")
 
     with pytest.raises(InvitationDeliveryUnavailable, match="not configured"):
-        service.invite_workspace_member(administrator, "invitee@example.com", "developer")
+        service.invitations.invite(administrator, "invitee@example.com", "developer")
 
     invitation = db.scalar(
         select(WorkspaceInvitation).where(WorkspaceInvitation.email == "invitee@example.com")
@@ -269,15 +269,18 @@ def test_failed_invitation_delivery_is_visible_and_recoverable():
     assert invitation.state == "PENDING"
     assert invitation.delivery_state == "FAILED"
     assert invitation.send_count == 1
-    assert service.list_workspace_invitations(administrator)[0]["delivery_state"] == "FAILED"
+    assert service.invitations.list_for_workspace(administrator)[0]["delivery_state"] == "FAILED"
 
 
 def test_invitation_api_returns_truthful_503_for_unavailable_delivery():
-    class UnavailableInvitationService:
-        def invite_workspace_member(self, _principal, _email, _role):
+    class UnavailableInvitations:
+        def invite(self, _principal, _email, _role):
             raise InvitationDeliveryUnavailable(
                 "workspace invitation email delivery is not configured"
             )
+
+    class UnavailableInvitationService:
+        invitations = UnavailableInvitations()
 
     administrator = Principal("user-administrator", "org-demo", "administrator")
     app.dependency_overrides[product_service] = UnavailableInvitationService
@@ -411,7 +414,7 @@ def test_planner_returns_a_transparent_cost_range_and_private_controls():
 
 def test_private_beta_workspace_controls_are_durable_and_tenant_scoped():
     service, _ = make_service()
-    invite = service.invite_workspace_member(operator(), "new@example.com", "developer")
+    invite = service.invitations.invite(operator(), "new@example.com", "developer")
     assert invite["state"] == "PENDING"
     assert re.fullmatch(r"[A-Za-z0-9_-]{32}", invite["invite_token"])
 

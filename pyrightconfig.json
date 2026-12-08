@@ -7,7 +7,9 @@
     "apps/api/src/davdeploy/audit_log.py",
     "apps/api/src/davdeploy/nova_plan_credentials.py",
     "apps/api/src/davdeploy/nova_apply_clients.py",
-    "apps/api/src/davdeploy/nova_terraform_state_client.py"
+    "apps/api/src/davdeploy/nova_terraform_state_client.py",
+    "apps/api/src/davdeploy/github_app.py",
+    "apps/api/src/davdeploy/workspace_invitations.py"
   ],
   "pythonVersion": "3.12",
   "typeCheckingMode": "basic",
