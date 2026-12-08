@@ -30,6 +30,7 @@ install:
 
 lint:
 	$(PY) -m ruff check apps/api/src tests scripts
+	$(PY) scripts/check_complexity.py
 
 test:
 	$(PY) -m pytest -q
