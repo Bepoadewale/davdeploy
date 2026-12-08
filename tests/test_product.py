@@ -392,6 +392,8 @@ def test_model_usage_is_metered_with_safe_provider_metadata():
         "provider": "bedrock",
         "model": "us.amazon.nova-2-lite-v1:0",
         "prompt_version": "intent-nova2-v1",
+        "input_tokens": 200,
+        "output_tokens": 80,
     }
 
 

@@ -1560,6 +1560,9 @@ locals {
       DAVDEPLOY_ENABLE_NOVA_MODEL                          = "true"
       DAVDEPLOY_BEDROCK_MODEL_ID                           = var.nova_model_id
       DAVDEPLOY_INTENT_SCHEMA_REPAIR_ATTEMPTS              = tostring(var.nova_intent_schema_repair_attempts)
+      DAVDEPLOY_NOVA_INPUT_PRICE_PER_MILLION_USD           = tostring(var.nova_input_price_per_million_usd)
+      DAVDEPLOY_NOVA_OUTPUT_PRICE_PER_MILLION_USD          = tostring(var.nova_output_price_per_million_usd)
+      DAVDEPLOY_NOVA_PRICING_CATALOG_VERSION               = var.nova_pricing_catalog_version
       DAVDEPLOY_EXECUTOR_MODE                              = "embedded_fixture"
       DAVDEPLOY_EMAIL_PROVIDER                             = var.resend_invitation_parameter_name != "" ? "resend" : (var.ses_identity_arn == "" ? "disabled" : "ses")
       DAVDEPLOY_SES_FROM_ADDRESS                           = var.ses_from_address

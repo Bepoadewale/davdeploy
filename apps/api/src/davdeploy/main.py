@@ -673,6 +673,21 @@ def usage_summary(
     return service.usage_summary(principal)
 
 
+@app.get("/api/v1/usage/model-generations")
+def model_generation_report(
+    principal: Principal = Depends(verify_token), service: ProductService = Depends(product_service)
+):
+    """Nova Terraform generation runs, success rate and cost per prompt version.
+
+    Cost includes failed attempts and failed runs. It is an estimate from
+    configured per-token prices, not an AWS bill.
+    """
+    try:
+        return service.model_generation_report(principal)
+    except PermissionError as error:
+        translate(error)
+
+
 @app.get("/api/v1/billing/subscription")
 def get_subscription(
     principal: Principal = Depends(verify_token), service: ProductService = Depends(product_service)

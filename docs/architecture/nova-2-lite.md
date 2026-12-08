@@ -75,6 +75,26 @@ Pricing estimates remain unset unless both current per-million-token rates and a
 catalog version are configured. This prevents stale model-memory pricing from
 being presented as an AWS charge.
 
+The serverless control plane sets them from Terraform variables read from the
+AWS Price List (AmazonBedrock, us-east-1, publication `20261204184017`):
+$0.33 per million input tokens (`USE1-Nova2.0Lite-input-tokens`) and $2.75 per
+million output tokens (`USE1-Nova2.0Lite-output-tokens`). These are the
+standard on-demand regional rates that apply to the `us.` geographic profile,
+not the lower global-profile rates. When AWS publishes new prices, update
+`nova_input_price_per_million_usd`, `nova_output_price_per_million_usd` and
+`nova_pricing_catalog_version` together. Costs are estimates, not an AWS bill.
+
+## Success rate and cost per prompt version
+
+`GET /api/v1/usage/model-generations` groups the workspace's Terraform
+generation runs by prompt version. For each version it reports runs, successes,
+failures, success rate, mean attempts, tokens and estimated cost. The cost of a
+run covers every attempt in it, and cost per successful plan divides all spend
+for that version, failed runs included, by the number of validated proposals.
+Runs recorded before token prices were configured, or before token counts were
+added to the usage record, are flagged `cost_complete: false` or
+`tokens_complete: false` rather than counted as free.
+
 ## Activation gate
 
 Before enabling Nova for a tenant:
