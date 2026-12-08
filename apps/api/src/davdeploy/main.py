@@ -465,13 +465,13 @@ def metrics():
 @app.get("/api/v1/blog/posts")
 def list_public_blog_posts(service: ProductService = Depends(product_service)):
     """Published editorial posts are readable without a workspace account."""
-    return service.public_blog_posts()
+    return service.blog.public_posts()
 
 
 @app.get("/api/v1/blog/posts/{slug}")
 def get_public_blog_post(slug: str, service: ProductService = Depends(product_service)):
     try:
-        return service.public_blog_post(slug)
+        return service.blog.public_post(slug)
     except KeyError as error:
         translate(error)
 
@@ -479,7 +479,7 @@ def get_public_blog_post(slug: str, service: ProductService = Depends(product_se
 @app.get("/api/v1/blog/posts/{slug}/comments")
 def list_public_blog_comments(slug: str, service: ProductService = Depends(product_service)):
     try:
-        return service.blog_comments(slug)
+        return service.blog.comments(slug)
     except KeyError as error:
         translate(error)
 
@@ -492,7 +492,7 @@ def create_public_blog_comment(
     service: ProductService = Depends(product_service),
 ):
     try:
-        return service.create_blog_comment(principal, slug, request.body)
+        return service.blog.create_comment(principal, slug, request.body)
     except (PermissionError, KeyError, ValueError) as error:
         translate(error)
 
@@ -505,7 +505,7 @@ def edit_public_blog_comment(
     service: ProductService = Depends(product_service),
 ):
     try:
-        return service.update_blog_comment(principal, comment_id, request.body)
+        return service.blog.update_comment(principal, comment_id, request.body)
     except (PermissionError, KeyError, ValueError) as error:
         translate(error)
 
@@ -515,7 +515,7 @@ def blog_author_access(
     principal: Principal = Depends(verify_token),
     service: ProductService = Depends(product_service),
 ):
-    return {"can_publish": service.can_author_blog(principal)}
+    return {"can_publish": service.blog.can_author(principal)}
 
 
 @app.get("/api/v1/blog/team/posts")
@@ -524,7 +524,7 @@ def list_team_blog_posts(
     service: ProductService = Depends(product_service),
 ):
     try:
-        return service.team_blog_posts(principal)
+        return service.blog.team_posts(principal)
     except PermissionError as error:
         translate(error)
 
@@ -536,7 +536,7 @@ def create_team_blog_post(
     service: ProductService = Depends(product_service),
 ):
     try:
-        return service.create_blog_post(principal, request.model_dump())
+        return service.blog.create_post(principal, request.model_dump())
     except (PermissionError, ValueError) as error:
         translate(error)
 
@@ -549,7 +549,7 @@ def edit_team_blog_post(
     service: ProductService = Depends(product_service),
 ):
     try:
-        return service.update_blog_post(principal, post_id, request.model_dump())
+        return service.blog.update_post(principal, post_id, request.model_dump())
     except (PermissionError, KeyError, ValueError) as error:
         translate(error)
 
