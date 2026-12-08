@@ -1,0 +1,654 @@
+{
+  "description": "Hosted Nova Terraform generation runs extracted from docs/test and docs/tickets by scripts/nova_run_corpus.py. Null means the evidence does not state the value unambiguously. Regenerate with --update.",
+  "runs": [
+    {
+      "run_id": "3f27c5fc-75d6-4393-8035-1938035a5a00",
+      "prompt_version": "terraform-nova2-contract-v10",
+      "outcome": "failed",
+      "terminal_codes": [],
+      "attempts": 2,
+      "input_tokens": 12079,
+      "output_tokens": 3119,
+      "latency_ms": 11727,
+      "feedback_codes": [
+        "credential_value",
+        "string_pattern_mismatch"
+      ],
+      "sources": [
+        "docs/test/test546.md",
+        "docs/tickets/ticket545.md",
+        "docs/tickets/ticket546.md"
+      ]
+    },
+    {
+      "run_id": "7ed97bc9-4460-40bb-9ca7-7bf8a84b38b2",
+      "prompt_version": "terraform-nova2-contract-v12",
+      "outcome": "failed",
+      "terminal_codes": [
+        "proposal_invalid"
+      ],
+      "attempts": 2,
+      "input_tokens": null,
+      "output_tokens": null,
+      "latency_ms": null,
+      "feedback_codes": [
+        "string_pattern_mismatch"
+      ],
+      "sources": [
+        "docs/tickets/ticket547.md",
+        "docs/tickets/ticket549.md",
+        "docs/tickets/ticket550.md"
+      ]
+    },
+    {
+      "run_id": "71ce7def-79ec-4128-adf3-e2de6973354e",
+      "prompt_version": "terraform-nova2-contract-v13",
+      "outcome": "failed",
+      "terminal_codes": [
+        "NOVA_GENERATION_FAILED"
+      ],
+      "attempts": 2,
+      "input_tokens": null,
+      "output_tokens": null,
+      "latency_ms": null,
+      "feedback_codes": [
+        "value_error"
+      ],
+      "sources": [
+        "docs/test/test550.md",
+        "docs/tickets/ticket550.md"
+      ]
+    },
+    {
+      "run_id": "ec8a79ce-3c5c-4e2e-9b66-d16da1f0f6ab",
+      "prompt_version": "terraform-nova2-contract-v14",
+      "outcome": "failed",
+      "terminal_codes": [
+        "NOVA_GENERATION_FAILED",
+        "proposal_invalid"
+      ],
+      "attempts": 2,
+      "input_tokens": 12350,
+      "output_tokens": 4557,
+      "latency_ms": 15917,
+      "feedback_codes": [
+        "string_pattern_mismatch"
+      ],
+      "sources": [
+        "docs/test/test551.md",
+        "docs/tickets/ticket551.md"
+      ]
+    },
+    {
+      "run_id": "886fcf57-a321-455c-9097-4bc90d351be4",
+      "prompt_version": "terraform-nova2-contract-v20",
+      "outcome": "failed",
+      "terminal_codes": [
+        "NOVA_GENERATION_FAILED",
+        "proposal_invalid"
+      ],
+      "attempts": 2,
+      "input_tokens": null,
+      "output_tokens": null,
+      "latency_ms": null,
+      "feedback_codes": [
+        "invalid_secret_reference_location"
+      ],
+      "sources": [
+        "docs/test/test559.md"
+      ]
+    },
+    {
+      "run_id": "d61e0c32-0379-4bd2-a240-a7924f4e98a1",
+      "prompt_version": "terraform-nova2-contract-v21",
+      "outcome": "failed",
+      "terminal_codes": [],
+      "attempts": 2,
+      "input_tokens": null,
+      "output_tokens": null,
+      "latency_ms": null,
+      "feedback_codes": [],
+      "sources": [
+        "docs/tickets/ticket560.md"
+      ]
+    },
+    {
+      "run_id": "b12a8f36-08f7-4184-8aaf-859eed337a2e",
+      "prompt_version": "terraform-nova2-contract-v27",
+      "outcome": "failed",
+      "terminal_codes": [
+        "NOVA_GENERATION_FAILED",
+        "proposal_invalid"
+      ],
+      "attempts": 2,
+      "input_tokens": 21724,
+      "output_tokens": 8516,
+      "latency_ms": 30777,
+      "feedback_codes": [],
+      "sources": [
+        "docs/test/test567.md"
+      ]
+    },
+    {
+      "run_id": "86ccf87c-de06-4287-a1b2-b78fb0a0a77d",
+      "prompt_version": "terraform-nova2-contract-v28",
+      "outcome": "failed",
+      "terminal_codes": [
+        "NOVA_GENERATION_FAILED",
+        "proposal_invalid"
+      ],
+      "attempts": 2,
+      "input_tokens": null,
+      "output_tokens": null,
+      "latency_ms": 19132,
+      "feedback_codes": [],
+      "sources": [
+        "docs/test/test568.md",
+        "docs/tickets/ticket568.md"
+      ]
+    },
+    {
+      "run_id": "4685348a-b260-4ce5-8fd6-3b38f09397a5",
+      "prompt_version": "terraform-nova2-contract-v29",
+      "outcome": "failed",
+      "terminal_codes": [],
+      "attempts": 2,
+      "input_tokens": 14556,
+      "output_tokens": 7211,
+      "latency_ms": 39960,
+      "feedback_codes": [],
+      "sources": [
+        "docs/test/test569.md",
+        "docs/tickets/ticket569.md"
+      ]
+    },
+    {
+      "run_id": "56edfde0-63fe-4969-9314-ac3e5e510eab",
+      "prompt_version": "terraform-nova2-contract-v30",
+      "outcome": "failed",
+      "terminal_codes": [],
+      "attempts": 2,
+      "input_tokens": 15053,
+      "output_tokens": 6582,
+      "latency_ms": 24956,
+      "feedback_codes": [],
+      "sources": [
+        "docs/test/test570.md",
+        "docs/tickets/ticket570.md"
+      ]
+    },
+    {
+      "run_id": "952553d4-b492-4615-b15c-bb99481adfd6",
+      "prompt_version": "terraform-nova2-contract-v42",
+      "outcome": "failed",
+      "terminal_codes": [
+        "NOVA_GENERATION_FAILED",
+        "proposal_invalid"
+      ],
+      "attempts": null,
+      "input_tokens": null,
+      "output_tokens": null,
+      "latency_ms": null,
+      "feedback_codes": [
+        "invalid_secret_reference_location"
+      ],
+      "sources": [
+        "docs/test/test584.md",
+        "docs/tickets/ticket584.md"
+      ]
+    },
+    {
+      "run_id": "acfdd808-8d2a-4696-8882-f3470de1a20a",
+      "prompt_version": "terraform-nova2-contract-v43",
+      "outcome": "failed",
+      "terminal_codes": [
+        "NOVA_GENERATION_FAILED",
+        "proposal_invalid"
+      ],
+      "attempts": 2,
+      "input_tokens": 17085,
+      "output_tokens": 3249,
+      "latency_ms": 15928,
+      "feedback_codes": [
+        "invalid_secret_reference_location"
+      ],
+      "sources": [
+        "docs/test/test584.md",
+        "docs/test/test585.md",
+        "docs/tickets/ticket585.md"
+      ]
+    },
+    {
+      "run_id": "beafa610-b936-4b41-a04d-3819e2653659",
+      "prompt_version": "terraform-nova2-contract-v54",
+      "outcome": "failed",
+      "terminal_codes": [
+        "NOVA_GENERATION_FAILED",
+        "proposal_invalid"
+      ],
+      "attempts": 2,
+      "input_tokens": 18437,
+      "output_tokens": 2938,
+      "latency_ms": 13996,
+      "feedback_codes": [
+        "incompatible_health_target"
+      ],
+      "sources": [
+        "docs/test/test597.md",
+        "docs/tickets/ticket597.md"
+      ]
+    },
+    {
+      "run_id": "10b05dbd-5484-4b15-a6a5-eb01599d581c",
+      "prompt_version": "terraform-nova2-contract-v59",
+      "outcome": "failed",
+      "terminal_codes": [
+        "NOVA_GENERATION_FAILED"
+      ],
+      "attempts": 2,
+      "input_tokens": 19387,
+      "output_tokens": 7203,
+      "latency_ms": 57951,
+      "feedback_codes": [
+        "unknown_reference_output"
+      ],
+      "sources": [
+        "docs/test/test603.md",
+        "docs/tickets/ticket603.md"
+      ]
+    },
+    {
+      "run_id": "d1073952-cf33-4a42-a03c-153e179998fb",
+      "prompt_version": "terraform-nova2-contract-v63",
+      "outcome": "failed",
+      "terminal_codes": [
+        "NOVA_GENERATION_FAILED"
+      ],
+      "attempts": 2,
+      "input_tokens": 21337,
+      "output_tokens": 3277,
+      "latency_ms": 15937,
+      "feedback_codes": [
+        "resource_count"
+      ],
+      "sources": [
+        "docs/test/test609.md",
+        "docs/tickets/ticket609.md"
+      ]
+    },
+    {
+      "run_id": "e5043e61-91bd-4731-8cbc-a056f35891c6",
+      "prompt_version": "terraform-nova2-contract-v75",
+      "outcome": "failed",
+      "terminal_codes": [],
+      "attempts": 2,
+      "input_tokens": 24452,
+      "output_tokens": 5645,
+      "latency_ms": 33437,
+      "feedback_codes": [
+        "value_error"
+      ],
+      "sources": [
+        "docs/tickets/ticket622.md"
+      ]
+    },
+    {
+      "run_id": "caaa7cb4-3900-431c-b677-2517d55e5c3a",
+      "prompt_version": "terraform-nova2-contract-v76",
+      "outcome": "failed",
+      "terminal_codes": [
+        "proposal_invalid"
+      ],
+      "attempts": 2,
+      "input_tokens": 25153,
+      "output_tokens": 6267,
+      "latency_ms": 30613,
+      "feedback_codes": [
+        "extra_forbidden",
+        "string_pattern_mismatch",
+        "value_error"
+      ],
+      "sources": [
+        "docs/tickets/ticket623.md"
+      ]
+    },
+    {
+      "run_id": "3f330fdf-5bd5-41cf-9535-783ebb73d775",
+      "prompt_version": "terraform-nova2-contract-v77",
+      "outcome": "failed",
+      "terminal_codes": [
+        "NOVA_GENERATION_FAILED",
+        "proposal_invalid"
+      ],
+      "attempts": 3,
+      "input_tokens": 38064,
+      "output_tokens": 7210,
+      "latency_ms": 40713,
+      "feedback_codes": [
+        "extra_forbidden",
+        "value_error"
+      ],
+      "sources": [
+        "docs/test/test623.md",
+        "docs/tickets/ticket624.md"
+      ]
+    },
+    {
+      "run_id": "1e19bdec-73b6-4392-954c-147a68ad78b9",
+      "prompt_version": "terraform-nova2-contract-v78",
+      "outcome": "failed",
+      "terminal_codes": [
+        "NOVA_GENERATION_FAILED",
+        "proposal_invalid"
+      ],
+      "attempts": 4,
+      "input_tokens": 50551,
+      "output_tokens": 11460,
+      "latency_ms": 59279,
+      "feedback_codes": [
+        "extra_forbidden"
+      ],
+      "sources": [
+        "docs/test/test624.md",
+        "docs/tickets/ticket625.md"
+      ]
+    },
+    {
+      "run_id": "79ef72cf-0767-4d19-832e-855b7ed8ec74",
+      "prompt_version": "terraform-nova2-contract-v79",
+      "outcome": "failed",
+      "terminal_codes": [
+        "NOVA_GENERATION_FAILED",
+        "proposal_invalid"
+      ],
+      "attempts": 5,
+      "input_tokens": 63855,
+      "output_tokens": 14746,
+      "latency_ms": 106099,
+      "feedback_codes": [
+        "extra_forbidden",
+        "missing",
+        "value_error"
+      ],
+      "sources": [
+        "docs/test/test625.md",
+        "docs/tickets/ticket626.md"
+      ]
+    },
+    {
+      "run_id": "d8c1107b-8eb7-48e7-a87d-5978f9426e3b",
+      "prompt_version": "terraform-nova2-contract-v80",
+      "outcome": "failed",
+      "terminal_codes": [
+        "NOVA_GENERATION_FAILED",
+        "proposal_invalid"
+      ],
+      "attempts": 5,
+      "input_tokens": 64129,
+      "output_tokens": 14370,
+      "latency_ms": 88860,
+      "feedback_codes": [
+        "extra_forbidden"
+      ],
+      "sources": [
+        "docs/test/test626.md",
+        "docs/tickets/ticket627.md"
+      ]
+    },
+    {
+      "run_id": "9421b2a4-5d32-4946-98b9-9a1c8c5f4bbc",
+      "prompt_version": "terraform-nova2-contract-v81",
+      "outcome": "failed",
+      "terminal_codes": [
+        "NOVA_GENERATION_FAILED",
+        "proposal_invalid"
+      ],
+      "attempts": 5,
+      "input_tokens": 65507,
+      "output_tokens": 14160,
+      "latency_ms": 72840,
+      "feedback_codes": [
+        "extra_forbidden",
+        "proposal_wrapper_depth_exceeded",
+        "proposal_wrapper_sibling_mismatch"
+      ],
+      "sources": [
+        "docs/test/test627.md",
+        "docs/tickets/ticket627.md",
+        "docs/tickets/ticket628.md"
+      ]
+    },
+    {
+      "run_id": "d49eb9d3-f71b-4e58-a302-dc2024a2cce2",
+      "prompt_version": "terraform-nova2-contract-v83",
+      "outcome": "failed",
+      "terminal_codes": [
+        "NOVA_GENERATION_FAILED",
+        "proposal_invalid"
+      ],
+      "attempts": 5,
+      "input_tokens": 65526,
+      "output_tokens": 12422,
+      "latency_ms": 63964,
+      "feedback_codes": [
+        "credential_value",
+        "extra_forbidden"
+      ],
+      "sources": [
+        "docs/test/test629.md"
+      ]
+    },
+    {
+      "run_id": "6a2ad7d8-d611-4d06-af41-a86c7d384516",
+      "prompt_version": "terraform-nova2-contract-v85",
+      "outcome": "failed",
+      "terminal_codes": [
+        "NOVA_GENERATION_FAILED",
+        "proposal_invalid"
+      ],
+      "attempts": 5,
+      "input_tokens": 64417,
+      "output_tokens": 14938,
+      "latency_ms": 80068,
+      "feedback_codes": [],
+      "sources": [
+        "docs/test/test631.md"
+      ]
+    },
+    {
+      "run_id": "c613b7e5-8e1a-40e3-9bee-6c1602acbd8b",
+      "prompt_version": "terraform-nova2-contract-v86",
+      "outcome": "failed",
+      "terminal_codes": [
+        "RECONCILIATION_REQUIRED",
+        "provider_unavailable"
+      ],
+      "attempts": 5,
+      "input_tokens": null,
+      "output_tokens": null,
+      "latency_ms": null,
+      "feedback_codes": [],
+      "sources": [
+        "docs/test/test632.md",
+        "docs/tickets/ticket633.md"
+      ]
+    },
+    {
+      "run_id": "4560c750-46d4-4546-9616-3f784cd1cbf7",
+      "prompt_version": "terraform-nova2-contract-v88",
+      "outcome": "failed",
+      "terminal_codes": [
+        "NOVA_GENERATION_FAILED"
+      ],
+      "attempts": 5,
+      "input_tokens": 67300,
+      "output_tokens": 11850,
+      "latency_ms": 70849,
+      "feedback_codes": [
+        "extra_forbidden"
+      ],
+      "sources": [
+        "docs/test/test637.md",
+        "docs/test/test638.md",
+        "docs/tickets/ticket637.md",
+        "docs/tickets/ticket638.md"
+      ]
+    },
+    {
+      "run_id": "3a72584a-f8ea-4f66-a094-14673060b7af",
+      "prompt_version": "terraform-nova2-contract-v89",
+      "outcome": "failed",
+      "terminal_codes": [
+        "provider_unavailable"
+      ],
+      "attempts": 5,
+      "input_tokens": 52954,
+      "output_tokens": 12456,
+      "latency_ms": 116221,
+      "feedback_codes": [
+        "string_pattern_mismatch"
+      ],
+      "sources": [
+        "docs/test/test639.md",
+        "docs/tickets/ticket639.md"
+      ]
+    },
+    {
+      "run_id": "6125cf85-6645-40c5-92bf-42f7048e0e07",
+      "prompt_version": "terraform-nova2-contract-v93",
+      "outcome": "failed",
+      "terminal_codes": [
+        "NOVA_GENERATION_FAILED",
+        "provider_unavailable"
+      ],
+      "attempts": 2,
+      "input_tokens": 13303,
+      "output_tokens": 3383,
+      "latency_ms": 47363,
+      "feedback_codes": [],
+      "sources": [
+        "docs/test/test645.md",
+        "docs/tickets/ticket645.md"
+      ]
+    },
+    {
+      "run_id": "adbbec56-beda-4f2e-9a3a-c0ce86a9023b",
+      "prompt_version": "terraform-nova2-contract-v101",
+      "outcome": "failed",
+      "terminal_codes": [
+        "NOVA_GENERATION_FAILED",
+        "proposal_invalid"
+      ],
+      "attempts": 5,
+      "input_tokens": 70475,
+      "output_tokens": 14404,
+      "latency_ms": 98736,
+      "feedback_codes": [],
+      "sources": [
+        "docs/test/test653.md"
+      ]
+    },
+    {
+      "run_id": "81a662dd-f5cb-4bd5-a032-8ea3375b6747",
+      "prompt_version": "terraform-nova2-contract-v102",
+      "outcome": "failed",
+      "terminal_codes": [
+        "NOVA_GENERATION_FAILED",
+        "proposal_invalid"
+      ],
+      "attempts": 5,
+      "input_tokens": 70628,
+      "output_tokens": 12964,
+      "latency_ms": 65981,
+      "feedback_codes": [],
+      "sources": [
+        "docs/test/test653.md",
+        "docs/tickets/ticket654.md"
+      ]
+    },
+    {
+      "run_id": "dd9b4b9d-86f1-4a9b-9359-eb08e293c066",
+      "prompt_version": "terraform-nova2-contract-v107",
+      "outcome": "failed",
+      "terminal_codes": [
+        "NOVA_GENERATION_FAILED",
+        "proposal_invalid"
+      ],
+      "attempts": 5,
+      "input_tokens": 72870,
+      "output_tokens": 12979,
+      "latency_ms": 71748,
+      "feedback_codes": [],
+      "sources": [
+        "docs/test/test660.md",
+        "docs/tickets/ticket660.md"
+      ]
+    },
+    {
+      "run_id": "e705cece-9ad6-46ca-ab64-b75a61414fc9",
+      "prompt_version": "terraform-nova2-contract-v108",
+      "outcome": "failed",
+      "terminal_codes": [
+        "NOVA_GENERATION_FAILED",
+        "proposal_invalid"
+      ],
+      "attempts": 5,
+      "input_tokens": 73388,
+      "output_tokens": 9194,
+      "latency_ms": 48822,
+      "feedback_codes": [
+        "invalid_secret_reference_location",
+        "secret_consumer_binding_not_compiled"
+      ],
+      "sources": [
+        "docs/test/test663.md",
+        "docs/tickets/ticket663.md"
+      ]
+    },
+    {
+      "run_id": "907bde2a-d477-4cb3-89f0-9492c31f4a39",
+      "prompt_version": "terraform-nova2-contract-v112",
+      "outcome": "failed",
+      "terminal_codes": [
+        "NOVA_GENERATION_FAILED",
+        "proposal_invalid"
+      ],
+      "attempts": 5,
+      "input_tokens": 72862,
+      "output_tokens": 9482,
+      "latency_ms": 56610,
+      "feedback_codes": [
+        "duplicate_terraform_address"
+      ],
+      "sources": [
+        "docs/test/test666.md",
+        "docs/test/test667.md",
+        "docs/tickets/ticket666.md",
+        "docs/tickets/ticket667.md"
+      ]
+    },
+    {
+      "run_id": "44810fe6-ecfa-4c8f-9454-d74370329306",
+      "prompt_version": "terraform-nova2-contract-v113",
+      "outcome": "failed",
+      "terminal_codes": [
+        "NOVA_GENERATION_FAILED",
+        "proposal_invalid"
+      ],
+      "attempts": 5,
+      "input_tokens": 72877,
+      "output_tokens": 10573,
+      "latency_ms": 62013,
+      "feedback_codes": [
+        "credential_value",
+        "secret_consumer_binding_not_compiled"
+      ],
+      "sources": [
+        "docs/test/test667.md",
+        "docs/test/test668.md",
+        "docs/tickets/ticket667.md",
+        "docs/tickets/ticket668.md"
+      ]
+    }
+  ]
+}

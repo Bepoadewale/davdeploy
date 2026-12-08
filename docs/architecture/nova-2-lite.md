@@ -95,6 +95,26 @@ Runs recorded before token prices were configured, or before token counts were
 added to the usage record, are flagged `cost_complete: false` or
 `tokens_complete: false` rather than counted as free.
 
+## Hosted run corpus
+
+`tests/fixtures/nova_hosted_runs.json` records every hosted Terraform
+generation run whose evidence in `docs/test/` or `docs/tickets/` names the run
+ID, the full prompt version and the failure. `scripts/nova_run_corpus.py`
+builds it from those files; values the prose does not state unambiguously are
+null. `python scripts/nova_run_corpus.py --report` prints runs, successes, mean
+attempts, tokens and estimated cost per prompt version.
+
+As of PR #699 the corpus holds 34 runs, one each for prompt versions v10 to
+v113. None produced a validated proposal. Since v79 every run used all five
+attempts, at roughly $0.05 to $0.06 of estimated model cost per run.
+
+`tests/test_nova_hosted_runs.py` replays the corpus against the current code:
+the fixture must match the evidence files, every recorded value must appear in
+its source, and every recorded failure class must still survive feedback
+sanitizing, so a prompt or validator change cannot silently stop reporting a
+failure seen in hosted runs. After recording a new hosted run, run
+`python scripts/nova_run_corpus.py --update`.
+
 ## Activation gate
 
 Before enabling Nova for a tenant:

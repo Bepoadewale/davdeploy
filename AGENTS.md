@@ -37,6 +37,7 @@ Build and maintain **davdeploy**, the private commercial product. Use plain Engl
 - Each file must state whether the run was local, simulated, statically validated, or real AWS execution.
 - For real AWS workload runs, record the exact repository, commit, account, region, commands, resources created, observed readiness result, teardown command, absence check, retained resources, and limitations.
 - `docs/VALIDATION.md` may summarize multiple runs, but `docs/test/test<PR_NUMBER>.md` is the per-PR customer workload evidence source of truth.
+- When the evidence records a hosted Nova generation run, name it as run `<id>` with its full prompt version (`terraform-nova2-contract-vN`), then run `python scripts/nova_run_corpus.py --update` so the replay corpus stays current. CI fails if it is out of date.
 
 ## PR tickets
 
