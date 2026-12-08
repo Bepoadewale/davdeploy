@@ -33,6 +33,9 @@ from davdeploy.models import (
     InfrastructurePlan,
     InfrastructurePlanRevision,
 )
+from davdeploy.nova_plan_credentials import (
+    _validate_credentials_document as _validate_plan_credentials,
+)
 from davdeploy.nova_plan_dispatch import NovaPlanBuild, NovaPlanDispatchError
 from davdeploy.nova_plan_role_profile import NovaPlanRoleProfile
 from davdeploy.policy import PolicyClient
@@ -2426,6 +2429,17 @@ def test_plan_credential_broker_checks_current_role_profile_before_issuing_crede
         assert body["plan_role_profile_version"] == "nova-plan-role-profile.v1"
         assert body["plan_role_profile_sha256"] == "d" * 64
         assert body["credentials"]["secret_access_key"] == "A" * 40
+        # The runner's own validator must accept exactly what the broker returns. It did not
+        # between PR #422 (which added the role profile fields) and this change.
+        issued = _validate_plan_credentials(
+            body,
+            expected_role_arn=connection.plan_role_arn,
+            expected_account_id="654654474502",
+            expected_region=body["region"],
+            expected_policy_version=body["policy_version"],
+            expected_policy_sha256=body["policy_sha256"],
+        )
+        assert issued.access_key_id == body["credentials"]["access_key_id"]
         assert "no-store" in response.headers["cache-control"]
         assert external_id not in response.text
         assert external_id not in json.dumps(dispatcher.build_staged[0][1])

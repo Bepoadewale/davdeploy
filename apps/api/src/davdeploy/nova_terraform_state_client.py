@@ -16,6 +16,8 @@ from uuid import UUID
 from botocore.auth import SigV4Auth
 from botocore.awsrequest import AWSRequest
 
+from davdeploy.credential_contracts import TERRAFORM_STATE_CREDENTIAL_FIELDS
+
 MAX_BOOTSTRAP_RESPONSE_BYTES = 64 * 1024
 MAX_CREDENTIAL_TTL = timedelta(minutes=30)
 
@@ -143,7 +145,7 @@ def request_terraform_http_backend(
 def _validate_backend_document(
     document: Any, *, expected_state_api_url: str
 ) -> TerraformHTTPBackend:
-    if not isinstance(document, dict):
+    if not isinstance(document, dict) or set(document) != TERRAFORM_STATE_CREDENTIAL_FIELDS:
         raise TerraformStateBootstrapError("state credential bootstrap response is invalid")
     state_id = document.get("state_id")
     try:

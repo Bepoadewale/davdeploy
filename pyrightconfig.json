@@ -1,5 +1,9 @@
 {
-  "include": ["apps/api/src/davdeploy/state.py"],
+  "include": [
+    "apps/api/src/davdeploy/state.py",
+    "apps/api/src/davdeploy/credential_contracts.py",
+    "apps/api/src/davdeploy/runner_credentials.py"
+  ],
   "pythonVersion": "3.12",
   "typeCheckingMode": "basic",
   "venvPath": ".",

@@ -34,7 +34,9 @@ from davdeploy.models import (
     TerraformStateWrite,
 )
 from davdeploy.nova_apply_access import build_nova_apply_access_policy
+from davdeploy.nova_apply_clients import _validate_credentials as _validate_apply_credentials
 from davdeploy.nova_apply_contract import ApplyArtifactObject, validate_nova_apply_request
+from davdeploy.nova_terraform_state_client import _validate_backend_document
 from davdeploy.terraform_state import (
     TerraformStateError,
     TerraformStateLocked,
@@ -398,6 +400,11 @@ def test_state_bootstrap_issues_scope_bound_credential_and_rejects_other_state(m
         assert response.headers["pragma"] == "no-cache"
         assert codebuild.calls == [[build_id]]
         credential_document = response.json()
+        # The runner's own validator must accept exactly what the broker returns.
+        backend = _validate_backend_document(
+            credential_document, expected_state_api_url="https://api.davdeploy.tech"
+        )
+        assert backend.state_id == credential_document["state_id"]
         assert credential_document["scope_sha256"] == terraform_state_scope_digest(
             organization_id=ORG,
             project_id=PROJECT,
@@ -911,9 +918,9 @@ def test_state_bootstrap_binds_exact_plan_apply_to_active_approved_build(monkeyp
                 self.calls.append(kwargs)
                 return {
                     "Credentials": {
-                        "AccessKeyId": "ASIAEXAMPLE",
-                        "SecretAccessKey": "secret-example",
-                        "SessionToken": "session-example",
+                        "AccessKeyId": "ASIAABCDEFGHIJKLMNOP",
+                        "SecretAccessKey": "S" * 40,
+                        "SessionToken": "temporary-session-token-value",
                         "Expiration": expiration,
                     }
                 }
@@ -981,12 +988,21 @@ def test_state_bootstrap_binds_exact_plan_apply_to_active_approved_build(monkeyp
             "policy_version": apply_access.version,
             "policy_sha256": apply_access.sha256,
             "credentials": {
-                "access_key_id": "ASIAEXAMPLE",
-                "secret_access_key": "secret-example",
-                "session_token": "session-example",
+                "access_key_id": "ASIAABCDEFGHIJKLMNOP",
+                "secret_access_key": "S" * 40,
+                "session_token": "temporary-session-token-value",
                 "expires_at": expiration.isoformat(),
             },
         }
+        issued = _validate_apply_credentials(
+            apply_credentials.json(),
+            expected_run_id=apply_run_id,
+            expected_account_id=account_id,
+            expected_region=region,
+            expected_policy_version=apply_access.version,
+            expected_policy_sha256=apply_access.sha256,
+        )
+        assert issued.role_arn == f"arn:aws:iam::{account_id}:role/davdeployNovaApply-{connection_id}"
         assert fake_sts.calls == [
             {
                 "RoleArn": f"arn:aws:iam::{account_id}:role/davdeployNovaApply-{connection_id}",

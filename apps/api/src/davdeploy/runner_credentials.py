@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import re
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 
 import boto3
@@ -23,6 +24,14 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from davdeploy.connection_secrets import configured_connection_secret_store
+from davdeploy.credential_contracts import (
+    NOVA_APPLY_CREDENTIALS_CONTRACT,
+    NOVA_PLAN_CREDENTIALS_CONTRACT,
+    NovaApplyCredentials,
+    NovaPlanCredentials,
+    TerraformStateCredentials,
+    temporary_aws_credentials,
+)
 from davdeploy.db import session
 from davdeploy.domain import (
     NovaApplyCredentialRequest,
@@ -62,6 +71,11 @@ from davdeploy.terraform_state import (
 )
 
 router = APIRouter()
+
+
+def _no_store(document: Mapping[str, object]) -> JSONResponse:
+    """Credential responses must never be cached by a client or proxy."""
+    return JSONResponse(dict(document), headers={"Cache-Control": "no-store", "Pragma": "no-cache"})
 
 
 def _require_state_environment(
@@ -341,7 +355,9 @@ def issue_terraform_state_credentials(
     account_id = target.get("account_id")
     region = target.get("region")
     if (
-        account_id != request_document.get("target_account_id")
+        not isinstance(account_id, str)
+        or not isinstance(region, str)
+        or account_id != request_document.get("target_account_id")
         or region != request_document.get("region")
         or not isinstance(environment_id, str)
     ):
@@ -391,6 +407,17 @@ def issue_terraform_state_credentials(
     build_arn = builds[0].get("arn")
     if not isinstance(principal_arn, str) or len(principal_arn) > 160:
         raise HTTPException(403, "Authenticated CodeBuild identity cannot be recorded safely")
+    address = f"{state_base_url}/api/v1/terraform-state/{state.id}"
+    document = TerraformStateCredentials(
+        state_id=state.id,
+        scope_sha256=scope_sha256,
+        address=address,
+        lock_address=f"{address}/lock",
+        unlock_address=f"{address}/unlock",
+        username=issued.username,
+        password=issued.password,
+        expires_at=expires_at.isoformat(),
+    )
     db.add(
         TerraformStateCredential(
             username=issued.username,
@@ -427,20 +454,7 @@ def issue_terraform_state_credentials(
         db.rollback()
         raise HTTPException(503, "Terraform state credential could not be issued") from None
 
-    address = f"{state_base_url}/api/v1/terraform-state/{state.id}"
-    return JSONResponse(
-        {
-            "state_id": state.id,
-            "scope_sha256": scope_sha256,
-            "address": address,
-            "lock_address": f"{address}/lock",
-            "unlock_address": f"{address}/unlock",
-            "username": issued.username,
-            "password": issued.password,
-            "expires_at": expires_at.isoformat(),
-        },
-        headers={"Cache-Control": "no-store", "Pragma": "no-cache"},
-    )
+    return _no_store(document)
 
 
 @router.post("/api/v1/nova-plan/credentials", include_in_schema=False)
@@ -654,7 +668,11 @@ def issue_nova_plan_role_credentials(
         or credentials["Expiration"].tzinfo is None
     ):
         raise HTTPException(403, "Customer plan role identity did not match the durable run")
-    if len(principal_arn) > 160:
+    try:
+        issued_credentials = temporary_aws_credentials(credentials)
+    except ValueError:
+        raise HTTPException(403, "Customer plan role identity did not match the durable run") from None
+    if not isinstance(principal_arn, str) or len(principal_arn) > 160:
         raise HTTPException(403, "Authenticated CodeBuild identity cannot be recorded safely")
     db.add(
         AuditEvent(
@@ -684,23 +702,19 @@ def issue_nova_plan_role_credentials(
     except SQLAlchemyError:
         db.rollback()
         raise HTTPException(503, "Credential issuance could not be recorded safely") from None
-    response = {
-        "contract": "davdeploy.nova-plan-credentials.v1",
-        "role_arn": binding["plan_role_arn"],
-        "account_id": binding["account_id"],
-        "region": binding["region"],
-        "policy_version": access_policy.version,
-        "policy_sha256": access_policy.sha256,
-        "plan_role_profile_version": role_profile.version,
-        "plan_role_profile_sha256": role_profile.sha256,
-        "credentials": {
-            "access_key_id": credentials.get("AccessKeyId"),
-            "secret_access_key": credentials.get("SecretAccessKey"),
-            "session_token": credentials.get("SessionToken"),
-            "expires_at": credentials["Expiration"].astimezone(UTC).isoformat(),
-        },
-    }
-    return JSONResponse(response, headers={"Cache-Control": "no-store", "Pragma": "no-cache"})
+    return _no_store(
+        NovaPlanCredentials(
+            contract=NOVA_PLAN_CREDENTIALS_CONTRACT,
+            role_arn=binding["plan_role_arn"],
+            account_id=binding["account_id"],
+            region=binding["region"],
+            policy_version=access_policy.version,
+            policy_sha256=access_policy.sha256,
+            plan_role_profile_version=role_profile.version,
+            plan_role_profile_sha256=role_profile.sha256,
+            credentials=issued_credentials,
+        )
+    )
 
 
 @router.post("/api/v1/nova-apply/credentials", include_in_schema=False)
@@ -778,6 +792,7 @@ def issue_nova_apply_credentials(
         or target.get("account_id") != artifact.target_account_id
         or target.get("region") != artifact.region
         or not connection.external_id_secret_ref
+        or not isinstance(role_arn, str)
         or role_match is None
         or role_match.group(2) != artifact.target_account_id
         or role_match.group(3) != f"davdeployNovaApply-{connection.id}"
@@ -856,6 +871,12 @@ def issue_nova_apply_credentials(
         or expiration > now + timedelta(minutes=15, seconds=30)
     ):
         raise HTTPException(403, "Customer execution role identity did not match the approved target")
+    try:
+        issued_credentials = temporary_aws_credentials(credentials)
+    except ValueError:
+        raise HTTPException(
+            403, "Customer execution role identity did not match the approved target"
+        ) from None
     if not isinstance(principal_arn, str) or len(principal_arn) > 160:
         raise HTTPException(403, "Authenticated CodeBuild identity cannot be recorded safely")
 
@@ -887,22 +908,16 @@ def issue_nova_apply_credentials(
         db.rollback()
         raise HTTPException(503, "Credential issuance could not be recorded safely") from None
 
-    return JSONResponse(
-        {
-            "contract": "davdeploy.nova-apply-credentials.v1",
-            "role_arn": role_arn,
-            "account_id": artifact.target_account_id,
-            "region": artifact.region,
-            "policy_version": policy_version,
-            "policy_sha256": policy_sha256,
-            "credentials": {
-                "access_key_id": credentials["AccessKeyId"],
-                "secret_access_key": credentials["SecretAccessKey"],
-                "session_token": credentials["SessionToken"],
-                "expires_at": expiration.astimezone(UTC).isoformat(),
-            },
-        },
-        headers={"Cache-Control": "no-store", "Pragma": "no-cache"},
+    return _no_store(
+        NovaApplyCredentials(
+            contract=NOVA_APPLY_CREDENTIALS_CONTRACT,
+            role_arn=role_arn,
+            account_id=artifact.target_account_id,
+            region=artifact.region,
+            policy_version=policy_version,
+            policy_sha256=policy_sha256,
+            credentials=issued_credentials,
+        )
     )
 
 
@@ -1148,7 +1163,8 @@ def terraform_state_authorization(
         else None
     )
     if (
-        credential is None
+        credentials is None
+        or credential is None
         or credential.state_id != state_id
         or not credential_matches(
             credentials.password,
