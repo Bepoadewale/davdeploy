@@ -983,6 +983,13 @@ NOVA_TERRAFORM_GENERATION_TASK = (
     "service. If unsupported_resource_types is present, those labels identify rejected proposal "
     "types; use a supported type only when it meets the same explicit requirement."
 )
+# Semantic attempts per generation request. The hosted product service uses the
+# cap; docs/architecture/nova-2-lite.md states these values and a test checks it.
+# Raise them only with hosted evidence that more attempts recover runs (see
+# docs/architecture/ai-engineering-practices.md).
+MAX_SEMANTIC_ATTEMPTS = 5
+HOSTED_SEMANTIC_ATTEMPTS = 5
+DEFAULT_TOTAL_TIMEOUT_SECONDS = 120
 NOVA_TERRAFORM_PROMPT_VERSION = "terraform-nova2-contract-v114"
 
 
@@ -2419,10 +2426,10 @@ class NovaTerraformGenerator:
         timeout_seconds: int = 60,
         data_policy: str = "bedrock-no-training",
         max_semantic_attempts: int = 2,
-        total_timeout_seconds: int = 120,
+        total_timeout_seconds: int = DEFAULT_TOTAL_TIMEOUT_SECONDS,
     ):
-        if max_semantic_attempts not in range(1, 6):
-            raise ValueError("semantic attempts must be between 1 and 5")
+        if max_semantic_attempts not in range(1, MAX_SEMANTIC_ATTEMPTS + 1):
+            raise ValueError(f"semantic attempts must be between 1 and {MAX_SEMANTIC_ATTEMPTS}")
         if total_timeout_seconds not in range(1, 181):
             raise ValueError("total generation timeout must be between 1 and 180 seconds")
         self.gateway = gateway or configured_model_gateway()

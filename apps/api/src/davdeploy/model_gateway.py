@@ -25,6 +25,8 @@ from davdeploy.contracts import (
 )
 
 NOVA_2_LITE_MODEL_ID = "us.amazon.nova-2-lite-v1:0"
+# Bounded JSON-format repairs per structured request (documented in nova-2-lite.md).
+JSON_REPAIR_ATTEMPTS = 1
 
 _PROVIDER_ERROR_CATEGORIES = frozenset(
     {
@@ -407,7 +409,7 @@ class BedrockNovaGateway:
                 structured_response_category=category,
             )
 
-        for attempt in range(2):
+        for attempt in range(1 + JSON_REPAIR_ATTEMPTS):
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise self._structured_failure(
