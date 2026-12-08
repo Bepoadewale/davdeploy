@@ -32,6 +32,7 @@ Goal: make `uv.lock` the single source of dependency versions for developer, CI,
 - Exempt only `dependabot[bot]` PRs from the ticket and verification-report checks, and document the exemption.
 - Upgrade `certifi` and the OpenTelemetry family in `uv.lock`: auditing the lock found PYSEC-2026-4320 (certifi 2026.7.22) and CVE-2026-126360 (opentelemetry-api 1.45.1).
 - Add tests that keep Actions pinned and installs locked.
+- Move `actions/checkout` (v4 to v7.0.1) and `actions/setup-python` (v5 to v7.1.0) to their Node 24 releases; the first CI run warned that both run on deprecated Node 20. This repo uses only `fetch-depth` and `python-version`, which are unchanged.
 
 ## Acceptance criteria
 
@@ -65,6 +66,8 @@ Goal: make `uv.lock` the single source of dependency versions for developer, CI,
 Build and CI configuration only. No AWS call, Terraform plan or apply, or runtime behaviour change beyond the dependency versions now pinned by the lock. The Python base image (`python:3.12-slim`) is left on its tag; Dependabot's Docker updates can move it to a digest later.
 
 ## Follow-up work
+
+- `aws-actions/configure-aws-credentials` (v4 to v6), `hashicorp/setup-terraform` (v3 to v4), `azure/setup-kubectl` (v4 to v5) and `opentofu/setup-opentofu` (v1 to v2) still run on Node 20. They are used in workflows that PR CI cannot exercise, so their major upgrades are left to Dependabot PRs and a protected-plan run.
 
 - Pin `python:3.12-slim` by digest once Dependabot's Docker updates are in place.
 - Review Dependabot PRs weekly; they still need green CI and owner review.
