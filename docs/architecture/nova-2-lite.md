@@ -121,6 +121,12 @@ sanitizing, so a prompt or validator change cannot silently stop reporting a
 failure seen in hosted runs. After recording a new hosted run, run
 `python scripts/nova_run_corpus.py --update`.
 
+Two numbering schemes appear in tickets and evidence. Release labels such as
+"v116" in PR titles and branch names count control-plane releases. Prompt
+versions (`terraform-nova2-contract-vN`, the `NOVA_TERRAFORM_PROMPT_VERSION`
+constant) count prompt contracts, and are what the corpus and report use. For
+example, release v114 ran prompt v112. Name both when recording a hosted run.
+
 ## Activation gate
 
 Before enabling Nova for a tenant:
