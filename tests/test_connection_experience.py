@@ -109,13 +109,13 @@ def test_nova_apply_role_quick_create_requires_explicit_acknowledgement():
 
 def test_fixture_github_connection_lists_only_authorized_repositories_and_branches():
     service, _ = make_service()
-    status = service.github_connection_status(founder())
+    status = service.github_app.connection_status(founder())
     assert status["execution"] == "SIMULATED"
     assert status["writes_enabled"] is False
     installation_id = status["installations"][0]["id"]
-    repositories = service.github_repositories(founder(), installation_id)
+    repositories = service.github_app.repositories(founder(), installation_id)
     assert repositories[0]["full_name"] == "example/support-rag-api"
-    branches = service.github_branches(founder(), installation_id, repositories[0]["full_name"])
+    branches = service.github_app.branches(founder(), installation_id, repositories[0]["full_name"])
     assert branches == ["main", "staging"]
 
 
@@ -344,7 +344,7 @@ def test_plan_role_setup_availability_requires_a_ready_discovery_only_connection
 
 
 def signed_fixture_webhook(service, event: str, delivery_id: str, payload: dict):
-    return service.receive_github_webhook(
+    return service.github_app.receive_webhook(
         event=event,
         delivery_id=delivery_id,
         signature="fixture-sha256=valid",
@@ -368,7 +368,7 @@ def test_github_webhook_installation_states_are_persisted_and_visible():
     processed = signed_fixture_webhook(service, "installation", "delivery-install", payload)
 
     assert processed["state"] == "CONNECTED"
-    status = service.github_connection_status(founder())
+    status = service.github_app.connection_status(founder())
     assert status["installation_states"][0]["installation_id"] == "5159790"
     assert status["installation_states"][0]["state"] == "CONNECTED"
     assert status["recent_webhook_deliveries"][0]["delivery_id"] == "delivery-install"
@@ -414,7 +414,7 @@ def test_github_webhook_records_revoked_repository_and_branch_states():
     assert repo_change["state"] == "REPOSITORY_ACCESS_CHANGED"
     assert branch_change["state"] == "BRANCH_UPDATED"
     assert revoked["state"] == "REVOKED"
-    status = service.github_connection_status(founder())
+    status = service.github_app.connection_status(founder())
     assert status["installation_states"][0]["state"] == "REVOKED"
 
 
@@ -435,7 +435,7 @@ def test_github_webhook_missing_permission_and_bad_signature_fail_closed():
     assert processed["state"] == "MISSING_PERMISSION"
 
     try:
-        service.receive_github_webhook(
+        service.github_app.receive_webhook(
             event="installation",
             delivery_id="delivery-bad-signature",
             signature="fixture-sha256=bad",
@@ -474,7 +474,7 @@ def test_github_webhook_endpoint_records_signed_fixture_delivery(tmp_path):
     assert response.status_code == 200
     assert response.json()["status"] == "PROCESSED"
     assert (
-        service.github_connection_status(founder())["installation_states"][0]["state"]
+        service.github_app.connection_status(founder())["installation_states"][0]["state"]
         == "CONNECTED"
     )
 

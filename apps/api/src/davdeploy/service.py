@@ -90,13 +90,13 @@ from davdeploy.generated_terraform_plan import (
     PINNED_TERRAFORM_VERSION,
     GeneratedTerraformPlan,
 )
+from davdeploy.github_app import GitHubAppService
 from davdeploy.integrations import (
     FixtureAwsDiscovery,
     GitHubConnection,
     PublicGitHubRepositoryReader,
     StsAwsDiscovery,
     configured_github_connection,
-    verify_github_webhook_signature,
 )
 from davdeploy.intent import (
     IntentOutOfScopeError,
@@ -104,7 +104,6 @@ from davdeploy.intent import (
     configured_intent_provider,
 )
 from davdeploy.invitation_email import (
-    InvitationDeliveryUnavailable,
     InvitationEmailSender,
     configured_invitation_sender,
 )
@@ -129,8 +128,6 @@ from davdeploy.models import (
     GeneratedPlanArtifact,
     GeneratedPlanRun,
     GeneratedPlanRunIdempotencyKey,
-    GitHubAppInstallationState,
-    GitHubWebhookDelivery,
     Incident,
     InfrastructurePlan,
     InfrastructurePlanDecisionRecord,
@@ -187,6 +184,7 @@ from davdeploy.universal_execution import (
     next_dispatchable_work_item,
     resolve_lifecycle_work_inputs,
 )
+from davdeploy.workspace_invitations import WorkspaceInvitationService
 
 CLOUD_EXECUTION_WORKER_LEASE_SECONDS = 900
 CLOUD_EXECUTION_WORKER_HEARTBEAT_SECONDS = 60
@@ -292,6 +290,12 @@ class ProductService:
         self.nova_plan_dispatcher = nova_plan_dispatcher
         self.nova_apply_dispatcher = nova_apply_dispatcher
         self.blog = BlogService(db)
+        self.github_app = GitHubAppService(
+            db, self.github, self.public_github, self.workspace_profile
+        )
+        self.invitations = WorkspaceInvitationService(
+            db, self.invitation_sender, self._require_workspace_admin
+        )
 
     def _wake_worker(self, kind: str, job_id: str) -> None:
         """Send a non-sensitive wake-up after durable work has committed.
@@ -429,162 +433,6 @@ class ProductService:
     def _require_workspace_admin(self, principal: Principal) -> None:
         if not self._is_workspace_administrator(principal):
             raise PermissionError("workspace administrator role required")
-
-    def invite_workspace_member(
-        self, principal: Principal, email: str, role: str
-    ) -> dict[str, Any]:
-        self._require_workspace_admin(principal)
-        normalized_email = email.strip().lower()
-        if "@" not in normalized_email:
-            raise ValueError("a valid invitation email is required")
-        existing = self.db.scalar(
-            select(WorkspaceInvitation).where(
-                WorkspaceInvitation.organization_id == principal.organization_id,
-                WorkspaceInvitation.email == normalized_email,
-                WorkspaceInvitation.state == "PENDING",
-            )
-        )
-        if existing:
-            raise ValueError("a pending invitation already exists for this email")
-        raw_token = secrets.token_urlsafe(24)
-        invitation = WorkspaceInvitation(
-            organization_id=principal.organization_id,
-            email=normalized_email,
-            role=role,
-            token_digest=hashlib.sha256(raw_token.encode()).hexdigest(),
-            expires_at=datetime.now(UTC) + timedelta(days=7),
-            invited_by_subject=principal.subject,
-        )
-        self.db.add(invitation)
-        self.db.flush()
-        self.audit(
-            principal,
-            "workspace.invitation_created",
-            "workspace_invitation",
-            invitation.id,
-            {"email": invitation.email, "role": role},
-        )
-        self.db.commit()
-        return self._deliver_workspace_invitation(principal, invitation, raw_token)
-
-    @staticmethod
-    def _workspace_invitation_payload(invitation: WorkspaceInvitation) -> dict[str, Any]:
-        return {
-            "id": invitation.id,
-            "email": invitation.email,
-            "role": invitation.role,
-            "state": invitation.state,
-            "delivery_state": invitation.delivery_state,
-            "delivery_provider": invitation.delivery_provider,
-            "send_count": invitation.send_count,
-            "last_sent_at": invitation.last_sent_at,
-            "expires_at": invitation.expires_at,
-        }
-
-    def _deliver_workspace_invitation(
-        self, principal: Principal, invitation: WorkspaceInvitation, raw_token: str
-    ) -> dict[str, Any]:
-        organization = self.db.get(Organization, principal.organization_id)
-        if not organization:
-            raise PermissionError("workspace not found")
-        try:
-            delivery = self.invitation_sender.send(
-                email=invitation.email,
-                role=invitation.role,
-                token=raw_token,
-                workspace_name=organization.name,
-                expires_at=invitation.expires_at,
-            )
-        except Exception as error:
-            invitation.delivery_state = "FAILED"
-            invitation.send_count += 1
-            self.audit(
-                principal,
-                "workspace.invitation_delivery_failed",
-                "workspace_invitation",
-                invitation.id,
-                {"provider": type(self.invitation_sender).__name__},
-            )
-            self.db.commit()
-            if isinstance(error, InvitationDeliveryUnavailable):
-                raise
-            raise InvitationDeliveryUnavailable(
-                "workspace invitation email delivery failed"
-            ) from error
-
-        invitation.delivery_state = "SENT"
-        invitation.delivery_provider = delivery.provider
-        invitation.provider_message_id = delivery.message_id
-        invitation.send_count += 1
-        invitation.last_sent_at = datetime.now(UTC)
-        self.audit(
-            principal,
-            "workspace.invitation_sent",
-            "workspace_invitation",
-            invitation.id,
-            {"provider": delivery.provider, "execution": delivery.execution},
-        )
-        self.db.commit()
-        payload = self._workspace_invitation_payload(invitation)
-        if delivery.execution == "SIMULATED":
-            payload["invite_token"] = raw_token
-        return payload
-
-    def list_workspace_invitations(self, principal: Principal) -> list[dict[str, Any]]:
-        self._require_workspace_admin(principal)
-        invitations = self.db.scalars(
-            select(WorkspaceInvitation)
-            .where(WorkspaceInvitation.organization_id == principal.organization_id)
-            .order_by(WorkspaceInvitation.created_at.desc())
-        ).all()
-        return [self._workspace_invitation_payload(invitation) for invitation in invitations]
-
-    def resend_workspace_invitation(
-        self, principal: Principal, invitation_id: str
-    ) -> dict[str, Any]:
-        self._require_workspace_admin(principal)
-        invitation = self.db.scalar(
-            select(WorkspaceInvitation).where(
-                WorkspaceInvitation.id == invitation_id,
-                WorkspaceInvitation.organization_id == principal.organization_id,
-            )
-        )
-        if not invitation:
-            raise KeyError("workspace invitation not found")
-        if invitation.state != "PENDING":
-            raise ValueError("only pending invitations can be resent")
-        raw_token = secrets.token_urlsafe(24)
-        invitation.token_digest = hashlib.sha256(raw_token.encode()).hexdigest()
-        invitation.expires_at = datetime.now(UTC) + timedelta(days=7)
-        invitation.delivery_state = "PENDING"
-        self.db.commit()
-        return self._deliver_workspace_invitation(principal, invitation, raw_token)
-
-    def cancel_workspace_invitation(
-        self, principal: Principal, invitation_id: str
-    ) -> dict[str, Any]:
-        self._require_workspace_admin(principal)
-        invitation = self.db.scalar(
-            select(WorkspaceInvitation).where(
-                WorkspaceInvitation.id == invitation_id,
-                WorkspaceInvitation.organization_id == principal.organization_id,
-            )
-        )
-        if not invitation:
-            raise KeyError("workspace invitation not found")
-        if invitation.state != "PENDING":
-            raise ValueError("only pending invitations can be cancelled")
-        invitation.state = "CANCELLED"
-        invitation.cancelled_at = datetime.now(UTC)
-        self.audit(
-            principal,
-            "workspace.invitation_cancelled",
-            "workspace_invitation",
-            invitation.id,
-            {"email": invitation.email},
-        )
-        self.db.commit()
-        return self._workspace_invitation_payload(invitation)
 
     def list_workspace_members(self, principal: Principal) -> list[dict[str, Any]]:
         self.workspace_profile(principal)
@@ -7076,246 +6924,6 @@ class ProductService:
             )
         )
 
-    def github_connection_status(self, principal: Principal) -> dict[str, Any]:
-        states = list(
-            self.db.scalars(
-                select(GitHubAppInstallationState)
-                .where(GitHubAppInstallationState.organization_id == principal.organization_id)
-                .order_by(GitHubAppInstallationState.updated_at.desc())
-            )
-        )
-        recent_deliveries = list(
-            self.db.scalars(
-                select(GitHubWebhookDelivery)
-                .where(GitHubWebhookDelivery.organization_id == principal.organization_id)
-                .order_by(GitHubWebhookDelivery.received_at.desc())
-                .limit(5)
-            )
-        )
-        execution = getattr(self.github, "execution", "SIMULATED")
-        try:
-            installations = [item.__dict__ for item in self.github.installations()]
-        except HTTPError as error:
-            raise ValueError(
-                "GitHub App connection is unavailable, expired, or missing permissions"
-            ) from error
-        return {
-            "mode": "read-only",
-            "execution": execution,
-            "installations": installations,
-            "install_url": os.getenv("DAVDEPLOY_GITHUB_APP_INSTALL_URL"),
-            "writes_enabled": False,
-            "credentials_stored": False,
-            "webhooks_enabled": bool(os.getenv("DAVDEPLOY_GITHUB_WEBHOOK_SECRET"))
-            or execution == "SIMULATED",
-            "installation_states": [
-                {
-                    "installation_id": item.installation_id,
-                    "account_login": item.account_login,
-                    "account_type": item.account_type,
-                    "state": item.state,
-                    "repository_selection": item.repository_selection,
-                    "permissions": item.permissions,
-                    "last_event": item.last_event,
-                    "updated_at": item.updated_at,
-                }
-                for item in states
-            ],
-            "recent_webhook_deliveries": [
-                {
-                    "delivery_id": item.delivery_id,
-                    "event": item.event,
-                    "action": item.action,
-                    "installation_id": item.installation_id,
-                    "repository": item.repository,
-                    "status": item.status,
-                    "received_at": item.received_at,
-                }
-                for item in recent_deliveries
-            ],
-        }
-
-    def receive_github_webhook(
-        self,
-        *,
-        event: str,
-        delivery_id: str,
-        signature: str,
-        body: bytes,
-    ) -> dict[str, Any]:
-        """Process a signed GitHub App webhook without exposing repository credentials.
-
-        In local fixture mode, ``fixture-sha256=valid`` is accepted so tests can
-        exercise product state transitions without a public callback URL.
-        In configured mode, the standard GitHub HMAC signature is required.
-        """
-        if not event or not delivery_id:
-            raise ValueError("GitHub event and delivery ID are required")
-        execution = getattr(self.github, "execution", "SIMULATED")
-        secret = os.getenv("DAVDEPLOY_GITHUB_WEBHOOK_SECRET", "")
-        fixture_signature = execution == "SIMULATED" and signature == "fixture-sha256=valid"
-        if not fixture_signature and not verify_github_webhook_signature(secret, body, signature):
-            raise PermissionError("GitHub webhook signature is invalid")
-        duplicate = self.db.scalar(
-            select(GitHubWebhookDelivery).where(GitHubWebhookDelivery.delivery_id == delivery_id)
-        )
-        if duplicate:
-            return {
-                "status": "DUPLICATE",
-                "delivery_id": duplicate.delivery_id,
-                "event": duplicate.event,
-                "installation_id": duplicate.installation_id,
-                "state": "UNCHANGED",
-            }
-        try:
-            payload = json.loads(body.decode() or "{}")
-        except json.JSONDecodeError as error:
-            raise ValueError("GitHub webhook payload must be valid JSON") from error
-        organization_id = self._github_webhook_organization_id(payload)
-        installation = payload.get("installation") or {}
-        account = installation.get("account") or payload.get("sender") or {}
-        repository = payload.get("repository") or {}
-        installation_id = str(installation.get("id") or "fixture-installation")
-        account_login = str(account.get("login") or "unknown-github-account")
-        account_type = str(account.get("type") or "Organization")
-        action = payload.get("action")
-        repository_name = repository.get("full_name")
-        state = self._github_installation_state(event, action, payload)
-        permissions = installation.get("permissions") or payload.get("permissions") or {}
-        repository_selection = str(installation.get("repository_selection") or "selected")
-        install_state = self.db.scalar(
-            select(GitHubAppInstallationState).where(
-                GitHubAppInstallationState.organization_id == organization_id,
-                GitHubAppInstallationState.installation_id == installation_id,
-            )
-        )
-        last_event = {
-            "event": event,
-            "action": action,
-            "repository": repository_name,
-            "delivery_id": delivery_id,
-            "execution": execution,
-        }
-        if install_state:
-            install_state.account_login = account_login
-            install_state.account_type = account_type
-            install_state.state = state
-            install_state.repository_selection = repository_selection
-            install_state.permissions = permissions
-            install_state.last_event = last_event
-        else:
-            install_state = GitHubAppInstallationState(
-                organization_id=organization_id,
-                installation_id=installation_id,
-                account_login=account_login,
-                account_type=account_type,
-                state=state,
-                repository_selection=repository_selection,
-                permissions=permissions,
-                last_event=last_event,
-            )
-            self.db.add(install_state)
-        delivery = GitHubWebhookDelivery(
-            organization_id=organization_id,
-            delivery_id=delivery_id,
-            event=event,
-            action=action,
-            installation_id=installation_id,
-            repository=repository_name,
-            status="PROCESSED",
-            detail=last_event,
-        )
-        self.db.add(delivery)
-        self.db.flush()
-        self.db.add(
-            AuditEvent(
-                organization_id=organization_id,
-                actor_subject="github-app",
-                action=f"github.webhook.{event}",
-                entity_type="github_app_installation",
-                entity_id=install_state.id,
-                detail=last_event | {"state": state},
-            )
-        )
-        self.db.commit()
-        return {
-            "status": "PROCESSED",
-            "delivery_id": delivery_id,
-            "event": event,
-            "action": action,
-            "installation_id": installation_id,
-            "repository": repository_name,
-            "state": state,
-            "execution": execution,
-        }
-
-    def _github_webhook_organization_id(self, payload: dict[str, Any]) -> str:
-        requested = (payload.get("davdeploy") or {}).get("organization_id")
-        organization_id = str(requested or os.getenv("DAVDEPLOY_DEFAULT_WEBHOOK_ORG", "org-demo"))
-        if not self.db.get(Organization, organization_id):
-            raise PermissionError("GitHub webhook installation is not mapped to a workspace")
-        return organization_id
-
-    @staticmethod
-    def _github_installation_state(event: str, action: str | None, payload: dict[str, Any]) -> str:
-        permissions = (
-            (payload.get("installation") or {}).get("permissions")
-            or payload.get("permissions")
-            or {}
-        )
-        if permissions and permissions.get("metadata") not in {None, "read"}:
-            return "MISSING_PERMISSION"
-        if event == "installation" and action == "deleted":
-            return "REVOKED"
-        if event == "installation" and action == "suspend":
-            return "SUSPENDED"
-        if event == "repository" and action in {"deleted", "transferred"}:
-            return "REPOSITORY_INACCESSIBLE"
-        if event == "installation_repositories":
-            return "REPOSITORY_ACCESS_CHANGED"
-        if event == "push":
-            return "BRANCH_UPDATED"
-        return "CONNECTED"
-
-    def github_repositories(
-        self, principal: Principal, installation_id: str
-    ) -> list[dict[str, str]]:
-        del (
-            principal
-        )  # The configured adapter independently scopes access to installation repositories.
-        try:
-            return [item.__dict__ for item in self.github.repositories(installation_id)]
-        except HTTPError as error:
-            raise ValueError(
-                "GitHub repository list is unavailable, expired, or missing permissions"
-            ) from error
-
-    def github_branches(
-        self, principal: Principal, installation_id: str, repository: str
-    ) -> list[str]:
-        del principal
-        try:
-            return self.github.branches(installation_id, repository)
-        except HTTPError as error:
-            raise ValueError(
-                "GitHub branch list is unavailable, expired, or missing permissions"
-            ) from error
-
-    def public_github_repository(self, principal: Principal, repository_url: str) -> dict[str, Any]:
-        self.workspace_profile(principal)
-        try:
-            metadata = self.public_github.inspect_repository(repository_url)
-            branches = self.public_github.branches(repository_url)
-        except HTTPError as error:
-            raise ValueError("public GitHub repository is unavailable") from error
-        return {
-            "full_name": metadata.repository,
-            "html_url": f"https://github.com/{metadata.repository}",
-            "default_branch": metadata.default_branch,
-            "branches": branches,
-            "execution": self.public_github.execution,
-        }
-
     def disconnect_project_repository(self, principal: Principal, project_id: str) -> None:
         project = self._project(principal, project_id)
         self.db.query(RepositoryConnection).filter(
@@ -7478,7 +7086,7 @@ class ProductService:
             and repository_connection.selected_branch != branch
         ):
             raise ValueError("selected repository branch changed after approval")
-        self._assert_github_installation_publishable(principal)
+        self.github_app.assert_publishable(principal)
         existing = self.db.scalar(
             select(DesiredStatePublication).where(
                 DesiredStatePublication.organization_id == principal.organization_id,
@@ -7535,17 +7143,6 @@ class ProductService:
         )
         self.db.commit()
         return self._desired_state_publication_payload(stored)
-
-    def _assert_github_installation_publishable(self, principal: Principal) -> None:
-        blocked_states = {"REVOKED", "SUSPENDED", "MISSING_PERMISSION", "REPOSITORY_INACCESSIBLE"}
-        state = self.db.scalar(
-            select(GitHubAppInstallationState)
-            .where(GitHubAppInstallationState.organization_id == principal.organization_id)
-            .order_by(GitHubAppInstallationState.updated_at.desc())
-            .limit(1)
-        )
-        if state and state.state in blocked_states:
-            raise PermissionError(f"GitHub App installation is not publishable: {state.state}")
 
     def update_desired_state_publication_state(
         self,
