@@ -10,7 +10,8 @@
     "apps/api/src/davdeploy/nova_terraform_state_client.py",
     "apps/api/src/davdeploy/github_app.py",
     "apps/api/src/davdeploy/workspace_invitations.py",
-    "apps/api/src/davdeploy/model_generation_report.py"
+    "apps/api/src/davdeploy/model_generation_report.py",
+    "apps/api/src/davdeploy/generated_plan_pricing.py"
   ],
   "pythonVersion": "3.12",
   "typeCheckingMode": "basic",

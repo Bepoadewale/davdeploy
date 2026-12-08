@@ -2104,7 +2104,7 @@ def _vpc_references_only_targets(
     item: dict[str, Any],
     attribute: str,
     candidates: list[dict[str, Any]],
-    expected: set[str],
+    expected: set[Any],
 ) -> bool:
     refs = _vpc_attribute_references(document, item.get("address"), attribute)
     if not refs:

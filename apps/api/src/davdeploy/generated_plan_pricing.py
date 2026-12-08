@@ -28,6 +28,7 @@ from davdeploy.domain import (
     DynamoDbPricingUsageAssumptions,
     EcrPricingUsageAssumptions,
     EcsExpressPricingUsageAssumptions,
+    MonthlyUsageRange,
     RdsPricingUsageAssumptions,
     S3PricingUsageAssumptions,
     ServerlessPricingUsageAssumptions,
@@ -2313,7 +2314,7 @@ def _price_batch(
                         if isinstance(properties, dict)
                         else None
                     )
-                    requirements_by_type = {}
+                    requirements_by_type: dict[str, Any] = {}
                     if isinstance(requirements, list):
                         for requirement in requirements:
                             if (
@@ -2321,13 +2322,11 @@ def _price_batch(
                                 and isinstance(requirement.get("type"), str)
                             ):
                                 requirements_by_type[requirement["type"]] = requirement.get("value")
-                    cpu_raw = requirements_by_type.get("VCPU")
-                    memory_raw = requirements_by_type.get("MEMORY")
                     try:
-                        cpu_decimal = Decimal(cpu_raw)
+                        cpu_decimal = Decimal(requirements_by_type["VCPU"])
                         cpu_millicores = int(cpu_decimal * 1000)
-                        memory_mib = int(memory_raw)
-                    except (InvalidOperation, TypeError, ValueError):
+                        memory_mib = int(requirements_by_type["MEMORY"])
+                    except (InvalidOperation, KeyError, TypeError, ValueError):
                         cpu_decimal = None
                         cpu_millicores = memory_mib = 0
                     runtime_platform = properties.get("runtimePlatform") if isinstance(properties, dict) else None
@@ -2371,7 +2370,9 @@ def _price_batch(
                         and runtime_supported
                         and "ephemeralStorage" not in properties
                     )
-                    if not (compute_type_valid and queue_valid and job_valid):
+                    if not (compute_type_valid and queue_valid and job_valid) or not isinstance(
+                        properties, dict
+                    ):
                         findings.append(PlanPricingFinding(
                             "batch_pricing_shape_unsupported", job["address"],
                             "Only the known Linux/x86 Fargate job shape with default ephemeral storage is priced.",
@@ -2562,7 +2563,7 @@ def _price_batch(
                             log_group_name, log_config_error = _batch_awslogs_group_name(
                                 properties, region
                             )
-                            if log_config_error:
+                            if log_config_error or log_group_name is None:
                                 findings.append(PlanPricingFinding(
                                     "batch_log_configuration_unsupported",
                                     job["address"],
@@ -3256,6 +3257,7 @@ def _price_serverless(
                         )
                     else:
                         for address, group_name in lambda_log_group_names.items():
+                            group_name = _checked_log_group_name(group_name)
                             group = log_groups_by_name[group_name]
                             group_error = _validate_lambda_log_group(
                                 group["values"], changes.get(group["address"]), group_name
@@ -3275,9 +3277,11 @@ def _price_serverless(
                                 findings.append(PlanPricingFinding(error[0], address, error[1]))
                                 continue
                             group_name = lambda_log_group_names.get(address)
-                            group = log_groups_by_name.get(group_name)
+                            group = log_groups_by_name.get(group_name)  # type: ignore[arg-type]  # None finds no group
                             if group is None or _validate_lambda_log_group(
-                                group["values"], changes.get(group["address"]), group_name
+                                group["values"],
+                                changes.get(group["address"]),
+                                _checked_log_group_name(group_name),
                             ):
                                 continue
                             assumption = lambda_usage[address]
@@ -4648,11 +4652,11 @@ def pricing_evidence_is_approval_eligible(
             or assumptions.monthly_internet_egress_gb.maximum > 0
         ):
             return False
-        expected = {
+        expected_sqs: dict[str, tuple[MonthlyUsageRange, str]] = {
             "Amazon SQS Standard requests": (assumptions.monthly_standard_request_units, "usage_assumptions.sqs.standard"),
             "Amazon SQS FIFO requests": (assumptions.monthly_fifo_request_units, "usage_assumptions.sqs.fifo"),
         }
-        active = {name: value for name, value in expected.items() if value[0].maximum > 0}
+        active = {name: value for name, value in expected_sqs.items() if value[0].maximum > 0}
         actual = {line.get("description"): line for line in sqs_lines}
         if set(actual) != set(active):
             return False
@@ -4819,6 +4823,13 @@ def _aurora_cost_lines(
     usage: RdsPricingUsageAssumptions,
     catalog: AwsPriceListCatalog,
 ) -> list[PlanCostLine]:
+    storage = usage.aurora_monthly_storage_gb_month
+    io_requests = usage.aurora_monthly_io_requests
+    backup_overage = usage.aurora_monthly_backup_overage_gb_month
+    secret_api_requests = usage.aurora_monthly_secret_api_requests
+    if storage is None or io_requests is None or backup_overage is None or secret_api_requests is None:
+        # The caller checks these first; fail closed rather than price a partial cluster.
+        raise PlanPricingError("Aurora usage assumptions are incomplete")
     capacity_rate = catalog.aurora_serverless_v2_rate(region)
     storage_rate = catalog.aurora_standard_storage_rate(region)
     io_rate = catalog.aurora_standard_io_rate(region)
@@ -4838,24 +4849,24 @@ def _aurora_cost_lines(
         (
             "Aurora Standard storage",
             "GB-Mo",
-            usage.aurora_monthly_storage_gb_month.minimum,
-            usage.aurora_monthly_storage_gb_month.maximum,
+            storage.minimum,
+            storage.maximum,
             Decimal(storage_rate.unit_price_usd),
             storage_rate,
         ),
         (
             "Aurora Standard I/O requests",
             "IOs",
-            usage.aurora_monthly_io_requests.minimum,
-            usage.aurora_monthly_io_requests.maximum,
+            io_requests.minimum,
+            io_requests.maximum,
             Decimal(io_rate.unit_price_usd),
             io_rate,
         ),
         (
             "Aurora billable backup storage overage",
             "GB-Mo",
-            usage.aurora_monthly_backup_overage_gb_month.minimum,
-            usage.aurora_monthly_backup_overage_gb_month.maximum,
+            backup_overage.minimum,
+            backup_overage.maximum,
             Decimal(backup_rate.unit_price_usd),
             backup_rate,
         ),
@@ -4870,8 +4881,8 @@ def _aurora_cost_lines(
         (
             "AWS Secrets Manager API requests for credential reads and rotation",
             "API Requests",
-            usage.aurora_monthly_secret_api_requests.minimum,
-            usage.aurora_monthly_secret_api_requests.maximum,
+            secret_api_requests.minimum,
+            secret_api_requests.maximum,
             Decimal(secret_api_rate.unit_price_usd),
             secret_api_rate,
         ),
@@ -5034,6 +5045,13 @@ def _lambda_log_group_name(values: dict[str, Any]) -> str | None:
     if custom_name in (None, ""):
         return f"/aws/lambda/{function_name}"
     return custom_name if isinstance(custom_name, str) and custom_name else None
+
+
+def _checked_log_group_name(name: str | None) -> str:
+    """Log group names are checked for None before use; fail closed if one slips through."""
+    if name is None:
+        raise PlanPricingError("Lambda log group name is missing")
+    return name
 
 
 def _batch_awslogs_group_name(
