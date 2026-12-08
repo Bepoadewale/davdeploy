@@ -3,6 +3,7 @@ module "workload" {
   region              = var.region
   expected_account_id = var.expected_account_id
   connection_id       = var.test_id
+  project_id          = var.test_id
   plan_digest         = var.plan_digest
   service_name        = "davdeploy-${var.test_id}-api"
   artifact_path       = "${path.module}/../delivery/lambda.zip"

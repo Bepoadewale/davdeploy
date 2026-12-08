@@ -42,6 +42,7 @@ roots=(
   infrastructure/terraform/customer-workload-private-s3
   infrastructure/terraform/customer-workload-dynamodb
   infrastructure/terraform/module-validation/batch-private-endpoints
+  infrastructure/terraform/module-validation/serverless-api
   infrastructure/terraform/renderers/app-runner-plan
   infrastructure/terraform/pilot
 )
