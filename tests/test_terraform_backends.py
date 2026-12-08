@@ -16,6 +16,7 @@ LOCAL_OR_PLAN_ONLY = {
     "bootstrap",
     "customer-workload-ecs-express-pilot",
     "module-validation/batch-private-endpoints",
+    "module-validation/serverless-api",
     "renderers/app-runner-plan",
 }
 
