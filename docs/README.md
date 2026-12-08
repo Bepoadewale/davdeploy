@@ -33,7 +33,7 @@ planned, and the required PR verification report.
 
 - `product/`: current customer, product, packaging and roadmap material.
 - `architecture/`, `security/`, cloud/reliability/GitOps pages: current technical contracts.
-- `strategy/`: preserved historical strategy and commercial thinking. It is private and not public-repository material.
+- `strategy/`: preserved historical strategy and commercial thinking. It is private and not public-repository material. The numbered review (`01` to `10`) and the decision log stay as separate files; notes superseded on 2026-10-08 are collected in [superseded strategy notes](strategy/superseded-2026-10.md).
 - `decisions/`: active architectural decisions, including [provider and private-beta boundaries](decisions/ADR-011-provider-and-private-beta-boundaries.md) and the [separated static frontend](decisions/ADR-012-separated-static-frontend.md).
 
 Every document must clearly say whether a capability is executed locally, simulated, statically validated, planned for a cloud pilot or executed in cloud evidence.
