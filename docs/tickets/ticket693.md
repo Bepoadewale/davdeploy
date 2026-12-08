@@ -20,7 +20,7 @@ Branch: `fix/k8s-hosted-mode-and-serverless-wrapper`
 
 - Set `DAVDEPLOY_HOSTED_MODE: "true"` on the API container, with a test that it stays set and that the local fixture opt-in is absent.
 - Pass `project_id = var.test_id` in the wrapper.
-- Add the wrapper to `scripts/terraform-validate.sh`, so CI validates it with Terraform and OpenTofu, and to the local-state list in `tests/test_terraform_backends.py`.
+- Add the wrapper to `scripts/terraform-validate.sh`, so CI validates it with Terraform and OpenTofu, and to the root lists in `tests/test_terraform_backends.py` and `tests/test_terraform_validation.py`.
 
 ## Acceptance criteria
 
@@ -39,6 +39,7 @@ Branch: `fix/k8s-hosted-mode-and-serverless-wrapper`
 - `bash scripts/terraform-validate.sh` — passed, including the wrapper.
 - `kubectl kustomize infrastructure/kubernetes/base` — renders `DAVDEPLOY_HOSTED_MODE: "true"`.
 - `.venv/bin/python -m pytest -q tests/test_kubernetes_manifest.py tests/test_terraform_backends.py` — 4 passed.
+- First PR CI run failed `tests/test_terraform_validation.py`, which lists the validated roots; the wrapper is now in that list and `.venv/bin/python -m pytest -q` passes in full.
 
 ## Evidence files produced
 
