@@ -176,6 +176,7 @@ from davdeploy.policy import PolicyClient
 from davdeploy.security import IdentityClaims, Principal
 from davdeploy.state import require_transition
 from davdeploy.terraform_generation import (
+    HOSTED_SEMANTIC_ATTEMPTS,
     NOVA_TERRAFORM_PROMPT_VERSION,
     NovaTerraformGenerationFailed,
     NovaTerraformGenerator,
@@ -299,7 +300,7 @@ class ProductService:
         self.cloud_execution = cloud_execution or configured_cloud_execution_adapter()
         self.invitation_sender = invitation_sender or configured_invitation_sender()
         self.terraform_generator = terraform_generator or NovaTerraformGenerator(
-            max_semantic_attempts=5
+            max_semantic_attempts=HOSTED_SEMANTIC_ATTEMPTS
         )
         self.generated_plan_artifact_store = generated_plan_artifact_store
         self.nova_plan_dispatcher = nova_plan_dispatcher

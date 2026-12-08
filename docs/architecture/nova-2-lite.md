@@ -17,11 +17,17 @@ unsupported. davdeploy therefore sends a JSON schema with the request and
 accepts only a plain JSON object or that object inside one exact `json` code
 fence. It rejects surrounding prose and non-object JSON, validates the decoded
 object locally, permits one bounded JSON-format repair attempt per structured
-request, and fails closed if the response remains invalid. Terraform proposal
-generation permits at most two semantic attempts under a 120-second total
-deadline by default. It sends only sanitized schema error codes and allowlisted
-field paths in the repair request. It does not claim provider-enforced schema
-compliance.
+request, and fails closed if the response remains invalid. The hosted product
+service runs Terraform proposal generation with 5 semantic attempts, the
+generator's maximum of 5, under a 120-second total deadline. It sends only
+sanitized schema error codes and allowlisted field paths in the repair request.
+It does not claim provider-enforced schema compliance.
+
+Do not raise these limits without hosted evidence that more attempts recover
+runs. PR #625 raised the hosted limit from 4 to 5 after one failed run. The
+hosted run corpus (below) shows no run producing a validated proposal at any
+attempt count, and every run since prompt v79 used all five attempts.
+`tests/test_documented_limits.py` fails if these numbers and the code disagree.
 
 ## Configuration
 
