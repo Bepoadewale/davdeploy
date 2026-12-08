@@ -23,6 +23,22 @@ def local_signing_key() -> str:
 
 LOCAL_ISSUER = "davdeploy-local"
 LOCAL_AUDIENCE = "davdeploy-api"
+LOCAL_FIXTURE_AUTH_ENV = "DAVDEPLOY_LOCAL_FIXTURE_AUTH"
+
+
+def local_fixture_auth_enabled() -> bool:
+    """Local fixture identities exist only when explicitly enabled, and never in hosted mode."""
+    if os.getenv("DAVDEPLOY_HOSTED_MODE", "false").lower() == "true":
+        return False
+    return os.getenv(LOCAL_FIXTURE_AUTH_ENV, "false").lower() == "true"
+
+
+def require_local_fixture_auth() -> None:
+    if not local_fixture_auth_enabled():
+        raise HTTPException(
+            404,
+            f"local fixture login is disabled; set {LOCAL_FIXTURE_AUTH_ENV}=true for local use",
+        )
 
 
 @dataclass(frozen=True)
@@ -61,6 +77,7 @@ LOCAL_USERS = {
 
 
 def issue_local_token(username: str) -> str:
+    require_local_fixture_auth()
     if username not in LOCAL_USERS:
         raise HTTPException(401, "unknown local demo user")
     subject, organization_id, role = LOCAL_USERS[username]
@@ -186,6 +203,12 @@ def configured_verifier() -> IdentityVerifier:
         return JwksIdentityVerifier(jwks_url, issuer, audience)
     if os.getenv("DAVDEPLOY_HOSTED_MODE", "false").lower() == "true":
         raise HTTPException(503, "hosted identity is not configured; JWKS/OIDC settings are required")
+    if not local_fixture_auth_enabled():
+        raise HTTPException(
+            503,
+            "identity is not configured; set JWKS/OIDC settings, or "
+            f"{LOCAL_FIXTURE_AUTH_ENV}=true for local fixture identities",
+        )
     return LocalIdentityVerifier()
 
 
@@ -200,21 +223,3 @@ def verify_identity_token(authorization: str = Header(...)) -> IdentityClaims:
     if not authorization.startswith("Bearer "):
         raise HTTPException(401, "bearer token required")
     return configured_verifier().verify_claims(authorization.removeprefix("Bearer "))
-
-
-def verify_local_token_for_test(authorization: str) -> Principal:
-    """Compatibility helper for fast local tests."""
-    if not authorization.startswith("Bearer "):
-        raise HTTPException(401, "bearer token required")
-    try:
-        payload = jwt.decode(
-            authorization.removeprefix("Bearer "),
-            local_signing_key(),
-            algorithms=["HS256"],
-            issuer=LOCAL_ISSUER,
-            audience=LOCAL_AUDIENCE,
-            options={"require": ["sub", "org", "role", "exp"]},
-        )
-    except jwt.PyJWTError as error:
-        raise HTTPException(401, "invalid signed identity") from error
-    return principal_from_claims(payload)
