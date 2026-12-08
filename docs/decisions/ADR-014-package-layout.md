@@ -8,7 +8,7 @@
 
 The backend is one flat package, `apps/api/src/davdeploy`, with 82 modules (after removing `capabilities.py`). Related code is grouped only by filename prefix: `generated_plan_*`, `nova_plan_*`, `nova_apply_*`, `lambda_*`, `customer_*` and `module_*`. Several modules are very large. `service.py` holds `ProductService` (212 methods, about 12,000 lines), and `generated_plan_policy.py` and `generated_plan_pricing.py` are about 9,000 and 4,000 lines.
 
-Moving modules into subpackages would make ownership clearer. But 15 module paths are named by string in deployment configuration, not by Python imports:
+Moving modules into subpackages would make ownership clearer. But 13 module paths are named by string in deployment configuration, not by Python imports:
 
 | Referenced from | Module paths |
 | --- | --- |

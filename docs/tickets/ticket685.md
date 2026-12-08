@@ -5,7 +5,7 @@ Branch: `refactor/package-layout-entrypoints`
 
 ## Problem / goal
 
-The backend is one flat package of 83 modules. Reorganising it into subpackages is risky, because 15 module paths are deployment contracts named by string in Terraform Lambda handlers, CodeBuild buildspecs, the Dockerfile, Compose and `pyproject.toml`. A rename breaks a deployment without failing any import or test. `capabilities.py` has had no importer since it was added.
+The backend is one flat package of 83 modules (82 after this PR). Reorganising it into subpackages is risky, because 13 module paths are deployment contracts named by string in Terraform Lambda handlers, CodeBuild buildspecs, the Dockerfile, Compose and `pyproject.toml`. A rename breaks a deployment without failing any import or test. `capabilities.py` has had no importer since it was added.
 
 Goal: decide the layout approach, make deployment-entrypoint breakage fail CI, and remove dead code.
 
@@ -24,7 +24,7 @@ Goal: decide the layout approach, make deployment-entrypoint breakage fail CI, a
 
 - Delete `apps/api/src/davdeploy/capabilities.py`.
 - Add `tests/test_entrypoints.py`. It parses Terraform, the Dockerfile, Compose and `pyproject.toml` for module references and checks each module file exists and defines the named attribute, or has a `__main__` guard for `python -m`. It does not import Lambda modules, so it has no side effects.
-- Add `docs/decisions/ADR-014-package-layout.md`: keep the flat modules; treat the 15 entrypoints as contracts; put newly extracted code in domain modules; delete unimported code.
+- Add `docs/decisions/ADR-014-package-layout.md`: keep the flat modules; treat the 13 entrypoints as contracts; put newly extracted code in domain modules; delete unimported code.
 
 ## Acceptance criteria
 
