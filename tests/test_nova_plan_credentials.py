@@ -29,6 +29,8 @@ def credentials_response(**overrides):
         "region": REGION,
         "policy_version": "nova-plan-read-v1.1",
         "policy_sha256": POLICY_SHA256,
+        "plan_role_profile_version": "nova-plan-role-profile.v1",
+        "plan_role_profile_sha256": "b" * 64,
         "credentials": {
             "access_key_id": "ASIAABCDEFGHIJKLMNOP",
             "secret_access_key": "A" * 40,

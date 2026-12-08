@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
-from davdeploy import main
+from davdeploy import main, runner_credentials
 from davdeploy.generated_plan_artifacts import (
     S3GeneratedPlanArtifactStore,
     pricing_evidence_safe_summary,
@@ -34,7 +34,9 @@ from davdeploy.models import (
     TerraformStateWrite,
 )
 from davdeploy.nova_apply_access import build_nova_apply_access_policy
+from davdeploy.nova_apply_clients import _validate_credentials as _validate_apply_credentials
 from davdeploy.nova_apply_contract import ApplyArtifactObject, validate_nova_apply_request
+from davdeploy.nova_terraform_state_client import _validate_backend_document
 from davdeploy.terraform_state import (
     TerraformStateError,
     TerraformStateLocked,
@@ -195,7 +197,7 @@ def test_bootstrap_rejects_environment_from_another_tenant_or_project():
             )()
 
     with pytest.raises(HTTPException) as error:
-        main._require_state_environment(FakeDb(), ENVIRONMENT, ORG, PROJECT)
+        runner_credentials._require_state_environment(FakeDb(), ENVIRONMENT, ORG, PROJECT)
     assert getattr(error.value, "status_code", None) == 403
 
 
@@ -218,12 +220,12 @@ def test_bootstrap_binds_the_exact_durable_attempt_and_build_arn():
             "environmentVariables": [{"name": "DAVDEPLOY_NOVA_PLAN_RUN_ID", "value": "attempt-2"}]
         },
     }
-    assert main._build_matches_generated_plan_run(build, run, "fixed-plan")
+    assert runner_credentials._build_matches_generated_plan_run(build, run, "fixed-plan")
     build["environment"]["environmentVariables"][0]["value"] = "control-plane-run-id"
-    assert not main._build_matches_generated_plan_run(build, run, "fixed-plan")
+    assert not runner_credentials._build_matches_generated_plan_run(build, run, "fixed-plan")
     build["environment"]["environmentVariables"][0]["value"] = "attempt-2"
     build["arn"] = "arn:aws:codebuild:us-east-1:654654474502:build/another:run"
-    assert not main._build_matches_generated_plan_run(build, run, "fixed-plan")
+    assert not runner_credentials._build_matches_generated_plan_run(build, run, "fixed-plan")
 
 
 def test_state_credential_bootstrap_stays_disabled_by_default(monkeypatch):
@@ -398,6 +400,11 @@ def test_state_bootstrap_issues_scope_bound_credential_and_rejects_other_state(m
         assert response.headers["pragma"] == "no-cache"
         assert codebuild.calls == [[build_id]]
         credential_document = response.json()
+        # The runner's own validator must accept exactly what the broker returns.
+        backend = _validate_backend_document(
+            credential_document, expected_state_api_url="https://api.davdeploy.tech"
+        )
+        assert backend.state_id == credential_document["state_id"]
         assert credential_document["scope_sha256"] == terraform_state_scope_digest(
             organization_id=ORG,
             project_id=PROJECT,
@@ -499,7 +506,7 @@ def test_state_bootstrap_binds_exact_plan_apply_to_active_approved_build(monkeyp
             "region": region,
         }
     }
-    revision_digest = main.plan_hash(revision_content)
+    revision_digest = runner_credentials.plan_hash(revision_content)
     state_scope = terraform_state_scope_digest(
         organization_id=ORG,
         project_id=PROJECT,
@@ -601,7 +608,7 @@ def test_state_bootstrap_binds_exact_plan_apply_to_active_approved_build(monkeyp
         },
         "digests": digests,
     }
-    manifest_digest = main.canonical_json_digest(manifest)
+    manifest_digest = runner_credentials.canonical_json_digest(manifest)
     request_document = {
         "contract_version": 1,
         "organization_id": ORG,
@@ -742,7 +749,7 @@ def test_state_bootstrap_binds_exact_plan_apply_to_active_approved_build(monkeyp
                 approval_id=approval_id,
                 requester_subject="admin",
                 idempotency_key_sha256="4" * 64,
-                request_sha256=main.canonical_json_digest(request_document),
+                request_sha256=runner_credentials.canonical_json_digest(request_document),
                 manifest_sha256=manifest_digest,
                 runner_run_id=apply_run_id,
                 codebuild_idempotency_token=apply_run_id,
@@ -800,7 +807,7 @@ def test_state_bootstrap_binds_exact_plan_apply_to_active_approved_build(monkeyp
         f"{build_arn}/artifacts/{apply_run_id}/"
     )
     monkeypatch.setattr(
-        main,
+        runner_credentials,
         "stage_nova_apply_artifacts",
         lambda _request, **_kwargs: (
             ApplyArtifactObject(
@@ -884,7 +891,7 @@ def test_state_bootstrap_binds_exact_plan_apply_to_active_approved_build(monkeyp
         assert credential is not None
         assert credential.run_id == plan_run_id
         assert credential.apply_run_id == apply_run_id
-        state_credential, authorized_run = main._terraform_state_authorization(
+        state_credential, authorized_run = runner_credentials.terraform_state_authorization(
             credential.state_id,
             SimpleNamespace(
                 username=credential_document["username"],
@@ -911,9 +918,9 @@ def test_state_bootstrap_binds_exact_plan_apply_to_active_approved_build(monkeyp
                 self.calls.append(kwargs)
                 return {
                     "Credentials": {
-                        "AccessKeyId": "ASIAEXAMPLE",
-                        "SecretAccessKey": "secret-example",
-                        "SessionToken": "session-example",
+                        "AccessKeyId": "ASIAABCDEFGHIJKLMNOP",
+                        "SecretAccessKey": "S" * 40,
+                        "SessionToken": "temporary-session-token-value",
                         "Expiration": expiration,
                     }
                 }
@@ -940,7 +947,7 @@ def test_state_bootstrap_binds_exact_plan_apply_to_active_approved_build(monkeyp
             "DAVDEPLOY_NOVA_EXACT_PLAN_APPLY_CREDENTIAL_BROKER_ENABLED", "true"
         )
         monkeypatch.setattr(
-            main,
+            runner_credentials,
             "configured_connection_secret_store",
             lambda: SimpleNamespace(
                 get_external_id=lambda secret_ref: (
@@ -954,7 +961,7 @@ def test_state_bootstrap_binds_exact_plan_apply_to_active_approved_build(monkeyp
             lambda name, **_kwargs: codebuild if name == "codebuild" else fake_sts,
         )
         monkeypatch.setattr(
-            main,
+            runner_credentials,
             "StsAwsDiscovery",
             lambda: SimpleNamespace(
                     verify_apply_role=lambda _connection_id, role_arn, _external_id, _region, _session_policy: SimpleNamespace(
@@ -981,12 +988,21 @@ def test_state_bootstrap_binds_exact_plan_apply_to_active_approved_build(monkeyp
             "policy_version": apply_access.version,
             "policy_sha256": apply_access.sha256,
             "credentials": {
-                "access_key_id": "ASIAEXAMPLE",
-                "secret_access_key": "secret-example",
-                "session_token": "session-example",
+                "access_key_id": "ASIAABCDEFGHIJKLMNOP",
+                "secret_access_key": "S" * 40,
+                "session_token": "temporary-session-token-value",
                 "expires_at": expiration.isoformat(),
             },
         }
+        issued = _validate_apply_credentials(
+            apply_credentials.json(),
+            expected_run_id=apply_run_id,
+            expected_account_id=account_id,
+            expected_region=region,
+            expected_policy_version=apply_access.version,
+            expected_policy_sha256=apply_access.sha256,
+        )
+        assert issued.role_arn == f"arn:aws:iam::{account_id}:role/davdeployNovaApply-{connection_id}"
         assert fake_sts.calls == [
             {
                 "RoleArn": f"arn:aws:iam::{account_id}:role/davdeployNovaApply-{connection_id}",
@@ -1056,7 +1072,7 @@ def test_state_bootstrap_binds_exact_plan_apply_to_active_approved_build(monkeyp
         incomplete_manifest["digests"]["plan_json_sha256"] = incomplete_pricing[
             "plan_json_sha256"
         ]
-        incomplete_manifest_sha256 = main.canonical_json_digest(incomplete_manifest)
+        incomplete_manifest_sha256 = runner_credentials.canonical_json_digest(incomplete_manifest)
         incomplete_request_document = json.loads(json.dumps(original_request_document))
         incomplete_request_document["manifest_sha256"] = incomplete_manifest_sha256
         incomplete_request_document["digests"] = incomplete_manifest["digests"]
@@ -1079,7 +1095,7 @@ def test_state_bootstrap_binds_exact_plan_apply_to_active_approved_build(monkeyp
             .values(
                 manifest_sha256=incomplete_manifest_sha256,
                 request_document=incomplete_request_document,
-                request_sha256=main.canonical_json_digest(incomplete_request_document),
+                request_sha256=runner_credentials.canonical_json_digest(incomplete_request_document),
             )
         )
         db.commit()
@@ -1129,7 +1145,7 @@ def test_state_bootstrap_binds_exact_plan_apply_to_active_approved_build(monkeyp
         assert revoked_admin.status_code == 403
         codebuild.calls.clear()
         with pytest.raises(HTTPException, match="Current workspace administrator authorization"):
-            main._terraform_state_authorization(
+            runner_credentials.terraform_state_authorization(
                 credential.state_id,
                 SimpleNamespace(
                     username=credential_document["username"],

@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 from botocore.exceptions import BotoCoreError, ClientError
 from davdeploy import main as api_main
+from davdeploy import runner_credentials
 from davdeploy.contracts import ModelUsage
 from davdeploy.db import make_engine, run_migrations
 from davdeploy.domain import GeneratedPlanGenerationReconciliationRequest
@@ -31,6 +32,9 @@ from davdeploy.models import (
     GeneratedPlanRunIdempotencyKey,
     InfrastructurePlan,
     InfrastructurePlanRevision,
+)
+from davdeploy.nova_plan_credentials import (
+    _validate_credentials_document as _validate_plan_credentials,
 )
 from davdeploy.nova_plan_dispatch import NovaPlanBuild, NovaPlanDispatchError
 from davdeploy.nova_plan_role_profile import NovaPlanRoleProfile
@@ -2308,7 +2312,7 @@ def test_plan_credential_broker_checks_current_role_profile_before_issuing_crede
     assert service.run_next_generated_plan_run() is True
     run = db.get(GeneratedPlanRun, run_summary["id"])
     assert run.state == "BUILD_STARTED"
-    api_main._validate_input_document(
+    runner_credentials._validate_input_document(
         dispatcher.build_staged[0][1],
         run.runner_run_id,
         PROJECT,
@@ -2382,14 +2386,14 @@ def test_plan_credential_broker_checks_current_role_profile_before_issuing_crede
         "arn:aws:iam::654654474502:role/davdeploy-nova-plan-only",
     )
     monkeypatch.setattr(
-        api_main.NovaPlanOnlyDispatcher,
+        runner_credentials.NovaPlanOnlyDispatcher,
         "from_environment",
         classmethod(lambda _cls: dispatcher),
     )
     monkeypatch.setattr(
-        api_main, "configured_connection_secret_store", lambda: service.connection_secrets
+        runner_credentials, "configured_connection_secret_store", lambda: service.connection_secrets
     )
-    monkeypatch.setattr(api_main, "StsAwsDiscovery", FakeRoleProfileDiscovery)
+    monkeypatch.setattr(runner_credentials, "StsAwsDiscovery", FakeRoleProfileDiscovery)
     monkeypatch.setattr(
         api_main.boto3,
         "client",
@@ -2425,6 +2429,17 @@ def test_plan_credential_broker_checks_current_role_profile_before_issuing_crede
         assert body["plan_role_profile_version"] == "nova-plan-role-profile.v1"
         assert body["plan_role_profile_sha256"] == "d" * 64
         assert body["credentials"]["secret_access_key"] == "A" * 40
+        # The runner's own validator must accept exactly what the broker returns. It did not
+        # between PR #422 (which added the role profile fields) and this change.
+        issued = _validate_plan_credentials(
+            body,
+            expected_role_arn=connection.plan_role_arn,
+            expected_account_id="654654474502",
+            expected_region=body["region"],
+            expected_policy_version=body["policy_version"],
+            expected_policy_sha256=body["policy_sha256"],
+        )
+        assert issued.access_key_id == body["credentials"]["access_key_id"]
         assert "no-store" in response.headers["cache-control"]
         assert external_id not in response.text
         assert external_id not in json.dumps(dispatcher.build_staged[0][1])
@@ -2480,7 +2495,7 @@ def test_plan_credential_broker_rejects_wrong_codebuild_attempt_before_assuming_
         "client",
         lambda _name: client_calls.append(_name) or SimpleNamespace(),
     )
-    monkeypatch.setattr(api_main, "configured_connection_secret_store", lambda: SimpleNamespace())
+    monkeypatch.setattr(runner_credentials, "configured_connection_secret_store", lambda: SimpleNamespace())
     app.dependency_overrides[api_main.session] = lambda: db
     try:
         with TestClient(app) as client:

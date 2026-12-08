@@ -15,6 +15,11 @@ from uuid import UUID
 from botocore.auth import SigV4Auth
 from botocore.awsrequest import AWSRequest
 
+from davdeploy.credential_contracts import (
+    NOVA_APPLY_CREDENTIAL_FIELDS,
+    NOVA_APPLY_CREDENTIALS_CONTRACT,
+    TEMPORARY_AWS_CREDENTIAL_FIELDS,
+)
 from davdeploy.nova_apply_access import NOVA_APPLY_ACCESS_POLICY_VERSION
 from davdeploy.nova_apply_contract import (
     NovaApplyContractError,
@@ -210,28 +215,14 @@ def _validate_credentials(
             raise ValueError
     except (AttributeError, TypeError, ValueError):
         raise NovaApplyApiError("durable apply run ID is invalid") from None
-    expected_fields = {
-        "contract",
-        "role_arn",
-        "account_id",
-        "region",
-        "policy_version",
-        "policy_sha256",
-        "credentials",
-    }
-    if not isinstance(document, dict) or set(document) != expected_fields:
+    if not isinstance(document, dict) or set(document) != NOVA_APPLY_CREDENTIAL_FIELDS:
         raise NovaApplyApiError("Nova apply credential response shape is invalid")
     credentials = document.get("credentials")
-    if not isinstance(credentials, dict) or set(credentials) != {
-        "access_key_id",
-        "secret_access_key",
-        "session_token",
-        "expires_at",
-    }:
+    if not isinstance(credentials, dict) or set(credentials) != TEMPORARY_AWS_CREDENTIAL_FIELDS:
         raise NovaApplyApiError("Nova apply credential response shape is invalid")
     role_arn = document.get("role_arn")
     if (
-        document.get("contract") != "davdeploy.nova-apply-credentials.v1"
+        document.get("contract") != NOVA_APPLY_CREDENTIALS_CONTRACT
         or document.get("account_id") != expected_account_id
         or document.get("region") != expected_region
         or document.get("policy_version") != expected_policy_version
