@@ -2021,6 +2021,101 @@ def _check_iam(
                 )
 
 
+def _vpc_attribute_references(
+    document: dict[str, Any], address: Any, attribute: str
+) -> tuple[str, ...]:
+    configured = _configured_resources(document)
+    item = configured.get(address) if isinstance(address, str) else None
+    if item is None and isinstance(address, str):
+        matches = [
+            configured_item
+            for configured_address, configured_item in configured.items()
+            if address.startswith(f"{configured_address}[")
+        ]
+        if len(matches) == 1:
+            item = matches[0]
+    expressions = item.get("expressions") if isinstance(item, dict) else None
+    expression = expressions.get(attribute) if isinstance(expressions, dict) else None
+    pending: list[Any] = [expression]
+    found: list[str] = []
+    visited = 0
+    while pending:
+        visited += 1
+        if visited > 10_000:
+            return ()
+        current = pending.pop()
+        if isinstance(current, dict):
+            refs = current.get("references")
+            if isinstance(refs, list):
+                found.extend(value for value in refs if isinstance(value, str))
+            pending.extend(value for key, value in current.items() if key != "references")
+        elif isinstance(current, list):
+            pending.extend(current)
+    return tuple(found)
+
+
+def _vpc_reference_matches(reference: str, target: dict[str, Any]) -> bool:
+    address = target.get("address")
+    kind = target.get("type")
+    if not isinstance(address, str) or not isinstance(kind, str):
+        return False
+    # Terraform configuration can reference an entire for_each collection
+    # (for example aws_subnet.public); bind that collection to its planned
+    # instances while preserving exact-key references when present.
+    marker = f"{kind}."
+    position = address.rfind(marker)
+    if position < 0:
+        return _reference_targets_resource(reference, address, kind)
+    root = address[:position] + address[position:].split("[", 1)[0]
+    if reference == address or reference.startswith(f"{address}."):
+        return True
+    resource_suffix = address[position:]
+    relative_root = resource_suffix.split("[", 1)[0]
+    for candidate_root, candidate_address in ((root, address), (relative_root, resource_suffix)):
+        if reference == candidate_root or reference.startswith(f"{candidate_root}."):
+            return True
+        if reference.startswith(f"{candidate_root}["):
+            closing_bracket = reference.find("]", len(candidate_root))
+            instance_reference = (
+                reference[: closing_bracket + 1] if closing_bracket >= 0 else reference
+            )
+            if instance_reference == candidate_address:
+                return True
+    return False
+
+
+def _vpc_bound_targets(
+    document: dict[str, Any],
+    item: dict[str, Any],
+    attribute: str,
+    candidates: list[dict[str, Any]],
+) -> set[str]:
+    refs = _vpc_attribute_references(document, item.get("address"), attribute)
+    return {
+        candidate["address"]
+        for candidate in candidates
+        if isinstance(candidate.get("address"), str)
+        and any(_vpc_reference_matches(ref, candidate) for ref in refs)
+    }
+
+
+def _vpc_references_only_targets(
+    document: dict[str, Any],
+    item: dict[str, Any],
+    attribute: str,
+    candidates: list[dict[str, Any]],
+    expected: set[str],
+) -> bool:
+    refs = _vpc_attribute_references(document, item.get("address"), attribute)
+    if not refs:
+        return False
+    matched = _vpc_bound_targets(document, item, attribute, candidates)
+    return matched == expected and all(
+        any(_vpc_reference_matches(ref, candidate) for candidate in candidates if candidate.get("address") in expected)
+        for ref in refs
+    )
+
+
 def _check_vpc_topology(
     document: dict[str, Any],
     resources: tuple[dict[str, Any], ...],
@@ -2078,52 +2173,15 @@ def _check_vpc_topology(
         kind: [item for item in resources if item.get("type") == kind]
         for kind in supported_types | route_resource_types
     }
-    required_counts = {
-        "aws_vpc": (1, 1),
-        "aws_internet_gateway": (1, 1),
-        "aws_route_table": (2, 2),
-        "aws_eip": (1, 1),
-        "aws_nat_gateway": (1, 1),
-    }
-    invalid = False
-    for kind, (minimum, maximum) in required_counts.items():
-        count = len(by_type[kind])
-        if not minimum <= count <= maximum:
-            invalid = True
-            _deny(
-                findings,
-                "vpc_supported_shape_incomplete",
-                None,
-                "The supported VPC plan requires one VPC, internet gateway, public/private route table, EIP, and NAT gateway.",
-            )
-            break
     subnets = by_type["aws_subnet"]
-    if not 4 <= len(subnets) <= 6 or len(subnets) % 2:
-        invalid = True
-        _deny(
-            findings,
-            "vpc_subnet_count_unsupported",
-            None,
-            "The supported VPC plan requires two or three public and private subnet pairs.",
-        )
     associations = by_type["aws_route_table_association"]
-    if len(associations) != len(subnets):
-        invalid = True
-        _deny(
-            findings,
-            "vpc_route_association_incomplete",
-            None,
-            "Every supported VPC subnet must have exactly one route-table association.",
-        )
-    if any(by_type[kind] for kind in route_resource_types):
-        invalid = True
-        _deny(
-            findings,
-            "vpc_route_resource_unsupported",
-            None,
-            "The supported VPC profile excludes separate routes, endpoints, peering, transit gateways, IPv6 egress, and secondary CIDR associations.",
-        )
-    if invalid:
+    if _vpc_resource_shape_is_invalid(
+        findings,
+        associations=associations,
+        by_type=by_type,
+        route_resource_types=route_resource_types,
+        subnets=subnets,
+    ):
         return
 
     vpc = by_type["aws_vpc"][0]
@@ -2156,101 +2214,174 @@ def _check_vpc_topology(
             "The supported VPC requires a known private IPv4 CIDR, DNS support, DNS hostnames, and no generated IPv6 CIDR.",
         )
 
-    def attribute_references(address: Any, attribute: str) -> tuple[str, ...]:
-        configured = _configured_resources(document)
-        item = configured.get(address) if isinstance(address, str) else None
-        if item is None and isinstance(address, str):
-            matches = [
-                configured_item
-                for configured_address, configured_item in configured.items()
-                if address.startswith(f"{configured_address}[")
-            ]
-            if len(matches) == 1:
-                item = matches[0]
-        expressions = item.get("expressions") if isinstance(item, dict) else None
-        expression = expressions.get(attribute) if isinstance(expressions, dict) else None
-        pending: list[Any] = [expression]
-        found: list[str] = []
-        visited = 0
-        while pending:
-            visited += 1
-            if visited > 10_000:
-                return ()
-            current = pending.pop()
-            if isinstance(current, dict):
-                refs = current.get("references")
-                if isinstance(refs, list):
-                    found.extend(value for value in refs if isinstance(value, str))
-                pending.extend(value for key, value in current.items() if key != "references")
-            elif isinstance(current, list):
-                pending.extend(current)
-        return tuple(found)
-
-    def reference_matches(reference: str, target: dict[str, Any]) -> bool:
-        address = target.get("address")
-        kind = target.get("type")
-        if not isinstance(address, str) or not isinstance(kind, str):
-            return False
-        # Terraform configuration can reference an entire for_each collection
-        # (for example aws_subnet.public); bind that collection to its planned
-        # instances while preserving exact-key references when present.
-        marker = f"{kind}."
-        position = address.rfind(marker)
-        if position < 0:
-            return _reference_targets_resource(reference, address, kind)
-        root = address[:position] + address[position:].split("[", 1)[0]
-        if reference == address or reference.startswith(f"{address}."):
-            return True
-        resource_suffix = address[position:]
-        relative_root = resource_suffix.split("[", 1)[0]
-        for candidate_root, candidate_address in ((root, address), (relative_root, resource_suffix)):
-            if reference == candidate_root or reference.startswith(f"{candidate_root}."):
-                return True
-            if reference.startswith(f"{candidate_root}["):
-                closing_bracket = reference.find("]", len(candidate_root))
-                instance_reference = (
-                    reference[: closing_bracket + 1] if closing_bracket >= 0 else reference
-                )
-                if instance_reference == candidate_address:
-                    return True
-        return False
-
-    def bound_targets(item: dict[str, Any], attribute: str, candidates: list[dict[str, Any]]) -> set[str]:
-        refs = attribute_references(item.get("address"), attribute)
-        return {
-            candidate["address"]
-            for candidate in candidates
-            if isinstance(candidate.get("address"), str)
-            and any(reference_matches(ref, candidate) for ref in refs)
-        }
-
-    def references_only_targets(
-        item: dict[str, Any], attribute: str, candidates: list[dict[str, Any]], expected: set[str]
-    ) -> bool:
-        refs = attribute_references(item.get("address"), attribute)
-        if not refs:
-            return False
-        matched = bound_targets(item, attribute, candidates)
-        return matched == expected and all(
-            any(reference_matches(ref, candidate) for candidate in candidates if candidate.get("address") in expected)
-            for ref in refs
-        )
-
     vpc_candidates = [vpc]
+    _check_vpc_subnets(
+        document,
+        findings,
+        by_type=by_type,
+        subnets=subnets,
+        vpc_address=vpc_address,
+        vpc_candidates=vpc_candidates,
+        vpc_network=vpc_network,
+    )
+
+    subnet_by_address = {
+        item.get("address"): item for item in subnets if isinstance(item.get("address"), str)
+    }
+    route_tables = by_type["aws_route_table"]
+    public_tables = []
+    private_tables = []
+    _classify_vpc_route_tables(
+        document,
+        findings,
+        by_type=by_type,
+        private_tables=private_tables,
+        public_tables=public_tables,
+        route_tables=route_tables,
+    )
+
+    if len(public_tables) != 1 or len(private_tables) != 1:
+        _deny(
+            findings,
+            "vpc_public_private_route_tables_invalid",
+            None,
+            "The VPC requires one public-to-IGW route table and one private-to-NAT route table.",
+        )
+        return
+
+    igw = by_type["aws_internet_gateway"][0]
+    nat = by_type["aws_nat_gateway"][0]
+    eip = by_type["aws_eip"][0]
+    public_table = public_tables[0]
+    private_table = private_tables[0]
+    _check_vpc_gateway_bindings(
+        document,
+        findings,
+        eip=eip,
+        igw=igw,
+        nat=nat,
+        private_table=private_table,
+        public_table=public_table,
+        subnets=subnets,
+    )
+
+    public_addresses: set[str] = set()
+    private_addresses: set[str] = set()
+    _check_vpc_subnet_associations(
+        document,
+        findings,
+        associations=associations,
+        nat=nat,
+        private_addresses=private_addresses,
+        private_table=private_table,
+        public_addresses=public_addresses,
+        public_table=public_table,
+        subnet_by_address=subnet_by_address,
+        subnets=subnets,
+    )
+
+    # Endpoint support is limited to the exact services priced by
+    # generated_plan_pricing and the already classified private path.
+    endpoints = by_type["aws_vpc_endpoint"]
+    _check_vpc_endpoints(
+        document,
+        resources,
+        findings,
+        expected_region,
+        endpoints=endpoints,
+        private_addresses=private_addresses,
+        private_table=private_table,
+        route_tables=route_tables,
+        subnet_by_address=subnet_by_address,
+        subnets=subnets,
+        vpc_address=vpc_address,
+        vpc_candidates=vpc_candidates,
+    )
+    _review(
+        findings,
+        "vpc_nat_egress_cost_review",
+        nat.get("address"),
+        "This VPC includes a chargeable NAT gateway and outbound data transfer. Confirm the egress need and expected monthly cost.",
+    )
+
+
+def _vpc_resource_shape_is_invalid(
+    findings: list[PlanPolicyFinding],
+    *,
+    associations: list[dict[str, Any]],
+    by_type: dict[str, list[dict[str, Any]]],
+    route_resource_types: set[str],
+    subnets: list[dict[str, Any]],
+) -> bool:
+    required_counts = {
+        "aws_vpc": (1, 1),
+        "aws_internet_gateway": (1, 1),
+        "aws_route_table": (2, 2),
+        "aws_eip": (1, 1),
+        "aws_nat_gateway": (1, 1),
+    }
+    invalid = False
+    for kind, (minimum, maximum) in required_counts.items():
+        count = len(by_type[kind])
+        if not minimum <= count <= maximum:
+            invalid = True
+            _deny(
+                findings,
+                "vpc_supported_shape_incomplete",
+                None,
+                "The supported VPC plan requires one VPC, internet gateway, public/private route table, EIP, and NAT gateway.",
+            )
+            break
+    if not 4 <= len(subnets) <= 6 or len(subnets) % 2:
+        invalid = True
+        _deny(
+            findings,
+            "vpc_subnet_count_unsupported",
+            None,
+            "The supported VPC plan requires two or three public and private subnet pairs.",
+        )
+    if len(associations) != len(subnets):
+        invalid = True
+        _deny(
+            findings,
+            "vpc_route_association_incomplete",
+            None,
+            "Every supported VPC subnet must have exactly one route-table association.",
+        )
+    if any(by_type[kind] for kind in route_resource_types):
+        invalid = True
+        _deny(
+            findings,
+            "vpc_route_resource_unsupported",
+            None,
+            "The supported VPC profile excludes separate routes, endpoints, peering, transit gateways, IPv6 egress, and secondary CIDR associations.",
+        )
+    return invalid
+
+
+def _check_vpc_subnets(
+    document: dict[str, Any],
+    findings: list[PlanPolicyFinding],
+    *,
+    by_type: dict[str, list[dict[str, Any]]],
+    subnets: list[dict[str, Any]],
+    vpc_address: str,
+    vpc_candidates: list[dict[str, Any]],
+    vpc_network: ipaddress.IPv4Network | ipaddress.IPv6Network | None,
+) -> None:
     for item in subnets + by_type["aws_internet_gateway"] + by_type["aws_route_table"]:
         values = item.get("values")
         address = item.get("address")
         if not isinstance(values, dict):
             _deny(findings, "vpc_values_unknown", address, "A required VPC topology value is unknown.")
             continue
-        if not references_only_targets(item, "vpc_id", vpc_candidates, {vpc_address}):
+        if not _vpc_references_only_targets(document, item, "vpc_id", vpc_candidates, {vpc_address}):
             _deny(
                 findings,
                 "vpc_resource_binding_invalid",
                 address,
                 "Every subnet, internet gateway, and route table must bind to the same planned VPC.",
             )
-
     subnet_networks: list[tuple[dict[str, Any], ipaddress.IPv4Network]] = []
     for subnet in subnets:
         values = subnet.get("values")
@@ -2285,12 +2416,16 @@ def _check_vpc_topology(
             )
         subnet_networks.append((subnet, subnet_network))
 
-    subnet_by_address = {
-        item.get("address"): item for item in subnets if isinstance(item.get("address"), str)
-    }
-    route_tables = by_type["aws_route_table"]
-    public_tables = []
-    private_tables = []
+
+def _classify_vpc_route_tables(
+    document: dict[str, Any],
+    findings: list[PlanPolicyFinding],
+    *,
+    by_type: dict[str, list[dict[str, Any]]],
+    private_tables: list[dict[str, Any]],
+    public_tables: list[dict[str, Any]],
+    route_tables: list[dict[str, Any]],
+) -> None:
     for table in route_tables:
         values = table.get("values")
         routes = values.get("route") if isinstance(values, dict) else None
@@ -2338,40 +2473,38 @@ def _check_vpc_topology(
         else:
             # Gateway identifiers can be unknown in planned_values; use the
             # configuration reference to classify their exact planned target.
-            refs = attribute_references(address, "route")
-            if any(reference_matches(ref, by_type["aws_internet_gateway"][0]) for ref in refs):
+            refs = _vpc_attribute_references(document, address, "route")
+            if any(_vpc_reference_matches(ref, by_type["aws_internet_gateway"][0]) for ref in refs):
                 public_tables.append(table)
-            elif any(reference_matches(ref, by_type["aws_nat_gateway"][0]) for ref in refs):
+            elif any(_vpc_reference_matches(ref, by_type["aws_nat_gateway"][0]) for ref in refs):
                 private_tables.append(table)
             else:
                 _deny(findings, "vpc_route_target_unknown", address, "The VPC default route target is not bound to a supported same-plan gateway.")
 
-    if len(public_tables) != 1 or len(private_tables) != 1:
-        _deny(
-            findings,
-            "vpc_public_private_route_tables_invalid",
-            None,
-            "The VPC requires one public-to-IGW route table and one private-to-NAT route table.",
-        )
-        return
 
-    igw = by_type["aws_internet_gateway"][0]
-    nat = by_type["aws_nat_gateway"][0]
-    eip = by_type["aws_eip"][0]
-    public_table = public_tables[0]
-    private_table = private_tables[0]
-    if not references_only_targets(public_table, "route", [igw], {igw.get("address")}):
+def _check_vpc_gateway_bindings(
+    document: dict[str, Any],
+    findings: list[PlanPolicyFinding],
+    *,
+    eip: dict[str, Any],
+    igw: dict[str, Any],
+    nat: dict[str, Any],
+    private_table: dict[str, Any],
+    public_table: dict[str, Any],
+    subnets: list[dict[str, Any]],
+) -> None:
+    if not _vpc_references_only_targets(document, public_table, "route", [igw], {igw.get("address")}):
         _deny(findings, "vpc_public_route_binding_invalid", public_table.get("address"), "The public default route must bind only to the planned internet gateway.")
-    if not references_only_targets(private_table, "route", [nat], {nat.get("address")}):
+    if not _vpc_references_only_targets(document, private_table, "route", [nat], {nat.get("address")}):
         _deny(findings, "vpc_private_route_binding_invalid", private_table.get("address"), "The private default route must bind only to the planned NAT gateway.")
-    if not references_only_targets(nat, "allocation_id", [eip], {eip.get("address")}):
+    if not _vpc_references_only_targets(document, nat, "allocation_id", [eip], {eip.get("address")}):
         _deny(findings, "vpc_nat_address_binding_invalid", nat.get("address"), "The NAT gateway must use the planned VPC Elastic IP.")
     nat_values = nat.get("values")
     eip_values = eip.get("values")
     if (
         not isinstance(nat_values, dict)
         or nat_values.get("connectivity_type", "public") != "public"
-        or not references_only_targets(nat, "subnet_id", subnets, {
+        or not _vpc_references_only_targets(document, nat, "subnet_id", subnets, {
             item.get("address") for item in subnets
             if isinstance(item.get("values"), dict)
             and isinstance(item["values"].get("tags"), dict)
@@ -2388,19 +2521,31 @@ def _check_vpc_topology(
             "The supported NAT gateway must be public, use a VPC Elastic IP, and attach to a same-plan public subnet.",
         )
 
-    public_addresses: set[str] = set()
-    private_addresses: set[str] = set()
+
+def _check_vpc_subnet_associations(
+    document: dict[str, Any],
+    findings: list[PlanPolicyFinding],
+    *,
+    associations: list[dict[str, Any]],
+    nat: dict[str, Any],
+    private_addresses: set[str],
+    private_table: dict[str, Any],
+    public_addresses: set[str],
+    public_table: dict[str, Any],
+    subnet_by_address: dict[Any, dict[str, Any]],
+    subnets: list[dict[str, Any]],
+) -> None:
     for association in associations:
         values = association.get("values")
         address = association.get("address")
         if not isinstance(values, dict):
             continue
-        subnet_refs = attribute_references(address, "subnet_id")
-        table_refs = attribute_references(address, "route_table_id")
+        subnet_refs = _vpc_attribute_references(document, address, "subnet_id")
+        table_refs = _vpc_attribute_references(document, address, "route_table_id")
         subnet_targets = {
             item["address"] for item in subnets
             if isinstance(item.get("address"), str)
-            and any(reference_matches(ref, item) for ref in subnet_refs)
+            and any(_vpc_reference_matches(ref, item) for ref in subnet_refs)
         }
         # for_each association instances in modules/vpc use the same index as
         # their corresponding subnet. Configuration references identify the
@@ -2426,8 +2571,8 @@ def _check_vpc_topology(
         if subnet_address not in subnet_by_address or subnet_address in public_addresses | private_addresses:
             _deny(findings, "vpc_route_association_duplicate", address, "A VPC subnet may have only one explicit route-table association.")
             continue
-        public_target = any(reference_matches(ref, public_table) for ref in table_refs)
-        private_target = any(reference_matches(ref, private_table) for ref in table_refs)
+        public_target = any(_vpc_reference_matches(ref, public_table) for ref in table_refs)
+        private_target = any(_vpc_reference_matches(ref, private_table) for ref in table_refs)
         if public_target == private_target:
             _deny(findings, "vpc_route_association_binding_invalid", address, "Each subnet association must bind to exactly one supported route table.")
             continue
@@ -2445,7 +2590,6 @@ def _check_vpc_topology(
             private_addresses.add(subnet_address)
             if not tagged_private or tagged_public:
                 _deny(findings, "vpc_subnet_classification_invalid", subnet_address, "Private subnets must carry only the reviewed internal load-balancer role tag.")
-
     if (
         len(public_addresses) != len(subnets) // 2
         or len(private_addresses) != len(subnets) // 2
@@ -2463,15 +2607,28 @@ def _check_vpc_topology(
     if len(public_azs) != len(public_addresses) or public_azs != private_azs:
         _deny(findings, "vpc_availability_zone_pairing_invalid", None, "Each public subnet must pair with one private subnet in the same distinct availability zone set.")
     if public_addresses and not any(
-        reference_matches(ref, subnet_by_address[address])
-        for ref in attribute_references(nat.get("address"), "subnet_id")
+        _vpc_reference_matches(ref, subnet_by_address[address])
+        for ref in _vpc_attribute_references(document, nat.get("address"), "subnet_id")
         for address in public_addresses
     ):
         _deny(findings, "vpc_nat_subnet_not_public", nat.get("address"), "The NAT gateway must attach to a subnet associated with the public route table.")
 
-    # Endpoint support is limited to the exact services priced by
-    # generated_plan_pricing and the already classified private path.
-    endpoints = by_type["aws_vpc_endpoint"]
+
+def _check_vpc_endpoints(
+    document: dict[str, Any],
+    resources: tuple[dict[str, Any], ...],
+    findings: list[PlanPolicyFinding],
+    expected_region: str,
+    *,
+    endpoints: list[dict[str, Any]],
+    private_addresses: set[str],
+    private_table: dict[str, Any],
+    route_tables: list[dict[str, Any]],
+    subnet_by_address: dict[Any, dict[str, Any]],
+    subnets: list[dict[str, Any]],
+    vpc_address: str,
+    vpc_candidates: list[dict[str, Any]],
+) -> None:
     if endpoints:
         configured = _configured_resources(document)
 
@@ -2510,13 +2667,13 @@ def _check_vpc_topology(
             refs = (
                 nested_references(address, nested_path)
                 if nested_path is not None
-                else attribute_references(address, attribute)
+                else _vpc_attribute_references(document, address, attribute)
             )
             matched = {
                 candidate["address"]
                 for candidate in candidates
                 if isinstance(candidate.get("address"), str)
-                and any(reference_matches(ref, candidate) for ref in refs)
+                and any(_vpc_reference_matches(ref, candidate) for ref in refs)
             }
             configured_item = configured.get(address) if isinstance(address, str) else None
             planned = next(
@@ -2546,7 +2703,7 @@ def _check_vpc_topology(
                 if isinstance(service_name, str)
                 else None
             )
-            if not references_only_targets(endpoint, "vpc_id", vpc_candidates, {vpc_address}):
+            if not _vpc_references_only_targets(document, endpoint, "vpc_id", vpc_candidates, {vpc_address}):
                 _deny(findings, "vpc_endpoint_vpc_binding_invalid", address, "A VPC endpoint must bind to the same planned VPC.")
             if values.get("policy") not in (None, ""):
                 _deny(findings, "vpc_endpoint_policy_unsupported", address, "Custom VPC endpoint policies require separate deterministic review.")
@@ -2565,7 +2722,7 @@ def _check_vpc_topology(
                 endpoint_subnet_ids = endpoint_subnet_ids if isinstance(endpoint_subnet_ids, list) else []
                 selected_subnets = endpoint_bound_targets(address, "subnet_ids", subnets)
                 if (
-                    not references_only_targets(endpoint, "subnet_ids", subnets, selected_subnets)
+                    not _vpc_references_only_targets(document, endpoint, "subnet_ids", subnets, selected_subnets)
                     or not selected_subnets
                     or not selected_subnets.issubset(private_addresses)
                     or len(selected_subnets) != len(endpoint_subnet_ids)
@@ -2578,7 +2735,7 @@ def _check_vpc_topology(
                     not isinstance(values.get("security_group_ids"), list)
                     or not values.get("security_group_ids")
                     or len(endpoint_groups) != len(values.get("security_group_ids", []))
-                    or not references_only_targets(endpoint, "security_group_ids", security_groups, endpoint_groups)
+                    or not _vpc_references_only_targets(document, endpoint, "security_group_ids", security_groups, endpoint_groups)
                 ):
                     _deny(findings, "vpc_interface_endpoint_security_group_binding_invalid", address, "Interface endpoints must bind only known same-plan security groups.")
                     continue
@@ -2593,7 +2750,7 @@ def _check_vpc_topology(
                     for group_address in batch_sources
                     for group in security_groups
                     if group.get("address") == group_address
-                    and references_only_targets(group, "vpc_id", vpc_candidates, {vpc_address})
+                    and _vpc_references_only_targets(document, group, "vpc_id", vpc_candidates, {vpc_address})
                 }
                 for rule in resources:
                     if rule.get("type") not in {
@@ -2619,7 +2776,7 @@ def _check_vpc_topology(
                     if group_address not in endpoint_groups or not isinstance(group_values, dict):
                         continue
                     if (
-                        not references_only_targets(group, "vpc_id", vpc_candidates, {vpc_address})
+                        not _vpc_references_only_targets(document, group, "vpc_id", vpc_candidates, {vpc_address})
                         or group_values.get("ingress") != []
                         or group_values.get("egress") != []
                     ):
@@ -2677,7 +2834,7 @@ def _check_vpc_topology(
                 endpoint_route_table_ids = endpoint_route_table_ids if isinstance(endpoint_route_table_ids, list) else []
                 selected_tables = endpoint_bound_targets(address, "route_table_ids", route_tables)
                 if (
-                    not references_only_targets(endpoint, "route_table_ids", route_tables, selected_tables)
+                    not _vpc_references_only_targets(document, endpoint, "route_table_ids", route_tables, selected_tables)
                     or not selected_tables
                     or selected_tables != {private_table.get("address")}
                     or len(selected_tables) != len(endpoint_route_table_ids)
@@ -2685,12 +2842,6 @@ def _check_vpc_topology(
                     _deny(findings, "vpc_gateway_endpoint_route_table_binding_invalid", address, "Gateway endpoints must bind only to the planned private NAT route table.")
             else:
                 _deny(findings, "vpc_endpoint_type_unsupported", address, "Only the specifically bounded interface and gateway endpoint types are supported.")
-    _review(
-        findings,
-        "vpc_nat_egress_cost_review",
-        nat.get("address"),
-        "This VPC includes a chargeable NAT gateway and outbound data transfer. Confirm the egress need and expected monthly cost.",
-    )
 
 
 def _check_network(resources: tuple[dict[str, Any], ...], findings: list[PlanPolicyFinding]) -> None:
