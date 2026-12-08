@@ -2,7 +2,8 @@
 
 Open work only. Read this with `CODEX_WEEKLY_GOAL.md` and `CODEX_DAILY_TASK.md`.
 
-- Current Nova status: the newest file in `docs/test/`, and `python scripts/nova_run_corpus.py --report` for hosted generation success and cost per prompt version.
+- Current Nova status: the newest Nova file in `docs/test/`, the follow-up section of the newest Nova ticket in `docs/tickets/`, and `python3 scripts/nova_run_corpus.py --report` (runs without installing dependencies) for hosted generation success and cost per prompt version.
+- `PROJECT_STATUS.md` and `docs/IMPLEMENTATION_STATUS.md` are dated summaries; check their dates against the newest ticket before relying on them.
 - History: [Nova status snapshot, 2026-11-27](docs/status/nova-status-2026-11-27.md) and [completed backlog items](docs/status/completed-backlog.md).
 - Working rules for AI and agent work: [AI engineering practices](docs/architecture/ai-engineering-practices.md).
 

@@ -25,10 +25,6 @@ from davdeploy.model_generation_report import (
     GenerationRun,
     summarize_generation_runs,
 )
-from davdeploy.terraform_generation import (
-    _ALLOWED_PYDANTIC_ERROR_CODES,
-    _ALLOWED_VALIDATION_ISSUES,
-)
 
 FIXTURE = ROOT / "tests/fixtures/nova_hosted_runs.json"
 # Defaults match infrastructure/terraform/serverless-control-plane/variables.tf.
@@ -47,7 +43,16 @@ _TERMINAL_CODES = (
     "RECONCILIATION_REQUIRED",
     "GENERATION_ATTEMPT_ABANDONED",
 )
-_FEEDBACK_CODES = frozenset(_ALLOWED_PYDANTIC_ERROR_CODES) | frozenset(_ALLOWED_VALIDATION_ISSUES)
+
+
+def _feedback_codes() -> frozenset[str]:
+    # Imported here so --report runs in a checkout without the project dependencies.
+    from davdeploy.terraform_generation import (
+        _ALLOWED_PYDANTIC_ERROR_CODES,
+        _ALLOWED_VALIDATION_ISSUES,
+    )
+
+    return frozenset(_ALLOWED_PYDANTIC_ERROR_CODES) | frozenset(_ALLOWED_VALIDATION_ISSUES)
 
 
 def _number(text: str) -> int:
@@ -64,6 +69,7 @@ def _evidence_files() -> list[Path]:
 
 
 def _mentions() -> dict[str, list[dict]]:
+    feedback_codes = _feedback_codes()
     mentions: dict[str, list[dict]] = {}
     for path in _evidence_files():
         for block in re.split(r"\n\s*\n|\n- ", path.read_text(encoding="utf-8")):
@@ -98,7 +104,7 @@ def _mentions() -> dict[str, list[dict]]:
                     "feedback": [
                         code
                         for code in re.findall(r"`([a-z][a-z0-9_]+)`", text)
-                        if code in _FEEDBACK_CODES
+                        if code in feedback_codes
                     ],
                 }
             )
@@ -159,11 +165,31 @@ def report(runs: list[dict]) -> list[dict]:
     )
 
 
+def _print_report() -> int:
+    rows = report(load_fixture())
+    print(
+        "prompt_version                    runs  ok  mean_attempts  tokens_in  tokens_out  est_cost_usd"
+    )
+    for row in rows:
+        print(
+            f"{row['prompt_version']:<32} {row['runs']:>5} {row['succeeded']:>3}"
+            f" {row['mean_attempts'] if row['mean_attempts'] is not None else '-':>14}"
+            f" {row['input_tokens']:>10} {row['output_tokens']:>11}"
+            f" {row['total_cost_usd'] if row['cost_complete'] else 'incomplete':>13}"
+        )
+    total = sum(r["runs"] for r in rows)
+    ok = sum(r["succeeded"] for r in rows)
+    print(f"{total} runs across {len(rows)} prompt versions; {ok} produced a validated proposal.")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--update", action="store_true", help="rewrite the fixture")
     parser.add_argument("--report", action="store_true", help="print the per-version report")
     args = parser.parse_args(argv)
+    if args.report:
+        return _print_report()
     runs = extract_runs()
     if args.update:
         FIXTURE.write_text(
@@ -182,20 +208,6 @@ def main(argv: list[str] | None = None) -> int:
             encoding="utf-8",
         )
         print(f"Wrote {len(runs)} runs to {FIXTURE.relative_to(ROOT)}.")
-        return 0
-    if args.report:
-        rows = report(load_fixture())
-        print("prompt_version                    runs  ok  mean_attempts  tokens_in  tokens_out  est_cost_usd")
-        for row in rows:
-            print(
-                f"{row['prompt_version']:<32} {row['runs']:>5} {row['succeeded']:>3}"
-                f" {row['mean_attempts'] if row['mean_attempts'] is not None else '-':>14}"
-                f" {row['input_tokens']:>10} {row['output_tokens']:>11}"
-                f" {row['total_cost_usd'] if row['cost_complete'] else 'incomplete':>13}"
-            )
-        total = sum(r["runs"] for r in rows)
-        ok = sum(r["succeeded"] for r in rows)
-        print(f"{total} runs across {len(rows)} prompt versions; {ok} produced a validated proposal.")
         return 0
     if runs != load_fixture():
         print(
