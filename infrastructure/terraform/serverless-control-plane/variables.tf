@@ -383,6 +383,34 @@ variable "nova_model_id" {
   default     = "us.amazon.nova-2-lite-v1:0"
 }
 
+variable "nova_input_price_per_million_usd" {
+  type        = number
+  description = "Nova 2 Lite on-demand input price, USD per million tokens. Source: AWS Price List, AmazonBedrock us-east-1, usage type USE1-Nova2.0Lite-input-tokens ($0.00033 per 1K)."
+  default     = 0.33
+
+  validation {
+    condition     = var.nova_input_price_per_million_usd >= 0
+    error_message = "nova_input_price_per_million_usd cannot be negative."
+  }
+}
+
+variable "nova_output_price_per_million_usd" {
+  type        = number
+  description = "Nova 2 Lite on-demand output price, USD per million tokens. Source: AWS Price List, AmazonBedrock us-east-1, usage type USE1-Nova2.0Lite-output-tokens ($0.00275 per 1K)."
+  default     = 2.75
+
+  validation {
+    condition     = var.nova_output_price_per_million_usd >= 0
+    error_message = "nova_output_price_per_million_usd cannot be negative."
+  }
+}
+
+variable "nova_pricing_catalog_version" {
+  type        = string
+  description = "AWS Price List publication the Nova token prices were read from. Update it with the prices."
+  default     = "aws-price-list/AmazonBedrock/us-east-1/20261204184017"
+}
+
 variable "nova_intent_schema_repair_attempts" {
   type        = number
   description = "Maximum locally validated Nova intent schema repairs, bounded from zero to two."

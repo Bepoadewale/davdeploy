@@ -107,7 +107,12 @@ from davdeploy.invitation_email import (
     InvitationEmailSender,
     configured_invitation_sender,
 )
-from davdeploy.model_gateway import ModelGatewayUnavailable
+from davdeploy.model_gateway import ModelGatewayUnavailable, NovaGatewayConfig
+from davdeploy.model_generation_report import (
+    TERRAFORM_PROMPT_PREFIX,
+    GenerationRun,
+    summarize_generation_runs,
+)
 from davdeploy.models import (
     ApiCredential,
     Approval,
@@ -253,6 +258,16 @@ def _nova_plan_access_repair_code(
         return code
     return None
 
+
+
+def _optional_int(value: Any) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _optional_number(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return float(value)
 
 class ProductService:
     def __init__(
@@ -585,6 +600,41 @@ class ProductService:
         return [
             {"metric": metric, "quantity": quantity} for metric, quantity in sorted(totals.items())
         ]
+
+    def model_generation_report(self, principal: Principal) -> list[dict[str, Any]]:
+        """Nova Terraform generation success rate and cost per prompt version."""
+        self.workspace_profile(principal)
+        records = self.db.scalars(
+            select(UsageRecord).where(
+                UsageRecord.organization_id == principal.organization_id,
+                UsageRecord.metric == "model_calls",
+                UsageRecord.source == "model_gateway",
+            )
+        ).all()
+        runs = []
+        for record in records:
+            detail = record.detail or {}
+            prompt_version = detail.get("prompt_version")
+            if not isinstance(prompt_version, str) or not prompt_version.startswith(
+                TERRAFORM_PROMPT_PREFIX
+            ):
+                continue
+            runs.append(
+                GenerationRun(
+                    prompt_version=prompt_version,
+                    succeeded="failure" not in detail,
+                    attempts=_optional_int(detail.get("attempt_count")),
+                    input_tokens=_optional_int(detail.get("input_tokens")),
+                    output_tokens=_optional_int(detail.get("output_tokens")),
+                    estimated_cost_usd=_optional_number(detail.get("estimated_cost_usd")),
+                )
+            )
+        prices = NovaGatewayConfig.from_environment()
+        return summarize_generation_runs(
+            runs,
+            input_price_per_million_usd=prices.input_price_per_million_usd,
+            output_price_per_million_usd=prices.output_price_per_million_usd,
+        )
 
     def add_plan_comment(self, principal: Principal, revision_id: str, body: str) -> PlanComment:
         revision = self._infrastructure_revision(principal, revision_id)
@@ -10993,6 +11043,8 @@ class ProductService:
         ):
             if field in metadata:
                 detail[field] = metadata[field]
+        detail["input_tokens"] = int(usage.get("input_tokens") or 0)
+        detail["output_tokens"] = int(usage.get("output_tokens") or 0)
         for metric, quantity in (
             ("model_calls", 1),
             ("model_input_tokens", int(usage.get("input_tokens") or 0)),

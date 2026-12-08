@@ -6259,6 +6259,44 @@
         "summary": "Usage Summary"
       }
     },
+    "/api/v1/usage/model-generations": {
+      "get": {
+        "description": "Nova Terraform generation runs, success rate and cost per prompt version.\n\nCost includes failed attempts and failed runs. It is an estimate from\nconfigured per-token prices, not an AWS bill.",
+        "operationId": "model_generation_report_api_v1_usage_model_generations_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": true,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Model Generation Report"
+      }
+    },
     "/api/v1/workspace/invitations": {
       "get": {
         "operationId": "workspace_invitations_api_v1_workspace_invitations_get",
