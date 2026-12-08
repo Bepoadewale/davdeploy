@@ -32,9 +32,9 @@ def test_public_blog_reads_are_anonymous_and_authoring_routes_require_sign_in(
         email="writer@davdeploy.tech",
         email_verified=True,
     )
-    published = service.create_blog_post(author, blog_payload())
+    published = service.blog.create_post(author, blog_payload())
     reader = Principal("blog-reader", LOCAL_USERS["founder"][1], "developer")
-    comment = service.create_blog_comment(
+    comment = service.blog.create_comment(
         reader, published["slug"], "A public comment for route coverage."
     )
     missing_override = object()
