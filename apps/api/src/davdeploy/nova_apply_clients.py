@@ -7,6 +7,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -63,6 +64,13 @@ class _RejectRedirects(HTTPRedirectHandler):
         return None
 
 
+def _signed_body(body: object) -> bytes:
+    """Return the SigV4-signed request body, which these clients always build as bytes."""
+    if not isinstance(body, bytes):
+        raise NovaApplyApiError("signed request body must be bytes")
+    return body
+
+
 def _open_without_redirects(request: Request, *, timeout: int):
     return build_opener(_RejectRedirects()).open(request, timeout=timeout)
 
@@ -75,7 +83,7 @@ def request_nova_apply_input(
     codebuild_build_arn: str,
     artifact_bucket: str,
     credentials,
-    opener: Callable[..., object] = _open_without_redirects,
+    opener: Callable[..., Any] = _open_without_redirects,
 ) -> NovaApplyRequest:
     """Fetch and strictly validate the server-issued, build-specific request."""
     _validate_identity(run_id, input_url, INPUT_PATH)
@@ -109,7 +117,7 @@ def request_nova_apply_credentials(
     expected_policy_version: str,
     expected_policy_sha256: str,
     credentials,
-    opener: Callable[..., object] = _open_without_redirects,
+    opener: Callable[..., Any] = _open_without_redirects,
 ) -> NovaApplyRoleCredentials:
     """Request customer credentials only for the exact active apply run."""
     _validate_identity(run_id, broker_url, CREDENTIAL_PATH)
@@ -146,7 +154,7 @@ def _signed_post(
     document: dict[str, str],
     credentials,
     maximum_bytes: int,
-    opener: Callable[..., object],
+    opener: Callable[..., Any],
 ) -> bytes:
     signing_region = _signing_region(url)
     if signing_region is None or credentials is None:
@@ -171,7 +179,7 @@ def _signed_post(
     prepared = aws_request.prepare()
     request = Request(
         prepared.url,
-        data=prepared.body,
+        data=_signed_body(prepared.body),
         headers=dict(prepared.headers.items()),
         method=prepared.method,
     )
@@ -247,7 +255,10 @@ def _validate_credentials(
     ):
         raise NovaApplyApiError("temporary Nova apply credentials are malformed")
     try:
-        expires_at = datetime.fromisoformat(credentials.get("expires_at"))
+        expires_value = credentials.get("expires_at")
+        if not isinstance(expires_value, str):
+            raise TypeError
+        expires_at = datetime.fromisoformat(expires_value)
         if expires_at.tzinfo is None:
             raise ValueError
     except (AttributeError, TypeError, ValueError):
