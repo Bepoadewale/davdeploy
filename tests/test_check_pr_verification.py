@@ -1,4 +1,7 @@
-from scripts.check_pr_verification import verification_report_errors
+import pytest
+
+from scripts import check_doc_conventions
+from scripts.check_pr_verification import main, verification_report_errors
 
 
 def test_verification_report_requires_all_sections():
@@ -60,3 +63,26 @@ None; no user-facing changes were made.
 
     assert verification_report_errors(body) == []
 
+
+
+def test_only_dependabot_prs_skip_the_verification_report(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
+    monkeypatch.setenv("PR_BODY", "Bumps a dependency.")
+    monkeypatch.setenv("PR_AUTHOR", "dependabot[bot]")
+    assert main() == 0
+    monkeypatch.setenv("PR_AUTHOR", "someone-else")
+    assert main() == 1
+
+
+def test_only_dependabot_prs_skip_the_pr_numbered_ticket(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
+    monkeypatch.setenv("GITHUB_PR_NUMBER", "999999")
+    monkeypatch.setenv("PR_AUTHOR", "dependabot[bot]")
+    check_doc_conventions.validate_ticket_files()
+    monkeypatch.setenv("PR_AUTHOR", "dependabot")
+    with pytest.raises(SystemExit):
+        check_doc_conventions.validate_ticket_files()

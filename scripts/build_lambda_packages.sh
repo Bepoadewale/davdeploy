@@ -17,8 +17,18 @@ cleanup() {
 }
 trap cleanup EXIT
 
+command -v uv >/dev/null || { printf 'uv is required to build from uv.lock\n' >&2; exit 1; }
 mkdir -p "${output_dir}" "${build_root}/package"
-python3.12 -m pip install --quiet --disable-pip-version-check --target "${build_root}/package" "${repo_root}"
+# Runtime dependencies come only from uv.lock, with hashes, so the package matches CI and Docker.
+uv export --project "${repo_root}" --locked --no-emit-project --format requirements-txt \
+  --output-file "${build_root}/requirements.txt" >/dev/null
+python3.12 -m pip install --quiet --disable-pip-version-check --require-hashes \
+  --target "${build_root}/package" --requirement "${build_root}/requirements.txt"
+rm -rf -- "${build_root}/package/bin"
+python3.12 -m pip install --quiet --disable-pip-version-check --no-deps \
+  --target "${build_root}/package" "${repo_root}"
+# Lambda handlers never use console scripts; the two installs above would otherwise collide on bin/.
+rm -rf -- "${build_root}/package/bin"
 find "${build_root}/package" -type d -name '__pycache__' -prune -exec rm -rf -- {} +
 (
   cd "${build_root}/package"

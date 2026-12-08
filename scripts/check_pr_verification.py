@@ -51,6 +51,10 @@ def main() -> int:
         print("PR verification report check skipped outside pull_request events.")
         return 0
 
+    if os.getenv("PR_AUTHOR") == "dependabot[bot]":
+        print("Dependabot update PR: verification report not required.")
+        return 0
+
     errors = verification_report_errors(os.getenv("PR_BODY", ""))
     if errors:
         for error in errors:
