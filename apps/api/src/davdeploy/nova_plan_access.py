@@ -280,13 +280,9 @@ def _aws_partition(region: str) -> str:
     return "aws"
 
 
-def build_nova_plan_access_policy(
-    proposal: GeneratedDeploymentProposal,
-    *,
-    account_id: str,
-    region: str,
-) -> NovaPlanAccessPolicy:
-    """Build the only proposal-scoped session policy accepted by the worker."""
+def _validate_trusted_plan_target(
+    proposal: GeneratedDeploymentProposal, account_id: str, region: str
+) -> None:
     if not isinstance(account_id, str) or len(account_id) != 12 or not account_id.isdigit():
         raise NovaPlanAccessError("trusted target account is invalid")
     if not isinstance(region, str) or not re.fullmatch(
@@ -295,6 +291,16 @@ def build_nova_plan_access_policy(
         raise NovaPlanAccessError("trusted target region is invalid")
     if proposal.requirements.region != region:
         raise NovaPlanAccessError("proposal region does not match trusted region")
+
+
+def build_nova_plan_access_policy(
+    proposal: GeneratedDeploymentProposal,
+    *,
+    account_id: str,
+    region: str,
+) -> NovaPlanAccessPolicy:
+    """Build the only proposal-scoped session policy accepted by the worker."""
+    _validate_trusted_plan_target(proposal, account_id, region)
     access_findings = _unsupported_plan_findings(proposal)
 
     has_network_resources = any(
