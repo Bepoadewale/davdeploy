@@ -75,6 +75,9 @@ accept a model-supplied hash as evidence, or relax the exact-plan boundary.
 - GitHub CI and generated Terraform validation — pending implementation.
 - The draft PR's GitHub checks were skipped, not passed; complete CI is required once the RC is ready.
 - The canary has not been run; AWS services remain restricted per owner report.
+- Source code adds bounded Lambda ZIP staging, proposal digest comparison and workspace bundle
+  preservation, with GitHub CI regression cases. This does not establish source provenance:
+  the trusted artifact build, tenant/revision association and worker input are not connected yet.
 
 ## Evidence files produced
 

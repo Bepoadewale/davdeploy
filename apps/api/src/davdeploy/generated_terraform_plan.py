@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import gzip
 import hashlib
 import json
@@ -11,6 +12,7 @@ import stat
 import subprocess
 import tarfile
 import tempfile
+import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -61,10 +63,62 @@ PINNED_TERRAFORM_VERSION = "1.14.7"
 PINNED_AWS_PROVIDER_VERSION = "5.100.0"
 MAX_EXECUTION_WORKSPACE_BYTES = 512 * 1024 * 1024
 MAX_EXECUTION_WORKSPACE_ENTRIES = 10_000
+LAMBDA_ARTIFACT_FILENAME = "customer-lambda.zip"
+MAX_LAMBDA_ARTIFACT_BYTES = 50 * 1024 * 1024
 
 
 class TerraformPlanExecutionError(RuntimeError):
     """A generated proposal could not safely produce a Terraform saved plan."""
+
+
+@dataclass(frozen=True)
+class LambdaSourceArtifact:
+    """Artifact bytes and digest supplied by a trusted, revision-bound build.
+
+    The caller must independently establish the build's source provenance and
+    tenant binding; a model response is never sufficient evidence for this type.
+    """
+
+    revision_id: str
+    source_commit: str
+    sha256: str
+    content: bytes
+
+
+def _stage_lambda_source_artifact(
+    workspace: Path,
+    proposal: GeneratedDeploymentProposal,
+    artifact: LambdaSourceArtifact | None,
+) -> str | None:
+    functions = [r for r in proposal.resources if r.resource_type == "aws_lambda_function"]
+    if not functions:
+        if artifact is not None:
+            raise TerraformPlanExecutionError("Lambda artifact has no matching proposal function")
+        return None
+    if (
+        not isinstance(artifact, LambdaSourceArtifact)
+        or artifact.revision_id != proposal.source_revision
+        or not isinstance(artifact.source_commit, str)
+        or not re.fullmatch(r"[a-f0-9]{40}", artifact.source_commit)
+        or not isinstance(artifact.sha256, str)
+        or not re.fullmatch(r"[a-f0-9]{64}", artifact.sha256)
+        or not isinstance(artifact.content, bytes)
+        or not 0 < len(artifact.content) <= MAX_LAMBDA_ARTIFACT_BYTES
+        or hashlib.sha256(artifact.content).hexdigest() != artifact.sha256
+    ):
+        raise TerraformPlanExecutionError("trusted Lambda source artifact is unavailable or invalid")
+    expected_hash = base64.b64encode(bytes.fromhex(artifact.sha256)).decode("ascii")
+    if any(
+        r.arguments.get("filename") != LAMBDA_ARTIFACT_FILENAME
+        or r.arguments.get("source_code_hash") != expected_hash
+        for r in functions
+    ):
+        raise TerraformPlanExecutionError("Lambda proposal does not match the trusted source artifact")
+    path = workspace / LAMBDA_ARTIFACT_FILENAME
+    GeneratedTerraformPlanRunner._write_private(path, artifact.content)
+    if not zipfile.is_zipfile(path):
+        raise TerraformPlanExecutionError("trusted Lambda source artifact is not a ZIP file")
+    return artifact.sha256
 
 
 @dataclass(frozen=True)
@@ -143,6 +197,7 @@ class GeneratedTerraformPlanRunner:
         remote_state: TerraformHTTPBackend | None = None,
         plan_access_policy_version: str = "NOT_APPLICABLE",
         plan_access_policy_sha256: str = "0" * 64,
+        lambda_source_artifact: LambdaSourceArtifact | None = None,
     ) -> GeneratedTerraformPlan:
         """Validate and plan; never apply, destroy, or return resource values."""
         if not isinstance(ownership_scope, PlanOwnershipScope):
@@ -196,6 +251,9 @@ class GeneratedTerraformPlanRunner:
         ).encode("utf-8")
 
         working_root = self._secure_workspace(Path(workspace))
+        lambda_artifact_sha256 = _stage_lambda_source_artifact(
+            working_root, proposal, lambda_source_artifact
+        )
         plan_path = working_root / "saved.tfplan"
         if plan_path.exists() or plan_path.is_symlink():
             raise TerraformPlanExecutionError("saved plan path already exists")
@@ -323,6 +381,7 @@ class GeneratedTerraformPlanRunner:
             ) from None
         workspace_bundle_path, workspace_bundle_sha256 = create_execution_workspace_bundle(
             working_root,
+            lambda_artifact_sha256=lambda_artifact_sha256,
             credential_values=(
                 *(aws_credentials or {}).values(),
                 *((remote_state.environment().values()) if remote_state is not None else ()),
@@ -574,7 +633,8 @@ def verify_saved_plan_artifact(path: str | Path, expected_sha256: str) -> None:
 
 
 def create_execution_workspace_bundle(
-    workspace: str | Path, *, credential_values: tuple[str, ...] = ()
+    workspace: str | Path, *, credential_values: tuple[str, ...] = (),
+    lambda_artifact_sha256: str | None = None,
 ) -> tuple[Path, str]:
     """Archive the exact plan-time configuration and initialized workspace.
 
@@ -601,6 +661,10 @@ def create_execution_workspace_bundle(
     if (root / ".terraform").is_symlink() or not (root / ".terraform").is_dir():
         raise TerraformPlanExecutionError("Terraform initialized workspace is invalid")
     allowed_top_level = {*required, "saved.tfplan"}
+    if lambda_artifact_sha256 is not None:
+        if not re.fullmatch(r"[a-f0-9]{64}", lambda_artifact_sha256):
+            raise TerraformPlanExecutionError("Lambda artifact digest is invalid")
+        allowed_top_level.add(LAMBDA_ARTIFACT_FILENAME)
     try:
         unexpected = {item.name for item in root.iterdir()} - allowed_top_level
     except OSError:
@@ -612,9 +676,21 @@ def create_execution_workspace_bundle(
         (root / "main.tf.json", "main.tf.json", False),
         (root / ".terraform.lock.hcl", ".terraform.lock.hcl", False),
     ]
+    if lambda_artifact_sha256 is not None:
+        artifact = root / LAMBDA_ARTIFACT_FILENAME
+        if artifact.is_symlink() or not artifact.is_file():
+            raise TerraformPlanExecutionError("Lambda artifact is unavailable")
+        artifact_stat = artifact.stat()
+        if stat.S_IMODE(artifact_stat.st_mode) & 0o077:
+            raise TerraformPlanExecutionError("Lambda artifact is not private")
+        if not 0 < artifact_stat.st_size <= MAX_LAMBDA_ARTIFACT_BYTES:
+            raise TerraformPlanExecutionError("Lambda artifact exceeds its size limit")
+        if hashlib.sha256(artifact.read_bytes()).hexdigest() != lambda_artifact_sha256:
+            raise TerraformPlanExecutionError("Lambda artifact changed before workspace bundling")
+        entries.append((artifact, LAMBDA_ARTIFACT_FILENAME, False))
     terraform_dir = root / ".terraform"
     entries.append((terraform_dir, ".terraform", True))
-    total_size = 0
+    total_size = (root / LAMBDA_ARTIFACT_FILENAME).stat().st_size if lambda_artifact_sha256 else 0
     pending = [(terraform_dir, ".terraform")]
     while pending:
         directory, archive_directory = pending.pop()
@@ -778,9 +854,11 @@ def extract_execution_workspace_bundle(
                 ):
                     raise TerraformPlanExecutionError("Terraform workspace archive path is invalid")
                 paths.add(name)
-                allowed = name in {"main.tf.json", ".terraform.lock.hcl"} or name == ".terraform" or name.startswith(".terraform/")
+                allowed = name in {"main.tf.json", ".terraform.lock.hcl", LAMBDA_ARTIFACT_FILENAME} or name == ".terraform" or name.startswith(".terraform/")
                 if not allowed:
                     raise TerraformPlanExecutionError("Terraform workspace archive has unexpected files")
+                if name == LAMBDA_ARTIFACT_FILENAME and not member.isfile():
+                    raise TerraformPlanExecutionError("Lambda artifact archive entry is invalid")
                 if member.isdir():
                     directories.append((member, name))
                 elif member.isfile():
