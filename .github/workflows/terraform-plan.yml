@@ -84,8 +84,12 @@ jobs:
             .head_sha == $sha and
             .status == "completed" and
             .conclusion == "success" and
+            .event == "workflow_dispatch" and
             (.path | startswith(".github/workflows/hosted-environment-canary.yml"))
           ' <<<"$run" >/dev/null || { echo 'Canary must pass for this exact commit before planning' >&2; exit 1; }
+          jobs="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${CANARY_RUN_ID}/jobs?per_page=100")"
+          jq -e 'any(.jobs[]; .name == "canary" and .status == "completed" and .conclusion == "success")' \
+            <<<"$jobs" >/dev/null || { echo 'Canary job must actually complete successfully' >&2; exit 1; }
           prior_plans="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/terraform-plan.yml/runs?head_sha=${GITHUB_SHA}&per_page=100")"
           if jq -e --arg sha "$GITHUB_SHA" --arg run_id "$GITHUB_RUN_ID" \
             'any(.workflow_runs[]; .head_sha == $sha and (.id | tostring) != $run_id)' \

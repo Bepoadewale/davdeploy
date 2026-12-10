@@ -28,6 +28,18 @@ Nova currently authors Terraform resource graphs directly. Independent wiring mi
 
 The blueprint compiler must feed the existing generated-proposal, source-bound Lambda artifact, cost, policy, saved-plan, and approval pipeline. The separate module CodeBuild path currently dispatches one module instance per run, so using it as if it already produced one composed reviewable plan would skip or weaken the required hosted plan gate. The blueprint work must either render a full typed graph into the current generated-plan path or make a reviewed extension to the plan-input contract before changing dispatch.
 
+The current generated-plan worker has a further artifact gap. `GeneratedTerraformPlanRunner`
+creates a private workspace containing the generated Terraform JSON and provider lockfile;
+it does not stage a customer Lambda ZIP. Its workspace bundle allowlist likewise excludes
+application ZIPs. The Lambda policy checks a known filename and a SHA-256-shaped value, but
+those checks alone do not bind the bytes to an approved source commit or make the bytes
+available for exact apply. The separate customer executor has a source-commit and artifact
+flow; that does not automatically provide the generated-plan worker with its artifact.
+The blueprint path must add and verify an explicit immutable source-artifact contract,
+stage and hash the exact bytes in the private workspace, include them in the approved
+workspace artifact, and verify the binding before plan and apply. Do not fabricate a ZIP,
+accept a model-supplied hash as evidence, or relax the exact-plan boundary.
+
 ## Work planned for the PR
 
 - Add vetted serverless API/data/async blueprint definitions. Nova chooses a blueprint and fills bounded typed workload parameters and rationale; trusted code renders all resource references, IAM wiring, secret locations, and security settings.
@@ -41,6 +53,8 @@ The blueprint compiler must feed the existing generated-proposal, source-bound L
 
 - [ ] Hosted generation asks Nova for a blueprint and typed parameters, not Terraform resource-by-resource wiring.
 - [ ] Blueprint compiler produces a complete, deterministic graph for the first synthetic API/storage/database/async workload; all security wiring is trusted code.
+- [ ] The Lambda artifact is bound to the approved source revision, securely staged and hashed,
+  included in the reviewed execution workspace, and verified again at apply.
 - [ ] At least five representative fixture scenarios, including prior failure classes, pass the deterministic validator and Terraform validation in CI.
 - [x] Up to eight independent plan-access findings are collected and returned in one sanitized feedback set; final schema/security validation remains strict.
 - [x] Read-only environment canary reports fixed safe service statuses; at most one protected control-plane plan can start per commit, and it requires a successful canary for that same commit.
