@@ -2444,21 +2444,19 @@ def _safe_plan_access_feedback(
                 )
             ):
                 item["unsupported_resource_types"] = sorted(set(rejected_types))
-        if details is not None and issue in {
-            "unsafe_resource_scope",
-            "unsafe_resource_reference",
-        }:
-            if (
-                details.plan_access_resource_type in SUPPORTED_PLAN_RESOURCE_TYPES
-                and details.plan_access_argument_field in PLAN_ACCESS_ARGUMENT_FIELDS
-            ):
-                item["plan_access_resource_type"] = details.plan_access_resource_type
-                item["plan_access_argument_field"] = details.plan_access_argument_field
-                field_guidance = _PLAN_ACCESS_FIELD_GUIDANCE.get(
-                    (details.plan_access_resource_type, details.plan_access_argument_field)
-                )
-                if field_guidance is not None:
-                    item["guidance"] = field_guidance
+        if (
+            details is not None
+            and issue in {"unsafe_resource_scope", "unsafe_resource_reference"}
+            and details.plan_access_resource_type in SUPPORTED_PLAN_RESOURCE_TYPES
+            and details.plan_access_argument_field in PLAN_ACCESS_ARGUMENT_FIELDS
+        ):
+            item["plan_access_resource_type"] = details.plan_access_resource_type
+            item["plan_access_argument_field"] = details.plan_access_argument_field
+            field_guidance = _PLAN_ACCESS_FIELD_GUIDANCE.get(
+                (details.plan_access_resource_type, details.plan_access_argument_field)
+            )
+            if field_guidance is not None:
+                item["guidance"] = field_guidance
         result.append(item)
     # Deduplicate equivalent findings before they consume Nova's bounded context.
     unique: dict[str, dict[str, Any]] = {}
