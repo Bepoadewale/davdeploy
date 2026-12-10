@@ -632,6 +632,31 @@ def verify_saved_plan_artifact(path: str | Path, expected_sha256: str) -> None:
         raise TerraformPlanExecutionError("saved plan artifact digest does not match")
 
 
+def _workspace_lambda_entry(
+    root: Path, digest: str | None
+) -> tuple[list[tuple[Path, str, bool]], int]:
+    if digest is None:
+        return [], 0
+    if not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest):
+        raise TerraformPlanExecutionError("Lambda artifact digest is invalid")
+    artifact = root / LAMBDA_ARTIFACT_FILENAME
+    if artifact.is_symlink() or not artifact.is_file():
+        raise TerraformPlanExecutionError("Lambda artifact is unavailable")
+    artifact_stat = artifact.stat()
+    if stat.S_IMODE(artifact_stat.st_mode) & 0o077:
+        raise TerraformPlanExecutionError("Lambda artifact is not private")
+    if not 0 < artifact_stat.st_size <= MAX_LAMBDA_ARTIFACT_BYTES:
+        raise TerraformPlanExecutionError("Lambda artifact exceeds its size limit")
+    if hashlib.sha256(artifact.read_bytes()).hexdigest() != digest:
+        raise TerraformPlanExecutionError("Lambda artifact changed before workspace bundling")
+    return [(artifact, LAMBDA_ARTIFACT_FILENAME, False)], artifact_stat.st_size
+
+
+def _validate_lambda_archive_entry(name: str, member: tarfile.TarInfo) -> None:
+    if name == LAMBDA_ARTIFACT_FILENAME and not member.isfile():
+        raise TerraformPlanExecutionError("Lambda artifact archive entry is invalid")
+
+
 def create_execution_workspace_bundle(
     workspace: str | Path, *, credential_values: tuple[str, ...] = (),
     lambda_artifact_sha256: str | None = None,
@@ -660,11 +685,8 @@ def create_execution_workspace_bundle(
         raise TerraformPlanExecutionError("Terraform saved plan is not private")
     if (root / ".terraform").is_symlink() or not (root / ".terraform").is_dir():
         raise TerraformPlanExecutionError("Terraform initialized workspace is invalid")
-    allowed_top_level = {*required, "saved.tfplan"}
-    if lambda_artifact_sha256 is not None:
-        if not re.fullmatch(r"[a-f0-9]{64}", lambda_artifact_sha256):
-            raise TerraformPlanExecutionError("Lambda artifact digest is invalid")
-        allowed_top_level.add(LAMBDA_ARTIFACT_FILENAME)
+    artifact_entries, artifact_size = _workspace_lambda_entry(root, lambda_artifact_sha256)
+    allowed_top_level = {*required, "saved.tfplan", *(entry[1] for entry in artifact_entries)}
     try:
         unexpected = {item.name for item in root.iterdir()} - allowed_top_level
     except OSError:
@@ -675,22 +697,11 @@ def create_execution_workspace_bundle(
     entries: list[tuple[Path, str, bool]] = [
         (root / "main.tf.json", "main.tf.json", False),
         (root / ".terraform.lock.hcl", ".terraform.lock.hcl", False),
+        *artifact_entries,
     ]
-    if lambda_artifact_sha256 is not None:
-        artifact = root / LAMBDA_ARTIFACT_FILENAME
-        if artifact.is_symlink() or not artifact.is_file():
-            raise TerraformPlanExecutionError("Lambda artifact is unavailable")
-        artifact_stat = artifact.stat()
-        if stat.S_IMODE(artifact_stat.st_mode) & 0o077:
-            raise TerraformPlanExecutionError("Lambda artifact is not private")
-        if not 0 < artifact_stat.st_size <= MAX_LAMBDA_ARTIFACT_BYTES:
-            raise TerraformPlanExecutionError("Lambda artifact exceeds its size limit")
-        if hashlib.sha256(artifact.read_bytes()).hexdigest() != lambda_artifact_sha256:
-            raise TerraformPlanExecutionError("Lambda artifact changed before workspace bundling")
-        entries.append((artifact, LAMBDA_ARTIFACT_FILENAME, False))
     terraform_dir = root / ".terraform"
     entries.append((terraform_dir, ".terraform", True))
-    total_size = (root / LAMBDA_ARTIFACT_FILENAME).stat().st_size if lambda_artifact_sha256 else 0
+    total_size = artifact_size
     pending = [(terraform_dir, ".terraform")]
     while pending:
         directory, archive_directory = pending.pop()
@@ -857,8 +868,7 @@ def extract_execution_workspace_bundle(
                 allowed = name in {"main.tf.json", ".terraform.lock.hcl", LAMBDA_ARTIFACT_FILENAME} or name == ".terraform" or name.startswith(".terraform/")
                 if not allowed:
                     raise TerraformPlanExecutionError("Terraform workspace archive has unexpected files")
-                if name == LAMBDA_ARTIFACT_FILENAME and not member.isfile():
-                    raise TerraformPlanExecutionError("Lambda artifact archive entry is invalid")
+                _validate_lambda_archive_entry(name, member)
                 if member.isdir():
                     directories.append((member, name))
                 elif member.isfile():

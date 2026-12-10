@@ -26,7 +26,7 @@ None. No AWS resource was created by this release candidate so far.
 
 ## Observed result
 
-No customer workload was submitted or deployed. The blueprint compiler and fixture suite remain unfinished. The current generated-plan worker does not stage or bind a customer Lambda ZIP, and its execution-workspace bundle excludes that ZIP; the blueprint requires that artifact path before it can support an exact saved-plan apply. Live Bedrock benchmarking, protected planning, and customer workload execution remain unverified while the account-level AWS service restriction is active.
+No customer workload was submitted or deployed. The blueprint compiler and fixture suite remain unfinished. The plan runner now has source code for staging a supplied ZIP, checking its digest against the proposal, and preserving it in the approved workspace bundle. The hosted worker does not yet supply that ZIP or independently establish its source provenance. Those integrations and GitHub CI remain required. Live Bedrock benchmarking, protected planning, and customer workload execution remain unverified while the account-level AWS service restriction is active.
 
 ## Teardown
 
