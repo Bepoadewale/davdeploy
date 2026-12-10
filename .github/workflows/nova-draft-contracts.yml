@@ -10,6 +10,8 @@ on:
       - 'tests/test_nova_plan_access.py'
       - 'tests/test_terraform_generation.py'
       - 'tests/test_terraform_workflows.py'
+      - 'tests/test_serverless_artifact_builder.py'
+      - 'scripts/customer-serverless-artifact-build.py'
       - '.github/workflows/nova-draft-contracts.yml'
       - '.github/workflows/hosted-environment-canary.yml'
       - '.github/workflows/terraform-plan.yml'
@@ -35,5 +37,6 @@ jobs:
           tests/test_nova_plan_access.py
           tests/test_terraform_generation.py
           tests/test_terraform_workflows.py
+          tests/test_serverless_artifact_builder.py
       - name: Check Python lint and complexity ratchet
         run: make lint
