@@ -28,10 +28,10 @@ Nova currently authors Terraform resource graphs directly. Independent wiring mi
 
 The blueprint compiler must feed the existing generated-proposal, source-bound Lambda artifact, cost, policy, saved-plan, and approval pipeline. The separate module CodeBuild path currently dispatches one module instance per run, so using it as if it already produced one composed reviewable plan would skip or weaken the required hosted plan gate. The blueprint work must either render a full typed graph into the current generated-plan path or make a reviewed extension to the plan-input contract before changing dispatch.
 
-The current generated-plan worker has a further artifact gap. `GeneratedTerraformPlanRunner`
-creates a private workspace containing the generated Terraform JSON and provider lockfile;
-it does not stage a customer Lambda ZIP. Its workspace bundle allowlist likewise excludes
-application ZIPs. The Lambda policy checks a known filename and a SHA-256-shaped value, but
+The generated-plan worker has a further artifact gap. `GeneratedTerraformPlanRunner`
+now supports staging a supplied ZIP and preserving it in the workspace bundle, but the
+hosted worker has no trusted artifact producer or input binding connected to that path.
+The Lambda policy checks a known filename and a SHA-256-shaped value, but
 those checks alone do not bind the bytes to an approved source commit or make the bytes
 available for exact apply. The separate customer executor has a source-commit and artifact
 flow; that does not automatically provide the generated-plan worker with its artifact.

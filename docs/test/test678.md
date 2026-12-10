@@ -24,6 +24,7 @@ None. No AWS resource was created by this release candidate so far.
 - Tightened the protected-plan canary check to require an actually successful canary job, so a skipped workflow job cannot count as a passing canary. Regression coverage is pending GitHub CI.
 - Draft PR checks were skipped; they do not count as passing validation.
 - GitHub Actions draft-contract run [48595115989](https://github.com/Bepoadewale/davdeploy/actions/runs/48595115989) passed 286 focused tests, Ruff and the complexity ratchet on commit `3c1baddb`. The full PR matrix remains pending the complete candidate.
+- Draft-contract run [48595779599](https://github.com/Bepoadewale/davdeploy/actions/runs/48595779599) passed 295 focused tests, Ruff and the complexity ratchet on commit `0b64f620`. The Lambda source builder now records an immutable S3 version and rejects unversioned artifacts; the hosted Nova worker does not yet consume it.
 
 ## Observed result
 
