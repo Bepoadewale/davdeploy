@@ -20,10 +20,13 @@ None. No AWS resource was created by this release candidate so far.
 - Protected Terraform plan now requires a successful canary run for the same commit
 - Protected Terraform plan rejects reruns and a second plan run for the same candidate commit
 - Added regression coverage for batched independent plan-access findings and one-attempt model feedback; not run locally, awaiting the final RC GitHub CI run
+- Merged `origin/main` at `7a18e562` into the draft branch and reconciled the protected-plan workflow with SHA-pinned actions.
+- Tightened the protected-plan canary check to require an actually successful canary job, so a skipped workflow job cannot count as a passing canary. Regression coverage is pending GitHub CI.
+- Draft PR checks were skipped; they do not count as passing validation.
 
 ## Observed result
 
-No customer workload was submitted or deployed. The current RC will validate synthetic proposal fixtures in GitHub CI. Live Bedrock benchmarking, protected planning, and customer workload execution remain unverified while the account-level AWS service restriction is active.
+No customer workload was submitted or deployed. The blueprint compiler and fixture suite remain unfinished. The current generated-plan worker does not stage or bind a customer Lambda ZIP, and its execution-workspace bundle excludes that ZIP; the blueprint requires that artifact path before it can support an exact saved-plan apply. Live Bedrock benchmarking, protected planning, and customer workload execution remain unverified while the account-level AWS service restriction is active.
 
 ## Teardown
 

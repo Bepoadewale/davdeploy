@@ -9,7 +9,7 @@ Nova currently authors Terraform resource graphs directly. Independent wiring mi
 
 ## Current repo state
 
-- `origin/main` is `d2bbc89dd0ed4cac0629b9833b9b3f34a6e3bf37` (PR #677).
+- `origin/main` is `7a18e5621b44303d5e26987937f4102f00a269e7` (PR #702), merged into this branch on 2026-12-10.
 - The latest hosted Nova attempt is v115 and failed `proposal_invalid` before a proposal artifact or customer plan was produced.
 - The latest protected control-plane Terraform plan is run `47509006190`; it failed on Lambda reads. Owner reports AWS Support disabled Lambda, Bedrock, and other services pending an open case. No further protected plan or Bedrock invocation is authorized until a read-only environment canary succeeds.
 - `NovaTerraformGenerator.generate` asks the model for individual `resources[*]` and current plan-access validation feedback is singular.
@@ -73,6 +73,7 @@ accept a model-supplied hash as evidence, or relax the exact-plan boundary.
 - No local test suites will be run. GitHub CI is the validation path.
 - `git diff --check` — pending for the complete RC.
 - GitHub CI and generated Terraform validation — pending implementation.
+- The draft PR's GitHub checks were skipped, not passed; complete CI is required once the RC is ready.
 - The canary has not been run; AWS services remain restricted per owner report.
 
 ## Evidence files produced
