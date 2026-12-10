@@ -179,6 +179,49 @@ class NovaPlanAccessError(ValueError):
         self.findings = findings
 
 
+def _raise_plan_access_findings(findings: list[NovaPlanAccessFinding]) -> None:
+    bounded = list(dict.fromkeys(findings))[:8]
+    if not bounded:
+        return
+    unsupported_types = tuple(
+        sorted({item for finding in bounded for item in finding.unsupported_resource_types})
+    )
+    first = bounded[0]
+    message = (
+        first.message
+        if len(bounded) == 1
+        else "proposal contains multiple independently unscopable resources"
+    )
+    raise NovaPlanAccessError(
+        message,
+        unsupported_resource_types=unsupported_types,
+        resource_type=first.resource_type,
+        argument_field=first.argument_field,
+        findings=tuple(bounded),
+    )
+
+
+def _unsupported_plan_findings(proposal: GeneratedDeploymentProposal) -> list[NovaPlanAccessFinding]:
+    unsupported = sorted({
+        item.resource_type for item in proposal.resources
+        if item.resource_type not in SUPPORTED_PLAN_RESOURCE_TYPES
+    })
+    if len(unsupported) > 8:
+        raise NovaPlanAccessError(
+            "proposal contains unsupported plan resource types",
+            unsupported_resource_types=tuple(unsupported),
+        )
+    if not unsupported:
+        return []
+    return [NovaPlanAccessFinding(
+        code="unsupported_resource_type",
+        message="proposal contains unsupported plan resource types",
+        resource_type=None,
+        argument_field=None,
+        unsupported_resource_types=tuple(unsupported),
+    )]
+
+
 PLAN_ACCESS_ARGUMENT_FIELDS = frozenset(
     {
         "bucket",
@@ -252,18 +295,7 @@ def build_nova_plan_access_policy(
         raise NovaPlanAccessError("trusted target region is invalid")
     if proposal.requirements.region != region:
         raise NovaPlanAccessError("proposal region does not match trusted region")
-    unsupported = sorted(
-        {
-            item.resource_type
-            for item in proposal.resources
-            if item.resource_type not in SUPPORTED_PLAN_RESOURCE_TYPES
-        }
-    )
-    if len(unsupported) > 8:
-        raise NovaPlanAccessError(
-            "proposal contains unsupported plan resource types",
-            unsupported_resource_types=tuple(unsupported),
-        )
+    access_findings = _unsupported_plan_findings(proposal)
 
     has_network_resources = any(
         resource.resource_type in SUPPORTED_PLAN_NETWORK_RESOURCE_TYPES
@@ -336,19 +368,6 @@ def build_nova_plan_access_policy(
         "rds-subnet-group": set(),
     }
     resources_by_service["lambda-event-source-mapping"] = set()
-    access_findings: list[NovaPlanAccessFinding] = (
-        [
-            NovaPlanAccessFinding(
-                code="unsupported_resource_type",
-                message="proposal contains unsupported plan resource types",
-                resource_type=None,
-                argument_field=None,
-                unsupported_resource_types=tuple(unsupported),
-            )
-        ]
-        if unsupported
-        else []
-    )
     for resource in proposal.resources:
         scoped_before = {service: set(values) for service, values in resources_by_service.items()}
         try:
@@ -621,30 +640,7 @@ def build_nova_plan_access_policy(
                     argument_field=error.argument_field,
                 )
             )
-    access_findings = list(dict.fromkeys(access_findings))[:8]
-    if access_findings:
-        unsupported_types = tuple(
-            sorted(
-                {
-                    resource_type
-                    for finding in access_findings
-                    for resource_type in finding.unsupported_resource_types
-                }
-            )
-        )
-        first_finding = access_findings[0]
-        message = (
-            first_finding.message
-            if len(access_findings) == 1
-            else "proposal contains multiple independently unscopable resources"
-        )
-        raise NovaPlanAccessError(
-            message,
-            unsupported_resource_types=unsupported_types,
-            resource_type=first_finding.resource_type,
-            argument_field=first_finding.argument_field,
-            findings=tuple(access_findings),
-        )
+    _raise_plan_access_findings(access_findings)
     statements: list[dict[str, object]] = []
     scoped_resources = sorted(
         {resource for values in resources_by_service.values() for resource in values}
