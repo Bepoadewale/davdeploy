@@ -18,21 +18,22 @@ from davdeploy.nova_blueprints import BlueprintContext, BlueprintSelection, comp
 from davdeploy.nova_plan_access import build_nova_plan_access_policy
 
 ROOT = Path(__file__).resolve().parents[1]
-CASES = ((128, 1), (256, 30), (512, 60), (1024, 120), (256, 120))
+CASES = ((128, 1, False), (256, 30, False), (512, 60, False),
+         (1024, 120, True), (256, 120, True))
 
 
-def validate_case(root: Path, memory: int, timeout: int, case: int) -> None:
+def validate_case(root: Path, memory: int, timeout: int, relational: bool, case: int) -> None:
     region = "us-east-1"
     account = "123456789012"
     context = BlueprintContext(
         account_id=account, region=region, project_id=f"fixture-project-{case}",
         revision_id=f"fixture-revision-{case}", context_sha256="a" * 64,
         artifact_sha256="b" * 64, requirements=WorkloadRequirements(region=region),
-        required_capabilities=("file_storage", "nosql_data", "jobs"),
+        required_capabilities=("file_storage", "relational_data" if relational else "nosql_data", "jobs"),
         organization_id="fixture-org", environment_id="fixture-environment",
     )
     proposal = compile_blueprint(BlueprintSelection(
-        blueprint="serverless-api-data-async-v1", memory_mb=memory,
+        blueprint="serverless-api-postgres-async-v1" if relational else "serverless-api-data-async-v1", memory_mb=memory,
         timeout_seconds=timeout, rationale="Synthetic workload fixture.",
     ), context)
     build_nova_plan_access_policy(proposal, account_id=account, region=region)
@@ -62,9 +63,9 @@ def main() -> int:
     cache.mkdir(exist_ok=True)
     os.environ["TF_PLUGIN_CACHE_DIR"] = str(cache)
     failures = []
-    for number, (memory, timeout) in enumerate(CASES, 1):
+    for number, (memory, timeout, relational) in enumerate(CASES, 1):
         try:
-            validate_case(root, memory, timeout, number)
+            validate_case(root, memory, timeout, relational, number)
             print(f"case {number}: passed")
         except (ValueError, OSError, subprocess.CalledProcessError) as error:
             details = error.stderr if isinstance(error, subprocess.CalledProcessError) else str(error)

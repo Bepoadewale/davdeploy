@@ -31,7 +31,7 @@ from davdeploy.terraform_generation import _generation_failure, generation_conte
 
 class SelectionResponse(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
-    blueprint: Literal["serverless-api-data-async-v1", "unsupported"]
+    blueprint: Literal["serverless-api-data-async-v1", "serverless-api-postgres-async-v1", "unsupported"]
     memory_mb: Literal[128, 256, 512, 1024]
     timeout_seconds: int = Field(ge=1, le=120)
     rationale: str = Field(min_length=1, max_length=500)
@@ -71,8 +71,9 @@ def select_blueprint(
     """Ask the model only for bounded parameters and compile using trusted context."""
     _validate_selection_binding(approved_plan, tenant, context)
     document = {
-        "task": "Select the supported serverless API, object storage, NoSQL and queue blueprint "
-                "only if it meets the workload. Otherwise choose unsupported. "
+        "task": "Select the supported serverless API, object storage, queue and the requested "
+                "database blueprint only if it meets the workload. The PostgreSQL option uses "
+                "Aurora Data API; the NoSQL option uses DynamoDB. Otherwise choose unsupported. "
                 "The application must support HTTP and SQS events with one Python handler.",
         "approved_plan": approved_plan,
     }

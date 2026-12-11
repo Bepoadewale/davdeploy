@@ -36,6 +36,9 @@ Nova plan-access profile does not allow, and the Lambda policy rejects VPC attac
 isolated database VPC and Aurora Data API could avoid NAT and Lambda VPC attachment, but that
 path still needs explicit policy, pricing, IAM and application-contract validation. AWS documents
 [Data API availability and version constraints](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/data-api.regions.html).
+The current Aurora pricing evaluator explicitly rejects Data API and auto-pause. A safe extension
+must price Data API request and payload units, Secrets Manager and Aurora capacity rather than
+removing that rejection; [AWS describes these charges](https://aws.amazon.com/rds/aurora/pricing/).
 The pinned AWS provider exposes `publicly_accessible` on Aurora instances, not the cluster;
 the draft adds a narrow check for newly created clusters that verifies the planned instances
 are private instead of requiring a nonexistent cluster field. Existing clusters remain fail-closed.

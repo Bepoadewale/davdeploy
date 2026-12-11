@@ -3873,6 +3873,13 @@ def test_sqs_lambda_consumer_requires_bounded_queue_retry_and_exact_role_scope()
     assert not any(item.code.startswith("sqs_lambda_") for item in result.findings)
 
 
+def test_sqs_lambda_consumer_can_send_to_the_same_exact_queue():
+    document, proposal_value = sqs_lambda_consumer_case(permissions=[
+        "sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes", "sqs:SendMessage",
+    ])
+    assert "sqs_lambda_consumer_scope_invalid" not in codes(evaluate(document, proposal_value))
+
+
 def test_sqs_lambda_consumer_accepts_exact_planned_literal_role_only():
     document, proposal_value = sqs_lambda_consumer_case()
     function = document["configuration"]["root_module"]["resources"][0]

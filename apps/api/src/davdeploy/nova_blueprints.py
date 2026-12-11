@@ -25,7 +25,7 @@ from davdeploy.generated_deployment_contract import (
 class BlueprintSelection(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
-    blueprint: Literal["serverless-api-data-async-v1"]
+    blueprint: Literal["serverless-api-data-async-v1", "serverless-api-postgres-async-v1"]
     memory_mb: Literal[128, 256, 512, 1024] = 256
     timeout_seconds: int = Field(default=30, ge=1, le=120)
     rationale: str = Field(min_length=1, max_length=500)
@@ -88,28 +88,30 @@ def validate_blueprint_context(context: BlueprintContext) -> None:
     if not isinstance(context.requirements, WorkloadRequirements) or context.requirements.region != context.region:
         raise ValueError("trusted blueprint requirements do not match its region")
     required = set(context.required_capabilities)
-    if (
-        not {"file_storage", "nosql_data"} <= required
-        or not required.intersection({"jobs", "events"})
-        or not required <= {"file_storage", "nosql_data", "jobs", "events"}
-    ):
+    if ("file_storage" not in required or not required.intersection({"jobs", "events"})
+            or len(required.intersection({"nosql_data", "relational_data"})) != 1
+            or not required <= {"file_storage", "nosql_data", "relational_data", "jobs", "events"}):
         raise ValueError("workload requirements are not supported by this blueprint")
 
 
-def _runtime_policy(context: BlueprintContext, name: str, bucket: str) -> str:
+def _runtime_policy(context: BlueprintContext, name: str, bucket: str, relational: bool) -> str:
     queue = f"arn:aws:sqs:{context.region}:{context.account_id}:{name}-queue"
     table = f"arn:aws:dynamodb:{context.region}:{context.account_id}:table/{name}-table"
     logs = f"arn:aws:logs:{context.region}:{context.account_id}:log-group:/aws/lambda/{name}-api:*"
+    database = ({"Effect": "Allow", "Action": ["rds-data:ExecuteStatement", "rds-data:BatchExecuteStatement"],
+                 "Resource": f"arn:aws:rds:{context.region}:{context.account_id}:cluster:{name}-database"}
+                if relational else
+                {"Effect": "Allow", "Action": ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem"], "Resource": table})
     return json.dumps({"Version": "2012-10-17", "Statement": [
         {"Effect": "Allow", "Action": ["logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutLogEvents"], "Resource": logs},
         {"Effect": "Allow", "Action": ["s3:ListBucket"], "Resource": f"arn:aws:s3:::{bucket}"},
         {"Effect": "Allow", "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], "Resource": f"arn:aws:s3:::{bucket}/*"},
-        {"Effect": "Allow", "Action": ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem"], "Resource": table},
+        database,
         {"Effect": "Allow", "Action": ["sqs:SendMessage", "sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes"], "Resource": queue},
     ]}, sort_keys=True, separators=(",", ":"))
 
 
-def _data_resources(context: BlueprintContext, name: str, bucket: str, timeout: int) -> list[dict]:
+def _data_resources(context: BlueprintContext, name: str, bucket: str, timeout: int, relational: bool) -> list[dict]:
     queue_arn = f"arn:aws:sqs:{context.region}:{context.account_id}:{name}-queue"
     dead_arn = f"{queue_arn}-dlq"
     transport_policy = json.dumps({"Version": "2012-10-17", "Statement": [{
@@ -138,11 +140,11 @@ def _data_resources(context: BlueprintContext, name: str, bucket: str, timeout: 
             "bucket": _ref("uploads", "id", "resource_name"),
             "versioning_configuration": [{"status": "Enabled"}],
         }),
-        _resource("records", "aws_dynamodb_table", {
+        *([] if relational else [_resource("records", "aws_dynamodb_table", {
             "name": f"{name}-table", "billing_mode": "PAY_PER_REQUEST", "hash_key": "id",
             "attribute": [{"name": "id", "type": "S"}],
             "point_in_time_recovery": [{"enabled": True}],
-        }),
+        })]),
         _resource("dead-letter", "aws_sqs_queue", {
             "name": f"{name}-queue-dlq", "sqs_managed_sse_enabled": True,
             "message_retention_seconds": 1209600,
@@ -156,28 +158,39 @@ def _data_resources(context: BlueprintContext, name: str, bucket: str, timeout: 
     ]
 
 
-def _compute_resources(context: BlueprintContext, selection: BlueprintSelection, name: str, bucket: str) -> list[dict]:
+def _compute_resources(context: BlueprintContext, selection: BlueprintSelection, name: str, bucket: str, relational: bool) -> list[dict]:
     role_name = f"{name}-role"
     trust = json.dumps({"Version": "2012-10-17", "Statement": [{
         "Effect": "Allow", "Action": "sts:AssumeRole", "Principal": {"Service": "lambda.amazonaws.com"},
     }]}, sort_keys=True, separators=(",", ":"))
     source_hash = base64.b64encode(bytes.fromhex(context.artifact_sha256)).decode("ascii")
+    role_ref = _ref("runtime-role", "arn", "aws_arn")
+    secret = _ref("records", "master_user_secret[0].secret_arn", "secret_reference")
+    variables = {"UPLOADS_BUCKET_NAME": bucket,
+                 "QUEUE_URL": f"https://sqs.{context.region}.amazonaws.com/{context.account_id}/{name}-queue"}
+    if relational:
+        variables.update({"DATABASE_SECRET_ARN": secret, "DATABASE_NAME": "application",
+                          "DATABASE_CLUSTER_ARN": f"arn:aws:rds:{context.region}:{context.account_id}:cluster:{name}-database"})
+    else:
+        variables["DYNAMODB_TABLE_NAME"] = f"{name}-table"
     return [
-        _resource("runtime-role", "aws_iam_role", {"name": role_name, "assume_role_policy": trust}, outputs=[_output("name", "resource_name")]),
+        _resource("runtime-role", "aws_iam_role", {"name": role_name, "assume_role_policy": trust}, outputs=[_output("name", "resource_name"), _output("arn", "aws_arn")]),
         _resource("runtime-policy", "aws_iam_role_policy", {
             "name": f"{name}-runtime", "role": _ref("runtime-role", "name", "resource_name"),
-            "policy": _runtime_policy(context, name, bucket),
+            "policy": _runtime_policy(context, name, bucket, relational),
         }),
+        *([_resource("database-secret-access", "aws_iam_role_policy", {
+            "role": role_ref, "policy": {"kind": "rds_managed_secret_access", "secret_reference": secret},
+        })] if relational else []),
         _resource("api-function", "aws_lambda_function", {
-            "function_name": f"{name}-api", "role": f"arn:aws:iam::{context.account_id}:role/{role_name}",
+            "function_name": f"{name}-api", "role": role_ref if relational else f"arn:aws:iam::{context.account_id}:role/{role_name}",
             "filename": "customer-lambda.zip", "source_code_hash": source_hash,
             "runtime": "python3.12", "handler": "index.handler", "package_type": "Zip",
             "memory_size": selection.memory_mb, "timeout": selection.timeout_seconds,
             "architectures": ["x86_64"],
-            "environment": [{"variables": {"UPLOADS_BUCKET_NAME": bucket,
-                "DYNAMODB_TABLE_NAME": f"{name}-table",
-                "QUEUE_URL": f"https://sqs.{context.region}.amazonaws.com/{context.account_id}/{name}-queue"}}],
-        }, depends_on=("runtime-role", "runtime-policy", "uploads", "records", "queue"),
+            "environment": [{"variables": variables}],
+        }, depends_on=("runtime-role", "runtime-policy", "uploads", "records", "queue",
+                       *(("database-secret-access", "database-writer") if relational else ())),
             outputs=(_output("arn", "aws_arn"), _output("invoke_arn", "aws_arn"))),
         _resource("queue-consumer", "aws_lambda_event_source_mapping", {
             "function_name": _ref("api-function", "arn", "aws_arn"),
@@ -210,9 +223,56 @@ def _api_resources(name: str) -> list[dict]:
     ]
 
 
+def _postgres_resources(context: BlueprintContext, name: str) -> list[dict]:
+    """Private Aurora subnet group; SQL access uses the regional Data API."""
+    if context.region != "us-east-1":
+        raise ValueError("the PostgreSQL blueprint currently supports us-east-1 only")
+    vpc = _ref("database-vpc", "id", "resource_name")
+    subnet_a = _ref("database-subnet-a", "id", "resource_name")
+    subnet_b = _ref("database-subnet-b", "id", "resource_name")
+    security = _ref("database-security", "id", "resource_name")
+    subnet_group = _ref("database-subnet-group", "name", "resource_name")
+    cluster_id = _ref("records", "id", "resource_name")
+    return [
+        _resource("database-vpc", "aws_vpc", {
+            "cidr_block": "10.204.0.0/16", "enable_dns_support": True, "enable_dns_hostnames": True,
+        }, outputs=[_output("id", "resource_name")]),
+        *[_resource(f"database-subnet-{label}", "aws_subnet", {
+            "vpc_id": vpc, "cidr_block": cidr, "availability_zone": f"us-east-1{label}",
+            "map_public_ip_on_launch": False,
+        }, outputs=[_output("id", "resource_name")]) for label, cidr in (("a", "10.204.0.0/24"), ("b", "10.204.1.0/24"))],
+        _resource("database-security", "aws_security_group", {
+            "name": f"{name}-database", "description": "Isolated Aurora cluster without network ingress.",
+            "vpc_id": vpc, "ingress": [], "egress": [],
+        }, outputs=[_output("id", "resource_name")]),
+        _resource("database-subnet-group", "aws_db_subnet_group", {
+            "name": f"{name}-database", "subnet_ids": [subnet_a, subnet_b],
+        }, outputs=[_output("name", "resource_name")]),
+        _resource("records", "aws_rds_cluster", {
+            "cluster_identifier": f"{name}-database", "engine": "aurora-postgresql", "engine_version": "16.8",
+            "engine_mode": "provisioned", "database_name": "application", "master_username": "davdeploy",
+            "manage_master_user_password": True, "db_subnet_group_name": subnet_group,
+            "vpc_security_group_ids": [security], "storage_encrypted": True, "backup_retention_period": 7,
+            "deletion_protection": True, "skip_final_snapshot": False,
+            "final_snapshot_identifier": f"{name}-final", "enable_http_endpoint": True,
+            "serverlessv2_scaling_configuration": [{"min_capacity": 0, "max_capacity": 2, "seconds_until_auto_pause": 900}],
+        }, outputs=[_output("id", "resource_name"),
+                    {"name": "master_user_secret[0].secret_arn", "value_type": "secret_reference", "sensitive": True}]),
+        _resource("database-writer", "aws_rds_cluster_instance", {
+            "identifier": f"{name}-writer", "cluster_identifier": cluster_id,
+            "instance_class": "db.serverless", "engine": "aurora-postgresql", "publicly_accessible": False,
+            "db_subnet_group_name": subnet_group,
+        }),
+    ]
+
+
 def compile_blueprint(selection: BlueprintSelection, context: BlueprintContext) -> GeneratedDeploymentProposal:
     """Compile one explicitly selected profile; never infer unsupported requirements."""
     validate_blueprint_context(context)
+    relational = selection.blueprint == "serverless-api-postgres-async-v1"
+    expected_database = "relational_data" if relational else "nosql_data"
+    if expected_database not in context.required_capabilities:
+        raise ValueError("selected blueprint does not match the required database")
     identity = json.dumps([context.account_id, context.region, context.organization_id,
                            context.project_id, context.environment_id], separators=(",", ":"))
     suffix = hashlib.sha256(identity.encode()).hexdigest()[:20]
@@ -221,8 +281,9 @@ def compile_blueprint(selection: BlueprintSelection, context: BlueprintContext) 
     return GeneratedDeploymentProposal.model_validate({
         "contract_version": "1.1", "source_revision": context.revision_id,
         "context_digest": context.context_sha256, "requirements": context.requirements.model_dump(mode="json"),
-        "resources": [*_data_resources(context, name, bucket, selection.timeout_seconds),
-            *_compute_resources(context, selection, name, bucket), *_api_resources(name)],
+        "resources": [*_data_resources(context, name, bucket, selection.timeout_seconds, relational),
+            *(_postgres_resources(context, name) if relational else []),
+            *_compute_resources(context, selection, name, bucket, relational), *_api_resources(name)],
         "health_assertions": [
             {"kind": "http_response", "target_resource_id": "stage", "path": "/health", "description": "The application responds to its health probe."},
             {"kind": "database_roundtrip", "target_resource_id": "records", "description": "A synthetic record can be written and removed."},

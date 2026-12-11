@@ -94,18 +94,39 @@ def test_blueprint_project_and_artifact_bindings_are_not_interchangeable():
         ))
 
 
-def test_blueprint_rejects_relational_and_other_unsupported_workloads():
+def test_blueprint_rejects_unsupported_workloads():
     selection = BlueprintSelection(blueprint="serverless-api-data-async-v1", rationale="x")
     original = context()
     unsupported = BlueprintContext(
         account_id=original.account_id, region=original.region, project_id=original.project_id,
         revision_id=original.revision_id, context_sha256=original.context_sha256,
         artifact_sha256=original.artifact_sha256, requirements=original.requirements,
-        required_capabilities=("file_storage", "relational_data", "jobs"),
+        required_capabilities=("file_storage", "relational_data", "jobs", "kubernetes"),
         organization_id="org", environment_id=None,
     )
     with pytest.raises(ValueError, match="not supported"):
         compile_blueprint(selection, unsupported)
+
+
+def test_postgres_blueprint_preserves_relational_secret_and_network_bindings():
+    from davdeploy.generated_deployment_contract import terraform_resource_blocks
+
+    selection = BlueprintSelection(blueprint="serverless-api-postgres-async-v1", rationale="Relational workload.")
+    postgres = replace(context(), required_capabilities=("file_storage", "relational_data", "jobs"))
+    proposal = compile_blueprint(selection, postgres)
+    resources = {resource.resource_id: resource for resource in proposal.resources}
+    assert resources["records"].resource_type == "aws_rds_cluster"
+    assert resources["records"].arguments["manage_master_user_password"] is True
+    assert resources["records"].arguments["enable_http_endpoint"] is True
+    assert resources["database-writer"].arguments["publicly_accessible"] is False
+    assert resources["database-security"].arguments["ingress"] == []
+    variables = resources["api-function"].arguments["environment"][0]["variables"]
+    assert variables["DATABASE_SECRET_ARN"]["resource_id"] == "records"
+    compiled = terraform_resource_blocks(proposal, expected_account_id=postgres.account_id, region=postgres.region)
+    assert "secretsmanager:GetSecretValue" in compiled["aws_iam_role_policy"]["database_secret_access"]["policy"]
+    assert build_nova_plan_access_policy(proposal, account_id=postgres.account_id, region=postgres.region)
+    with pytest.raises(ValueError, match="required database"):
+        compile_blueprint(selection, context())
 
 
 @pytest.mark.parametrize("region", ["cn-north-1", "us-gov-west-1", "us-iso-east-1", "eu-iso-west-1"])

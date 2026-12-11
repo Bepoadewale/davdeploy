@@ -8315,7 +8315,7 @@ def _sqs_lambda_role_grants_queue(
         "sqs:deletemessage",
         "sqs:getqueueattributes",
     }
-    allowed_actions = required_actions | {"sqs:changemessagevisibility"}
+    allowed_actions = required_actions | {"sqs:changemessagevisibility", "sqs:sendmessage"}
     granted: set[str] = set()
     for item in resources:
         if item.get("type") != "aws_iam_role_policy":
