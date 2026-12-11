@@ -124,7 +124,16 @@ def test_postgres_blueprint_preserves_relational_secret_and_network_bindings():
     assert variables["DATABASE_SECRET_ARN"]["resource_id"] == "records"
     compiled = terraform_resource_blocks(proposal, expected_account_id=postgres.account_id, region=postgres.region)
     assert "secretsmanager:GetSecretValue" in compiled["aws_iam_role_policy"]["database_secret_access"]["policy"]
-    assert build_nova_plan_access_policy(proposal, account_id=postgres.account_id, region=postgres.region)
+    policy = build_nova_plan_access_policy(proposal, account_id=postgres.account_id, region=postgres.region)
+    statements = policy.document["Statement"]
+    scope = next(item for item in statements if "NotResource" in item)
+    assert "Condition" not in scope
+    assert "ec2:DescribeSubnets" in scope["NotAction"]
+    assert "s3:GetBucketPolicy" not in scope["NotAction"]
+    assert "arn:aws:s3:::unrelated-bucket" not in scope["NotResource"]
+    assert any(item.get("Action") == "ec2:*" and item.get("Condition") == {
+        "StringNotEquals": {"ec2:Region": "us-east-1"}} for item in statements)
+    assert len(json.dumps(policy.document, separators=(",", ":"))) <= 2048
     with pytest.raises(ValueError, match="required database"):
         compile_blueprint(selection, context())
 

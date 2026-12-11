@@ -15,7 +15,7 @@ from davdeploy.generated_deployment_contract import WorkloadRequirements
 from davdeploy.generated_provider_validation import validate_generated_proposal
 from davdeploy.generated_terraform_plan import GeneratedTerraformPlanRunner
 from davdeploy.nova_blueprints import BlueprintContext, BlueprintSelection, compile_blueprint
-from davdeploy.nova_plan_access import build_nova_plan_access_policy
+from davdeploy.nova_plan_access import NovaPlanAccessError, build_nova_plan_access_policy
 
 ROOT = Path(__file__).resolve().parents[1]
 CASES = ((128, 1, False), (256, 30, False), (512, 60, False),
@@ -36,7 +36,11 @@ def validate_case(root: Path, memory: int, timeout: int, relational: bool, case:
         blueprint="serverless-api-postgres-async-v1" if relational else "serverless-api-data-async-v1", memory_mb=memory,
         timeout_seconds=timeout, rationale="Synthetic workload fixture.",
     ), context)
-    build_nova_plan_access_policy(proposal, account_id=account, region=region)
+    failures = []
+    try:
+        build_nova_plan_access_policy(proposal, account_id=account, region=region)
+    except NovaPlanAccessError as error:
+        failures.append(f"plan access: {error}")
     workspace = root / f"case-{case}"
     workspace.mkdir(parents=True, exist_ok=True)
     document = GeneratedTerraformPlanRunner._trusted_configuration(
@@ -52,8 +56,16 @@ def validate_case(root: Path, memory: int, timeout: int, relational: bool, case:
         ["terraform", "providers", "schema", "-json"], cwd=workspace,
         check=True, capture_output=True, text=True,
     )
-    validate_generated_proposal(proposal, json.loads(schema.stdout), expected_account_id=account, region=region)
-    subprocess.run(["terraform", "validate", "-no-color"], cwd=workspace, check=True, capture_output=True, text=True)
+    try:
+        validate_generated_proposal(proposal, json.loads(schema.stdout), expected_account_id=account, region=region)
+    except ValueError as error:
+        failures.append(f"provider schema: {error}")
+    try:
+        subprocess.run(["terraform", "validate", "-no-color"], cwd=workspace, check=True, capture_output=True, text=True)
+    except subprocess.CalledProcessError as error:
+        failures.append(f"Terraform validation: {error.stderr}")
+    if failures:
+        raise ValueError("; ".join(failures))
 
 
 def main() -> int:

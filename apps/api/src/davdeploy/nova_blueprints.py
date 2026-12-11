@@ -250,7 +250,8 @@ def _postgres_resources(context: BlueprintContext, name: str) -> list[dict]:
         }, outputs=[_output("name", "resource_name")]),
         _resource("records", "aws_rds_cluster", {
             "cluster_identifier": f"{name}-database", "engine": "aurora-postgresql", "engine_version": "16.8",
-            "engine_mode": "provisioned", "database_name": "application", "master_username": "davdeploy",
+            "engine_mode": "provisioned", "engine_lifecycle_support": "open-source-rds-extended-support-disabled",
+            "database_name": "application", "master_username": "davdeploy",
             "manage_master_user_password": True, "db_subnet_group_name": subnet_group,
             "vpc_security_group_ids": [security], "storage_encrypted": True, "backup_retention_period": 7,
             "deletion_protection": True, "skip_final_snapshot": False,

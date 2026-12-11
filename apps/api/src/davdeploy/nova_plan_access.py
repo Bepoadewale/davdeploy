@@ -777,6 +777,20 @@ def build_nova_plan_access_policy(
         "Statement": statements,
     }
     encoded = json.dumps(document, sort_keys=True, separators=(",", ":")).encode()
+    if len(encoded) > 2048 and has_network_resources and scoped_resources:
+        # Keep the same explicit resource deny while avoiding a second copy of
+        # every resource ARN. Network metadata has its own region-bound deny.
+        scoped_allow = next(item for item in statements if item.get("Effect") == "Allow"
+                            and item.get("Resource") == scoped_resources)
+        scope_deny = next(item for item in statements if "NotResource" in item)
+        scoped_allow["Resource"] = "*"
+        scope_deny["NotAction"] = sorted({"sts:GetCallerIdentity", *PLAN_NETWORK_METADATA_ACTIONS})
+        scope_deny.pop("Condition", None)
+        statements.append({
+            "Effect": "Deny", "Action": "ec2:*", "Resource": "*",
+            "Condition": {"StringNotEquals": {"ec2:Region": region}},
+        })
+        encoded = json.dumps(document, sort_keys=True, separators=(",", ":")).encode()
     if len(encoded) > 2048:
         raise NovaPlanAccessError(
             f"fixed plan role session policy exceeds the AWS limit ({len(encoded)} bytes)"

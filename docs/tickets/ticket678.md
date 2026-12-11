@@ -39,6 +39,11 @@ path still needs explicit policy, pricing, IAM and application-contract validati
 The current Aurora pricing evaluator explicitly rejects Data API and auto-pause. A safe extension
 must price Data API request and payload units, Secrets Manager and Aurora capacity rather than
 removing that rejection; [AWS describes these charges](https://aws.amazon.com/rds/aurora/pricing/).
+The composed relational proposal originally produced a 2,712-byte plan-role session policy,
+exceeding AWS Security Token Service's 2,048-byte inline policy limit. The draft now attempts a
+more compact equivalent with an unconditional explicit deny outside exact resource ARNs and a
+separate regional deny for network metadata. CI and a live identity-policy check must verify the
+size and effective permissions; raising the local limit cannot solve this AWS restriction.
 The pinned AWS provider exposes `publicly_accessible` on Aurora instances, not the cluster;
 the draft adds a narrow check for newly created clusters that verifies the planned instances
 are private instead of requiring a nonexistent cluster field. Existing clusters remain fail-closed.
