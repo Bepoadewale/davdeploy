@@ -1,0 +1,79 @@
+from __future__ import annotations
+
+import base64
+import json
+
+import pytest
+from pydantic import ValidationError
+
+from davdeploy.generated_deployment_contract import WorkloadRequirements, terraform_resource_blocks
+from davdeploy.nova_blueprints import BlueprintContext, BlueprintSelection, compile_blueprint
+from davdeploy.nova_plan_access import build_nova_plan_access_policy
+
+
+def context(project="project-one"):
+    return BlueprintContext(
+        account_id="123456789012", region="us-east-1", project_id=project,
+        revision_id="revision-1", context_sha256="a" * 64, artifact_sha256="b" * 64,
+        requirements=WorkloadRequirements(region="us-east-1", monthly_budget_minor=5000),
+    )
+
+
+@pytest.mark.parametrize("memory,timeout", [(128, 1), (256, 30), (512, 60), (1024, 120), (256, 120)])
+def test_blueprint_compiles_complete_graph_with_scoped_access(memory, timeout):
+    selection = BlueprintSelection(
+        blueprint="serverless-api-data-async-v1", memory_mb=memory,
+        timeout_seconds=timeout, rationale="Small HTTP service with storage and queued work.",
+    )
+    result = compile_blueprint(selection, context())
+    assert result == compile_blueprint(selection, context())
+    assert result.requirements.monthly_budget_minor == 5000
+    assert selection.rationale in result.assumptions
+    resources = {r.resource_id: r for r in result.resources}
+    assert set(resources) == {
+        "uploads", "uploads-block", "uploads-encryption", "records", "dead-letter", "queue",
+        "runtime-role", "runtime-policy", "api-function", "queue-consumer", "http-api",
+        "integration", "route", "stage", "api-permission",
+    }
+    function = resources["api-function"]
+    assert function.arguments["memory_size"] == memory
+    assert function.arguments["timeout"] == timeout
+    assert function.arguments["source_code_hash"] == base64.b64encode(bytes.fromhex("b" * 64)).decode()
+    assert resources["queue"].arguments["visibility_timeout_seconds"] == timeout * 6
+    policy = json.loads(resources["runtime-policy"].arguments["policy"])
+    assert all("NotAction" not in item and "NotResource" not in item for item in policy["Statement"])
+    assert all("*" not in action for item in policy["Statement"] for action in item["Action"])
+    rendered = terraform_resource_blocks(result, expected_account_id=context().account_id, region=context().region)
+    assert rendered["aws_lambda_permission"]["api_permission"]["source_arn"] == (
+        "${aws_apigatewayv2_api.http_api.execution_arn}/*/*"
+    )
+    assert rendered["aws_iam_role_policy"]["runtime_policy"]["role"] == (
+        resources["runtime-role"].arguments["name"]
+    )
+    assert "aws_iam_role.runtime_role" in rendered["aws_iam_role_policy"]["runtime_policy"]["depends_on"]
+    assert build_nova_plan_access_policy(result, account_id=context().account_id, region=context().region)
+
+
+def test_blueprint_selection_forbids_model_authored_resources_or_iam():
+    with pytest.raises(ValidationError):
+        BlueprintSelection.model_validate({
+            "blueprint": "serverless-api-data-async-v1", "rationale": "x",
+            "resources": [{"resource_type": "aws_iam_role"}],
+        })
+    with pytest.raises(ValidationError):
+        BlueprintSelection.model_validate({
+            "blueprint": "other", "rationale": "x", "memory_mb": 256,
+        })
+
+
+def test_blueprint_project_and_artifact_bindings_are_not_interchangeable():
+    selection = BlueprintSelection(blueprint="serverless-api-data-async-v1", rationale="x")
+    first = compile_blueprint(selection, context("project-one"))
+    other = compile_blueprint(selection, context("project-two"))
+    assert first != other
+    with pytest.raises(ValueError):
+        compile_blueprint(selection, BlueprintContext(
+            account_id="123456789012", region="us-east-1", project_id="project-one",
+            revision_id="revision-1", context_sha256="a" * 64, artifact_sha256="invalid",
+            requirements=WorkloadRequirements(region="us-east-1"),
+        ))

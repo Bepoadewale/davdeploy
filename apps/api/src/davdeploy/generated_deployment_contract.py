@@ -684,6 +684,20 @@ def terraform_resource_blocks(
     """Translate validated references into Terraform resource expressions."""
     by_id = {resource.resource_id: resource for resource in proposal.resources}
 
+    def known_inline_policy_role(resource: GeneratedResource) -> tuple[str, str] | None:
+        role = resource.arguments.get("role")
+        if resource.resource_type != "aws_iam_role_policy" or not isinstance(role, dict):
+            return None
+        if role.get("kind") != "resource_reference" or role.get("output_name") not in {"name", "id"}:
+            return None
+        target = by_id.get(role.get("resource_id"))
+        if target is None or target.resource_type != "aws_iam_role":
+            return None
+        name = target.arguments.get("name")
+        if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_+=,.@-]{1,64}", name):
+            return None
+        return target.resource_id, name
+
     def encode_secret_grant(resource: GeneratedResource) -> str | None:
         policy = resource.arguments.get("policy")
         if not isinstance(policy, dict) or policy.get("kind") != "rds_managed_secret_access":
@@ -738,6 +752,10 @@ def terraform_resource_blocks(
     for resource in proposal.resources:
         block = encode(resource.arguments)
         generated_dependency_ids: tuple[str, ...] = ()
+        inline_role = known_inline_policy_role(resource)
+        if inline_role is not None:
+            generated_dependency_ids = (inline_role[0],)
+            block["role"] = inline_role[1]
         compiled_grant = encode_secret_grant(resource)
         if compiled_grant is not None:
             block["policy"] = compiled_grant
@@ -761,6 +779,17 @@ def terraform_resource_blocks(
                 and target_reference.get("output_name") == "id"
             ):
                 block["target"] = "integrations/" + block["target"]
+        if resource.resource_type == "aws_lambda_permission":
+            source = resource.arguments.get("source_arn")
+            if (
+                resource.arguments.get("principal") == "apigateway.amazonaws.com"
+                and isinstance(source, dict)
+                and source.get("kind") == "resource_reference"
+                and source.get("output_name") == "execution_arn"
+                and source.get("value_type") == "aws_arn"
+                and by_id[source["resource_id"]].resource_type == "aws_apigatewayv2_api"
+            ):
+                block["source_arn"] += "/*/*"
         dependency_ids = tuple(dict.fromkeys((*resource.depends_on, *generated_dependency_ids)))
         if dependency_ids:
             block["depends_on"] = [

@@ -78,6 +78,9 @@ accept a model-supplied hash as evidence, or relax the exact-plan boundary.
 - Source code adds bounded Lambda ZIP staging, proposal digest comparison and workspace bundle
   preservation, with GitHub CI regression cases. This does not establish source provenance:
   the trusted artifact build, tenant/revision association and worker input are not connected yet.
+- Added a deterministic API, private storage, DynamoDB and queue blueprint and five sizing
+  scenarios. It remains unconnected to hosted generation; provider schema, Terraform validation,
+  exact-plan policy compatibility and customer-source provenance still need verification.
 
 ## Evidence files produced
 
