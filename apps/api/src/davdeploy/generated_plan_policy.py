@@ -14,6 +14,7 @@ from typing import Any
 
 from davdeploy.generated_deployment_contract import (
     GeneratedDeploymentProposal,
+    GeneratedResource,
     terraform_resource_blocks,
 )
 from davdeploy.generated_plan_inspection import (
@@ -594,7 +595,7 @@ def _evaluate(
     _check_resource_ownership(
         document, resources, ownership_scope, findings, untagged_resource_ownership
     )
-    _check_policy_critical_unknowns(document, findings, proposal)
+    _check_policy_critical_unknowns(document, findings, proposal, trusted_configuration)
     _check_s3(document, resources, expected_region, findings, expected_account_id)
     _check_cloudfront_viewer_tls(resources, findings)
     _check_cloudfront_origin_tls(resources, findings)
@@ -899,6 +900,7 @@ def _check_policy_critical_unknowns(
     document: dict[str, Any],
     findings: list[PlanPolicyFinding],
     proposal: GeneratedDeploymentProposal,
+    trusted_configuration: dict[str, Any] | None = None,
 ) -> None:
     changes = document.get("resource_changes", [])
     if not isinstance(changes, list):
@@ -923,9 +925,9 @@ def _check_policy_critical_unknowns(
                 "DavDeploy could not verify safety-critical values in this plan.",
             )
             continue
-        allowed_lambda_unknowns = _rds_managed_secret_lambda_unknown_paths(
-            proposal, document
-        ).get(address, frozenset()) if kind == "aws_lambda_function" else frozenset()
+        allowed_lambda_unknowns = _allowed_policy_unknown_paths(
+            kind, address, change, proposal, document, trusted_configuration
+        )
         unknown_paths = _true_unknown_paths(after_unknown)
         if any(
             _path_contains_unknown(after_unknown, path)
@@ -949,6 +951,89 @@ def _check_policy_critical_unknowns(
                 address,
                 "A safety-critical infrastructure setting is unknown in this plan, so it cannot be approved yet.",
             )
+
+
+def _allowed_policy_unknown_paths(
+    kind: Any, address: Any, change: dict[str, Any], proposal: GeneratedDeploymentProposal,
+    document: dict[str, Any], trusted_configuration: dict[str, Any] | None,
+) -> frozenset[tuple[str | int, ...]]:
+    if kind == "aws_lambda_function":
+        return _rds_managed_secret_lambda_unknown_paths(proposal, document).get(address, frozenset())
+    if kind == "aws_lambda_permission" and _owned_api_permission_source_proven(
+        address, change, proposal, document, trusted_configuration
+    ):
+        return frozenset({("source_arn",)})
+    return frozenset()
+
+
+def _owned_api_permission_source_proven(
+    address: Any, change: dict[str, Any], proposal: GeneratedDeploymentProposal,
+    document: dict[str, Any], configuration: dict[str, Any] | None,
+) -> bool:
+    """Prove the sole unknown source is the exact owned API execution ARN."""
+    pair = _owned_api_permission_pair(address, proposal)
+    if pair is None or not isinstance(configuration, dict):
+        return False
+    permission, api = pair
+    api_address = f"aws_apigatewayv2_api.{api.name}"
+    resource_blocks = configuration.get("resource")
+    permissions_config = resource_blocks.get("aws_lambda_permission") if isinstance(resource_blocks, dict) else None
+    apis_config = resource_blocks.get("aws_apigatewayv2_api") if isinstance(resource_blocks, dict) else None
+    block = permissions_config.get(permission.name) if isinstance(permissions_config, dict) else None
+    after = change.get("after")
+    expected = "${" + api_address + ".execution_arn}/*/*"
+    if (not isinstance(apis_config, dict) or api.name not in apis_config
+            or not _owned_api_permission_configuration_matches(block, after, permission, expected)):
+        return False
+    configured_resources = _configured_resources(document)
+    configured = configured_resources.get(address)
+    if api_address not in configured_resources:
+        return False
+    expressions = configured.get("expressions") if isinstance(configured, dict) else None
+    source_expression = expressions.get("source_arn") if isinstance(expressions, dict) else None
+    return set(_expression_references(source_expression)) == _expected_reference_traversal(
+        api_address, "execution_arn"
+    )
+
+
+def _owned_api_permission_configuration_matches(
+    block: Any, after: Any, permission: GeneratedResource, expected: str,
+) -> bool:
+    return (
+        isinstance(block, dict) and isinstance(after, dict)
+        and block.get("source_arn") == expected
+        and block.get("principal") == "apigateway.amazonaws.com"
+        and block.get("action") == "lambda:InvokeFunction"
+        and block.get("function_name") == permission.arguments.get("function_name")
+        and all(after.get(key) == block.get(key) for key in ("principal", "action", "function_name"))
+    )
+
+
+def _owned_api_permission_pair(
+    address: Any, proposal: GeneratedDeploymentProposal,
+) -> tuple[GeneratedResource, GeneratedResource] | None:
+    permissions = [
+        resource for resource in proposal.resources
+        if resource.resource_type == "aws_lambda_permission"
+        and address == f"aws_lambda_permission.{resource.name}"
+    ]
+    if len(permissions) != 1:
+        return None
+    permission = permissions[0]
+    source = permission.arguments.get("source_arn")
+    if (permission.arguments.get("principal") != "apigateway.amazonaws.com"
+            or permission.arguments.get("action") != "lambda:InvokeFunction"
+            or not isinstance(source, dict)
+            or source.get("kind") != "resource_reference"
+            or source.get("output_name") != "execution_arn"
+            or source.get("value_type") != "aws_arn"):
+        return None
+    targets = [resource for resource in proposal.resources
+               if resource.resource_id == source.get("resource_id")
+               and resource.resource_type == "aws_apigatewayv2_api"]
+    if len(targets) != 1:
+        return None
+    return permission, targets[0]
 
 
 def _valid_unknown_tree(tree: dict[str, Any]) -> bool:

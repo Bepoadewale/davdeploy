@@ -159,3 +159,40 @@ def test_model_selection_rejects_injected_resources_and_stale_context():
         select_blueprint(**kwargs, context=context())
     with pytest.raises(ValueError, match="tenant scope"):
         select_blueprint(**kwargs, context=replace(bound, project_id="another-project"))
+
+
+def test_unknown_api_source_requires_exact_owned_api_expression():
+    from copy import deepcopy
+
+    from davdeploy.generated_plan_policy import _check_policy_critical_unknowns
+
+    proposal = compile_blueprint(
+        BlueprintSelection(blueprint="serverless-api-data-async-v1", rationale="x"), context()
+    )
+    blocks = terraform_resource_blocks(proposal, expected_account_id=context().account_id, region=context().region)
+    configuration = {"resource": blocks}
+    permission = blocks["aws_lambda_permission"]["api_permission"]
+    api = "aws_apigatewayv2_api.http_api"
+    address = "aws_lambda_permission.api_permission"
+    document = {
+        "resource_changes": [{"address": address, "type": "aws_lambda_permission", "change": {
+            "after_unknown": {"source_arn": True},
+            "after": {key: permission[key] for key in ("principal", "action", "function_name")},
+        }}],
+        "configuration": {"root_module": {"resources": [
+            {"address": api, "expressions": {}},
+            {"address": address, "expressions": {"source_arn": {"references": [api, api + ".execution_arn"]}}},
+        ]}},
+    }
+    findings = []
+    _check_policy_critical_unknowns(document, findings, proposal, configuration)
+    assert not findings
+    wrong = deepcopy(configuration)
+    wrong["resource"]["aws_lambda_permission"]["api_permission"]["source_arn"] = "*"
+    findings = []
+    _check_policy_critical_unknowns(document, findings, proposal, wrong)
+    assert {finding.code for finding in findings} == {"policy_critical_value_unknown"}
+    document["resource_changes"][0]["change"]["after_unknown"]["principal"] = True
+    findings = []
+    _check_policy_critical_unknowns(document, findings, proposal, configuration)
+    assert {finding.code for finding in findings} == {"policy_critical_value_unknown"}

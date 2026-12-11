@@ -704,6 +704,25 @@ def _compile_api_permission(resource: GeneratedResource, block: dict, by_id: dic
         block["source_arn"] += "/*/*"
 
 
+def _known_inline_policy_role(
+    resource: GeneratedResource, by_id: dict[str, GeneratedResource],
+) -> tuple[str, str] | None:
+    role = resource.arguments.get("role")
+    if resource.resource_type != "aws_iam_role_policy" or not isinstance(role, dict):
+        return None
+    if (role.get("kind") != "resource_reference"
+            or role.get("output_name") not in {"name", "id"}
+            or role.get("value_type") != "resource_name"):
+        return None
+    target = by_id.get(role.get("resource_id"))
+    if target is None or target.resource_type != "aws_iam_role":
+        return None
+    name = target.arguments.get("name")
+    if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_+=,.@-]{1,64}", name):
+        return None
+    return target.resource_id, name
+
+
 def terraform_resource_blocks(
     proposal: GeneratedDeploymentProposal,
     *,
@@ -712,24 +731,6 @@ def terraform_resource_blocks(
 ) -> dict[str, dict[str, dict[str, Any]]]:
     """Translate validated references into Terraform resource expressions."""
     by_id = {resource.resource_id: resource for resource in proposal.resources}
-
-    def known_inline_policy_role(resource: GeneratedResource) -> tuple[str, str] | None:
-        role = resource.arguments.get("role")
-        if resource.resource_type != "aws_iam_role_policy" or not isinstance(role, dict):
-            return None
-        if (
-            role.get("kind") != "resource_reference"
-            or role.get("output_name") not in {"name", "id"}
-            or role.get("value_type") != "resource_name"
-        ):
-            return None
-        target = by_id.get(role.get("resource_id"))
-        if target is None or target.resource_type != "aws_iam_role":
-            return None
-        name = target.arguments.get("name")
-        if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_+=,.@-]{1,64}", name):
-            return None
-        return target.resource_id, name
 
     def encode_secret_grant(resource: GeneratedResource) -> str | None:
         policy = resource.arguments.get("policy")
@@ -785,7 +786,7 @@ def terraform_resource_blocks(
     for resource in proposal.resources:
         block = encode(resource.arguments)
         generated_dependency_ids: tuple[str, ...] = ()
-        inline_role = known_inline_policy_role(resource)
+        inline_role = _known_inline_policy_role(resource, by_id)
         if inline_role is not None:
             generated_dependency_ids = (inline_role[0],)
             block["role"] = inline_role[1]
