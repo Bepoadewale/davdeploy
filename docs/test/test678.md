@@ -25,7 +25,8 @@ None. No AWS resource was created by this release candidate so far.
 - Draft PR checks were skipped; they do not count as passing validation.
 - GitHub Actions draft-contract run [48595115989](https://github.com/Bepoadewale/davdeploy/actions/runs/48595115989) passed 286 focused tests, Ruff and the complexity ratchet on commit `3c1baddb`. The full PR matrix remains pending the complete candidate.
 - Draft-contract run [48595779599](https://github.com/Bepoadewale/davdeploy/actions/runs/48595779599) passed 295 focused tests, Ruff and the complexity ratchet on commit `0b64f620`. The Lambda source builder now records an immutable S3 version and rejects unversioned artifacts; the hosted Nova worker does not yet consume it.
-- Draft-contract run [48728553926](https://github.com/Bepoadewale/davdeploy/actions/runs/48728553926) passed the focused tests and all five synthetic provider-schema and Terraform validation cases on commit `ef4591d1`. It failed the complexity ratchet for the resource renderer; a follow-up refactor is awaiting CI. The Linux provider checksum was added after the previous fixture run exposed an incomplete cross-platform lock.
+- Draft-contract run [48728553926](https://github.com/Bepoadewale/davdeploy/actions/runs/48728553926) passed the focused tests and all five synthetic provider-schema and Terraform validation cases on commit `ef4591d1`. It failed the complexity ratchet for the resource renderer. The Linux provider checksum was added after the previous fixture run exposed an incomplete cross-platform lock.
+- Draft-contract run [48729939352](https://github.com/Bepoadewale/davdeploy/actions/runs/48729939352) passed its focused tests, five Terraform fixture validations, Ruff and the complexity ratchet on commit `cdc55d8a`. These checks use synthetic plans and do not establish hosted readiness.
 
 ## Observed result
 

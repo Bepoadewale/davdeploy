@@ -1004,6 +1004,7 @@ def _owned_api_permission_configuration_matches(
         and block.get("source_arn") == expected
         and block.get("principal") == "apigateway.amazonaws.com"
         and block.get("action") == "lambda:InvokeFunction"
+        and isinstance(block.get("function_name"), str) and bool(block["function_name"])
         and block.get("function_name") == permission.arguments.get("function_name")
         and all(after.get(key) == block.get(key) for key in ("principal", "action", "function_name"))
     )

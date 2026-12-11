@@ -49,7 +49,7 @@ def select_blueprint(
 ) -> BlueprintGenerationResult:
     """Ask the model only for bounded parameters and compile using trusted context."""
     validate_blueprint_context(context)
-    if tenant.project_id != context.project_id:
+    if tenant.project_id != context.project_id or tenant.organization_id != context.organization_id:
         raise ValueError("blueprint project does not match the tenant scope")
     if context.context_sha256 != generation_context_digest(approved_plan, context.revision_id):
         raise ValueError("blueprint context does not match the source revision")
@@ -58,7 +58,8 @@ def select_blueprint(
             or set(capabilities) != set(context.required_capabilities)):
         raise ValueError("blueprint capabilities do not match the source revision")
     target = approved_plan.get("target") or {}
-    if target.get("account_id") != context.account_id or target.get("region") != context.region:
+    if (target.get("account_id") != context.account_id or target.get("region") != context.region
+            or target.get("environment_id") != context.environment_id):
         raise ValueError("blueprint target does not match the source revision")
     document = {
         "task": "Select the supported serverless API, object storage, NoSQL and queue blueprint "
@@ -80,7 +81,7 @@ def select_blueprint(
                         allowed_providers=frozenset({"bedrock"}),
                         allowed_data_policies=frozenset({"bedrock-no-training"})),
     )
-    if response.request.provider != "bedrock" or response.request.input_digest != request.input_digest:
+    if response.request != request:
         raise ModelGatewayUnavailable("blueprint response did not match its bound Bedrock request")
     selected = SelectionResponse.model_validate(response.output)
     if selected.blueprint == "unsupported":

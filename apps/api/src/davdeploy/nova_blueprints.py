@@ -43,6 +43,8 @@ class BlueprintContext:
     artifact_sha256: str
     requirements: WorkloadRequirements
     required_capabilities: tuple[str, ...]
+    organization_id: str
+    environment_id: str | None
 
 
 def _ref(resource_id: str, output_name: str, value_type: str) -> dict[str, str]:
@@ -71,8 +73,14 @@ def validate_blueprint_context(context: BlueprintContext) -> None:
     if (not re.fullmatch(r"[a-z]{2}(?:-[a-z0-9]+)+-[0-9]", context.region)
             or context.region.startswith(("cn-", "us-gov-", "us-iso-", "us-isob-", "eu-isoe-", "us-isof-"))):
         raise ValueError("trusted blueprint region is invalid")
-    if not context.project_id or not context.revision_id:
-        raise ValueError("trusted blueprint project and revision are required")
+    if not all(isinstance(value, str) and value for value in (
+        context.organization_id, context.project_id, context.revision_id
+    )):
+        raise ValueError("trusted blueprint organization, project and revision are required")
+    if context.environment_id is not None and (
+        not isinstance(context.environment_id, str) or not context.environment_id
+    ):
+        raise ValueError("trusted blueprint environment is invalid")
     if not re.fullmatch(r"[a-f0-9]{64}", context.context_sha256):
         raise ValueError("trusted blueprint context digest is invalid")
     if not re.fullmatch(r"[a-f0-9]{64}", context.artifact_sha256):
@@ -201,7 +209,9 @@ def _api_resources(name: str) -> list[dict]:
 def compile_blueprint(selection: BlueprintSelection, context: BlueprintContext) -> GeneratedDeploymentProposal:
     """Compile one explicitly selected profile; never infer unsupported requirements."""
     validate_blueprint_context(context)
-    suffix = hashlib.sha256(f"{context.account_id}:{context.region}:{context.project_id}".encode()).hexdigest()[:20]
+    identity = json.dumps([context.account_id, context.region, context.organization_id,
+                           context.project_id, context.environment_id], separators=(",", ":"))
+    suffix = hashlib.sha256(identity.encode()).hexdigest()[:20]
     name = f"davdeploy-{suffix}"
     bucket = f"davdeploy-{context.account_id}-{suffix}"
     return GeneratedDeploymentProposal.model_validate({

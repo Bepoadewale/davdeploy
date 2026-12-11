@@ -17,6 +17,7 @@ def context(project="project-one"):
         revision_id="revision-1", context_sha256="a" * 64, artifact_sha256="b" * 64,
         requirements=WorkloadRequirements(region="us-east-1", monthly_budget_minor=5000),
         required_capabilities=("file_storage", "nosql_data", "jobs"),
+        organization_id="org", environment_id=None,
     )
 
 
@@ -76,12 +77,19 @@ def test_blueprint_project_and_artifact_bindings_are_not_interchangeable():
     first = compile_blueprint(selection, context("project-one"))
     other = compile_blueprint(selection, context("project-two"))
     assert first != other
+    for changed in (replace(context(), organization_id="other-org"),
+                    replace(context(), environment_id="staging")):
+        alternate = compile_blueprint(selection, changed)
+        first_bucket = next(r.arguments["bucket"] for r in first.resources if r.resource_id == "uploads")
+        alternate_bucket = next(r.arguments["bucket"] for r in alternate.resources if r.resource_id == "uploads")
+        assert first_bucket != alternate_bucket
     with pytest.raises(ValueError):
         compile_blueprint(selection, BlueprintContext(
             account_id="123456789012", region="us-east-1", project_id="project-one",
             revision_id="revision-1", context_sha256="a" * 64, artifact_sha256="invalid",
             requirements=WorkloadRequirements(region="us-east-1"),
             required_capabilities=("file_storage", "nosql_data", "jobs"),
+            organization_id="org", environment_id=None,
         ))
 
 
@@ -93,6 +101,7 @@ def test_blueprint_rejects_relational_and_other_unsupported_workloads():
         revision_id=original.revision_id, context_sha256=original.context_sha256,
         artifact_sha256=original.artifact_sha256, requirements=original.requirements,
         required_capabilities=("file_storage", "relational_data", "jobs"),
+        organization_id="org", environment_id=None,
     )
     with pytest.raises(ValueError, match="not supported"):
         compile_blueprint(selection, unsupported)
@@ -161,6 +170,29 @@ def test_model_selection_rejects_injected_resources_and_stale_context():
         select_blueprint(**kwargs, context=replace(bound, project_id="another-project"))
 
 
+def test_model_selection_rejects_response_from_a_different_request():
+    from dataclasses import replace
+
+    from davdeploy.contracts import ModelResponse, TenantScope
+    from davdeploy.model_gateway import ModelGatewayUnavailable
+    from davdeploy.nova_blueprint_selection import select_blueprint
+    from davdeploy.terraform_generation import generation_context_digest
+
+    plan = {"target": {"account_id": "123456789012", "region": "us-east-1"},
+            "architecture": {"required_capabilities": ["file_storage", "nosql_data", "jobs"]}}
+    bound = replace(context(), context_sha256=generation_context_digest(plan, "revision-1"))
+
+    class Gateway:
+        def generate_structured(self, request, document, output_schema):
+            return ModelResponse(request=request.model_copy(update={"request_id": "different"}), output={})
+
+    with pytest.raises(ModelGatewayUnavailable, match="bound"):
+        select_blueprint(
+            gateway=Gateway(), model_id="nova-test", approved_plan=plan, context=bound,
+            tenant=TenantScope(organization_id="org", workspace_id="org", project_id="project-one", actor_id="actor"),
+        )
+
+
 def test_unknown_api_source_requires_exact_owned_api_expression():
     from copy import deepcopy
 
@@ -191,6 +223,14 @@ def test_unknown_api_source_requires_exact_owned_api_expression():
     wrong["resource"]["aws_lambda_permission"]["api_permission"]["source_arn"] = "*"
     findings = []
     _check_policy_critical_unknowns(document, findings, proposal, wrong)
+    assert {finding.code for finding in findings} == {"policy_critical_value_unknown"}
+    findings = []
+    _check_policy_critical_unknowns(document, findings, proposal)
+    assert {finding.code for finding in findings} == {"policy_critical_value_unknown"}
+    wrong_document = deepcopy(document)
+    wrong_document["configuration"]["root_module"]["resources"][1]["expressions"]["source_arn"]["references"] = ["aws_apigatewayv2_api.other.execution_arn"]
+    findings = []
+    _check_policy_critical_unknowns(wrong_document, findings, proposal, configuration)
     assert {finding.code for finding in findings} == {"policy_critical_value_unknown"}
     document["resource_changes"][0]["change"]["after_unknown"]["principal"] = True
     findings = []
