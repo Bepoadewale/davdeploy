@@ -25,10 +25,11 @@ None. No AWS resource was created by this release candidate so far.
 - Draft PR checks were skipped; they do not count as passing validation.
 - GitHub Actions draft-contract run [48595115989](https://github.com/Bepoadewale/davdeploy/actions/runs/48595115989) passed 286 focused tests, Ruff and the complexity ratchet on commit `3c1baddb`. The full PR matrix remains pending the complete candidate.
 - Draft-contract run [48595779599](https://github.com/Bepoadewale/davdeploy/actions/runs/48595779599) passed 295 focused tests, Ruff and the complexity ratchet on commit `0b64f620`. The Lambda source builder now records an immutable S3 version and rejects unversioned artifacts; the hosted Nova worker does not yet consume it.
+- Draft-contract run [48728553926](https://github.com/Bepoadewale/davdeploy/actions/runs/48728553926) passed the focused tests and all five synthetic provider-schema and Terraform validation cases on commit `ef4591d1`. It failed the complexity ratchet for the resource renderer; a follow-up refactor is awaiting CI. The Linux provider checksum was added after the previous fixture run exposed an incomplete cross-platform lock.
 
 ## Observed result
 
-No customer workload was submitted or deployed. The blueprint compiler and fixture suite remain unfinished. The plan runner now has source code for staging a supplied ZIP, checking its digest against the proposal, and preserving it in the approved workspace bundle. The hosted worker does not yet supply that ZIP or independently establish its source provenance. Those integrations and GitHub CI remain required. Live Bedrock benchmarking, protected planning, and customer workload execution remain unverified while the account-level AWS service restriction is active.
+No customer workload was submitted or deployed. The blueprint compiler passes five synthetic Terraform validation cases, but historical failure replay and hosted integration remain unfinished. The plan runner now has source code for staging a supplied ZIP, checking its digest against the proposal, and preserving it in the approved workspace bundle. The hosted worker does not yet supply that ZIP or independently establish its source provenance. Those integrations and final GitHub CI remain required. Live Bedrock benchmarking, protected planning, and customer workload execution remain unverified while the account-level AWS service restriction is active.
 
 ## Teardown
 

@@ -65,7 +65,7 @@ def _output(name: str, value_type: str) -> dict:
     return {"name": name, "value_type": value_type}
 
 
-def _validate_context(context: BlueprintContext) -> None:
+def validate_blueprint_context(context: BlueprintContext) -> None:
     if not re.fullmatch(r"[0-9]{12}", context.account_id):
         raise ValueError("trusted blueprint account is invalid")
     if (not re.fullmatch(r"[a-z]{2}(?:-[a-z0-9]+)+-[0-9]", context.region)
@@ -188,7 +188,7 @@ def _api_resources(name: str) -> list[dict]:
 
 def compile_blueprint(selection: BlueprintSelection, context: BlueprintContext) -> GeneratedDeploymentProposal:
     """Compile one explicitly selected profile; never infer unsupported requirements."""
-    _validate_context(context)
+    validate_blueprint_context(context)
     suffix = hashlib.sha256(f"{context.account_id}:{context.region}:{context.project_id}".encode()).hexdigest()[:20]
     name = f"davdeploy-{suffix}"
     bucket = f"davdeploy-{context.account_id}-{suffix}"

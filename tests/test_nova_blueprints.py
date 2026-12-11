@@ -99,3 +99,57 @@ def test_blueprint_rejects_other_aws_partitions(region):
     selection = BlueprintSelection(blueprint="serverless-api-data-async-v1", rationale="x")
     with pytest.raises(ValueError, match="region"):
         compile_blueprint(selection, replace(context(), region=region))
+
+
+def test_model_selection_only_supplies_bounded_blueprint_parameters():
+    from dataclasses import replace
+
+    from davdeploy.contracts import ModelResponse, TenantScope
+    from davdeploy.nova_blueprint_selection import select_blueprint
+    from davdeploy.terraform_generation import generation_context_digest
+
+    plan = {"target": {"account_id": "123456789012", "region": "us-east-1"},
+            "architecture": {"required_capabilities": ["file_storage", "nosql_data", "jobs"]}}
+    bound = replace(context(), context_sha256=generation_context_digest(plan, "revision-1"))
+
+    class Gateway:
+        def generate_structured(self, request, document, output_schema):
+            assert document["approved_plan"] == plan
+            assert "resources" not in output_schema["properties"]
+            return ModelResponse(request=request, output={
+                "blueprint": "serverless-api-data-async-v1", "memory_mb": 512,
+                "timeout_seconds": 30, "rationale": "Supported workload.",
+            })
+
+    result = select_blueprint(
+        gateway=Gateway(), model_id="nova-test", approved_plan=plan,
+        tenant=TenantScope(organization_id="org", workspace_id="org", project_id="project-one"), context=bound,
+    )
+    assert result.proposal.context_digest == bound.context_sha256
+    assert next(r for r in result.proposal.resources if r.resource_id == "api-function").arguments["memory_size"] == 512
+
+
+def test_model_selection_rejects_injected_resources_and_stale_context():
+    from dataclasses import replace
+
+    from davdeploy.contracts import ModelResponse, TenantScope
+    from davdeploy.nova_blueprint_selection import select_blueprint
+    from davdeploy.terraform_generation import generation_context_digest
+
+    plan = {"target": {"account_id": "123456789012", "region": "us-east-1"},
+            "architecture": {"required_capabilities": ["file_storage", "nosql_data", "jobs"]}}
+    bound = replace(context(), context_sha256=generation_context_digest(plan, "revision-1"))
+
+    class Gateway:
+        def generate_structured(self, request, document, output_schema):
+            return ModelResponse(request=request, output={
+                "blueprint": "serverless-api-data-async-v1", "memory_mb": 256,
+                "timeout_seconds": 30, "rationale": "x", "resources": [],
+            })
+
+    kwargs = dict(gateway=Gateway(), model_id="nova-test", approved_plan=plan,
+                  tenant=TenantScope(organization_id="org", workspace_id="org", project_id="project-one"))
+    with pytest.raises(ValidationError):
+        select_blueprint(**kwargs, context=bound)
+    with pytest.raises(ValueError, match="source revision"):
+        select_blueprint(**kwargs, context=context())
