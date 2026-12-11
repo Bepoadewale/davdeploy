@@ -4,11 +4,10 @@ import base64
 import json
 
 import pytest
-from pydantic import ValidationError
-
 from davdeploy.generated_deployment_contract import WorkloadRequirements, terraform_resource_blocks
 from davdeploy.nova_blueprints import BlueprintContext, BlueprintSelection, compile_blueprint
 from davdeploy.nova_plan_access import build_nova_plan_access_policy
+from pydantic import ValidationError
 
 
 def context(project="project-one"):

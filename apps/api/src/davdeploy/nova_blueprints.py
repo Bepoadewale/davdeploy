@@ -16,7 +16,10 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from davdeploy.generated_deployment_contract import GeneratedDeploymentProposal, WorkloadRequirements
+from davdeploy.generated_deployment_contract import (
+    GeneratedDeploymentProposal,
+    WorkloadRequirements,
+)
 
 
 class BlueprintSelection(BaseModel):

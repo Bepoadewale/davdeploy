@@ -1,0 +1,76 @@
+"""Validate representative deterministic blueprints with the pinned AWS provider.
+
+This runs in CI without AWS credentials, remote state, a plan, or a model call.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+from davdeploy.generated_deployment_contract import WorkloadRequirements
+from davdeploy.generated_provider_validation import validate_generated_proposal
+from davdeploy.generated_terraform_plan import GeneratedTerraformPlanRunner
+from davdeploy.nova_blueprints import BlueprintContext, BlueprintSelection, compile_blueprint
+from davdeploy.nova_plan_access import build_nova_plan_access_policy
+
+ROOT = Path(__file__).resolve().parents[1]
+CASES = ((128, 1), (256, 30), (512, 60), (1024, 120), (256, 120))
+
+
+def validate_case(root: Path, memory: int, timeout: int, case: int) -> None:
+    region = "us-east-1"
+    account = "123456789012"
+    context = BlueprintContext(
+        account_id=account, region=region, project_id=f"fixture-project-{case}",
+        revision_id=f"fixture-revision-{case}", context_sha256="a" * 64,
+        artifact_sha256="b" * 64, requirements=WorkloadRequirements(region=region),
+    )
+    proposal = compile_blueprint(BlueprintSelection(
+        blueprint="serverless-api-data-async-v1", memory_mb=memory,
+        timeout_seconds=timeout, rationale="Synthetic workload fixture.",
+    ), context)
+    build_nova_plan_access_policy(proposal, account_id=account, region=region)
+    workspace = root / f"case-{case}"
+    workspace.mkdir(parents=True, exist_ok=True)
+    document = GeneratedTerraformPlanRunner._trusted_configuration(
+        proposal, region, account, "1.14.7"
+    )
+    (workspace / "main.tf.json").write_text(json.dumps(document), encoding="utf-8")
+    shutil.copyfile(ROOT / "apps/api/src/davdeploy/terraform-provider.lock.hcl", workspace / ".terraform.lock.hcl")
+    subprocess.run(
+        ["terraform", "init", "-backend=false", "-input=false", "-lockfile=readonly", "-no-color"],
+        cwd=workspace, check=True, capture_output=True, text=True,
+    )
+    schema = subprocess.run(
+        ["terraform", "providers", "schema", "-json"], cwd=workspace,
+        check=True, capture_output=True, text=True,
+    )
+    validate_generated_proposal(proposal, json.loads(schema.stdout), expected_account_id=account, region=region)
+    subprocess.run(["terraform", "validate", "-no-color"], cwd=workspace, check=True, capture_output=True, text=True)
+
+
+def main() -> int:
+    root = Path(os.environ["RUNNER_TEMP"]) / "nova-blueprint-fixtures"
+    root.mkdir(parents=True, exist_ok=True)
+    cache = root / "provider-cache"
+    cache.mkdir(exist_ok=True)
+    os.environ["TF_PLUGIN_CACHE_DIR"] = str(cache)
+    failures = []
+    for number, (memory, timeout) in enumerate(CASES, 1):
+        try:
+            validate_case(root, memory, timeout, number)
+            print(f"case {number}: passed")
+        except (ValueError, OSError, subprocess.CalledProcessError) as error:
+            details = error.stderr if isinstance(error, subprocess.CalledProcessError) else str(error)
+            failures.append(f"case {number}: {details}")
+    for failure in failures:
+        print(failure)
+    return int(bool(failures))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
