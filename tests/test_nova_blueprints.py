@@ -123,7 +123,7 @@ def test_model_selection_only_supplies_bounded_blueprint_parameters():
 
     result = select_blueprint(
         gateway=Gateway(), model_id="nova-test", approved_plan=plan,
-        tenant=TenantScope(organization_id="org", workspace_id="org", project_id="project-one"), context=bound,
+        tenant=TenantScope(organization_id="org", workspace_id="org", project_id="project-one", actor_id="actor"), context=bound,
     )
     assert result.proposal.context_digest == bound.context_sha256
     assert next(r for r in result.proposal.resources if r.resource_id == "api-function").arguments["memory_size"] == 512
@@ -148,8 +148,10 @@ def test_model_selection_rejects_injected_resources_and_stale_context():
             })
 
     kwargs = dict(gateway=Gateway(), model_id="nova-test", approved_plan=plan,
-                  tenant=TenantScope(organization_id="org", workspace_id="org", project_id="project-one"))
+                  tenant=TenantScope(organization_id="org", workspace_id="org", project_id="project-one", actor_id="actor"))
     with pytest.raises(ValidationError):
         select_blueprint(**kwargs, context=bound)
     with pytest.raises(ValueError, match="source revision"):
         select_blueprint(**kwargs, context=context())
+    with pytest.raises(ValueError, match="tenant scope"):
+        select_blueprint(**kwargs, context=replace(bound, project_id="another-project"))
