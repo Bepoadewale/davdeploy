@@ -688,7 +688,11 @@ def terraform_resource_blocks(
         role = resource.arguments.get("role")
         if resource.resource_type != "aws_iam_role_policy" or not isinstance(role, dict):
             return None
-        if role.get("kind") != "resource_reference" or role.get("output_name") not in {"name", "id"}:
+        if (
+            role.get("kind") != "resource_reference"
+            or role.get("output_name") not in {"name", "id"}
+            or role.get("value_type") != "resource_name"
+        ):
             return None
         target = by_id.get(role.get("resource_id"))
         if target is None or target.resource_type != "aws_iam_role":

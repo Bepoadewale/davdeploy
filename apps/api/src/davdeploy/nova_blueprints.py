@@ -116,7 +116,7 @@ def _data_resources(context: BlueprintContext, name: str, bucket: str, timeout: 
             "name": f"{name}-queue", "sqs_managed_sse_enabled": True,
             "visibility_timeout_seconds": timeout * 6, "message_retention_seconds": 345600,
             "redrive_policy": json.dumps({"deadLetterTargetArn": dead_arn, "maxReceiveCount": 5}),
-        }, depends_on=("dead-letter",)),
+        }, depends_on=("dead-letter",), outputs=(_output("arn", "aws_arn"),)),
     ]
 
 
@@ -142,9 +142,10 @@ def _compute_resources(context: BlueprintContext, selection: BlueprintSelection,
                 "DYNAMODB_TABLE_NAME": f"{name}-table",
                 "QUEUE_URL": f"https://sqs.{context.region}.amazonaws.com/{context.account_id}/{name}-queue"}}],
         }, depends_on=("runtime-role", "runtime-policy", "uploads", "records", "queue"),
-            outputs=(_output("invoke_arn", "aws_arn"),)),
+            outputs=(_output("arn", "aws_arn"), _output("invoke_arn", "aws_arn"))),
         _resource("queue-consumer", "aws_lambda_event_source_mapping", {
-            "function_name": f"{name}-api", "event_source_arn": f"arn:aws:sqs:{context.region}:{context.account_id}:{name}-queue",
+            "function_name": _ref("api-function", "arn", "aws_arn"),
+            "event_source_arn": _ref("queue", "arn", "aws_arn"),
             "batch_size": 1, "enabled": True,
         }, depends_on=("api-function", "queue")),
     ]
