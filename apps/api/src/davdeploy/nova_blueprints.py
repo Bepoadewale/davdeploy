@@ -71,7 +71,7 @@ def validate_blueprint_context(context: BlueprintContext) -> None:
     if not re.fullmatch(r"[0-9]{12}", context.account_id):
         raise ValueError("trusted blueprint account is invalid")
     if (not re.fullmatch(r"[a-z]{2}(?:-[a-z0-9]+)+-[0-9]", context.region)
-            or context.region.startswith(("cn-", "us-gov-", "us-iso-", "us-isob-", "eu-isoe-", "us-isof-"))):
+            or context.region.startswith(("cn-", "us-gov-", "us-iso-", "us-isob-", "eu-iso-", "eu-isoe-", "us-isof-"))):
         raise ValueError("trusted blueprint region is invalid")
     if not all(isinstance(value, str) and value for value in (
         context.organization_id, context.project_id, context.revision_id
@@ -133,6 +133,10 @@ def _data_resources(context: BlueprintContext, name: str, bucket: str, timeout: 
         _resource("uploads-encryption", "aws_s3_bucket_server_side_encryption_configuration", {
             "bucket": _ref("uploads", "id", "resource_name"),
             "rule": [{"apply_server_side_encryption_by_default": [{"sse_algorithm": "AES256"}]}],
+        }),
+        _resource("uploads-versioning", "aws_s3_bucket_versioning", {
+            "bucket": _ref("uploads", "id", "resource_name"),
+            "versioning_configuration": [{"status": "Enabled"}],
         }),
         _resource("records", "aws_dynamodb_table", {
             "name": f"{name}-table", "billing_mode": "PAY_PER_REQUEST", "hash_key": "id",

@@ -43,24 +43,33 @@ class BlueprintGenerationResult:
     response: ModelResponse
 
 
+def _validate_selection_binding(
+    approved_plan: dict[str, Any], tenant: TenantScope, context: BlueprintContext,
+) -> None:
+    validate_blueprint_context(context)
+    if tenant.project_id != context.project_id or tenant.organization_id != context.organization_id:
+        raise ValueError("blueprint project does not match the tenant scope")
+    target = approved_plan.get("target")
+    if not isinstance(target, dict):
+        raise ValueError("blueprint target does not match the source revision")
+    if context.context_sha256 != generation_context_digest(approved_plan, context.revision_id):
+        raise ValueError("blueprint context does not match the source revision")
+    architecture = approved_plan.get("architecture")
+    capabilities = architecture.get("required_capabilities") if isinstance(architecture, dict) else None
+    if (not isinstance(capabilities, list) or not all(isinstance(value, str) for value in capabilities)
+            or set(capabilities) != set(context.required_capabilities)):
+        raise ValueError("blueprint capabilities do not match the source revision")
+    if (target.get("account_id") != context.account_id or target.get("region") != context.region
+            or target.get("environment_id") != context.environment_id):
+        raise ValueError("blueprint target does not match the source revision")
+
+
 def select_blueprint(
     *, gateway: ModelGateway, model_id: str, approved_plan: dict[str, Any],
     tenant: TenantScope, context: BlueprintContext, timeout_seconds: int = 60,
 ) -> BlueprintGenerationResult:
     """Ask the model only for bounded parameters and compile using trusted context."""
-    validate_blueprint_context(context)
-    if tenant.project_id != context.project_id or tenant.organization_id != context.organization_id:
-        raise ValueError("blueprint project does not match the tenant scope")
-    if context.context_sha256 != generation_context_digest(approved_plan, context.revision_id):
-        raise ValueError("blueprint context does not match the source revision")
-    capabilities = (approved_plan.get("architecture") or {}).get("required_capabilities")
-    if (not isinstance(capabilities, list) or not all(isinstance(value, str) for value in capabilities)
-            or set(capabilities) != set(context.required_capabilities)):
-        raise ValueError("blueprint capabilities do not match the source revision")
-    target = approved_plan.get("target") or {}
-    if (target.get("account_id") != context.account_id or target.get("region") != context.region
-            or target.get("environment_id") != context.environment_id):
-        raise ValueError("blueprint target does not match the source revision")
+    _validate_selection_binding(approved_plan, tenant, context)
     document = {
         "task": "Select the supported serverless API, object storage, NoSQL and queue blueprint "
                 "only if it meets the workload. Otherwise choose unsupported. "

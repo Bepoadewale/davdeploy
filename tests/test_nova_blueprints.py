@@ -33,7 +33,7 @@ def test_blueprint_compiles_complete_graph_with_scoped_access(memory, timeout):
     assert selection.rationale in result.assumptions
     resources = {r.resource_id: r for r in result.resources}
     assert set(resources) == {
-        "uploads", "uploads-block", "uploads-encryption", "uploads-owner", "uploads-transport",
+        "uploads", "uploads-block", "uploads-encryption", "uploads-owner", "uploads-transport", "uploads-versioning",
         "records", "dead-letter", "queue",
         "runtime-role", "runtime-policy", "api-function", "queue-consumer", "http-api",
         "integration", "route", "stage", "api-permission",
@@ -49,6 +49,7 @@ def test_blueprint_compiles_complete_graph_with_scoped_access(memory, timeout):
     transport = json.loads(resources["uploads-transport"].arguments["policy"])["Statement"][0]
     assert transport["Effect"] == "Deny"
     assert transport["Condition"]["Bool"]["aws:SecureTransport"] == "false"
+    assert resources["uploads-versioning"].arguments["versioning_configuration"][0]["status"] == "Enabled"
     rendered = terraform_resource_blocks(result, expected_account_id=context().account_id, region=context().region)
     assert rendered["aws_lambda_permission"]["api_permission"]["source_arn"] == (
         "${aws_apigatewayv2_api.http_api.execution_arn}/*/*"
@@ -107,7 +108,7 @@ def test_blueprint_rejects_relational_and_other_unsupported_workloads():
         compile_blueprint(selection, unsupported)
 
 
-@pytest.mark.parametrize("region", ["cn-north-1", "us-gov-west-1", "us-iso-east-1"])
+@pytest.mark.parametrize("region", ["cn-north-1", "us-gov-west-1", "us-iso-east-1", "eu-iso-west-1"])
 def test_blueprint_rejects_other_aws_partitions(region):
     selection = BlueprintSelection(blueprint="serverless-api-data-async-v1", rationale="x")
     with pytest.raises(ValueError, match="region"):
@@ -147,7 +148,10 @@ def test_model_selection_rejects_injected_resources_and_stale_context():
 
     from davdeploy.contracts import ModelResponse, TenantScope
     from davdeploy.nova_blueprint_selection import select_blueprint
-    from davdeploy.terraform_generation import NovaTerraformGenerationFailed, generation_context_digest
+    from davdeploy.terraform_generation import (
+        NovaTerraformGenerationFailed,
+        generation_context_digest,
+    )
 
     plan = {"target": {"account_id": "123456789012", "region": "us-east-1"},
             "architecture": {"required_capabilities": ["file_storage", "nosql_data", "jobs"]}}
