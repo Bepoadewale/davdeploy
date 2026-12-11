@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import json
+from dataclasses import replace
 
 import pytest
 from davdeploy.generated_deployment_contract import WorkloadRequirements, terraform_resource_blocks
@@ -15,6 +16,7 @@ def context(project="project-one"):
         account_id="123456789012", region="us-east-1", project_id=project,
         revision_id="revision-1", context_sha256="a" * 64, artifact_sha256="b" * 64,
         requirements=WorkloadRequirements(region="us-east-1", monthly_budget_minor=5000),
+        required_capabilities=("file_storage", "nosql_data", "jobs"),
     )
 
 
@@ -75,4 +77,25 @@ def test_blueprint_project_and_artifact_bindings_are_not_interchangeable():
             account_id="123456789012", region="us-east-1", project_id="project-one",
             revision_id="revision-1", context_sha256="a" * 64, artifact_sha256="invalid",
             requirements=WorkloadRequirements(region="us-east-1"),
+            required_capabilities=("file_storage", "nosql_data", "jobs"),
         ))
+
+
+def test_blueprint_rejects_relational_and_other_unsupported_workloads():
+    selection = BlueprintSelection(blueprint="serverless-api-data-async-v1", rationale="x")
+    original = context()
+    unsupported = BlueprintContext(
+        account_id=original.account_id, region=original.region, project_id=original.project_id,
+        revision_id=original.revision_id, context_sha256=original.context_sha256,
+        artifact_sha256=original.artifact_sha256, requirements=original.requirements,
+        required_capabilities=("file_storage", "relational_data", "jobs"),
+    )
+    with pytest.raises(ValueError, match="not supported"):
+        compile_blueprint(selection, unsupported)
+
+
+@pytest.mark.parametrize("region", ["cn-north-1", "us-gov-west-1", "us-iso-east-1"])
+def test_blueprint_rejects_other_aws_partitions(region):
+    selection = BlueprintSelection(blueprint="serverless-api-data-async-v1", rationale="x")
+    with pytest.raises(ValueError, match="region"):
+        compile_blueprint(selection, replace(context(), region=region))

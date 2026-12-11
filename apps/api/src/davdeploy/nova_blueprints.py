@@ -42,6 +42,7 @@ class BlueprintContext:
     context_sha256: str
     artifact_sha256: str
     requirements: WorkloadRequirements
+    required_capabilities: tuple[str, ...]
 
 
 def _ref(resource_id: str, output_name: str, value_type: str) -> dict[str, str]:
@@ -67,7 +68,8 @@ def _output(name: str, value_type: str) -> dict:
 def _validate_context(context: BlueprintContext) -> None:
     if not re.fullmatch(r"[0-9]{12}", context.account_id):
         raise ValueError("trusted blueprint account is invalid")
-    if not re.fullmatch(r"[a-z]{2}(?:-[a-z0-9]+)+-[0-9]", context.region):
+    if (not re.fullmatch(r"[a-z]{2}(?:-[a-z0-9]+)+-[0-9]", context.region)
+            or context.region.startswith(("cn-", "us-gov-", "us-iso-", "us-isob-", "eu-isoe-", "us-isof-"))):
         raise ValueError("trusted blueprint region is invalid")
     if not context.project_id or not context.revision_id:
         raise ValueError("trusted blueprint project and revision are required")
@@ -77,6 +79,13 @@ def _validate_context(context: BlueprintContext) -> None:
         raise ValueError("trusted blueprint artifact digest is invalid")
     if not isinstance(context.requirements, WorkloadRequirements) or context.requirements.region != context.region:
         raise ValueError("trusted blueprint requirements do not match its region")
+    required = set(context.required_capabilities)
+    if (
+        not {"file_storage", "nosql_data"} <= required
+        or not required.intersection({"jobs", "events"})
+        or not required <= {"file_storage", "nosql_data", "jobs", "events"}
+    ):
+        raise ValueError("workload requirements are not supported by this blueprint")
 
 
 def _runtime_policy(context: BlueprintContext, name: str, bucket: str) -> str:

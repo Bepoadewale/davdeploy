@@ -28,6 +28,7 @@ def validate_case(root: Path, memory: int, timeout: int, case: int) -> None:
         account_id=account, region=region, project_id=f"fixture-project-{case}",
         revision_id=f"fixture-revision-{case}", context_sha256="a" * 64,
         artifact_sha256="b" * 64, requirements=WorkloadRequirements(region=region),
+        required_capabilities=("file_storage", "nosql_data", "jobs"),
     )
     proposal = compile_blueprint(BlueprintSelection(
         blueprint="serverless-api-data-async-v1", memory_mb=memory,
