@@ -2255,6 +2255,16 @@ def _check_vpc_topology(
     if not (planned_types | changed_types) & (supported_types | route_resource_types):
         return
 
+    if ("aws_rds_cluster" in planned_types
+            and not (planned_types | changed_types) & (route_resource_types | {
+                "aws_internet_gateway", "aws_route_table", "aws_route_table_association",
+                "aws_eip", "aws_nat_gateway", "aws_vpc_endpoint",
+                "aws_security_group_rule", "aws_vpc_security_group_ingress_rule",
+                "aws_vpc_security_group_egress_rule",
+            })):
+        _check_isolated_aurora_network(document, resources, findings, expected_region)
+        return
+
     by_type = {
         kind: [item for item in resources if item.get("type") == kind]
         for kind in supported_types | route_resource_types
@@ -2389,6 +2399,128 @@ def _check_vpc_topology(
         nat.get("address"),
         "This VPC includes a chargeable NAT gateway and outbound data transfer. Confirm the egress need and expected monthly cost.",
     )
+
+
+def _check_isolated_aurora_network(
+    document: dict[str, Any], resources: tuple[dict[str, Any], ...], findings: list[PlanPolicyFinding], region: str,
+) -> None:
+    """Permit only a new, isolated VPC dedicated to one private Aurora cluster."""
+    kinds = ("aws_vpc", "aws_subnet", "aws_security_group", "aws_db_subnet_group", "aws_rds_cluster")
+    grouped = {kind: [item for item in resources if item.get("type") == kind] for kind in kinds}
+    if any(len(grouped[kind]) != (2 if kind == "aws_subnet" else 1) for kind in kinds):
+        _deny(findings, "isolated_aurora_network_shape_invalid", None,
+              "An isolated Aurora network requires one VPC, two subnets, one security group, one subnet group and one cluster.")
+        return
+    vpc, subnets = grouped["aws_vpc"][0], grouped["aws_subnet"]
+    security, group, cluster = (grouped[kind][0] for kind in kinds[2:])
+    network_items = (vpc, *subnets, security, group, cluster)
+    if not all(_isolated_aurora_resource_is_new(document, item) for item in network_items):
+        _deny(findings, "isolated_aurora_network_not_new", None,
+              "The isolated Aurora network requires new, fully planned resources.")
+        return
+    if not _isolated_aurora_vpc_is_safe(document, vpc, subnets, security, region):
+        _deny(findings, "isolated_aurora_network_invalid", None,
+              "The Aurora VPC, private subnets or security group cannot be verified as isolated.")
+    if not _isolated_aurora_bindings_are_safe(document, subnets, security, group, cluster):
+        _deny(findings, "isolated_aurora_bindings_invalid", None,
+              "The database must use exactly the planned private subnets and isolated security group.")
+
+
+def _isolated_aurora_resource_is_new(document: dict[str, Any], resource: dict[str, Any]) -> bool:
+    changes = document.get("resource_changes")
+    if not isinstance(changes, list) or not isinstance(resource.get("address"), str):
+        return False
+    matches = [item for item in changes if isinstance(item, dict) and item.get("address") == resource["address"]]
+    change = matches[0].get("change") if len(matches) == 1 else None
+    return isinstance(change, dict) and change.get("actions") == ["create"]
+
+
+def _isolated_aurora_vpc_is_safe(
+    document: dict[str, Any], vpc: dict[str, Any], subnets: list[dict[str, Any]], security: dict[str, Any], region: str,
+) -> bool:
+    values, vpc_address = vpc.get("values"), vpc.get("address")
+    if not isinstance(values, dict) or not isinstance(vpc_address, str):
+        return False
+    try:
+        network = ipaddress.ip_network(values.get("cidr_block"), strict=True)
+    except (TypeError, ValueError):
+        return False
+    private_ranges = tuple(ipaddress.ip_network(cidr) for cidr in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
+    if not _isolated_vpc_settings_are_safe(values, network, private_ranges):
+        return False
+    security_values = security.get("values")
+    if (not isinstance(security_values, dict) or security_values.get("ingress") != []
+            or security_values.get("egress") != [] or not _isolated_security_rules_are_known(document, security)):
+        return False
+    if not all(_exact_config_reference(document, item, "vpc_id", {vpc_address}) for item in (*subnets, security)):
+        return False
+    return _isolated_aurora_subnets_are_safe(subnets, network, region)
+
+
+def _isolated_vpc_settings_are_safe(values: dict[str, Any], network: Any, private_ranges: tuple) -> bool:
+    return (isinstance(network, ipaddress.IPv4Network)
+            and any(network.subnet_of(cidr) for cidr in private_ranges)
+            and values.get("enable_dns_support") is True and values.get("enable_dns_hostnames") is True
+            and values.get("assign_generated_ipv6_cidr_block") is not True
+            and all(values.get(key) in (None, "") for key in ("ipv6_cidr_block", "ipv6_ipam_pool_id", "ipv6_netmask_length")))
+
+
+def _isolated_aurora_subnets_are_safe(subnets: list[dict[str, Any]], network: Any, region: str) -> bool:
+    networks = []
+    zones = []
+    for subnet in subnets:
+        values = subnet.get("values")
+        if not isinstance(values, dict):
+            return False
+        try:
+            cidr = ipaddress.ip_network(values.get("cidr_block"), strict=True)
+        except (TypeError, ValueError):
+            return False
+        zone = values.get("availability_zone")
+        if (not isinstance(cidr, ipaddress.IPv4Network) or not cidr.subnet_of(network)
+                or values.get("map_public_ip_on_launch") is not False
+                or values.get("assign_ipv6_address_on_creation") is True
+                or values.get("ipv6_cidr_block") not in (None, "")
+                or not isinstance(zone, str) or not re.fullmatch(re.escape(region) + r"[a-z]", zone)):
+            return False
+        networks.append(cidr)
+        zones.append(zone)
+    return len(set(zones)) == 2 and not networks[0].overlaps(networks[1])
+
+
+def _exact_config_reference(
+    document: dict[str, Any], item: dict[str, Any], field: str, target_addresses: set[str], output: str = "id",
+) -> bool:
+    configured = _configured_resources(document).get(item.get("address"))
+    expressions = configured.get("expressions") if isinstance(configured, dict) else None
+    expression = expressions.get(field) if isinstance(expressions, dict) else None
+    expected = set().union(*(_expected_reference_traversal(address, output) for address in target_addresses))
+    return set(_expression_references(expression)) == expected
+
+
+def _isolated_aurora_bindings_are_safe(
+    document: dict[str, Any], subnets: list[dict[str, Any]], security: dict[str, Any],
+    group: dict[str, Any], cluster: dict[str, Any],
+) -> bool:
+    addresses = {item.get("address") for item in subnets}
+    sg_address, group_address = security.get("address"), group.get("address")
+    if not all(isinstance(address, str) for address in (*addresses, sg_address, group_address)):
+        return False
+    return (_exact_config_reference(document, group, "subnet_ids", addresses)
+            and _exact_config_reference(document, cluster, "vpc_security_group_ids", {sg_address})
+            and _exact_config_reference(document, cluster, "db_subnet_group_name", {group_address}, "name"))
+
+
+def _isolated_security_rules_are_known(document: dict[str, Any], security: dict[str, Any]) -> bool:
+    changes = document.get("resource_changes")
+    matches = [item for item in changes if isinstance(item, dict) and item.get("address") == security.get("address")] if isinstance(changes, list) else []
+    change = matches[0].get("change") if len(matches) == 1 else None
+    after = change.get("after") if isinstance(change, dict) else None
+    unknown = change.get("after_unknown") if isinstance(change, dict) else None
+    return (isinstance(after, dict) and after.get("ingress") == [] and after.get("egress") == []
+            and isinstance(unknown, dict) and _valid_unknown_tree(unknown)
+            and not _path_contains_unknown(unknown, ("ingress",))
+            and not _path_contains_unknown(unknown, ("egress",)))
 
 
 def _vpc_resource_shape_is_invalid(

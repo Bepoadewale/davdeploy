@@ -538,10 +538,13 @@ def build_nova_plan_access_policy(
                         resource_type=kind,
                         argument_field="role",
                     )
+                policy = resource.arguments.get("policy")
+                managed_secret = (kind == "aws_iam_role_policy" and isinstance(policy, dict)
+                                  and policy.get("kind") == "rds_managed_secret_access")
                 role = known_name(
                     resource,
                     "role",
-                    allowed_reference_targets={"aws_iam_role": frozenset({"name", "id"})},
+                    allowed_reference_targets={"aws_iam_role": frozenset({"arn"} if managed_secret else {"name", "id"})},
                     target_field="name",
                 )
                 role_value = resource.arguments.get("role")

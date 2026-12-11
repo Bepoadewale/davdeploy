@@ -9447,3 +9447,59 @@ def test_step_functions_denies_unverified_managed_policy_attachment():
 
     assert result.verdict == PlanPolicyVerdict.DENY
     assert "step_functions_managed_policy_unverified" in codes(result)
+
+
+def isolated_aurora_network_case():
+    vpc = resource("aws_vpc.database", "aws_vpc", {"cidr_block": "10.204.0.0/16",
+        "enable_dns_support": True, "enable_dns_hostnames": True})
+    first = resource("aws_subnet.a", "aws_subnet", {"cidr_block": "10.204.0.0/24",
+        "availability_zone": "us-east-1a", "map_public_ip_on_launch": False})
+    second = resource("aws_subnet.b", "aws_subnet", {"cidr_block": "10.204.1.0/24",
+        "availability_zone": "us-east-1b", "map_public_ip_on_launch": False})
+    security = resource("aws_security_group.db", "aws_security_group", {"ingress": [], "egress": []})
+    group = resource("aws_db_subnet_group.db", "aws_db_subnet_group", {})
+    cluster = resource("aws_rds_cluster.db", "aws_rds_cluster", {})
+    resources = (vpc, first, second, security, group, cluster)
+    changes = [change(item["address"], item["type"], after=item["values"]) for item in resources]
+    def ref(address, output="id"):
+        return {"references": [address, f"{address}.{output}"]}
+    configured = [
+        {"address": item["address"], "expressions": {"vpc_id": ref(vpc["address"])}}
+        for item in (first, second, security)
+    ]
+    configured.extend([
+        {"address": group["address"], "expressions": {"subnet_ids": {"references": [
+            first["address"], first["address"] + ".id", second["address"], second["address"] + ".id"]}}},
+        {"address": cluster["address"], "expressions": {
+            "vpc_security_group_ids": ref(security["address"]), "db_subnet_group_name": ref(group["address"], "name")}},
+    ])
+    document = {"resource_changes": changes, "configuration": {"root_module": {"resources": configured}}}
+    return document, resources
+
+
+def test_isolated_aurora_network_requires_new_private_resources_and_exact_bindings():
+    document, resources = isolated_aurora_network_case()
+    findings = []
+    _check_vpc_topology(document, resources, findings, REGION)
+    assert not findings
+    resources[1]["values"]["map_public_ip_on_launch"] = True
+    findings = []
+    _check_vpc_topology(document, resources, findings, REGION)
+    assert "isolated_aurora_network_invalid" in {finding.code for finding in findings}
+    resources[1]["values"]["map_public_ip_on_launch"] = False
+    document["configuration"]["root_module"]["resources"][-1]["expressions"]["vpc_security_group_ids"] = {"references": ["aws_security_group.other.id"]}
+    findings = []
+    _check_vpc_topology(document, resources, findings, REGION)
+    assert "isolated_aurora_bindings_invalid" in {finding.code for finding in findings}
+    document["resource_changes"][0]["change"]["actions"] = ["update"]
+    findings = []
+    _check_vpc_topology(document, resources, findings, REGION)
+    assert "isolated_aurora_network_not_new" in {finding.code for finding in findings}
+
+
+def test_isolated_aurora_network_rejects_unknown_security_rules():
+    document, resources = isolated_aurora_network_case()
+    document["resource_changes"][3]["change"]["after_unknown"] = {"egress": True}
+    findings = []
+    _check_vpc_topology(document, resources, findings, REGION)
+    assert "isolated_aurora_network_invalid" in {finding.code for finding in findings}

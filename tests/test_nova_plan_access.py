@@ -639,6 +639,16 @@ def test_name_prefix_without_exact_resource_name_fails_closed():
     assert "app-jobs-" not in str(error.value)
 
 
+def test_ordinary_role_policy_cannot_use_an_arn_as_its_role_name():
+    role = resource("role", "aws_iam_role", {"name": "app-role"},
+                    outputs=(GeneratedOutput(name="arn", value_type="aws_arn"),))
+    policy = resource("policy", "aws_iam_role_policy", {"role": {
+        "kind": "resource_reference", "resource_id": "role", "output_name": "arn", "value_type": "aws_arn",
+    }, "policy": "{}"})
+    with pytest.raises(NovaPlanAccessError):
+        build_nova_plan_access_policy(proposal(role, policy), account_id=ACCOUNT_ID, region=REGION)
+
+
 def test_iam_role_path_feedback_targets_referenced_role_before_attachment_order():
     attachment = resource(
         "policy-attachment",
