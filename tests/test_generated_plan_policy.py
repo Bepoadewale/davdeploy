@@ -3872,6 +3872,16 @@ def test_sqs_lambda_consumer_requires_bounded_queue_retry_and_exact_role_scope()
     assert not any(item.code.startswith("sqs_lambda_") for item in result.findings)
 
 
+def test_sqs_lambda_consumer_accepts_exact_planned_literal_role_only():
+    document, proposal_value = sqs_lambda_consumer_case()
+    function = document["configuration"]["root_module"]["resources"][0]
+    role_arn = f"arn:aws:iam::{ACCOUNT}:role/queue-consumer"
+    function["expressions"]["role"] = {"constant_value": role_arn}
+    assert "sqs_lambda_role_unbound" not in codes(evaluate(document, proposal_value))
+    function["expressions"]["role"] = {"constant_value": role_arn + "-other"}
+    assert "sqs_lambda_role_unbound" in codes(evaluate(document, proposal_value))
+
+
 def test_sqs_lambda_consumer_visibility_accounts_for_batch_window():
     document, proposal_value = sqs_lambda_consumer_case(
         visibility=360, timeout=60, batch_window=1

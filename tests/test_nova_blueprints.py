@@ -32,7 +32,8 @@ def test_blueprint_compiles_complete_graph_with_scoped_access(memory, timeout):
     assert selection.rationale in result.assumptions
     resources = {r.resource_id: r for r in result.resources}
     assert set(resources) == {
-        "uploads", "uploads-block", "uploads-encryption", "records", "dead-letter", "queue",
+        "uploads", "uploads-block", "uploads-encryption", "uploads-owner", "uploads-transport",
+        "records", "dead-letter", "queue",
         "runtime-role", "runtime-policy", "api-function", "queue-consumer", "http-api",
         "integration", "route", "stage", "api-permission",
     }
@@ -44,6 +45,9 @@ def test_blueprint_compiles_complete_graph_with_scoped_access(memory, timeout):
     policy = json.loads(resources["runtime-policy"].arguments["policy"])
     assert all("NotAction" not in item and "NotResource" not in item for item in policy["Statement"])
     assert all("*" not in action for item in policy["Statement"] for action in item["Action"])
+    transport = json.loads(resources["uploads-transport"].arguments["policy"])["Statement"][0]
+    assert transport["Effect"] == "Deny"
+    assert transport["Condition"]["Bool"]["aws:SecureTransport"] == "false"
     rendered = terraform_resource_blocks(result, expected_account_id=context().account_id, region=context().region)
     assert rendered["aws_lambda_permission"]["api_permission"]["source_arn"] == (
         "${aws_apigatewayv2_api.http_api.execution_arn}/*/*"
@@ -147,8 +151,8 @@ def test_model_selection_rejects_injected_resources_and_stale_context():
                 "timeout_seconds": 30, "rationale": "x", "resources": [],
             })
 
-    kwargs = dict(gateway=Gateway(), model_id="nova-test", approved_plan=plan,
-                  tenant=TenantScope(organization_id="org", workspace_id="org", project_id="project-one", actor_id="actor"))
+    kwargs = {"gateway": Gateway(), "model_id": "nova-test", "approved_plan": plan,
+              "tenant": TenantScope(organization_id="org", workspace_id="org", project_id="project-one", actor_id="actor")}
     with pytest.raises(ValidationError):
         select_blueprint(**kwargs, context=bound)
     with pytest.raises(ValueError, match="source revision"):

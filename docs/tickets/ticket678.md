@@ -79,8 +79,12 @@ accept a model-supplied hash as evidence, or relax the exact-plan boundary.
   preservation, with GitHub CI regression cases. This does not establish source provenance:
   the trusted artifact build, tenant/revision association and worker input are not connected yet.
 - Added a deterministic API, private storage, DynamoDB and queue blueprint and five sizing
-  scenarios. It remains unconnected to hosted generation; provider schema, Terraform validation,
-  exact-plan policy compatibility and customer-source provenance still need verification.
+  scenarios. Draft CI validated the provider schema and Terraform configuration; the blueprint
+  remains unconnected to hosted generation. Exact-plan policy compatibility, historical failure
+  replay and customer-source provenance still need verification. In particular, API Gateway's
+  generated invocation source is unknown before apply and must remain denied unless the saved
+  plan proves an exact same-plan API binding. The SQS consumer's role binding also needs a
+  verifiable relationship to the exact planned role.
 
 ## Evidence files produced
 

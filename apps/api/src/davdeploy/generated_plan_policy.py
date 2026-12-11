@@ -8084,15 +8084,10 @@ def _check_sqs_lambda_consumers(
                 "Queue visibility must be at least six times the known Lambda timeout plus its batch window.",
             )
 
-        role_references = configured.get(function_address, ())
-        role_candidates = [
-            item
-            for item in by_type.get("aws_iam_role", [])
-            if any(
-                _reference_targets_resource(reference, item["address"], "aws_iam_role")
-                for reference in role_references
-            )
-        ]
+        role_candidates = _sqs_role_candidates(
+            document, configured, function_address, function_values,
+            by_type.get("aws_iam_role", []), expected_account_id,
+        )
         if len(role_candidates) != 1:
             _deny(
                 findings,
@@ -8128,6 +8123,43 @@ def _check_sqs_lambda_consumers(
                 address,
                 "The Lambda execution role must grant receive, delete, and queue-attribute access on this exact SQS queue.",
             )
+
+
+def _sqs_role_candidates(
+    document: dict[str, Any], configured: dict[str, tuple[str, ...]],
+    function_address: str, function_values: dict[str, Any],
+    roles: list[dict[str, Any]], account_id: str,
+) -> list[dict[str, Any]]:
+    references = configured.get(function_address, ())
+    candidates = [
+        item for item in roles if any(
+            _reference_targets_resource(reference, item["address"], "aws_iam_role")
+            for reference in references
+        )
+    ]
+    if candidates:
+        return candidates
+    return [
+        item for item in roles if _sqs_exact_literal_role_matches(
+            document, function_address, function_values, item, account_id
+        )
+    ]
+
+
+def _sqs_exact_literal_role_matches(
+    document: dict[str, Any], function_address: str, function_values: dict[str, Any],
+    role: dict[str, Any], account_id: str,
+) -> bool:
+    values = role.get("values")
+    if not isinstance(values, dict) or values.get("path") not in (None, "/"):
+        return False
+    name = values.get("name")
+    if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_+=,.@-]{1,64}", name):
+        return False
+    arn = f"arn:aws:iam::{account_id}:role/{name}"
+    return function_values.get("role") == arn and _configured_resource_literal_matches(
+        document, function_address, "role", arn
+    )
 
 
 def _sqs_lambda_role_grants_queue(

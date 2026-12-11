@@ -104,8 +104,20 @@ def _runtime_policy(context: BlueprintContext, name: str, bucket: str) -> str:
 def _data_resources(context: BlueprintContext, name: str, bucket: str, timeout: int) -> list[dict]:
     queue_arn = f"arn:aws:sqs:{context.region}:{context.account_id}:{name}-queue"
     dead_arn = f"{queue_arn}-dlq"
+    transport_policy = json.dumps({"Version": "2012-10-17", "Statement": [{
+        "Effect": "Deny", "Principal": "*", "Action": "s3:*",
+        "Resource": [f"arn:aws:s3:::{bucket}", f"arn:aws:s3:::{bucket}/*"],
+        "Condition": {"Bool": {"aws:SecureTransport": "false", "aws:PrincipalIsAWSService": "false"}},
+    }]}, sort_keys=True, separators=(",", ":"))
     return [
         _resource("uploads", "aws_s3_bucket", {"bucket": bucket, "force_destroy": False}, outputs=[_output("id", "resource_name")]),
+        _resource("uploads-owner", "aws_s3_bucket_ownership_controls", {
+            "bucket": _ref("uploads", "id", "resource_name"),
+            "rule": [{"object_ownership": "BucketOwnerEnforced"}],
+        }),
+        _resource("uploads-transport", "aws_s3_bucket_policy", {
+            "bucket": _ref("uploads", "id", "resource_name"), "policy": transport_policy,
+        }),
         _resource("uploads-block", "aws_s3_bucket_public_access_block", {
             "bucket": _ref("uploads", "id", "resource_name"), "block_public_acls": True,
             "block_public_policy": True, "ignore_public_acls": True, "restrict_public_buckets": True,

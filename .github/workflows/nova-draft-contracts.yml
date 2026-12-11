@@ -5,12 +5,14 @@ on:
     paths:
       - 'apps/api/src/davdeploy/generated_terraform_plan.py'
       - 'apps/api/src/davdeploy/generated_deployment_contract.py'
+      - 'apps/api/src/davdeploy/generated_plan_policy.py'
       - 'apps/api/src/davdeploy/nova_blueprints.py'
       - 'apps/api/src/davdeploy/nova_blueprint_selection.py'
       - 'apps/api/src/davdeploy/nova_plan_access.py'
       - 'apps/api/src/davdeploy/terraform_generation.py'
       - 'apps/api/src/davdeploy/terraform-provider.lock.hcl'
       - 'tests/test_generated_terraform_plan.py'
+      - 'tests/test_generated_plan_policy.py'
       - 'tests/test_nova_plan_access.py'
       - 'tests/test_terraform_generation.py'
       - 'tests/test_terraform_workflows.py'
@@ -42,6 +44,7 @@ jobs:
         run: >-
           .venv/bin/python -m pytest -q
           tests/test_generated_terraform_plan.py
+          tests/test_generated_plan_policy.py
           tests/test_nova_plan_access.py
           tests/test_terraform_generation.py
           tests/test_terraform_workflows.py
