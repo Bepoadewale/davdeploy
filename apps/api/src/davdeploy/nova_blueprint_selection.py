@@ -8,7 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from davdeploy.contracts import ModelPurpose, ModelRequest, ModelResponse, TenantScope
 from davdeploy.generated_deployment_contract import GeneratedDeploymentProposal
@@ -26,7 +26,7 @@ from davdeploy.nova_blueprints import (
     compile_blueprint,
     validate_blueprint_context,
 )
-from davdeploy.terraform_generation import generation_context_digest
+from davdeploy.terraform_generation import _generation_failure, generation_context_digest
 
 
 class SelectionResponse(BaseModel):
@@ -75,16 +75,30 @@ def select_blueprint(
     )
     schema = SelectionResponse.model_json_schema()
     active_gateway = gateway.primary if isinstance(gateway, FallbackModelGateway) else gateway
-    response = guarded_generate_structured(
-        active_gateway, request, document, schema,
-        ModelCallPolicy(max_output_tokens=512, max_timeout_seconds=timeout_seconds,
-                        allowed_providers=frozenset({"bedrock"}),
-                        allowed_data_policies=frozenset({"bedrock-no-training"})),
-    )
+    try:
+        response = guarded_generate_structured(
+            active_gateway, request, document, schema,
+            ModelCallPolicy(max_output_tokens=512, max_timeout_seconds=timeout_seconds,
+                            allowed_providers=frozenset({"bedrock"}),
+                            allowed_data_policies=frozenset({"bedrock-no-training"})),
+        )
+    except ModelGatewayUnavailable as error:
+        raise _generation_failure(
+            "Blueprint selection could not reach its configured provider.", [],
+            additional_usage=error.usage, additional_evidence=error.evidence,
+            attempt_count=1, failure_code=error.failure_code or "model_gateway_unavailable",
+            outcome_uncertain=error.outcome_uncertain,
+            provider_error_category=error.provider_error_category,
+            structured_response_category=error.structured_response_category,
+        ) from None
     if response.request != request:
-        raise ModelGatewayUnavailable("blueprint response did not match its bound Bedrock request")
-    selected = SelectionResponse.model_validate(response.output)
+        raise _generation_failure("Blueprint response did not match its bound request.", [response],
+                                  failure_code="request_binding_mismatch") from None
+    try:
+        selected = SelectionResponse.model_validate(response.output)
+    except ValidationError:
+        raise _generation_failure("Blueprint selection did not match its bounded schema.", [response]) from None
     if selected.blueprint == "unsupported":
-        raise ValueError("workload is not supported by the available blueprint")
+        raise _generation_failure("Workload is not supported by the available blueprint.", [response]) from None
     proposal = compile_blueprint(BlueprintSelection.model_validate(selected.model_dump()), context)
     return BlueprintGenerationResult(proposal=proposal, response=response)

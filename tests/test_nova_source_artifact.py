@@ -27,6 +27,7 @@ def fixture():
         "plan_digest": binding.revision_sha256,
         "detail": {"artifact_s3_uri": f"s3://trusted-bucket/{key}", "artifact_sha256": binding.artifact_sha256,
                    "artifact_version_id": "version-one", "source_repository": binding.repository,
+                   "artifact_size_bytes": len(content),
                    "source_commit": binding.source_commit, "handler": "index.handler", "runtime": "python3.12"},
     }
     return binding, receipt, content, key

@@ -147,7 +147,7 @@ def test_model_selection_rejects_injected_resources_and_stale_context():
 
     from davdeploy.contracts import ModelResponse, TenantScope
     from davdeploy.nova_blueprint_selection import select_blueprint
-    from davdeploy.terraform_generation import generation_context_digest
+    from davdeploy.terraform_generation import NovaTerraformGenerationFailed, generation_context_digest
 
     plan = {"target": {"account_id": "123456789012", "region": "us-east-1"},
             "architecture": {"required_capabilities": ["file_storage", "nosql_data", "jobs"]}}
@@ -162,7 +162,7 @@ def test_model_selection_rejects_injected_resources_and_stale_context():
 
     kwargs = {"gateway": Gateway(), "model_id": "nova-test", "approved_plan": plan,
               "tenant": TenantScope(organization_id="org", workspace_id="org", project_id="project-one", actor_id="actor")}
-    with pytest.raises(ValidationError):
+    with pytest.raises(NovaTerraformGenerationFailed, match="bounded schema"):
         select_blueprint(**kwargs, context=bound)
     with pytest.raises(ValueError, match="source revision"):
         select_blueprint(**kwargs, context=context())

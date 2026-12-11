@@ -15,7 +15,7 @@ from typing import Any
 
 from botocore.exceptions import BotoCoreError, ClientError
 
-from davdeploy.generated_terraform_plan import LambdaSourceArtifact, MAX_LAMBDA_ARTIFACT_BYTES
+from davdeploy.generated_terraform_plan import MAX_LAMBDA_ARTIFACT_BYTES, LambdaSourceArtifact
 
 
 @dataclass(frozen=True)
@@ -44,16 +44,13 @@ def read_bound_source_artifact(
     try:
         response = s3.get_object(Bucket=binding.bucket, Key=key, VersionId=binding.version_id,
                                  ExpectedBucketOwner=binding.bucket_owner)
-        if (not isinstance(response, dict) or response.get("VersionId") != binding.version_id
-                or response.get("ServerSideEncryption") not in {"AES256", "aws:kms", "aws:kms:dsse"}
-                or not isinstance(response.get("ContentLength"), int)
-                or isinstance(response.get("ContentLength"), bool)
-                or not 0 < response["ContentLength"] <= MAX_LAMBDA_ARTIFACT_BYTES):
+        if not _valid_artifact_response(response, binding.version_id):
             raise ValueError("source artifact version or metadata is invalid")
         content = response["Body"].read(MAX_LAMBDA_ARTIFACT_BYTES + 1)
     except (BotoCoreError, ClientError, OSError, KeyError, TypeError, AttributeError) as error:
         raise ValueError("source artifact could not be read safely") from error
     if (not isinstance(content, bytes) or len(content) != response["ContentLength"]
+            or receipt["detail"].get("artifact_size_bytes") != len(content)
             or hashlib.sha256(content).hexdigest() != binding.artifact_sha256
             or not zipfile.is_zipfile(io.BytesIO(content))):
         raise ValueError("source artifact content failed verification")
@@ -63,9 +60,21 @@ def read_bound_source_artifact(
     )
 
 
+def _valid_artifact_response(response: Any, version_id: str) -> bool:
+    if not isinstance(response, dict):
+        return False
+    length = response.get("ContentLength")
+    return (
+        response.get("VersionId") == version_id
+        and response.get("ServerSideEncryption") in {"AES256", "aws:kms", "aws:kms:dsse"}
+        and isinstance(length, int) and not isinstance(length, bool)
+        and 0 < length <= MAX_LAMBDA_ARTIFACT_BYTES
+    )
+
+
 def _validate_binding(binding: ArtifactBuildBinding, receipt: dict[str, Any]) -> None:
     if not isinstance(binding, ArtifactBuildBinding) or not isinstance(receipt, dict):
-        raise ValueError("source artifact binding is invalid")
+        raise TypeError("source artifact binding is invalid")
     identifiers = (binding.organization_id, binding.project_id, binding.connection_id,
                    binding.revision_id, binding.run_id)
     if not all(isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,80}", value)
