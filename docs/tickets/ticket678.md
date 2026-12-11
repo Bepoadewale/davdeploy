@@ -26,6 +26,20 @@ Nova currently authors Terraform resource graphs directly. Independent wiring mi
 
 ## Implementation constraint discovered
 
+The existing synthetic customer request explicitly requires relational database writes and reads
+(recorded in the private goal status ledger on 2026-11-29); the current DynamoDB
+blueprint does not satisfy that requirement. It must not be substituted for that request. The first
+customer gate still needs a vetted relational blueprint, including its network, database, secret,
+cost, recovery and application bindings, before the selector can be enabled for that workload.
+The current VPC policy requires a NAT-based topology whose gateway and route resources the
+Nova plan-access profile does not allow, and the Lambda policy rejects VPC attachment. An
+isolated database VPC and Aurora Data API could avoid NAT and Lambda VPC attachment, but that
+path still needs explicit policy, pricing, IAM and application-contract validation. AWS documents
+[Data API availability and version constraints](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/data-api.regions.html).
+The pinned AWS provider exposes `publicly_accessible` on Aurora instances, not the cluster;
+the draft adds a narrow check for newly created clusters that verifies the planned instances
+are private instead of requiring a nonexistent cluster field. Existing clusters remain fail-closed.
+
 The blueprint compiler must feed the existing generated-proposal, source-bound Lambda artifact, cost, policy, saved-plan, and approval pipeline. The separate module CodeBuild path currently dispatches one module instance per run, so using it as if it already produced one composed reviewable plan would skip or weaken the required hosted plan gate. The blueprint work must either render a full typed graph into the current generated-plan path or make a reviewed extension to the plan-input contract before changing dispatch.
 
 The generated-plan worker has a further artifact gap. `GeneratedTerraformPlanRunner`

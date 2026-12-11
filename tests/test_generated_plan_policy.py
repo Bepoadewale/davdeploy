@@ -18,6 +18,7 @@ from davdeploy.generated_plan_policy import (
     _check_region,
     _check_vpc_topology,
     _configured_resources,
+    _database_public_access_is_safe,
     _path_contains_unknown,
     _reference_targets_resource,
     evaluate_generated_plan_policy,
@@ -7998,6 +7999,27 @@ def test_database_publicness_and_encryption_fail_closed(kind, values, expected):
     proposal_value = proposal([{"resource_id": "database", "resource_type": kind, "name": "database", "arguments": {"identifier": "database", **values}, "rationale": "Database."}])
     result = evaluate(plan(resources, [change(address, kind), change("terraform_data.account_guard", "terraform_data")]), proposal_value)
     assert expected in codes(result)
+
+
+def test_new_aurora_cluster_requires_same_plan_private_instance():
+    cluster = resource("aws_rds_cluster.database", "aws_rds_cluster", {"storage_encrypted": True})
+    instance = resource("aws_rds_cluster_instance.writer", "aws_rds_cluster_instance", {"publicly_accessible": False})
+    cluster_change = change(cluster["address"], cluster["type"])
+    instance_change = change(instance["address"], instance["type"], after={"publicly_accessible": False})
+    document = {"resource_changes": [cluster_change, instance_change], "configuration": {"root_module": {
+        "resources": [{"address": instance["address"], "expressions": {"cluster_identifier": {
+            "references": ["aws_rds_cluster.database", "aws_rds_cluster.database.id"]}}}],
+    }}}
+    resources = (cluster, instance)
+    assert _database_public_access_is_safe(document, resources, cluster, cluster["values"])
+    instance["values"]["publicly_accessible"] = True
+    assert not _database_public_access_is_safe(document, resources, cluster, cluster["values"])
+    instance["values"]["publicly_accessible"] = False
+    instance_change["change"]["after_unknown"] = {"publicly_accessible": True}
+    assert not _database_public_access_is_safe(document, resources, cluster, cluster["values"])
+    instance_change["change"]["after_unknown"] = {}
+    cluster_change["change"]["actions"] = ["update"]
+    assert not _database_public_access_is_safe(document, resources, cluster, cluster["values"])
 
 
 @pytest.mark.parametrize(

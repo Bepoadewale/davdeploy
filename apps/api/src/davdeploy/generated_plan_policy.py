@@ -634,7 +634,7 @@ def _evaluate(
     _check_api_gateway_routes(document, resources, proposal, findings)
     _check_iam(resources, findings, expected_account_id, expected_region, proposal, document)
     _check_network(resources, findings)
-    _check_databases(resources, findings)
+    _check_databases(document, resources, findings)
     _check_dynamodb_table_safety(resources, findings)
     _check_dynamodb_recovery(resources, findings)
     _check_kinesis_streams(resources, findings)
@@ -3155,7 +3155,9 @@ def _network_acl_ports(rule: dict[str, Any]) -> tuple[int | None, int | None]:
     return _integer(rule.get("from_port")), _integer(rule.get("to_port"))
 
 
-def _check_databases(resources: tuple[dict[str, Any], ...], findings: list[PlanPolicyFinding]) -> None:
+def _check_databases(
+    document: dict[str, Any], resources: tuple[dict[str, Any], ...], findings: list[PlanPolicyFinding],
+) -> None:
     public_database_types = {
         "aws_db_instance",
         "aws_rds_cluster",
@@ -3173,7 +3175,7 @@ def _check_databases(resources: tuple[dict[str, Any], ...], findings: list[PlanP
             _deny(findings, "database_settings_unknown", item.get("address"), "Database security settings are not known.")
             continue
         address = item.get("address")
-        if values.get("publicly_accessible") is not False:
+        if not _database_public_access_is_safe(document, resources, item, values):
             _deny(findings, "database_publicly_accessible", address, "The plan makes a database reachable from the public internet.")
         if kind in encrypted_database_types and values.get("storage_encrypted") is not True:
             _deny(findings, "database_encryption_required", address, "The plan does not confirm encryption at rest for this database.")
@@ -3204,6 +3206,57 @@ def _check_databases(resources: tuple[dict[str, Any], ...], findings: list[PlanP
                 )
         if kind == "aws_redshift_cluster" and values.get("encrypted") is not True:
             _deny(findings, "database_encryption_required", address, "The plan does not confirm encryption at rest for this database.")
+
+
+def _database_public_access_is_safe(
+    document: dict[str, Any], resources: tuple[dict[str, Any], ...],
+    item: dict[str, Any], values: dict[str, Any],
+) -> bool:
+    public = values.get("publicly_accessible")
+    if public is False:
+        return True
+    return (item.get("type") == "aws_rds_cluster" and public is None
+            and _new_aurora_cluster_instances_are_private(document, resources, item))
+
+
+def _new_aurora_cluster_instances_are_private(
+    document: dict[str, Any], resources: tuple[dict[str, Any], ...], cluster: dict[str, Any],
+) -> bool:
+    """A newly created Aurora cluster has no public flag; check each planned instance."""
+    address = cluster.get("address")
+    changes = document.get("resource_changes")
+    if not isinstance(address, str) or not isinstance(changes, list):
+        return False
+    matching = [item for item in changes if isinstance(item, dict) and item.get("address") == address]
+    if len(matching) != 1 or not isinstance(matching[0].get("change"), dict):
+        return False
+    if matching[0]["change"].get("actions") != ["create"]:
+        return False
+    configured = _configured_resources(document)
+    instances = []
+    for item in resources:
+        if item.get("type") != "aws_rds_cluster_instance":
+            continue
+        configured_instance = configured.get(item.get("address"))
+        expressions = configured_instance.get("expressions") if isinstance(configured_instance, dict) else None
+        expression = expressions.get("cluster_identifier") if isinstance(expressions, dict) else None
+        references = set(_expression_references(expression))
+        if references == _expected_reference_traversal(address, "id"):
+            instances.append(item)
+    return bool(instances) and all(_planned_private_aurora_instance(item, changes) for item in instances)
+
+
+def _planned_private_aurora_instance(instance: dict[str, Any], changes: list[Any]) -> bool:
+    values = instance.get("values")
+    matching = [item for item in changes if isinstance(item, dict) and item.get("address") == instance.get("address")]
+    change = matching[0].get("change") if len(matching) == 1 else None
+    after = change.get("after") if isinstance(change, dict) else None
+    unknown = change.get("after_unknown") if isinstance(change, dict) else None
+    return (isinstance(values, dict) and values.get("publicly_accessible") is False
+            and isinstance(change, dict) and change.get("actions") == ["create"]
+            and isinstance(after, dict) and after.get("publicly_accessible") is False
+            and isinstance(unknown, dict) and _valid_unknown_tree(unknown)
+            and not _path_contains_unknown(unknown, ("publicly_accessible",)))
 
 
 def _check_rds_final_snapshot_changes(

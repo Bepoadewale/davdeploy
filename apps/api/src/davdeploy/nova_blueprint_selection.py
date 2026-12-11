@@ -51,7 +51,7 @@ def _validate_selection_binding(
         raise ValueError("blueprint project does not match the tenant scope")
     target = approved_plan.get("target")
     if not isinstance(target, dict):
-        raise ValueError("blueprint target does not match the source revision")
+        raise TypeError("blueprint target does not match the source revision")
     if context.context_sha256 != generation_context_digest(approved_plan, context.revision_id):
         raise ValueError("blueprint context does not match the source revision")
     architecture = approved_plan.get("architecture")
