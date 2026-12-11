@@ -27,6 +27,7 @@ None. No AWS resource was created by this release candidate so far.
 - Draft-contract run [48595779599](https://github.com/Bepoadewale/davdeploy/actions/runs/48595779599) passed 295 focused tests, Ruff and the complexity ratchet on commit `0b64f620`. The Lambda source builder now records an immutable S3 version and rejects unversioned artifacts; the hosted Nova worker does not yet consume it.
 - Draft-contract run [48728553926](https://github.com/Bepoadewale/davdeploy/actions/runs/48728553926) passed the focused tests and all five synthetic provider-schema and Terraform validation cases on commit `ef4591d1`. It failed the complexity ratchet for the resource renderer. The Linux provider checksum was added after the previous fixture run exposed an incomplete cross-platform lock.
 - Draft-contract run [48729939352](https://github.com/Bepoadewale/davdeploy/actions/runs/48729939352) passed its focused tests, five Terraform fixture validations, Ruff and the complexity ratchet on commit `cdc55d8a`. These checks use synthetic plans and do not establish hosted readiness.
+- Draft-contract run [48730321994](https://github.com/Bepoadewale/davdeploy/actions/runs/48730321994) passed those checks on commit `485dec66`, including tenant/environment-specific blueprint names.
 
 ## Observed result
 

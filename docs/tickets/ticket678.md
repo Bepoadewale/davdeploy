@@ -82,9 +82,13 @@ accept a model-supplied hash as evidence, or relax the exact-plan boundary.
   scenarios. Draft CI validated the provider schema and Terraform configuration; the blueprint
   remains unconnected to hosted generation. Exact-plan policy compatibility, historical failure
   replay and customer-source provenance still need verification. In particular, API Gateway's
-  generated invocation source is unknown before apply and must remain denied unless the saved
-  plan proves an exact same-plan API binding. The SQS consumer's role binding also needs a
-  verifiable relationship to the exact planned role.
+  generated invocation source is unknown before apply; policy now accepts it only when the
+  trusted configuration and saved plan prove the exact same-plan API binding. The SQS consumer
+  policy can verify a literal role ARN against the same planned role. These targeted checks do
+  not yet prove the full composed plan is eligible for review.
+- Source code includes an immutable-version artifact reader with scope, receipt, size and byte
+  checks. It is not wired to a separately authenticated build job or the hosted worker; its
+  binding must come from a verified durable tenant-scoped build record, never model output.
 
 ## Evidence files produced
 
