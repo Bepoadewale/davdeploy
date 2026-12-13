@@ -79,3 +79,22 @@ def test_artifact_rejects_forged_source_receipt_before_s3_read():
     with pytest.raises(ValueError, match="receipt"):
         read_bound_source_artifact(s3, binding, receipt)
     assert s3.request is None
+
+
+@pytest.mark.parametrize("filename,source", [
+    ("app.py", "from flask import Flask\napp = Flask(__name__)\n"),
+    ("index.py", "def other(event, context): return {}\n"),
+    ("index.py", "def handler(:\n"),
+])
+def test_artifact_rejects_missing_or_invalid_lambda_entrypoint(filename, source):
+    binding, receipt, _, _ = fixture()
+    stream = io.BytesIO()
+    with zipfile.ZipFile(stream, "w") as archive:
+        archive.writestr(filename, source)
+    content = stream.getvalue()
+    digest = hashlib.sha256(content).hexdigest()
+    binding = replace(binding, artifact_sha256=digest)
+    receipt["detail"]["artifact_sha256"] = digest
+    receipt["detail"]["artifact_size_bytes"] = len(content)
+    with pytest.raises(ValueError, match="entrypoint|index.handler"):
+        read_bound_source_artifact(S3(content), binding, receipt)

@@ -6,6 +6,7 @@ hosted Nova worker is not connected to this reader yet.
 """
 from __future__ import annotations
 
+import ast
 import hashlib
 import io
 import re
@@ -54,10 +55,26 @@ def read_bound_source_artifact(
             or hashlib.sha256(content).hexdigest() != binding.artifact_sha256
             or not zipfile.is_zipfile(io.BytesIO(content))):
         raise ValueError("source artifact content failed verification")
+    _validate_entrypoint(content)
     return LambdaSourceArtifact(
         revision_id=binding.revision_id, source_commit=binding.source_commit,
         sha256=binding.artifact_sha256, content=content,
     )
+
+
+def _validate_entrypoint(content: bytes) -> None:
+    """Check the narrow packaging contract; this does not prove application behavior."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(content)) as archive:
+            entries = [item for item in archive.infolist() if item.filename == "index.py"]
+            if len(entries) != 1 or entries[0].file_size > 1024 * 1024:
+                raise ValueError("source artifact requires one bounded index.py entrypoint")
+            source = archive.read(entries[0])
+        module = ast.parse(source, filename="index.py")
+    except (zipfile.BadZipFile, RuntimeError, OSError, SyntaxError, ValueError) as error:
+        raise ValueError("source artifact entrypoint is invalid") from error
+    if not any(isinstance(node, ast.FunctionDef) and node.name == "handler" for node in module.body):
+        raise ValueError("source artifact must define index.handler")
 
 
 def _valid_artifact_response(response: Any, version_id: str) -> bool:

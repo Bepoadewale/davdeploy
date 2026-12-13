@@ -71,6 +71,17 @@ stage and hash the exact bytes in the private workspace, include them in the app
 workspace artifact, and verify the binding before plan and apply. Do not fabricate a ZIP,
 accept a model-supplied hash as evidence, or relax the exact-plan boundary.
 
+The recorded customer repository is `Bepoadewale/fitness-backend`, with previously
+recorded commit `319008b2a4f2a62d0cff34e57194725a37a3f3b5`. A read-only
+inspection of that commit found a Flask `app.py`, not the `index.handler` entrypoint
+required by this blueprint and its existing ZIP builder. Its inspected application
+uses an in-memory user dictionary and does not implement the requested storage,
+relational data and queue behavior. A matching application and independently
+verified source commit are still required; infrastructure alone cannot create that
+behavior. The artifact reader now rejects a ZIP without one bounded, syntactically
+valid `index.py` defining a top-level `handler`. This is only a packaging check,
+not proof of runtime behavior or compatibility with the requested operations.
+
 ## Work planned for the PR
 
 - Add vetted serverless API/data/async blueprint definitions. Nova chooses a blueprint and fills bounded typed workload parameters and rationale; trusted code renders all resource references, IAM wiring, secret locations, and security settings.
