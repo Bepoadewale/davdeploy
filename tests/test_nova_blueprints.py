@@ -128,7 +128,7 @@ def test_postgres_blueprint_preserves_relational_secret_and_network_bindings():
     statements = policy.document["Statement"]
     scope = next(item for item in statements if "NotResource" in item)
     assert "Condition" not in scope
-    assert "ec2:DescribeSubnets" in scope["NotAction"]
+    assert scope["NotAction"] == ["ec2:*", "sts:*"]
     assert "s3:GetBucketPolicy" not in scope["NotAction"]
     assert "arn:aws:s3:::unrelated-bucket" not in scope["NotResource"]
     assert any(item.get("Action") == "ec2:*" and item.get("Condition") == {

@@ -36,9 +36,10 @@ Nova plan-access profile does not allow, and the Lambda policy rejects VPC attac
 isolated database VPC and Aurora Data API could avoid NAT and Lambda VPC attachment, but that
 path still needs explicit policy, pricing, IAM and application-contract validation. AWS documents
 [Data API availability and version constraints](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/data-api.regions.html).
-The current Aurora pricing evaluator explicitly rejects Data API and auto-pause. A safe extension
-must price Data API request and payload units, Secrets Manager and Aurora capacity rather than
-removing that rejection; [AWS describes these charges](https://aws.amazon.com/rds/aurora/pricing/).
+The draft extends Aurora pricing to bound Data API request and payload units, Secrets Manager,
+and up to 31 days of Aurora capacity. It uses explicit customer usage assumptions and current
+regional price catalog data; [AWS describes these charges](https://aws.amazon.com/rds/aurora/pricing/).
+The new pricing path still requires CI and live catalog verification before approval.
 The composed relational proposal originally produced a 2,712-byte plan-role session policy,
 exceeding AWS Security Token Service's 2,048-byte inline policy limit. The draft now attempts a
 more compact equivalent with an unconditional explicit deny outside exact resource ARNs and a

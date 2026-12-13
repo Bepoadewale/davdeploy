@@ -154,12 +154,14 @@ class FakeRdsPriceList:
         self.calls.append(kwargs)
         filters = {item["Field"]: item["Value"] for item in kwargs["Filters"]}
         service = kwargs["ServiceCode"]
-        family = filters["productFamily"]
+        family = filters.get("productFamily")
         usage_type = filters.get("usagetype")
         if service == "AWSSecretsManager" and family == "Secret":
             price, unit, sku = "0.40", "Secrets", "aurora-secret"
         elif service == "AWSSecretsManager" and family == "API Request":
             price, unit, sku = "0.000005", "API Requests", "aurora-secret-api"
+        elif service == "AmazonRDS" and usage_type == "USE1-RDS:Data-API-Usage":
+            price, unit, sku = "0.00000035", "API Calls", "aurora-data-api"
         elif service != "AmazonRDS":
             raise AssertionError("unexpected pricing service")
         elif family == "ServerlessV2":
@@ -192,6 +194,13 @@ class FakeRdsPriceList:
                 }},
             }}},
         }
+        if sku == "aurora-data-api":
+            dimensions = product["terms"]["OnDemand"]["offer"]["priceDimensions"]
+            dimensions["dimension"]["endRange"] = "1000000000"
+            dimensions["second"] = {
+                "beginRange": "1000000000", "endRange": "Inf", "unit": unit,
+                "pricePerUnit": {"USD": "0.00000020"},
+            }
         if service == "AmazonRDS":
             assert usage_type
         return {"PriceList": [json.dumps(product)]}
@@ -3579,6 +3588,33 @@ def test_bounded_aurora_serverless_v2_standard_price_is_bound_to_usage_assumptio
     assert GeneratedPlanPricingEvidence.from_manifest_document(
         result.as_manifest_document()
     ).as_manifest_document() == result.as_manifest_document()
+
+
+def test_aurora_data_api_and_auto_pause_price_are_bound_to_explicit_usage():
+    usage = {**AURORA_USAGE, "aurora_monthly_data_api_units": {"minimum": 1_000, "maximum": 2_000_000}}
+    cluster = aurora_values(enable_http_endpoint=True, serverlessv2_scaling_configuration=[{
+        "min_capacity": 0, "max_capacity": 2, "seconds_until_auto_pause": 900,
+    }])
+    result, client = evaluate(aurora_plan(cluster=cluster), rds_usage_assumptions=usage,
+                              catalog_client=FakeRdsPriceList())
+    assert result.status == PlanPricingStatus.COMPLETE
+    data = next(line for line in result.lines if line.description == "Aurora Data API billed request units")
+    assert (data.quantity, data.quantity_max, data.low_cost_quantity) == (1_000, 2_000_000, 0)
+    assert (data.monthly_cost_minor, data.monthly_cost_max_minor) == (0, 70)
+    capacity = next(line for line in result.lines if "ACU-hours" in line.description)
+    assert (capacity.quantity, capacity.quantity_max) == (0, 1488)
+    assert any(any(item["Value"] == "USE1-RDS:Data-API-Usage" for item in call["Filters"])
+               for call in client.calls)
+    context = TrustedPlanPricingContext(REGION, "USD", None, PERSISTED_CONTEXT_SHA256,
+                                       rds_usage_assumptions=usage)
+    assert pricing_evidence_is_approval_eligible(result.as_manifest_document(), trusted_context=context, now=CAPTURED_AT)
+    missing, _ = evaluate(aurora_plan(cluster=cluster), rds_usage_assumptions=AURORA_USAGE,
+                          catalog_client=FakeRdsPriceList())
+    assert missing.status == PlanPricingStatus.INCOMPLETE
+    assert "aurora_data_api_usage_unpriced" in {finding.code for finding in missing.findings}
+    tampered = result.as_manifest_document()
+    tampered["lines"] = [line for line in tampered["lines"] if line["description"] != data.description]
+    assert not pricing_evidence_is_approval_eligible(tampered, trusted_context=context, now=CAPTURED_AT)
 
 
 @pytest.mark.parametrize(

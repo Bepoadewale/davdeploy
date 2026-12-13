@@ -784,7 +784,10 @@ def build_nova_plan_access_policy(
                             and item.get("Resource") == scoped_resources)
         scope_deny = next(item for item in statements if "NotResource" in item)
         scoped_allow["Resource"] = "*"
-        scope_deny["NotAction"] = sorted({"sts:GetCallerIdentity", *PLAN_NETWORK_METADATA_ACTIONS})
+        # The global action deny above still admits only the four EC2 reads
+        # and GetCallerIdentity; these short patterns only avoid denying their
+        # "*" resource while keeping every other action explicitly denied.
+        scope_deny["NotAction"] = ["ec2:*", "sts:*"]
         scope_deny.pop("Condition", None)
         statements.append({
             "Effect": "Deny", "Action": "ec2:*", "Resource": "*",

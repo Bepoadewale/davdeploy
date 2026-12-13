@@ -251,6 +251,7 @@ def _postgres_resources(context: BlueprintContext, name: str) -> list[dict]:
         _resource("records", "aws_rds_cluster", {
             "cluster_identifier": f"{name}-database", "engine": "aurora-postgresql", "engine_version": "16.8",
             "engine_mode": "provisioned", "engine_lifecycle_support": "open-source-rds-extended-support-disabled",
+            "storage_type": "aurora",
             "database_name": "application", "master_username": "davdeploy",
             "manage_master_user_password": True, "db_subnet_group_name": subnet_group,
             "vpc_security_group_ids": [security], "storage_encrypted": True, "backup_retention_period": 7,
@@ -258,11 +259,11 @@ def _postgres_resources(context: BlueprintContext, name: str) -> list[dict]:
             "final_snapshot_identifier": f"{name}-final", "enable_http_endpoint": True,
             "serverlessv2_scaling_configuration": [{"min_capacity": 0, "max_capacity": 2, "seconds_until_auto_pause": 900}],
         }, outputs=[_output("id", "resource_name"),
-                    {"name": "master_user_secret[0].secret_arn", "value_type": "secret_reference", "sensitive": True}]),
+                    {"name": "master_user_secret[0].secret_arn", "value_type": "secret_reference", "sensitive": False}]),
         _resource("database-writer", "aws_rds_cluster_instance", {
             "identifier": f"{name}-writer", "cluster_identifier": cluster_id,
             "instance_class": "db.serverless", "engine": "aurora-postgresql", "publicly_accessible": False,
-            "db_subnet_group_name": subnet_group,
+            "db_subnet_group_name": subnet_group, "performance_insights_enabled": False,
         }),
     ]
 

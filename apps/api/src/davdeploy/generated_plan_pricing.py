@@ -841,6 +841,17 @@ class AwsPriceListCatalog:
             "GB-Mo",
         )
 
+    def aurora_data_api_rate(self, region: str) -> CatalogRate:
+        if region != "us-east-1":
+            raise PlanPricingError("Aurora Data API pricing is currently limited to us-east-1")
+        return self._regional_rate(
+            "AmazonRDS", region, "aurora-postgresql-data-api",
+            [("databaseEngine", "Aurora PostgreSQL"), ("group", "API Request"),
+             ("groupDescription", "Data API requests"), ("usagetype", "USE1-RDS:Data-API-Usage"),
+             ("regionCode", region)],
+            "API Calls",
+        )
+
     def aurora_secret_storage_rate(self, region: str) -> CatalogRate:
         return self._regional_rate(
             "AWSSecretsManager",
@@ -2971,6 +2982,7 @@ def _price_aurora(
                         instance["values"], changes.get(instance["address"])
                     )
                 )
+                error = error or _aurora_data_api_usage_error(cluster["values"], usage, region)
                 if error:
                     findings.append(PlanPricingFinding(error[0], address, error[1]))
                 else:
@@ -3005,6 +3017,18 @@ def _price_aurora(
         ))
     run.catalog = pricing_catalog
     run.unavailable = unavailable
+
+
+def _aurora_data_api_usage_error(
+    values: dict[str, Any], usage: RdsPricingUsageAssumptions, region: str,
+) -> tuple[str, str] | None:
+    if values.get("enable_http_endpoint") is True and (
+        usage.aurora_monthly_data_api_units is None or region != "us-east-1"
+    ):
+        return "aurora_data_api_usage_unpriced", "Data API requires explicit billed request units and supported regional pricing."
+    if values.get("enable_http_endpoint") is False and usage.aurora_monthly_data_api_units is not None:
+        return "aurora_data_api_usage_stale", "Data API usage was supplied for a cluster without Data API."
+    return None
 
 
 def _price_rds_instances(
@@ -4526,68 +4550,8 @@ def pricing_evidence_is_approval_eligible(
             or _has_aurora_usage_assumptions(trusted_context.rds_usage_assumptions)
         ):
             return False
-    aurora_lines = [line for line in lines if line.get("resource_type") == "aws_rds_cluster"]
-    if aurora_lines:
-        if trusted_context.rds_usage_assumptions is None:
-            return False
-        try:
-            aurora_usage = RdsPricingUsageAssumptions.model_validate(
-                trusted_context.rds_usage_assumptions
-            )
-        except (TypeError, ValueError):
-            return False
-        if (
-            aurora_usage.monthly_backup_storage_gb_month is not None
-            or aurora_usage.aurora_monthly_storage_gb_month is None
-            or aurora_usage.aurora_monthly_io_requests is None
-            or aurora_usage.aurora_monthly_backup_overage_gb_month is None
-            or aurora_usage.aurora_monthly_secret_api_requests is None
-            or aurora_usage.aurora_monthly_inter_az_transfer_gb is None
-            or aurora_usage.aurora_monthly_cross_region_transfer_gb is None
-            or aurora_usage.aurora_monthly_internet_egress_gb is None
-            or aurora_usage.aurora_monthly_inter_az_transfer_gb.maximum > 0
-            or aurora_usage.aurora_monthly_cross_region_transfer_gb.maximum > 0
-            or aurora_usage.aurora_monthly_internet_egress_gb.maximum > 0
-        ):
-            return False
-        expected_aurora_lines = {
-            "Aurora PostgreSQL Serverless v2 ACU-hours": (365, 1460, "ACU-Hr"),
-            "Aurora Standard storage": (
-                aurora_usage.aurora_monthly_storage_gb_month.minimum,
-                aurora_usage.aurora_monthly_storage_gb_month.maximum,
-                "GB-Mo",
-            ),
-            "Aurora Standard I/O requests": (
-                aurora_usage.aurora_monthly_io_requests.minimum,
-                aurora_usage.aurora_monthly_io_requests.maximum,
-                "IOs",
-            ),
-            "Aurora billable backup storage overage": (
-                aurora_usage.aurora_monthly_backup_overage_gb_month.minimum,
-                aurora_usage.aurora_monthly_backup_overage_gb_month.maximum,
-                "GB-Mo",
-            ),
-            "AWS Secrets Manager secret storage for the RDS-managed credential": (1, 1, "Secrets"),
-            "AWS Secrets Manager API requests for credential reads and rotation": (
-                aurora_usage.aurora_monthly_secret_api_requests.minimum,
-                aurora_usage.aurora_monthly_secret_api_requests.maximum,
-                "API Requests",
-            ),
-        }
-        actual_aurora_lines = {line.get("description"): line for line in aurora_lines}
-        if len(aurora_lines) != len(expected_aurora_lines) or set(actual_aurora_lines) != set(expected_aurora_lines):
-            return False
-        for description, (quantity, quantity_max, unit) in expected_aurora_lines.items():
-            line = actual_aurora_lines[description]
-            if (
-                line.get("quantity") != quantity
-                or line.get("quantity_max") != quantity_max
-                or line.get("low_cost_quantity") != quantity
-                or line.get("unit") != unit
-                or not isinstance(line.get("address"), str)
-                or line["address"].rsplit(".", 2)[-2] != "aws_rds_cluster"
-            ):
-                return False
+    if not _aurora_evidence_matches_usage(lines, trusted_context):
+        return False
     if s3_lines:
         if trusted_context.usage_assumptions is None:
             return False
@@ -4734,6 +4698,77 @@ def pricing_evidence_is_approval_eligible(
     return document.get("within_budget") is expected_within_budget
 
 
+
+def _aurora_evidence_matches_usage(lines: list[dict[str, Any]], trusted_context: TrustedPlanPricingContext) -> bool:
+    aurora_lines = [line for line in lines if line.get("resource_type") == "aws_rds_cluster"]
+    if aurora_lines:
+        if trusted_context.rds_usage_assumptions is None:
+            return False
+        try:
+            aurora_usage = RdsPricingUsageAssumptions.model_validate(
+                trusted_context.rds_usage_assumptions
+            )
+        except (TypeError, ValueError):
+            return False
+        if not _aurora_evidence_usage_is_complete(aurora_usage):
+            return False
+        data_api_usage = aurora_usage.aurora_monthly_data_api_units
+        expected_aurora_lines = {
+            "Aurora PostgreSQL Serverless v2 ACU-hours": (0 if data_api_usage is not None else 365, 1488 if data_api_usage is not None else 1460, "ACU-Hr"),
+            "Aurora Standard storage": (
+                aurora_usage.aurora_monthly_storage_gb_month.minimum,
+                aurora_usage.aurora_monthly_storage_gb_month.maximum,
+                "GB-Mo",
+            ),
+            "Aurora Standard I/O requests": (
+                aurora_usage.aurora_monthly_io_requests.minimum,
+                aurora_usage.aurora_monthly_io_requests.maximum,
+                "IOs",
+            ),
+            "Aurora billable backup storage overage": (
+                aurora_usage.aurora_monthly_backup_overage_gb_month.minimum,
+                aurora_usage.aurora_monthly_backup_overage_gb_month.maximum,
+                "GB-Mo",
+            ),
+            "AWS Secrets Manager secret storage for the RDS-managed credential": (1, 1, "Secrets"),
+            "AWS Secrets Manager API requests for credential reads and rotation": (
+                aurora_usage.aurora_monthly_secret_api_requests.minimum,
+                aurora_usage.aurora_monthly_secret_api_requests.maximum,
+                "API Requests",
+            ),
+        }
+        if data_api_usage is not None:
+            expected_aurora_lines["Aurora Data API billed request units"] = (
+                data_api_usage.minimum, data_api_usage.maximum, "API Calls"
+            )
+        actual_aurora_lines = {line.get("description"): line for line in aurora_lines}
+        if len(aurora_lines) != len(expected_aurora_lines) or set(actual_aurora_lines) != set(expected_aurora_lines):
+            return False
+        for description, (quantity, quantity_max, unit) in expected_aurora_lines.items():
+            line = actual_aurora_lines[description]
+            if not _aurora_evidence_line_matches(line, description, quantity, quantity_max, unit):
+                return False
+    return True
+
+
+def _aurora_evidence_usage_is_complete(usage: RdsPricingUsageAssumptions) -> bool:
+    required = (usage.aurora_monthly_storage_gb_month, usage.aurora_monthly_io_requests,
+                usage.aurora_monthly_backup_overage_gb_month, usage.aurora_monthly_secret_api_requests)
+    transfers = (usage.aurora_monthly_inter_az_transfer_gb, usage.aurora_monthly_cross_region_transfer_gb,
+                 usage.aurora_monthly_internet_egress_gb)
+    return (usage.monthly_backup_storage_gb_month is None and all(item is not None for item in required)
+            and all(item is not None and item.maximum == 0 for item in transfers))
+
+
+def _aurora_evidence_line_matches(line: dict[str, Any], description: str, quantity: int,
+                                  quantity_max: int, unit: str) -> bool:
+    address = line.get("address")
+    return (line.get("quantity") == quantity and line.get("quantity_max") == quantity_max
+            and line.get("low_cost_quantity") == (0 if description == "Aurora Data API billed request units" else quantity)
+            and line.get("unit") == unit and isinstance(address, str)
+            and "." in address and address.rsplit(".", 2)[-2] == "aws_rds_cluster")
+
+
 def _validate_aurora_cluster(
     values: dict[str, Any], change: dict[str, Any] | None
 ) -> tuple[str, str] | None:
@@ -4762,6 +4797,7 @@ def _validate_aurora_cluster(
         max_capacity = Decimal(str(scaling[0].get("max_capacity"))) if isinstance(scaling, list) and scaling and isinstance(scaling[0], dict) else None
     except (InvalidOperation, TypeError, ValueError):
         return "aurora_configuration_unpriced", "Only the private, encrypted Aurora PostgreSQL Serverless v2 Standard shape is priced."
+    scaling_is_priced = _aurora_scaling_is_priced(values, scaling, min_capacity, max_capacity)
     if (
         values.get("engine") != "aurora-postgresql"
         or values.get("engine_mode") != "provisioned"
@@ -4769,20 +4805,25 @@ def _validate_aurora_cluster(
         or values.get("manage_master_user_password") is not True
         or values.get("storage_encrypted") is not True
         or values.get("engine_lifecycle_support") != "open-source-rds-extended-support-disabled"
-        or values.get("enable_http_endpoint") is not False
         or values.get("kms_key_id") is not None
         or values.get("master_user_secret_kms_key_id") is not None
         or values.get("global_cluster_identifier") is not None
         or values.get("enabled_cloudwatch_logs_exports") not in ([], None)
-        or not isinstance(scaling, list)
-        or len(scaling) != 1
-        or not isinstance(scaling[0], dict)
-        or min_capacity != Decimal("0.5")
-        or max_capacity != Decimal(2)
-        or scaling[0].get("seconds_until_auto_pause") is not None
+        or not scaling_is_priced
     ):
         return "aurora_configuration_unpriced", "Only the private, encrypted Aurora PostgreSQL Serverless v2 Standard shape is priced."
     return None
+
+
+def _aurora_scaling_is_priced(values: dict[str, Any], scaling: Any, minimum: Any, maximum: Any) -> bool:
+    if not isinstance(scaling, list) or len(scaling) != 1 or not isinstance(scaling[0], dict):
+        return False
+    if maximum != Decimal(2):
+        return False
+    if values.get("enable_http_endpoint") is False:
+        return minimum == Decimal("0.5") and scaling[0].get("seconds_until_auto_pause") is None
+    return (values.get("enable_http_endpoint") is True and minimum == 0
+            and scaling[0].get("seconds_until_auto_pause") == 900)
 
 
 def _validate_aurora_instance(
@@ -4842,7 +4883,7 @@ def _aurora_cost_lines(
             "Aurora PostgreSQL Serverless v2 ACU-hours",
             "ACU-Hr",
             int(Decimal(str(scaling["min_capacity"])) * 730),
-            int(Decimal(str(scaling["max_capacity"])) * 730),
+            int(Decimal(str(scaling["max_capacity"])) * (744 if cluster_values.get("enable_http_endpoint") is True else 730)),
             Decimal(capacity_rate.unit_price_usd),
             capacity_rate,
         ),
@@ -4887,8 +4928,16 @@ def _aurora_cost_lines(
             secret_api_rate,
         ),
     )
+    if cluster_values.get("enable_http_endpoint") is True:
+        data_usage = usage.aurora_monthly_data_api_units
+        if data_usage is None:
+            raise PlanPricingError("Aurora Data API usage assumptions are incomplete")
+        data_rate = catalog.aurora_data_api_rate(region)
+        quantities += (("Aurora Data API billed request units", "API Calls", data_usage.minimum,
+                        data_usage.maximum, Decimal(data_rate.unit_price_usd), data_rate),)
     result: list[PlanCostLine] = []
     for description, unit, quantity, quantity_max, unit_price, rate in quantities:
+        low_quantity = 0 if description == "Aurora Data API billed request units" else quantity
         result.append(PlanCostLine(
             address=cluster_address,
             resource_type="aws_rds_cluster",
@@ -4898,13 +4947,13 @@ def _aurora_cost_lines(
             unit=unit,
             unit_price_usd=format(unit_price, "f"),
             monthly_cost_minor=int(
-                (unit_price * quantity * 100).quantize(Decimal(1), rounding=ROUND_FLOOR)
+                (unit_price * low_quantity * 100).quantize(Decimal(1), rounding=ROUND_FLOOR)
             ),
             monthly_cost_max_minor=int(
                 (unit_price * quantity_max * 100).quantize(Decimal(1), rounding=ROUND_CEILING)
             ),
             unit_price_low_usd=format(unit_price, "f"),
-            low_cost_quantity=quantity,
+            low_cost_quantity=low_quantity,
             catalog_sku=rate.sku,
             catalog_product_sha256=rate.product_digest,
             catalog_published_at=rate.published_at,

@@ -165,6 +165,8 @@ class RdsPricingUsageAssumptions(BaseModel):
     aurora_monthly_io_requests: MonthlyUsageRange | None = None
     aurora_monthly_backup_overage_gb_month: MonthlyUsageRange | None = None
     aurora_monthly_secret_api_requests: MonthlyUsageRange | None = None
+    # Data API is billed in 32 KiB request/response units, not simply SQL calls.
+    aurora_monthly_data_api_units: MonthlyUsageRange | None = None
     aurora_monthly_inter_az_transfer_gb: MonthlyUsageRange | None = None
     aurora_monthly_cross_region_transfer_gb: MonthlyUsageRange | None = None
     aurora_monthly_internet_egress_gb: MonthlyUsageRange | None = None
@@ -188,33 +190,26 @@ class RdsPricingUsageAssumptions(BaseModel):
             value is not None for value in aurora_fields
         ):
             raise ValueError("RDS backup or complete Aurora usage assumptions are required")
+        if self.aurora_monthly_data_api_units is not None and not all(
+            value is not None for value in aurora_fields
+        ):
+            raise ValueError("Data API usage requires complete Aurora usage assumptions")
         if (
             self.monthly_backup_storage_gb_month is not None
             and self.monthly_backup_storage_gb_month.maximum > 1_000_000_000
         ):
             raise ValueError("monthly RDS backup storage usage exceeds the supported bound")
-        if (
-            self.aurora_monthly_storage_gb_month is not None
-            and self.aurora_monthly_storage_gb_month.maximum > 1_000_000_000
-        ) or (
-            self.aurora_monthly_backup_overage_gb_month is not None
-            and self.aurora_monthly_backup_overage_gb_month.maximum > 1_000_000_000
-        ) or (
-            self.aurora_monthly_io_requests is not None
-            and self.aurora_monthly_io_requests.maximum > 1_000_000_000_000_000
-        ) or (
-            self.aurora_monthly_secret_api_requests is not None
-            and self.aurora_monthly_secret_api_requests.maximum > 1_000_000_000_000
-        ) or (
-            self.aurora_monthly_inter_az_transfer_gb is not None
-            and self.aurora_monthly_inter_az_transfer_gb.maximum > 1_000_000_000
-        ) or (
-            self.aurora_monthly_cross_region_transfer_gb is not None
-            and self.aurora_monthly_cross_region_transfer_gb.maximum > 1_000_000_000
-        ) or (
-            self.aurora_monthly_internet_egress_gb is not None
-            and self.aurora_monthly_internet_egress_gb.maximum > 1_000_000_000
-        ):
+        limits = (
+            (self.aurora_monthly_storage_gb_month, 1_000_000_000),
+            (self.aurora_monthly_data_api_units, 1_000_000_000_000),
+            (self.aurora_monthly_backup_overage_gb_month, 1_000_000_000),
+            (self.aurora_monthly_io_requests, 1_000_000_000_000_000),
+            (self.aurora_monthly_secret_api_requests, 1_000_000_000_000),
+            (self.aurora_monthly_inter_az_transfer_gb, 1_000_000_000),
+            (self.aurora_monthly_cross_region_transfer_gb, 1_000_000_000),
+            (self.aurora_monthly_internet_egress_gb, 1_000_000_000),
+        )
+        if any(value is not None and value.maximum > maximum for value, maximum in limits):
             raise ValueError("monthly Aurora usage exceeds the supported bound")
         return self
 
