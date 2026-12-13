@@ -5,6 +5,7 @@ from davdeploy.generated_plan_ownership import (
     PlanOwnershipError,
     PlanOwnershipScope,
     UntaggedResourceOwnershipRecord,
+    _untagged_relationship_is_bound,
     inject_trusted_ownership_tags,
 )
 
@@ -197,6 +198,25 @@ def test_lambda_child_logs_require_explicit_matching_owned_group_and_dependency(
         invalid = {"resource": {"aws_lambda_function": {"app": changed}, "aws_cloudwatch_log_group": {"runtime": group}}}
         with pytest.raises(PlanOwnershipError, match="child resources"):
             inject_trusted_ownership_tags(invalid, schema, scope())
+
+
+def test_untagged_relationships_require_exact_same_plan_parents():
+    resources = {"aws_s3_bucket": {"uploads": {}},
+                 "aws_iam_role": {"runtime": {"name": "app-role"}},
+                 "aws_lambda_function": {"api": {"function_name": "app-api"}},
+                 "aws_apigatewayv2_api": {"http": {}}}
+    cases = [
+        ("aws_s3_bucket_versioning", {"bucket": "${aws_s3_bucket.uploads.id}"}, "bucket", "other-bucket"),
+        ("aws_iam_role_policy", {"role": "app-role", "depends_on": ["aws_iam_role.runtime"]}, "role", "other-role"),
+        ("aws_apigatewayv2_integration", {"api_id": "${aws_apigatewayv2_api.http.id}",
+            "integration_uri": "${aws_lambda_function.api.invoke_arn}"}, "api_id", "${aws_apigatewayv2_api.other.id}"),
+        ("aws_lambda_permission", {"principal": "apigateway.amazonaws.com", "action": "lambda:InvokeFunction",
+            "function_name": "app-api", "depends_on": ["aws_lambda_function.api"],
+            "source_arn": "${aws_apigatewayv2_api.http.execution_arn}/*/*"}, "source_arn", "*"),
+    ]
+    for kind, arguments, field, invalid in cases:
+        assert _untagged_relationship_is_bound(resources, kind, arguments)
+        assert not _untagged_relationship_is_bound(resources, kind, {**arguments, field: invalid})
 
 
 @pytest.mark.parametrize(

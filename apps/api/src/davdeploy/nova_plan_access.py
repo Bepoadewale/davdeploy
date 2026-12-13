@@ -13,7 +13,7 @@ import json
 import re
 from dataclasses import dataclass
 
-from davdeploy.generated_deployment_contract import GeneratedDeploymentProposal
+from davdeploy.generated_deployment_contract import GeneratedDeploymentProposal, GeneratedResource
 
 PLAN_ROLE_ACCESS_POLICY_VERSION = "nova-plan-read-v1.4"
 
@@ -294,7 +294,7 @@ def _validate_trusted_plan_target(
         raise NovaPlanAccessError("proposal region does not match trusted region")
 
 
-def _validate_plan_log_group(resource: Any, proposal: GeneratedDeploymentProposal) -> None:
+def _validate_plan_log_group(resource: GeneratedResource, proposal: GeneratedDeploymentProposal) -> None:
     log_name = resource.arguments.get("name")
     allowed_names = {f"/aws/lambda/{item.arguments.get('function_name')}"
                      for item in proposal.resources if item.resource_type == "aws_lambda_function"

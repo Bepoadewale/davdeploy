@@ -9,10 +9,16 @@ import json
 import os
 import shutil
 import subprocess
+from copy import deepcopy
 from pathlib import Path
 
 from davdeploy.generated_deployment_contract import WorkloadRequirements
-from davdeploy.generated_plan_ownership import UNTAGGABLE_RESOURCE_TYPES_WITH_STATE_OWNERSHIP
+from davdeploy.generated_plan_ownership import (
+    UNTAGGABLE_RESOURCE_TYPES_WITH_STATE_OWNERSHIP,
+    PlanOwnershipError,
+    PlanOwnershipScope,
+    inject_trusted_ownership_tags,
+)
 from davdeploy.generated_provider_validation import validate_generated_proposal
 from davdeploy.generated_terraform_plan import GeneratedTerraformPlanRunner
 from davdeploy.nova_blueprints import BlueprintContext, BlueprintSelection, compile_blueprint
@@ -68,10 +74,21 @@ def validate_case(root: Path, memory: int, timeout: int, relational: bool, case:
         if not kind.startswith("aws_") or kind in UNTAGGABLE_RESOURCE_TYPES_WITH_STATE_OWNERSHIP:
             continue
         tags = schemas[kind]["block"].get("attributes", {}).get("tags", {})
-        if tags.get("type") != ["map", "string"] or not (tags.get("optional") or tags.get("required")):
+        if (tags.get("type") != ["map", "string"] or not (tags.get("optional") or tags.get("required"))
+                or tags.get("sensitive") is True):
             unowned.append(kind)
     if unowned:
         failures.append("no supported ownership mechanism: " + ", ".join(sorted(unowned)))
+    try:
+        inject_trusted_ownership_tags(
+            deepcopy(document), provider_document,
+            PlanOwnershipScope(organization_id="fixture-org", workspace_id="fixture-workspace",
+                               project_id="fixture-project", plan_id="fixture-plan", revision_id="fixture-revision"),
+            remote_state_id="12345678-1234-4234-8234-123456789012",
+            remote_state_scope_sha256="a" * 64, expected_remote_state_scope_sha256="a" * 64,
+        )
+    except PlanOwnershipError as error:
+        failures.append(f"ownership: {error}")
     try:
         subprocess.run(["terraform", "validate", "-no-color"], cwd=workspace, check=True, capture_output=True, text=True)
     except subprocess.CalledProcessError as error:

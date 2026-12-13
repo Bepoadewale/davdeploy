@@ -1434,7 +1434,7 @@ def _nova_terraform_tool_schema(context: dict[str, str], digest: str) -> dict[st
             "rationale": {
                 "type": "string",
                 "description": (
-                    "First field: name the matching required capability and this resource's role."
+                    "Name the matching required capability and resource role."
                 ),
             },
             "resource_id": {
@@ -1988,7 +1988,8 @@ _PLAN_ACCESS_GUIDANCE = {
         "aws_apigatewayv2_api, aws_apigatewayv2_authorizer, aws_apigatewayv2_deployment, "
         "aws_apigatewayv2_integration, aws_apigatewayv2_integration_response, "
         "aws_apigatewayv2_route, aws_apigatewayv2_route_response, aws_apigatewayv2_stage, "
-        "aws_db_instance, aws_db_subnet_group, aws_dynamodb_table, aws_iam_policy, "
+        "aws_cloudwatch_log_group (only a matching Lambda group), aws_db_instance, "
+        "aws_db_subnet_group, aws_dynamodb_table, aws_iam_policy, "
         "aws_iam_role, aws_iam_role_policy, aws_iam_role_policy_attachment, "
         "aws_lambda_event_source_mapping, aws_lambda_function, aws_lambda_permission, "
         "aws_rds_cluster, aws_rds_cluster_instance, aws_s3_bucket, aws_s3_bucket_acl, "
