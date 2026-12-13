@@ -165,8 +165,10 @@ class RdsPricingUsageAssumptions(BaseModel):
     aurora_monthly_io_requests: MonthlyUsageRange | None = None
     aurora_monthly_backup_overage_gb_month: MonthlyUsageRange | None = None
     aurora_monthly_secret_api_requests: MonthlyUsageRange | None = None
-    # Data API is billed in 32 KiB request/response units, not simply SQL calls.
-    aurora_monthly_data_api_units: MonthlyUsageRange | None = None
+    aurora_monthly_data_api_units: MonthlyUsageRange | None = Field(
+        default=None,
+        description="Monthly billable Data API request units, including 32 KB payload increments.",
+    )
     aurora_monthly_inter_az_transfer_gb: MonthlyUsageRange | None = None
     aurora_monthly_cross_region_transfer_gb: MonthlyUsageRange | None = None
     aurora_monthly_internet_egress_gb: MonthlyUsageRange | None = None

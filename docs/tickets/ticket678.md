@@ -40,6 +40,14 @@ The draft extends Aurora pricing to bound Data API request and payload units, Se
 and up to 31 days of Aurora capacity. It uses explicit customer usage assumptions and current
 regional price catalog data; [AWS describes these charges](https://aws.amazon.com/rds/aurora/pricing/).
 The new pricing path still requires CI and live catalog verification before approval.
+The existing serverless pricing gate also requires a planned, bounded-retention CloudWatch log
+group for the Lambda, but the current Nova plan-access profile does not support that resource.
+The blueprint and its plan/apply permissions must be extended together. CloudWatch's
+[`DescribeLogGroups` restrictions](https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_DescribeLogGroups.html)
+need particular care because tag conditions cannot scope that read.
+The existing exact-plan apply profile covers S3, SQS and DynamoDB only. It does not yet authorize
+the blueprint's Lambda, API Gateway, IAM, Aurora or VPC changes; those resources require a separately
+scoped apply profile and tests before any customer workload can be deployed.
 The composed relational proposal originally produced a 2,712-byte plan-role session policy,
 exceeding AWS Security Token Service's 2,048-byte inline policy limit. The draft now attempts a
 more compact equivalent with an unconditional explicit deny outside exact resource ARNs and a

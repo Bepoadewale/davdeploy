@@ -8,6 +8,7 @@ on:
       - 'apps/api/src/davdeploy/generated_plan_policy.py'
       - 'apps/api/src/davdeploy/generated_plan_pricing.py'
       - 'apps/api/src/davdeploy/domain.py'
+      - 'contracts/openapi-v1.json'
       - 'apps/api/src/davdeploy/nova_blueprints.py'
       - 'apps/api/src/davdeploy/nova_blueprint_selection.py'
       - 'apps/api/src/davdeploy/nova_source_artifact.py'
@@ -63,3 +64,6 @@ jobs:
       - name: Check Python lint and complexity ratchet
         if: ${{ !cancelled() }}
         run: make lint
+      - name: Check API contract
+        if: ${{ !cancelled() }}
+        run: make openapi-check

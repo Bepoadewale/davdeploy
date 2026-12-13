@@ -28,6 +28,7 @@ None. No AWS resource was created by this release candidate so far.
 - Draft-contract run [48728553926](https://github.com/Bepoadewale/davdeploy/actions/runs/48728553926) passed the focused tests and all five synthetic provider-schema and Terraform validation cases on commit `ef4591d1`. It failed the complexity ratchet for the resource renderer. The Linux provider checksum was added after the previous fixture run exposed an incomplete cross-platform lock.
 - Draft-contract run [48729939352](https://github.com/Bepoadewale/davdeploy/actions/runs/48729939352) passed its focused tests, five Terraform fixture validations, Ruff and the complexity ratchet on commit `cdc55d8a`. These checks use synthetic plans and do not establish hosted readiness.
 - Draft-contract run [48730321994](https://github.com/Bepoadewale/davdeploy/actions/runs/48730321994) passed those checks on commit `485dec66`, including tenant/environment-specific blueprint names.
+- Draft-contract run [49154329273](https://github.com/Bepoadewale/davdeploy/actions/runs/49154329273) passed 1,154 focused tests, five Terraform and provider-schema fixtures, Ruff and the complexity ratchet on commit `f3d3cb9b`. The composed relational blueprint has not yet produced a real saved plan; source-artifact integration, log-group support and hosted verification remain open.
 
 ## Observed result
 
