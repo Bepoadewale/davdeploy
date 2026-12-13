@@ -3779,6 +3779,15 @@ def test_lambda_and_http_api_use_regional_prices_and_explicit_usage_ranges():
     )
 
 
+@pytest.mark.parametrize("snap_start", [[], [{"apply_on": "None"}]])
+def test_lambda_pricing_accepts_pinned_provider_single_block_shapes(snap_start):
+    result, _ = evaluate(
+        serverless_plan(lambda_overrides={"ephemeral_storage": [{"size": 512}], "snap_start": snap_start}),
+        serverless_usage_assumptions=serverless_usage(), catalog_client=FakeServerlessPriceList(),
+    )
+    assert result.status == PlanPricingStatus.COMPLETE
+
+
 @pytest.mark.parametrize(
     ("overrides", "unknown_key", "expected"),
     [

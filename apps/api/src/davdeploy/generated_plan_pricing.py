@@ -5059,10 +5059,12 @@ def _validate_lambda_function(
     if isinstance(memory, bool) or not isinstance(memory, int) or not 128 <= memory <= 10_240:
         return "lambda_memory_unpriced", "Lambda memory must be explicitly bounded from 128 to 10,240 MB."
     ephemeral = values.get("ephemeral_storage")
+    if isinstance(ephemeral, list) and len(ephemeral) == 1:
+        ephemeral = ephemeral[0]
     size = ephemeral.get("size") if isinstance(ephemeral, dict) else None
     if isinstance(size, bool) or size != 512:
         return "lambda_ephemeral_storage_unpriced", "Only the default 512 MB Lambda ephemeral storage is priced."
-    if values.get("snap_start") not in (None, {"apply_on": "None"}):
+    if values.get("snap_start") not in (None, [], {"apply_on": "None"}, [{"apply_on": "None"}]):
         return "lambda_snap_start_unpriced", "Lambda SnapStart lifecycle storage and restore charges are not priced."
     vpc = values.get("vpc_config")
     if isinstance(vpc, list) and vpc:

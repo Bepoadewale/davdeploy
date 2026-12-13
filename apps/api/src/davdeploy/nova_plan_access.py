@@ -122,6 +122,7 @@ SUPPORTED_PLAN_RESOURCE_TYPES = frozenset(
         "aws_apigatewayv2_route_response",
         "aws_apigatewayv2_stage",
         "aws_dynamodb_table",
+        "aws_cloudwatch_log_group",
         "aws_iam_policy",
         "aws_iam_role",
         "aws_iam_role_policy",
@@ -293,6 +294,16 @@ def _validate_trusted_plan_target(
         raise NovaPlanAccessError("proposal region does not match trusted region")
 
 
+def _validate_plan_log_group(resource: Any, proposal: GeneratedDeploymentProposal) -> None:
+    log_name = resource.arguments.get("name")
+    allowed_names = {f"/aws/lambda/{item.arguments.get('function_name')}"
+                     for item in proposal.resources if item.resource_type == "aws_lambda_function"
+                     and isinstance(item.arguments.get("function_name"), str)}
+    if not isinstance(log_name, str) or log_name not in allowed_names:
+        raise NovaPlanAccessError("resource name cannot be safely scoped",
+                                  resource_type=resource.resource_type, argument_field="name")
+
+
 def build_nova_plan_access_policy(
     proposal: GeneratedDeploymentProposal,
     *,
@@ -378,7 +389,9 @@ def build_nova_plan_access_policy(
         scoped_before = {service: set(values) for service, values in resources_by_service.items()}
         try:
             kind = resource.resource_type
-            if kind == "aws_db_subnet_group":
+            if kind == "aws_cloudwatch_log_group":
+                _validate_plan_log_group(resource, proposal)
+            elif kind == "aws_db_subnet_group":
                 name_value = resource.arguments.get("name")
 
                 def exact_subnet_group_name(candidate: object) -> str | None:

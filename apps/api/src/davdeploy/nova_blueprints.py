@@ -103,7 +103,7 @@ def _runtime_policy(context: BlueprintContext, name: str, bucket: str, relationa
                 if relational else
                 {"Effect": "Allow", "Action": ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem"], "Resource": table})
     return json.dumps({"Version": "2012-10-17", "Statement": [
-        {"Effect": "Allow", "Action": ["logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutLogEvents"], "Resource": logs},
+        {"Effect": "Allow", "Action": ["logs:CreateLogStream", "logs:PutLogEvents"], "Resource": logs},
         {"Effect": "Allow", "Action": ["s3:ListBucket"], "Resource": f"arn:aws:s3:::{bucket}"},
         {"Effect": "Allow", "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], "Resource": f"arn:aws:s3:::{bucket}/*"},
         database,
@@ -174,6 +174,9 @@ def _compute_resources(context: BlueprintContext, selection: BlueprintSelection,
     else:
         variables["DYNAMODB_TABLE_NAME"] = f"{name}-table"
     return [
+        _resource("runtime-logs", "aws_cloudwatch_log_group", {
+            "name": f"/aws/lambda/{name}-api", "retention_in_days": 30, "log_group_class": "STANDARD",
+        }),
         _resource("runtime-role", "aws_iam_role", {"name": role_name, "assume_role_policy": trust}, outputs=[_output("name", "resource_name"), _output("arn", "aws_arn")]),
         _resource("runtime-policy", "aws_iam_role_policy", {
             "name": f"{name}-runtime", "role": _ref("runtime-role", "name", "resource_name"),
@@ -187,9 +190,10 @@ def _compute_resources(context: BlueprintContext, selection: BlueprintSelection,
             "filename": "customer-lambda.zip", "source_code_hash": source_hash,
             "runtime": "python3.12", "handler": "index.handler", "package_type": "Zip",
             "memory_size": selection.memory_mb, "timeout": selection.timeout_seconds,
-            "architectures": ["x86_64"],
+            "architectures": ["x86_64"], "publish": False, "ephemeral_storage": [{"size": 512}],
+            "logging_config": [{"log_format": "Text", "log_group": f"/aws/lambda/{name}-api"}],
             "environment": [{"variables": variables}],
-        }, depends_on=("runtime-role", "runtime-policy", "uploads", "records", "queue",
+        }, depends_on=("runtime-logs", "runtime-role", "runtime-policy", "uploads", "records", "queue",
                        *(("database-secret-access", "database-writer") if relational else ())),
             outputs=(_output("arn", "aws_arn"), _output("invoke_arn", "aws_arn"))),
         _resource("queue-consumer", "aws_lambda_event_source_mapping", {

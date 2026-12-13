@@ -179,6 +179,26 @@ def test_resources_with_unverified_child_tag_propagation_are_rejected(resource_t
         inject_trusted_ownership_tags(generated, provider_schema(), scope())
 
 
+def test_lambda_child_logs_require_explicit_matching_owned_group_and_dependency():
+    schema = provider_schema()
+    schemas = schema["provider_schemas"]["registry.terraform.io/hashicorp/aws"]["resource_schemas"]
+    for kind in ("aws_lambda_function", "aws_cloudwatch_log_group"):
+        schemas[kind] = {"block": {"attributes": {"tags": {"type": ["map", "string"], "optional": True}}}}
+    function = {"function_name": "app-api", "publish": False,
+                "logging_config": [{"log_format": "Text", "log_group": "/aws/lambda/app-api"}],
+                "depends_on": ["aws_cloudwatch_log_group.runtime"]}
+    group = {"name": "/aws/lambda/app-api", "retention_in_days": 30}
+    generated = {"resource": {"aws_lambda_function": {"app": function}, "aws_cloudwatch_log_group": {"runtime": group}}}
+    inject_trusted_ownership_tags(generated, schema, scope())
+    assert function["tags"] == scope().tags()
+    assert group["tags"] == scope().tags()
+    for key, value in (("publish", True), ("depends_on", []), ("vpc_config", [{"subnet_ids": ["subnet-1"]}])):
+        changed = {**function, key: value}
+        invalid = {"resource": {"aws_lambda_function": {"app": changed}, "aws_cloudwatch_log_group": {"runtime": group}}}
+        with pytest.raises(PlanOwnershipError, match="child resources"):
+            inject_trusted_ownership_tags(invalid, schema, scope())
+
+
 @pytest.mark.parametrize(
     "field, value",
     [

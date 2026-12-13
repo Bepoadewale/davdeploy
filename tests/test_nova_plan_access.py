@@ -649,6 +649,17 @@ def test_ordinary_role_policy_cannot_use_an_arn_as_its_role_name():
         build_nova_plan_access_policy(proposal(role, policy), account_id=ACCOUNT_ID, region=REGION)
 
 
+def test_new_lambda_log_group_adds_no_aws_log_read_permissions():
+    function = resource("function", "aws_lambda_function", {"function_name": "app-api"})
+    logs = resource("logs", "aws_cloudwatch_log_group", {"name": "/aws/lambda/app-api"})
+    policy = build_nova_plan_access_policy(proposal(function, logs), account_id=ACCOUNT_ID, region=REGION)
+    assert not any("logs:" in action for item in policy.document["Statement"]
+                   for action in item.get("Action", []) if isinstance(action, str))
+    other = resource("logs", "aws_cloudwatch_log_group", {"name": "/aws/lambda/other"})
+    with pytest.raises(NovaPlanAccessError):
+        build_nova_plan_access_policy(proposal(function, other), account_id=ACCOUNT_ID, region=REGION)
+
+
 def test_iam_role_path_feedback_targets_referenced_role_before_attachment_order():
     attachment = resource(
         "policy-attachment",

@@ -35,7 +35,7 @@ def test_blueprint_compiles_complete_graph_with_scoped_access(memory, timeout):
     assert set(resources) == {
         "uploads", "uploads-block", "uploads-encryption", "uploads-owner", "uploads-transport", "uploads-versioning",
         "records", "dead-letter", "queue",
-        "runtime-role", "runtime-policy", "api-function", "queue-consumer", "http-api",
+        "runtime-logs", "runtime-role", "runtime-policy", "api-function", "queue-consumer", "http-api",
         "integration", "route", "stage", "api-permission",
     }
     function = resources["api-function"]

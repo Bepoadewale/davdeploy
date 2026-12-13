@@ -12,6 +12,7 @@ import subprocess
 from pathlib import Path
 
 from davdeploy.generated_deployment_contract import WorkloadRequirements
+from davdeploy.generated_plan_ownership import UNTAGGABLE_RESOURCE_TYPES_WITH_STATE_OWNERSHIP
 from davdeploy.generated_provider_validation import validate_generated_proposal
 from davdeploy.generated_terraform_plan import GeneratedTerraformPlanRunner
 from davdeploy.nova_blueprints import BlueprintContext, BlueprintSelection, compile_blueprint
@@ -56,10 +57,21 @@ def validate_case(root: Path, memory: int, timeout: int, relational: bool, case:
         ["terraform", "providers", "schema", "-json"], cwd=workspace,
         check=True, capture_output=True, text=True,
     )
+    provider_document = json.loads(schema.stdout)
     try:
-        validate_generated_proposal(proposal, json.loads(schema.stdout), expected_account_id=account, region=region)
+        validate_generated_proposal(proposal, provider_document, expected_account_id=account, region=region)
     except ValueError as error:
         failures.append(f"provider schema: {error}")
+    schemas = provider_document["provider_schemas"]["registry.terraform.io/hashicorp/aws"]["resource_schemas"]
+    unowned = []
+    for kind in document["resource"]:
+        if not kind.startswith("aws_") or kind in UNTAGGABLE_RESOURCE_TYPES_WITH_STATE_OWNERSHIP:
+            continue
+        tags = schemas[kind]["block"].get("attributes", {}).get("tags", {})
+        if tags.get("type") != ["map", "string"] or not (tags.get("optional") or tags.get("required")):
+            unowned.append(kind)
+    if unowned:
+        failures.append("no supported ownership mechanism: " + ", ".join(sorted(unowned)))
     try:
         subprocess.run(["terraform", "validate", "-no-color"], cwd=workspace, check=True, capture_output=True, text=True)
     except subprocess.CalledProcessError as error:
