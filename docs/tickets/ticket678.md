@@ -81,6 +81,11 @@ verified source commit are still required; infrastructure alone cannot create th
 behavior. The artifact reader now rejects a ZIP without one bounded, syntactically
 valid `index.py` defining a top-level `handler`. This is only a packaging check,
 not proof of runtime behavior or compatibility with the requested operations.
+The original submitted request also names `backup_recovery`; the blueprint currently
+rejects that capability rather than silently dropping it. Seven-day database backups
+and bucket versioning alone do not prove its requested recovery requirements. The
+capability and its actual recovery objectives need a typed, verified mapping and
+recovery evidence before this request can pass the blueprint gate.
 
 ## Work planned for the PR
 

@@ -108,6 +108,16 @@ def test_blueprint_rejects_unsupported_workloads():
         compile_blueprint(selection, unsupported)
 
 
+def test_original_customer_recovery_requirement_is_not_silently_discarded():
+    selection = BlueprintSelection(blueprint="serverless-api-postgres-async-v1", rationale="x")
+    original_request = replace(context(), required_capabilities=(
+        "backup_recovery", "file_storage", "jobs", "relational_data",
+    ))
+    # Automatic backup settings alone do not establish the requested recovery behavior.
+    with pytest.raises(ValueError, match="not supported"):
+        compile_blueprint(selection, original_request)
+
+
 def test_postgres_blueprint_preserves_relational_secret_and_network_bindings():
     from davdeploy.generated_deployment_contract import terraform_resource_blocks
 
