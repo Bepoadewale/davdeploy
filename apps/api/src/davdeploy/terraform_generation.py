@@ -1434,7 +1434,7 @@ def _nova_terraform_tool_schema(context: dict[str, str], digest: str) -> dict[st
             "rationale": {
                 "type": "string",
                 "description": (
-                    "Name the matching required capability and resource role."
+                    "First field: name required capability and resource role."
                 ),
             },
             "resource_id": {

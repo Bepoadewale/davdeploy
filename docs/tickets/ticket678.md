@@ -40,10 +40,10 @@ The draft extends Aurora pricing to bound Data API request and payload units, Se
 and up to 31 days of Aurora capacity. It uses explicit customer usage assumptions and current
 regional price catalog data; [AWS describes these charges](https://aws.amazon.com/rds/aurora/pricing/).
 The new pricing path still requires CI and live catalog verification before approval.
-The existing serverless pricing gate also requires a planned, bounded-retention CloudWatch log
-group for the Lambda, but the current Nova plan-access profile does not support that resource.
-The blueprint and its plan/apply permissions must be extended together. CloudWatch's
-[`DescribeLogGroups` restrictions](https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_DescribeLogGroups.html)
+The blueprint now declares a bounded-retention CloudWatch log group and proves it belongs to
+the same Lambda. The plan profile adds no CloudWatch read access, so an existing log group
+requiring refresh remains unsupported. Apply permission still needs a reviewed extension;
+CloudWatch's [`DescribeLogGroups` restrictions](https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_DescribeLogGroups.html)
 need particular care because tag conditions cannot scope that read.
 The existing exact-plan apply profile covers S3, SQS and DynamoDB only. It does not yet authorize
 the blueprint's Lambda, API Gateway, IAM, Aurora or VPC changes; those resources require a separately

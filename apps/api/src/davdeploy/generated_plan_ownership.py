@@ -191,6 +191,21 @@ def _has_unproven_child_ownership(kind: str, resources: dict[str, Any], instance
     ))
 
 
+def _validate_untagged_state(resource_type: str, remote_state_id: str | None,
+                             state_scope: str | None, expected_scope: str | None) -> None:
+    if remote_state_id is None or state_scope is None or state_scope != expected_scope:
+        raise PlanOwnershipError(
+            f"AWS resource type {resource_type} has no safely writable ownership tags or verified remote state"
+        )
+    try:
+        if str(UUID(remote_state_id)) != remote_state_id.lower():
+            raise ValueError
+    except (AttributeError, TypeError, ValueError):
+        raise PlanOwnershipError("trusted remote-state identity is invalid") from None
+    if not re.fullmatch(r"[a-f0-9]{64}", state_scope):
+        raise PlanOwnershipError("trusted remote-state scope is invalid")
+
+
 def inject_trusted_ownership_tags(
     configuration: dict[str, Any],
     provider_schema_document: dict[str, Any],
@@ -247,21 +262,8 @@ def inject_trusted_ownership_tags(
                 raise PlanOwnershipError(
                     f"AWS resource type {resource_type} has no supported ownership mechanism"
                 )
-            if (
-                remote_state_id is None
-                or remote_state_scope_sha256 is None
-                or remote_state_scope_sha256 != expected_remote_state_scope_sha256
-            ):
-                raise PlanOwnershipError(
-                    f"AWS resource type {resource_type} has no safely writable ownership tags or verified remote state"
-                )
-            try:
-                if str(UUID(remote_state_id)) != remote_state_id.lower():
-                    raise ValueError
-            except (AttributeError, TypeError, ValueError):
-                raise PlanOwnershipError("trusted remote-state identity is invalid") from None
-            if not re.fullmatch(r"[a-f0-9]{64}", remote_state_scope_sha256):
-                raise PlanOwnershipError("trusted remote-state scope is invalid")
+            _validate_untagged_state(resource_type, remote_state_id, remote_state_scope_sha256,
+                                     expected_remote_state_scope_sha256)
             for instance_name, arguments in instances.items():
                 if not isinstance(instance_name, str) or not isinstance(arguments, dict):
                     raise PlanOwnershipError("generated AWS resource configuration is malformed")
