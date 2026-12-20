@@ -98,7 +98,8 @@ resource "aws_rds_cluster" "control_plane" {
   deletion_protection             = var.database_deletion_protection
   skip_final_snapshot             = false
   final_snapshot_identifier       = "${local.name}-final"
-  apply_immediately               = false
+  # The new cluster parameter group requires a reboot before its settings take effect.
+  apply_immediately               = true
   enabled_cloudwatch_logs_exports = ["postgresql"]
 
   serverlessv2_scaling_configuration {

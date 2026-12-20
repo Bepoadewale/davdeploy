@@ -308,6 +308,27 @@ def test_serverless_stack_pins_an_orderable_aurora_postgresql_version():
     assert 'default     = "16.6"' not in variables
 
 
+def test_serverless_database_terminates_idle_sessions_after_fifteen_minutes():
+    terraform = (
+        ROOT / "infrastructure/terraform/serverless-control-plane/main.tf"
+    ).read_text()
+    parameter_group = terraform.split(
+        'resource "aws_rds_cluster_parameter_group" "control_plane"', 1
+    )[1].split('resource "aws_security_group" "database"', 1)[0]
+    cluster = terraform.split(
+        'resource "aws_rds_cluster" "control_plane"', 1
+    )[1].split('resource "aws_rds_cluster_instance" "control_plane"', 1)[0]
+
+    assert 'name         = "idle_session_timeout"' in parameter_group
+    assert 'value        = "900000"' in parameter_group
+    assert "apply_method = \"immediate\"" in parameter_group
+    assert (
+        "db_cluster_parameter_group_name = aws_rds_cluster_parameter_group.control_plane.name"
+        in cluster
+    )
+    assert "apply_immediately               = true" in cluster
+
+
 def test_serverless_stack_selects_the_implemented_bedrock_gateway():
     terraform = (ROOT / "infrastructure/terraform/serverless-control-plane/main.tf").read_text()
     assert 'DAVDEPLOY_MODEL_PROVIDER="bedrock"' in terraform.replace(" ", "")

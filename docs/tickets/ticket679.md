@@ -5,7 +5,7 @@ Branch: `fix/aurora-idle-session-679`
 
 ## Problem / goal
 
-Allow the production Aurora Serverless v2 control-plane cluster to reach zero capacity when any client leaves a database session idle. Configure PostgreSQL `idle_session_timeout` to 15 minutes at the cluster level.
+Allow the production Aurora Serverless v2 control-plane cluster to reach zero capacity after eligible idle database sessions are closed. Configure PostgreSQL `idle_session_timeout` to 15 minutes at the cluster level.
 
 ## Current repo state
 
@@ -22,6 +22,8 @@ Allow the production Aurora Serverless v2 control-plane cluster to reach zero ca
 - Add an Aurora PostgreSQL cluster parameter group whose family follows the configured engine major version.
 - Set `idle_session_timeout` to `900000` milliseconds with immediate parameter application.
 - Attach the parameter group to the serverless control-plane cluster.
+- Grant the GitHub Terraform apply role only the create and modify actions for DavDeploy Aurora cluster parameter groups.
+- Apply the cluster parameter-group association immediately so RDS reboots the writer and the setting takes effect without waiting for the maintenance window.
 - Record exact GitHub CI validation and any unverified deployment behavior.
 
 ## Acceptance criteria
@@ -29,18 +31,21 @@ Allow the production Aurora Serverless v2 control-plane cluster to reach zero ca
 - [x] The parameter group family follows the configured Aurora PostgreSQL major version.
 - [x] The cluster parameter group sets `idle_session_timeout` to 900000 ms.
 - [x] The auto-pausing control-plane cluster is associated with that parameter group.
-- [x] GitHub CI validates the Terraform change.
-- [x] No AWS apply or customer workload run occurs in this PR.
+- [x] The Terraform apply role receives no parameter-group delete permission and is scoped to `cluster-pg:davdeploy-aurora-postgresql*`.
+- [x] The cluster applies the association immediately; AWS requires a writer reboot before a new cluster parameter group takes effect.
+- [ ] GitHub CI validates the updated Terraform and permission scope.
+- [ ] The operations-bootstrap IAM policy is deployed before the serverless control-plane apply.
+- [ ] The protected serverless plan/apply completes and the effective database parameter is verified.
 
 ## Acceptance status
 
-Met. All acceptance criteria are satisfied. The Terraform implementation is complete, and the required GitHub CI run passed.
+Implementation is ready for CI. Deployment and runtime verification remain open.
 
 ## Tests / validation performed
 
 - No local tests run, per the project owner's instruction to use hosted CI instead.
 - `git diff --check` — passed.
-- GitHub Actions run [47656978677](https://github.com/Bepoadewale/davdeploy/actions/runs/47656978677) — all eight jobs passed, including Terraform/OpenTofu validation and formatting, TFLint, Checkov, repository tests, and documentation conventions.
+- The earlier Terraform-only change passed GitHub Actions run [47656978677](https://github.com/Bepoadewale/davdeploy/actions/runs/47656978677). This run does not validate the added apply-role permission or immediate-apply behavior.
 
 ## Evidence files produced
 
@@ -48,8 +53,8 @@ Met. All acceptance criteria are satisfied. The Terraform implementation is comp
 
 ## Boundaries
 
-The timeout only applies to idle sessions that are not inside an open transaction. This PR changes Terraform source only and does not deploy the parameter group or prove live scale-to-zero behavior.
+Associating the new parameter group requires an RDS writer reboot and may briefly interrupt API requests. The timeout applies to idle sessions outside an open transaction; it does not by itself prove that all connection sources stop activity or that the cluster reaches zero capacity.
 
 ## Follow-up work
 
-After merge, deploy through the protected Terraform plan/apply workflow and confirm the effective cluster parameter and serverless auto-pause behavior.
+After merge, apply the operations-bootstrap policy first, then deploy through the protected Terraform plan/apply workflow. Confirm the cluster members are in sync, read the effective database parameter, and observe serverless capacity and connection counts for auto-pause behavior.

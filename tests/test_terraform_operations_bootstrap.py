@@ -203,6 +203,19 @@ def test_apply_role_can_provision_only_the_nova_state_bucket_and_owned_key_alias
     assert 'values   = ["nova-terraform-state"]' in key
 
 
+def test_apply_role_can_manage_only_davdeploy_aurora_cluster_parameter_groups() -> None:
+    source = bootstrap_source()
+    statement = source.split('sid    = "DavDeployClusterParameterGroups"', 1)[1].split(
+        "statement {", 1
+    )[0]
+
+    assert '"rds:CreateDBClusterParameterGroup"' in statement
+    assert '"rds:ModifyDBClusterParameterGroup"' in statement
+    assert 'cluster-pg:davdeploy-aurora-postgresql*' in statement
+    assert '"rds:DeleteDBClusterParameterGroup"' not in statement
+    assert 'resources = ["*"]' not in statement
+
+
 def test_plan_workflow_uses_one_production_cognito_domain() -> None:
     workflow = (ROOT / ".github" / "workflows" / "terraform-plan.yml").read_text(
         encoding="utf-8"
