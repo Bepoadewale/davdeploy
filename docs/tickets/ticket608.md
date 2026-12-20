@@ -93,10 +93,15 @@ formally documented completion of the existing Nova goal.
 - GitHub Actions run `46475781020` passed all seven checks on the original
   documentation revision: `docs-conventions`, `python`, `secrets`, `policy`,
   `cloud-contracts`, `supply-chain`, and `local-e2e`.
+- After merging current `main` into the PR branch, run `50629925645` passed the
+  Python, secrets, policy, cloud-contracts, supply-chain, Terraform security,
+  and local end-to-end jobs. Its `docs-conventions` job correctly rejected the
+  PR because the description lacked the new verification-report section.
+- The PR description now includes the required commands/outcomes, CI log links,
+  and unverified-behavior sections. The next PR commit reruns the report check.
 - The Codex review comment records no findings for the documentation revision.
-- No application tests, Terraform operations, or AWS calls were run for this
-  docs-only change. The rebased branch must pass its current required checks
-  before merge.
+- No local test suite, application behavior, Terraform apply, AWS calls, or
+  customer workload was run for this docs-only change.
 
 ## Evidence files produced
 
