@@ -17,7 +17,7 @@ The API, migration, and worker shared one 70-variable environment map. Terraform
 - AWS Lambda environment variable size limit: 4 KB per function.
 - Runtime environment reads in `apps/api/src/davdeploy/db.py` and other feature modules.
 
-## Work completed
+## Work planned for the PR
 
 - Removed the unused `DAVDEPLOY_ENABLE_NOVA_MODEL` Lambda setting.
 - Added Resend, SES, and hosted-certification settings only when their features are configured.

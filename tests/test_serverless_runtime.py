@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -420,10 +421,7 @@ def test_serverless_stack_authorizes_only_the_selected_nova_model_family():
     terraform = (ROOT / "infrastructure/terraform/serverless-control-plane/main.tf").read_text()
     assert "foundation-model/amazon.nova-2-lite-v1:0" in terraform
     assert "inference-profile/${var.nova_model_id}" in terraform
-    assert (
-        "DAVDEPLOY_BEDROCK_MODEL_ID                           = var.nova_model_id"
-        in terraform
-    )
+    assert re.search(r"DAVDEPLOY_BEDROCK_MODEL_ID\s*=\s*var\.nova_model_id", terraform)
     assert "DAVDEPLOY_ENABLE_NOVA_MODEL" not in terraform
     assert "foundation-model/*" not in terraform
     variables = (
