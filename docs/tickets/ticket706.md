@@ -30,11 +30,11 @@ PR #704 reduced Lambda environment maps and PR #705 fixed the apply role's worke
 - [x] Worker event source mapping is Enabled.
 - [x] Aurora is available with `idle_session_timeout=900000` applied dynamically.
 - [x] Protected apply completed with zero additions, nine updates, zero destructions, and successful migration verification.
-- [ ] Required GitHub Actions checks pass.
+- [x] Required GitHub Actions checks pass.
 
 ## Acceptance status
 
-Operational deployment and read-only verification are complete. This PR only records evidence; customer workload acceptance was not run.
+Operational deployment, read-only verification, and all eight required GitHub Actions checks are complete. This PR only records evidence; customer workload acceptance was not run.
 
 ## Tests / validation performed
 
@@ -42,6 +42,7 @@ Operational deployment and read-only verification are complete. This PR only rec
 - `terraform -chdir=infrastructure/terraform/terraform-operations-bootstrap fmt -check` — passed.
 - `gh run watch 50622388354 --interval 120 --exit-status --compact` — protected plan passed.
 - `gh run watch 50622887362 --interval 120 --exit-status --compact` — protected apply passed, including migration verification.
+- `gh pr checks 706 --watch --interval 120` — all eight required GitHub Actions checks passed.
 - AWS read-only CLI checks — confirmed Lambda byte counts and states, worker mapping Enabled, Aurora available, and idle timeout `900000`.
 - Local test suites were not run; GitHub CI will validate this documentation PR.
 
