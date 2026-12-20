@@ -420,10 +420,11 @@ def test_serverless_stack_authorizes_only_the_selected_nova_model_family():
     terraform = (ROOT / "infrastructure/terraform/serverless-control-plane/main.tf").read_text()
     assert "foundation-model/amazon.nova-2-lite-v1:0" in terraform
     assert "inference-profile/${var.nova_model_id}" in terraform
-    nova_setting = next(
-        line for line in terraform.splitlines() if "DAVDEPLOY_ENABLE_NOVA_MODEL" in line
+    assert (
+        "DAVDEPLOY_BEDROCK_MODEL_ID                           = var.nova_model_id"
+        in terraform
     )
-    assert '"true"' in nova_setting
+    assert "DAVDEPLOY_ENABLE_NOVA_MODEL" not in terraform
     assert "foundation-model/*" not in terraform
     variables = (
         ROOT / "infrastructure/terraform/serverless-control-plane/variables.tf"
@@ -445,6 +446,20 @@ def test_hosted_serverless_certification_is_off_and_workspace_allowlisted_by_def
     assert 'variable "serverless_certification_workspace_ids"' in variables
     assert "default     = false" in variables
     assert "default     = []" in variables
+
+
+def test_lambda_environments_leave_room_for_aws_size_limit():
+    terraform = (ROOT / "infrastructure/terraform/serverless-control-plane/main.tf").read_text()
+    runtime_environment = terraform.split(
+        "  runtime_environment = merge(", 1
+    )[1].split("  runtime_environment_size_bytes", 1)[0]
+
+    assert 'var.resend_invitation_parameter_name != "" ? {' in runtime_environment
+    assert "var.enable_serverless_api_hosted_certification ? {" in runtime_environment
+    assert 'DAVDEPLOY_ENABLE_NOVA_MODEL' not in runtime_environment
+    assert 'condition     = local.runtime_environment_size_bytes <= 4000' in terraform
+    assert 'DAVDEPLOY_SES_FROM_ADDRESS = var.ses_from_address' in runtime_environment
+    assert 'variables = local.migration_environment' in terraform
 
 
 def test_terraform_plan_workflow_passes_disabled_certification_defaults():
