@@ -2077,7 +2077,7 @@
     },
     "/api/v1/auth/local-login": {
       "post": {
-        "description": "Local fixture only. Production uses a trusted external OIDC issuer.",
+        "description": "Local fixture only, and only when DAVDEPLOY_LOCAL_FIXTURE_AUTH=true outside hosted mode.\n\nProduction uses a trusted external OIDC issuer.",
         "operationId": "local_login_api_v1_auth_local_login_post",
         "requestBody": {
           "content": {
@@ -6257,6 +6257,44 @@
           }
         },
         "summary": "Usage Summary"
+      }
+    },
+    "/api/v1/usage/model-generations": {
+      "get": {
+        "description": "Nova Terraform generation runs, success rate and cost per prompt version.\n\nCost includes failed attempts and failed runs. It is an estimate from\nconfigured per-token prices, not an AWS bill.",
+        "operationId": "model_generation_report_api_v1_usage_model_generations_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": true,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Model Generation Report"
       }
     },
     "/api/v1/workspace/invitations": {

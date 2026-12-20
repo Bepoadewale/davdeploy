@@ -1,14 +1,16 @@
 PYTHON ?= python3.12
+UV ?= uv
 VENV := .venv
 PY := $(VENV)/bin/python
 export PYTHONPATH := apps/api/src
 
-.PHONY: help install lint test config-check bootstrap-local smoke local-load-smoke seed-demo-data demo demo-simple demo-complex demo-day2 demo-degraded demo-failure demo-readiness-failure trace-check api-contract openapi-check openapi-update customer-plan-e2e customer-plan-persistence local-proof verify clean-local compose-logs opa-test terraform-validate kubernetes-render mcp-local validate-environment admin-diagnostics customer-aws-connection-plan customer-aws-connection-apply customer-aws-connection-destroy customer-aws-template-host-plan customer-aws-template-host-apply customer-aws-template-host-destroy pilot-guardrails-plan pilot-cloud-plan pilot-cloud-apply pilot-cloud-push-image pilot-cloud-bootstrap-runtime pilot-cloud-smoke pilot-cloud-validate pilot-cloud-destroy
+.PHONY: help install audit lint test config-check bootstrap-local smoke local-load-smoke seed-demo-data demo demo-simple demo-complex demo-day2 demo-degraded demo-failure demo-readiness-failure trace-check api-contract openapi-check openapi-update customer-plan-e2e customer-plan-persistence local-proof verify clean-local compose-logs opa-test terraform-validate kubernetes-render mcp-local validate-environment admin-diagnostics customer-aws-connection-plan customer-aws-connection-apply customer-aws-connection-destroy customer-aws-template-host-plan customer-aws-template-host-apply customer-aws-template-host-destroy pilot-guardrails-plan pilot-cloud-plan pilot-cloud-apply pilot-cloud-push-image pilot-cloud-bootstrap-runtime pilot-cloud-smoke pilot-cloud-validate pilot-cloud-destroy
 
 help:
 	@echo "davdeploy local commands"
 	@echo ""
-	@echo "  make install                 Create .venv and install dev dependencies"
+	@echo "  make install                 Create .venv from uv.lock (exact, hash-checked versions)"
+	@echo "  make audit                   Check the locked dependencies for known vulnerabilities"
 	@echo "  make bootstrap-local         Build/start local API, worker, Postgres, OPA, Prometheus, Grafana, Tempo"
 	@echo "  make smoke                   Check local service readiness"
 	@echo "  make seed-demo-data          Seed realistic local developer/admin demo records"
@@ -23,13 +25,20 @@ help:
 	@echo "Cloud-safety boundary: normal local targets never run Terraform apply, create AWS workload resources, write GitHub PRs, or deploy Kubernetes/GitOps."
 
 install:
-	command -v $(PYTHON) >/dev/null || { echo "Python 3.12 is required"; exit 1; }
-	$(PYTHON) -m venv $(VENV)
-	$(PY) -m pip install --upgrade pip
-	$(PY) -m pip install -e '.[dev]'
+	command -v $(UV) >/dev/null || { echo "uv is required: https://docs.astral.sh/uv/getting-started/installation/"; exit 1; }
+	UV_PROJECT_ENVIRONMENT=$(VENV) $(UV) sync --locked --extra dev --python 3.12
+
+# Audits exactly what uv.lock pins, including hashes, so the result matches every install.
+audit:
+	mkdir -p .local
+	$(UV) export --locked --extra dev --no-emit-project --format requirements-txt \
+		--output-file .local/requirements-audit.txt >/dev/null
+	$(UV) tool run pip-audit==2.10.1 --disable-pip --require-hashes \
+		--requirement .local/requirements-audit.txt
 
 lint:
 	$(PY) -m ruff check apps/api/src tests scripts
+	$(PY) scripts/check_complexity.py
 
 test:
 	$(PY) -m pytest -q

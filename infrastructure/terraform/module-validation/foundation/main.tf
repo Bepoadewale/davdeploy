@@ -1,5 +1,3 @@
-data "aws_caller_identity" "current" {}
-
 locals {
   name = "davdeploy-module-test-${var.test_id}"
   tags = {

@@ -206,7 +206,7 @@ def test_runtime_gate_variable_map_matches_control_plane_terraform():
             terraform,
             re.MULTILINE,
         )
-    assert terraform.count("variables = local.runtime_environment") == 3
+    assert terraform.count("variables = local.runtime_environment") == 2
 
 
 def test_summary_reports_drift_and_output_counts_without_values():

@@ -19,6 +19,7 @@ _SAFE_SOURCE_RESOURCE_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,125}$")
 _OUTPUT_PATH = re.compile(GENERATED_OUTPUT_PATH_PATTERN)
 _LAMBDA_SECRET_ARN_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,62}_SECRET_ARN$")
 _SAFE_SOURCE_ID = re.compile(r"^[A-Za-z][A-Za-z0-9 _.-]{0,63}$")
+_MAX_SOURCE_RESOURCE_ID_LENGTH = 16_384
 _SENSITIVE_SOURCE_ID = re.compile(
     r"(?i)(?:secret|password|credential|access.?key|session.?token|api.?token|arn)"
 )
@@ -42,18 +43,22 @@ def normalize_generated_resource_ids(output: Any) -> Any:
         source_ids.append(resource["resource_id"])
     if len(source_ids) != len(set(source_ids)):
         return output
-    if any(
-        not _SAFE_SOURCE_ID.fullmatch(value)
-        or _SENSITIVE_SOURCE_ID.search(value)
-        or _ACCOUNT_NUMBER.search(value)
-        for value in source_ids
-        if not _RESOURCE_ID.fullmatch(value)
-    ):
+    invalid_ids = [value for value in source_ids if not _RESOURCE_ID.fullmatch(value)]
+    if any(len(value) > _MAX_SOURCE_RESOURCE_ID_LENGTH for value in invalid_ids):
         return output
 
     valid_ids = {value for value in source_ids if _RESOURCE_ID.fullmatch(value)}
-    invalid_ids = [value for value in source_ids if not _RESOURCE_ID.fullmatch(value)]
-    slugs = {value: _resource_id_slug(value) for value in invalid_ids}
+    # Slug ordinary labels. For unusual punctuation or non-ASCII text, use a
+    # generic slug so untrusted model text never leaks into diagnostics or IDs.
+    slugs = {}
+    for value in invalid_ids:
+        safe_label = (
+            len(value) <= 64
+            and _SAFE_SOURCE_ID.fullmatch(value)
+            and not _SENSITIVE_SOURCE_ID.search(value)
+            and not _ACCOUNT_NUMBER.search(value)
+        )
+        slugs[value] = _resource_id_slug(value) if safe_label else "resource"
     slug_counts: dict[str, int] = {}
     for slug in slugs.values():
         slug_counts[slug] = slug_counts.get(slug, 0) + 1
@@ -99,14 +104,30 @@ def normalize_generated_resource_ids(output: Any) -> Any:
     return normalized
 
 
+def has_duplicate_generated_resource_ids(output: Any) -> bool:
+    """Detect ambiguous duplicate source IDs without returning any source value."""
+    if not isinstance(output, dict) or not isinstance(output.get("resources"), list):
+        return False
+    source_ids = [
+        resource.get("resource_id")
+        for resource in output["resources"]
+        if isinstance(resource, dict)
+    ]
+    if len(source_ids) != len(output["resources"]) or any(
+        not isinstance(value, str) for value in source_ids
+    ):
+        return False
+    return len(source_ids) != len(set(source_ids))
+
+
 def normalize_generated_resource_names(output: Any) -> Any:
     """Repair safe Terraform local-name spelling without touching graph IDs.
 
     Resource names are local Terraform labels; typed references, dependencies,
     health targets, and cost assumptions use ``resource_id`` instead. Normalize
     only simple ASCII case/hyphen spelling and resolve repaired-name collisions
-    deterministically. Malformed or sensitive-like values remain for strict
-    contract validation.
+    deterministically. If a string cannot be safely slugged, derive a stable
+    local label from its validated resource ID and discard the model label.
     """
     if not isinstance(output, dict) or not isinstance(output.get("resources"), list):
         return output
@@ -151,10 +172,15 @@ def normalize_generated_resource_names(output: Any) -> Any:
             or _SENSITIVE_SOURCE_ID.search(name)
             or _ACCOUNT_NUMBER.search(name)
         ):
-            return output
-        slug = re.sub(r"_+", "_", name.lower().replace("-", "_")).strip("_")
-        if not slug or not slug[0].isalpha():
-            return output
+            # The local label is not part of the resource graph. When model
+            # output cannot be safely slugged, derive a stable Terraform-safe
+            # label from the already validated resource ID instead of letting
+            # an arbitrary label fail the whole proposal or reach diagnostics.
+            slug = resource_ids[index].replace("-", "_")
+        else:
+            slug = re.sub(r"_+", "_", name.lower().replace("-", "_")).strip("_")
+            if not slug or not slug[0].isalpha():
+                slug = resource_ids[index].replace("-", "_")
         normalized_names[index] = slug[:63].rstrip("_")
 
     occupied: dict[str, set[str]] = {}
@@ -297,6 +323,227 @@ def normalize_api_gateway_id_reference(output: Any) -> Any:
                 and reference.get("output_name") != "id"
             ):
                 reference["output_name"] = "id"
+    return normalized
+
+
+def normalize_lambda_apigatewayv2_invoke_arn_reference(output: Any) -> Any:
+    """Bind Lambda integration URIs to the provider-computed ``invoke_arn``.
+
+    Only a complete typed ``aws_arn`` reference from an API Gateway v2
+    integration's ``integration_uri`` to its declared Lambda target is
+    normalized. The provider-schema validator still proves that ``invoke_arn``
+    is a supported computed output before the proposal can proceed. Ambiguous
+    or malformed graphs remain unchanged for strict validation.
+    """
+    if not isinstance(output, dict) or not isinstance(output.get("resources"), list):
+        return output
+    resources = output["resources"]
+    resource_ids = [
+        resource.get("resource_id")
+        for resource in resources
+        if isinstance(resource, dict) and isinstance(resource.get("resource_id"), str)
+    ]
+    if (
+        len(resource_ids) != len(resources)
+        or len(resource_ids) != len(set(resource_ids))
+        or any(not _RESOURCE_ID.fullmatch(value) for value in resource_ids)
+    ):
+        return output
+    by_id = {resource["resource_id"]: resource for resource in resources}
+    repairs: list[tuple[dict[str, Any], dict[str, Any]]] = []
+
+    for consumer in resources:
+        if consumer.get("resource_type") != "aws_apigatewayv2_integration":
+            continue
+        arguments = consumer.get("arguments")
+        reference = arguments.get("integration_uri") if isinstance(arguments, dict) else None
+        if (
+            not isinstance(reference, dict)
+            or set(reference) != {"kind", "resource_id", "output_name", "value_type"}
+            or reference.get("kind") != "resource_reference"
+            or reference.get("value_type") != "aws_arn"
+            or not isinstance(reference.get("resource_id"), str)
+            or not isinstance(reference.get("output_name"), str)
+            or not _OUTPUT_PATH.fullmatch(reference["output_name"])
+        ):
+            continue
+        target = by_id.get(reference["resource_id"])
+        if not isinstance(target, dict) or target.get("resource_type") != "aws_lambda_function":
+            continue
+        outputs = target.get("outputs", [])
+        if not isinstance(outputs, list) or any(not isinstance(item, dict) for item in outputs):
+            continue
+        invoke_outputs = [item for item in outputs if item.get("name") == "invoke_arn"]
+        if invoke_outputs and (
+            len(invoke_outputs) != 1
+            or invoke_outputs[0].get("value_type") != "aws_arn"
+            or invoke_outputs[0].get("sensitive", False) is True
+        ):
+            continue
+        if reference["output_name"] != "invoke_arn" or not invoke_outputs:
+            repairs.append((consumer, target))
+
+    if not repairs:
+        return output
+
+    normalized = copy.deepcopy(output)
+    normalized_by_id = {resource["resource_id"]: resource for resource in normalized["resources"]}
+    for consumer, target in repairs:
+        target_copy = normalized_by_id[target["resource_id"]]
+        outputs = target_copy.setdefault("outputs", [])
+        if not any(item.get("name") == "invoke_arn" for item in outputs):
+            outputs.append({"name": "invoke_arn", "value_type": "aws_arn"})
+        normalized_by_id[consumer["resource_id"]]["arguments"]["integration_uri"][
+            "output_name"
+        ] = "invoke_arn"
+    return normalized
+
+
+def normalize_iam_role_lambda_arn_reference(output: Any) -> Any:
+    """Bind Lambda execution-role references to the provider-computed ``arn``.
+
+    Repair only a complete typed ``aws_arn`` reference at an existing Lambda's
+    ``role`` argument when its exact target is an ``aws_iam_role``. The AWS
+    provider schema remains authoritative for the role's computed ``arn``
+    output. Ambiguous or malformed graphs stay unchanged for strict validation.
+    """
+    if not isinstance(output, dict) or not isinstance(output.get("resources"), list):
+        return output
+    resources = output["resources"]
+    resource_ids = [
+        resource.get("resource_id")
+        for resource in resources
+        if isinstance(resource, dict) and isinstance(resource.get("resource_id"), str)
+    ]
+    if (
+        len(resource_ids) != len(resources)
+        or len(resource_ids) != len(set(resource_ids))
+        or any(not _RESOURCE_ID.fullmatch(value) for value in resource_ids)
+    ):
+        return output
+    by_id = {resource["resource_id"]: resource for resource in resources}
+    repairs: list[tuple[dict[str, Any], dict[str, Any]]] = []
+
+    for consumer in resources:
+        if consumer.get("resource_type") != "aws_lambda_function":
+            continue
+        arguments = consumer.get("arguments")
+        reference = arguments.get("role") if isinstance(arguments, dict) else None
+        if (
+            not isinstance(reference, dict)
+            or set(reference) != {"kind", "resource_id", "output_name", "value_type"}
+            or reference.get("kind") != "resource_reference"
+            or reference.get("value_type") != "aws_arn"
+            or not isinstance(reference.get("resource_id"), str)
+            or not isinstance(reference.get("output_name"), str)
+            or not _OUTPUT_PATH.fullmatch(reference["output_name"])
+        ):
+            continue
+        target = by_id.get(reference["resource_id"])
+        if not isinstance(target, dict) or target.get("resource_type") != "aws_iam_role":
+            continue
+        outputs = target.get("outputs", [])
+        if not isinstance(outputs, list) or any(not isinstance(item, dict) for item in outputs):
+            continue
+        arn_outputs = [item for item in outputs if item.get("name") == "arn"]
+        if arn_outputs and (
+            len(arn_outputs) != 1
+            or arn_outputs[0].get("value_type") != "aws_arn"
+            or arn_outputs[0].get("sensitive", False) is True
+        ):
+            continue
+        if reference["output_name"] != "arn" or not arn_outputs:
+            repairs.append((consumer, target))
+
+    if not repairs:
+        return output
+
+    normalized = copy.deepcopy(output)
+    normalized_by_id = {resource["resource_id"]: resource for resource in normalized["resources"]}
+    for consumer, target in repairs:
+        target_copy = normalized_by_id[target["resource_id"]]
+        outputs = target_copy.setdefault("outputs", [])
+        if not any(item.get("name") == "arn" for item in outputs):
+            outputs.append({"name": "arn", "value_type": "aws_arn"})
+        normalized_by_id[consumer["resource_id"]]["arguments"]["role"]["output_name"] = "arn"
+    return normalized
+
+
+def normalize_iam_role_policy_name_reference(output: Any) -> Any:
+    """Bind inline IAM policy role edges to the provider-computed role ``name``.
+
+    Repair only a complete ``resource_name`` reference at an existing
+    ``aws_iam_role_policy.arguments.role`` targeting an existing
+    ``aws_iam_role`` with a literal name. Preserve
+    the exact resource IDs and all other proposal data; ambiguous or malformed
+    graphs remain unchanged for strict validation.
+    """
+    if not isinstance(output, dict) or not isinstance(output.get("resources"), list):
+        return output
+    resources = output["resources"]
+    resource_ids = [
+        resource.get("resource_id")
+        for resource in resources
+        if isinstance(resource, dict) and isinstance(resource.get("resource_id"), str)
+    ]
+    if (
+        len(resource_ids) != len(resources)
+        or len(resource_ids) != len(set(resource_ids))
+        or any(not _RESOURCE_ID.fullmatch(value) for value in resource_ids)
+    ):
+        return output
+    by_id = {resource["resource_id"]: resource for resource in resources}
+    repairs: list[tuple[str, str]] = []
+
+    for consumer in resources:
+        if not isinstance(consumer, dict) or consumer.get("resource_type") != "aws_iam_role_policy":
+            continue
+        arguments = consumer.get("arguments")
+        reference = arguments.get("role") if isinstance(arguments, dict) else None
+        if (
+            not isinstance(reference, dict)
+            or set(reference) != {"kind", "resource_id", "output_name", "value_type"}
+            or reference.get("kind") != "resource_reference"
+            or reference.get("value_type") != "resource_name"
+            or not isinstance(reference.get("resource_id"), str)
+            or not isinstance(reference.get("output_name"), str)
+            or not _OUTPUT_PATH.fullmatch(reference["output_name"])
+        ):
+            continue
+        target = by_id.get(reference["resource_id"])
+        if not isinstance(target, dict) or target.get("resource_type") != "aws_iam_role":
+            continue
+        target_arguments = target.get("arguments")
+        if (
+            not isinstance(target_arguments, dict)
+            or not isinstance(target_arguments.get("name"), str)
+            or not target_arguments["name"]
+        ):
+            continue
+        outputs = target.get("outputs", [])
+        if not isinstance(outputs, list) or any(not isinstance(item, dict) for item in outputs):
+            continue
+        name_outputs = [item for item in outputs if item.get("name") == "name"]
+        if name_outputs and (
+            len(name_outputs) != 1
+            or name_outputs[0].get("value_type") != "resource_name"
+            or name_outputs[0].get("sensitive", False) is True
+        ):
+            continue
+        if reference["output_name"] != "name" or not name_outputs:
+            repairs.append((consumer["resource_id"], target["resource_id"]))
+
+    if not repairs:
+        return output
+
+    normalized = copy.deepcopy(output)
+    normalized_by_id = {resource["resource_id"]: resource for resource in normalized["resources"]}
+    for consumer_id, target_id in repairs:
+        target_copy = normalized_by_id[target_id]
+        outputs = target_copy.setdefault("outputs", [])
+        if not any(item.get("name") == "name" for item in outputs):
+            outputs.append({"name": "name", "value_type": "resource_name"})
+        normalized_by_id[consumer_id]["arguments"]["role"]["output_name"] = "name"
     return normalized
 
 

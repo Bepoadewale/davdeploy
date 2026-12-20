@@ -24,6 +24,8 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import set_committed_value
 
+from davdeploy.audit_log import record_audit
+from davdeploy.blog import BlogService
 from davdeploy.cloud_execution import (
     CloudExecutionAdapter,
     configured_cloud_execution_adapter,
@@ -88,13 +90,13 @@ from davdeploy.generated_terraform_plan import (
     PINNED_TERRAFORM_VERSION,
     GeneratedTerraformPlan,
 )
+from davdeploy.github_app import GitHubAppService
 from davdeploy.integrations import (
     FixtureAwsDiscovery,
     GitHubConnection,
     PublicGitHubRepositoryReader,
     StsAwsDiscovery,
     configured_github_connection,
-    verify_github_webhook_signature,
 )
 from davdeploy.intent import (
     IntentOutOfScopeError,
@@ -102,17 +104,19 @@ from davdeploy.intent import (
     configured_intent_provider,
 )
 from davdeploy.invitation_email import (
-    InvitationDeliveryUnavailable,
     InvitationEmailSender,
     configured_invitation_sender,
 )
-from davdeploy.model_gateway import ModelGatewayUnavailable
+from davdeploy.model_gateway import ModelGatewayUnavailable, NovaGatewayConfig
+from davdeploy.model_generation_report import (
+    TERRAFORM_PROMPT_PREFIX,
+    GenerationRun,
+    summarize_generation_runs,
+)
 from davdeploy.models import (
     ApiCredential,
     Approval,
     AuditEvent,
-    BlogComment,
-    BlogPost,
     CloudConnection,
     CloudDiscoveryJob,
     CloudExecutionModuleInstance,
@@ -129,8 +133,6 @@ from davdeploy.models import (
     GeneratedPlanArtifact,
     GeneratedPlanRun,
     GeneratedPlanRunIdempotencyKey,
-    GitHubAppInstallationState,
-    GitHubWebhookDelivery,
     Incident,
     InfrastructurePlan,
     InfrastructurePlanDecisionRecord,
@@ -155,6 +157,7 @@ from davdeploy.models import (
     WorkspaceInvitation,
     WorkspaceSubscription,
 )
+from davdeploy.module_catalogue import known_capabilities
 from davdeploy.module_ports import (
     normalize_renderer_outputs,
     validate_module_inputs,
@@ -173,6 +176,7 @@ from davdeploy.policy import PolicyClient
 from davdeploy.security import IdentityClaims, Principal
 from davdeploy.state import require_transition
 from davdeploy.terraform_generation import (
+    HOSTED_SEMANTIC_ATTEMPTS,
     NOVA_TERRAFORM_PROMPT_VERSION,
     NovaTerraformGenerationFailed,
     NovaTerraformGenerator,
@@ -186,8 +190,8 @@ from davdeploy.universal_execution import (
     next_dispatchable_work_item,
     resolve_lifecycle_work_inputs,
 )
+from davdeploy.workspace_invitations import WorkspaceInvitationService
 
-BLOG_AUTHOR_EMAILS = frozenset({"bepoadewale1@gmail.com"})
 CLOUD_EXECUTION_WORKER_LEASE_SECONDS = 900
 CLOUD_EXECUTION_WORKER_HEARTBEAT_SECONDS = 60
 CLOUD_EXECUTION_LEASE_SCAN_SECONDS = 30
@@ -256,6 +260,16 @@ def _nova_plan_access_repair_code(
     return None
 
 
+
+def _optional_int(value: Any) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _optional_number(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return float(value)
+
 class ProductService:
     def __init__(
         self,
@@ -285,10 +299,19 @@ class ProductService:
         self.connection_secrets = connection_secrets or configured_connection_secret_store()
         self.cloud_execution = cloud_execution or configured_cloud_execution_adapter()
         self.invitation_sender = invitation_sender or configured_invitation_sender()
-        self.terraform_generator = terraform_generator or NovaTerraformGenerator()
+        self.terraform_generator = terraform_generator or NovaTerraformGenerator(
+            max_semantic_attempts=HOSTED_SEMANTIC_ATTEMPTS
+        )
         self.generated_plan_artifact_store = generated_plan_artifact_store
         self.nova_plan_dispatcher = nova_plan_dispatcher
         self.nova_apply_dispatcher = nova_apply_dispatcher
+        self.blog = BlogService(db)
+        self.github_app = GitHubAppService(
+            db, self.github, self.public_github, self.workspace_profile
+        )
+        self.invitations = WorkspaceInvitationService(
+            db, self.invitation_sender, self._require_workspace_admin
+        )
 
     def _wake_worker(self, kind: str, job_id: str) -> None:
         """Send a non-sensitive wake-up after durable work has committed.
@@ -404,16 +427,7 @@ class ProductService:
     def audit(
         self, principal: Principal, action: str, entity_type: str, entity_id: str, detail: dict
     ) -> None:
-        self.db.add(
-            AuditEvent(
-                organization_id=principal.organization_id,
-                actor_subject=principal.subject,
-                action=action,
-                entity_type=entity_type,
-                entity_id=entity_id,
-                detail=detail,
-            )
-        )
+        record_audit(self.db, principal, action, entity_type, entity_id, detail)
 
     def workspace_profile(self, principal: Principal) -> dict[str, Any]:
         """Return only the current tenant's local identity and workspace metadata."""
@@ -435,162 +449,6 @@ class ProductService:
     def _require_workspace_admin(self, principal: Principal) -> None:
         if not self._is_workspace_administrator(principal):
             raise PermissionError("workspace administrator role required")
-
-    def invite_workspace_member(
-        self, principal: Principal, email: str, role: str
-    ) -> dict[str, Any]:
-        self._require_workspace_admin(principal)
-        normalized_email = email.strip().lower()
-        if "@" not in normalized_email:
-            raise ValueError("a valid invitation email is required")
-        existing = self.db.scalar(
-            select(WorkspaceInvitation).where(
-                WorkspaceInvitation.organization_id == principal.organization_id,
-                WorkspaceInvitation.email == normalized_email,
-                WorkspaceInvitation.state == "PENDING",
-            )
-        )
-        if existing:
-            raise ValueError("a pending invitation already exists for this email")
-        raw_token = secrets.token_urlsafe(24)
-        invitation = WorkspaceInvitation(
-            organization_id=principal.organization_id,
-            email=normalized_email,
-            role=role,
-            token_digest=hashlib.sha256(raw_token.encode()).hexdigest(),
-            expires_at=datetime.now(UTC) + timedelta(days=7),
-            invited_by_subject=principal.subject,
-        )
-        self.db.add(invitation)
-        self.db.flush()
-        self.audit(
-            principal,
-            "workspace.invitation_created",
-            "workspace_invitation",
-            invitation.id,
-            {"email": invitation.email, "role": role},
-        )
-        self.db.commit()
-        return self._deliver_workspace_invitation(principal, invitation, raw_token)
-
-    @staticmethod
-    def _workspace_invitation_payload(invitation: WorkspaceInvitation) -> dict[str, Any]:
-        return {
-            "id": invitation.id,
-            "email": invitation.email,
-            "role": invitation.role,
-            "state": invitation.state,
-            "delivery_state": invitation.delivery_state,
-            "delivery_provider": invitation.delivery_provider,
-            "send_count": invitation.send_count,
-            "last_sent_at": invitation.last_sent_at,
-            "expires_at": invitation.expires_at,
-        }
-
-    def _deliver_workspace_invitation(
-        self, principal: Principal, invitation: WorkspaceInvitation, raw_token: str
-    ) -> dict[str, Any]:
-        organization = self.db.get(Organization, principal.organization_id)
-        if not organization:
-            raise PermissionError("workspace not found")
-        try:
-            delivery = self.invitation_sender.send(
-                email=invitation.email,
-                role=invitation.role,
-                token=raw_token,
-                workspace_name=organization.name,
-                expires_at=invitation.expires_at,
-            )
-        except Exception as error:
-            invitation.delivery_state = "FAILED"
-            invitation.send_count += 1
-            self.audit(
-                principal,
-                "workspace.invitation_delivery_failed",
-                "workspace_invitation",
-                invitation.id,
-                {"provider": type(self.invitation_sender).__name__},
-            )
-            self.db.commit()
-            if isinstance(error, InvitationDeliveryUnavailable):
-                raise
-            raise InvitationDeliveryUnavailable(
-                "workspace invitation email delivery failed"
-            ) from error
-
-        invitation.delivery_state = "SENT"
-        invitation.delivery_provider = delivery.provider
-        invitation.provider_message_id = delivery.message_id
-        invitation.send_count += 1
-        invitation.last_sent_at = datetime.now(UTC)
-        self.audit(
-            principal,
-            "workspace.invitation_sent",
-            "workspace_invitation",
-            invitation.id,
-            {"provider": delivery.provider, "execution": delivery.execution},
-        )
-        self.db.commit()
-        payload = self._workspace_invitation_payload(invitation)
-        if delivery.execution == "SIMULATED":
-            payload["invite_token"] = raw_token
-        return payload
-
-    def list_workspace_invitations(self, principal: Principal) -> list[dict[str, Any]]:
-        self._require_workspace_admin(principal)
-        invitations = self.db.scalars(
-            select(WorkspaceInvitation)
-            .where(WorkspaceInvitation.organization_id == principal.organization_id)
-            .order_by(WorkspaceInvitation.created_at.desc())
-        ).all()
-        return [self._workspace_invitation_payload(invitation) for invitation in invitations]
-
-    def resend_workspace_invitation(
-        self, principal: Principal, invitation_id: str
-    ) -> dict[str, Any]:
-        self._require_workspace_admin(principal)
-        invitation = self.db.scalar(
-            select(WorkspaceInvitation).where(
-                WorkspaceInvitation.id == invitation_id,
-                WorkspaceInvitation.organization_id == principal.organization_id,
-            )
-        )
-        if not invitation:
-            raise KeyError("workspace invitation not found")
-        if invitation.state != "PENDING":
-            raise ValueError("only pending invitations can be resent")
-        raw_token = secrets.token_urlsafe(24)
-        invitation.token_digest = hashlib.sha256(raw_token.encode()).hexdigest()
-        invitation.expires_at = datetime.now(UTC) + timedelta(days=7)
-        invitation.delivery_state = "PENDING"
-        self.db.commit()
-        return self._deliver_workspace_invitation(principal, invitation, raw_token)
-
-    def cancel_workspace_invitation(
-        self, principal: Principal, invitation_id: str
-    ) -> dict[str, Any]:
-        self._require_workspace_admin(principal)
-        invitation = self.db.scalar(
-            select(WorkspaceInvitation).where(
-                WorkspaceInvitation.id == invitation_id,
-                WorkspaceInvitation.organization_id == principal.organization_id,
-            )
-        )
-        if not invitation:
-            raise KeyError("workspace invitation not found")
-        if invitation.state != "PENDING":
-            raise ValueError("only pending invitations can be cancelled")
-        invitation.state = "CANCELLED"
-        invitation.cancelled_at = datetime.now(UTC)
-        self.audit(
-            principal,
-            "workspace.invitation_cancelled",
-            "workspace_invitation",
-            invitation.id,
-            {"email": invitation.email},
-        )
-        self.db.commit()
-        return self._workspace_invitation_payload(invitation)
 
     def list_workspace_members(self, principal: Principal) -> list[dict[str, Any]]:
         self.workspace_profile(principal)
@@ -744,6 +602,41 @@ class ProductService:
             {"metric": metric, "quantity": quantity} for metric, quantity in sorted(totals.items())
         ]
 
+    def model_generation_report(self, principal: Principal) -> list[dict[str, Any]]:
+        """Nova Terraform generation success rate and cost per prompt version."""
+        self.workspace_profile(principal)
+        records = self.db.scalars(
+            select(UsageRecord).where(
+                UsageRecord.organization_id == principal.organization_id,
+                UsageRecord.metric == "model_calls",
+                UsageRecord.source == "model_gateway",
+            )
+        ).all()
+        runs = []
+        for record in records:
+            detail = record.detail or {}
+            prompt_version = detail.get("prompt_version")
+            if not isinstance(prompt_version, str) or not prompt_version.startswith(
+                TERRAFORM_PROMPT_PREFIX
+            ):
+                continue
+            runs.append(
+                GenerationRun(
+                    prompt_version=prompt_version,
+                    succeeded="failure" not in detail,
+                    attempts=_optional_int(detail.get("attempt_count")),
+                    input_tokens=_optional_int(detail.get("input_tokens")),
+                    output_tokens=_optional_int(detail.get("output_tokens")),
+                    estimated_cost_usd=_optional_number(detail.get("estimated_cost_usd")),
+                )
+            )
+        prices = NovaGatewayConfig.from_environment()
+        return summarize_generation_runs(
+            runs,
+            input_price_per_million_usd=prices.input_price_per_million_usd,
+            output_price_per_million_usd=prices.output_price_per_million_usd,
+        )
+
     def add_plan_comment(self, principal: Principal, revision_id: str, body: str) -> PlanComment:
         revision = self._infrastructure_revision(principal, revision_id)
         comment = PlanComment(
@@ -776,136 +669,6 @@ class ProductService:
                 .order_by(PlanComment.created_at)
             ).all()
         )
-
-    def can_author_blog(self, principal: Principal) -> bool:
-        """Publishing is global and limited to verified team identities."""
-        email = (principal.email or "").strip().lower()
-        return principal.email_verified and (
-            email.endswith("@davdeploy.tech") or email in BLOG_AUTHOR_EMAILS
-        )
-
-    def _require_blog_author(self, principal: Principal) -> None:
-        if not self.can_author_blog(principal):
-            raise PermissionError("DavDeploy team publishing access is required")
-
-    @staticmethod
-    def _blog_post_response(post: BlogPost, include_draft: bool = False) -> dict[str, Any]:
-        response = {
-            "id": post.id,
-            "slug": post.slug,
-            "title": post.title,
-            "summary": post.summary,
-            "body": post.body,
-            "author_name": "DavDeploy team",
-            "created_at": post.created_at,
-            "updated_at": post.updated_at,
-            "published_at": post.published_at,
-        }
-        if include_draft:
-            response["state"] = post.state
-            response["author_subject"] = post.author_subject
-        return response
-
-    def public_blog_posts(self) -> list[dict[str, Any]]:
-        posts = self.db.scalars(
-            select(BlogPost)
-            .where(BlogPost.state == "PUBLISHED")
-            .order_by(BlogPost.published_at.desc(), BlogPost.created_at.desc())
-        ).all()
-        return [self._blog_post_response(post) for post in posts]
-
-    def public_blog_post(self, slug: str) -> dict[str, Any]:
-        post = self.db.scalar(
-            select(BlogPost).where(BlogPost.slug == slug, BlogPost.state == "PUBLISHED")
-        )
-        if not post:
-            raise KeyError("blog post not found")
-        return self._blog_post_response(post)
-
-    def team_blog_posts(self, principal: Principal) -> list[dict[str, Any]]:
-        self._require_blog_author(principal)
-        posts = self.db.scalars(select(BlogPost).order_by(BlogPost.updated_at.desc())).all()
-        return [self._blog_post_response(post, include_draft=True) for post in posts]
-
-    def create_blog_post(self, principal: Principal, payload: dict[str, str]) -> dict[str, Any]:
-        self._require_blog_author(principal)
-        post = BlogPost(author_subject=principal.subject, **payload)
-        if post.state == "PUBLISHED":
-            post.published_at = datetime.now(UTC)
-        self.db.add(post)
-        self.db.flush()
-        self.audit(principal, "blog.post_created", "blog_post", post.id, {"slug": post.slug})
-        self.db.commit()
-        return self._blog_post_response(post, include_draft=True)
-
-    def update_blog_post(
-        self, principal: Principal, post_id: str, payload: dict[str, str]
-    ) -> dict[str, Any]:
-        self._require_blog_author(principal)
-        post = self.db.get(BlogPost, post_id)
-        if not post:
-            raise KeyError("blog post not found")
-        if post.author_subject != principal.subject:
-            raise PermissionError("only the post author can edit this post")
-        for key, value in payload.items():
-            setattr(post, key, value)
-        if post.state == "PUBLISHED" and post.published_at is None:
-            post.published_at = datetime.now(UTC)
-        self.audit(principal, "blog.post_updated", "blog_post", post.id, {"slug": post.slug})
-        self.db.commit()
-        return self._blog_post_response(post, include_draft=True)
-
-    @staticmethod
-    def _blog_comment_response(comment: BlogComment) -> dict[str, Any]:
-        return {
-            "id": comment.id,
-            "body": comment.body,
-            "author_name": "DavDeploy reader",
-            "author_subject": comment.author_subject,
-            "created_at": comment.created_at,
-            "updated_at": comment.updated_at,
-        }
-
-    def blog_comments(self, slug: str) -> list[dict[str, Any]]:
-        post = self.db.scalar(
-            select(BlogPost).where(BlogPost.slug == slug, BlogPost.state == "PUBLISHED")
-        )
-        if not post:
-            raise KeyError("blog post not found")
-        comments = self.db.scalars(
-            select(BlogComment)
-            .where(BlogComment.post_id == post.id)
-            .order_by(BlogComment.created_at)
-        ).all()
-        return [self._blog_comment_response(comment) for comment in comments]
-
-    def create_blog_comment(self, principal: Principal, slug: str, body: str) -> dict[str, Any]:
-        post = self.db.scalar(
-            select(BlogPost).where(BlogPost.slug == slug, BlogPost.state == "PUBLISHED")
-        )
-        if not post:
-            raise KeyError("blog post not found")
-        comment = BlogComment(post_id=post.id, author_subject=principal.subject, body=body)
-        self.db.add(comment)
-        self.db.flush()
-        self.audit(
-            principal, "blog.comment_created", "blog_comment", comment.id, {"post_id": post.id}
-        )
-        self.db.commit()
-        return self._blog_comment_response(comment)
-
-    def update_blog_comment(
-        self, principal: Principal, comment_id: str, body: str
-    ) -> dict[str, Any]:
-        comment = self.db.get(BlogComment, comment_id)
-        if not comment:
-            raise KeyError("blog comment not found")
-        if comment.author_subject != principal.subject:
-            raise PermissionError("only the comment author can edit this comment")
-        comment.body = body
-        self.audit(principal, "blog.comment_updated", "blog_comment", comment.id, {})
-        self.db.commit()
-        return self._blog_comment_response(comment)
 
     def create_support_ticket(self, principal: Principal, subject: str, body: str) -> SupportTicket:
         ticket = SupportTicket(
@@ -4254,6 +4017,14 @@ class ProductService:
                 "estimated_cost_usd": error.usage.estimated_cost_usd,
                 "validation_feedback": list(error.validation_feedback),
             }
+            if error.provider_error_category is not None:
+                generation_diagnostics["provider_error_category"] = (
+                    error.provider_error_category
+                )
+            if error.structured_response_category is not None:
+                generation_diagnostics["structured_response_category"] = (
+                    error.structured_response_category
+                )
             self._finish_generated_plan_run_claim(
                 run,
                 lease_token,
@@ -7204,246 +6975,6 @@ class ProductService:
             )
         )
 
-    def github_connection_status(self, principal: Principal) -> dict[str, Any]:
-        states = list(
-            self.db.scalars(
-                select(GitHubAppInstallationState)
-                .where(GitHubAppInstallationState.organization_id == principal.organization_id)
-                .order_by(GitHubAppInstallationState.updated_at.desc())
-            )
-        )
-        recent_deliveries = list(
-            self.db.scalars(
-                select(GitHubWebhookDelivery)
-                .where(GitHubWebhookDelivery.organization_id == principal.organization_id)
-                .order_by(GitHubWebhookDelivery.received_at.desc())
-                .limit(5)
-            )
-        )
-        execution = getattr(self.github, "execution", "SIMULATED")
-        try:
-            installations = [item.__dict__ for item in self.github.installations()]
-        except HTTPError as error:
-            raise ValueError(
-                "GitHub App connection is unavailable, expired, or missing permissions"
-            ) from error
-        return {
-            "mode": "read-only",
-            "execution": execution,
-            "installations": installations,
-            "install_url": os.getenv("DAVDEPLOY_GITHUB_APP_INSTALL_URL"),
-            "writes_enabled": False,
-            "credentials_stored": False,
-            "webhooks_enabled": bool(os.getenv("DAVDEPLOY_GITHUB_WEBHOOK_SECRET"))
-            or execution == "SIMULATED",
-            "installation_states": [
-                {
-                    "installation_id": item.installation_id,
-                    "account_login": item.account_login,
-                    "account_type": item.account_type,
-                    "state": item.state,
-                    "repository_selection": item.repository_selection,
-                    "permissions": item.permissions,
-                    "last_event": item.last_event,
-                    "updated_at": item.updated_at,
-                }
-                for item in states
-            ],
-            "recent_webhook_deliveries": [
-                {
-                    "delivery_id": item.delivery_id,
-                    "event": item.event,
-                    "action": item.action,
-                    "installation_id": item.installation_id,
-                    "repository": item.repository,
-                    "status": item.status,
-                    "received_at": item.received_at,
-                }
-                for item in recent_deliveries
-            ],
-        }
-
-    def receive_github_webhook(
-        self,
-        *,
-        event: str,
-        delivery_id: str,
-        signature: str,
-        body: bytes,
-    ) -> dict[str, Any]:
-        """Process a signed GitHub App webhook without exposing repository credentials.
-
-        In local fixture mode, ``fixture-sha256=valid`` is accepted so tests can
-        exercise product state transitions without a public callback URL.
-        In configured mode, the standard GitHub HMAC signature is required.
-        """
-        if not event or not delivery_id:
-            raise ValueError("GitHub event and delivery ID are required")
-        execution = getattr(self.github, "execution", "SIMULATED")
-        secret = os.getenv("DAVDEPLOY_GITHUB_WEBHOOK_SECRET", "")
-        fixture_signature = execution == "SIMULATED" and signature == "fixture-sha256=valid"
-        if not fixture_signature and not verify_github_webhook_signature(secret, body, signature):
-            raise PermissionError("GitHub webhook signature is invalid")
-        duplicate = self.db.scalar(
-            select(GitHubWebhookDelivery).where(GitHubWebhookDelivery.delivery_id == delivery_id)
-        )
-        if duplicate:
-            return {
-                "status": "DUPLICATE",
-                "delivery_id": duplicate.delivery_id,
-                "event": duplicate.event,
-                "installation_id": duplicate.installation_id,
-                "state": "UNCHANGED",
-            }
-        try:
-            payload = json.loads(body.decode() or "{}")
-        except json.JSONDecodeError as error:
-            raise ValueError("GitHub webhook payload must be valid JSON") from error
-        organization_id = self._github_webhook_organization_id(payload)
-        installation = payload.get("installation") or {}
-        account = installation.get("account") or payload.get("sender") or {}
-        repository = payload.get("repository") or {}
-        installation_id = str(installation.get("id") or "fixture-installation")
-        account_login = str(account.get("login") or "unknown-github-account")
-        account_type = str(account.get("type") or "Organization")
-        action = payload.get("action")
-        repository_name = repository.get("full_name")
-        state = self._github_installation_state(event, action, payload)
-        permissions = installation.get("permissions") or payload.get("permissions") or {}
-        repository_selection = str(installation.get("repository_selection") or "selected")
-        install_state = self.db.scalar(
-            select(GitHubAppInstallationState).where(
-                GitHubAppInstallationState.organization_id == organization_id,
-                GitHubAppInstallationState.installation_id == installation_id,
-            )
-        )
-        last_event = {
-            "event": event,
-            "action": action,
-            "repository": repository_name,
-            "delivery_id": delivery_id,
-            "execution": execution,
-        }
-        if install_state:
-            install_state.account_login = account_login
-            install_state.account_type = account_type
-            install_state.state = state
-            install_state.repository_selection = repository_selection
-            install_state.permissions = permissions
-            install_state.last_event = last_event
-        else:
-            install_state = GitHubAppInstallationState(
-                organization_id=organization_id,
-                installation_id=installation_id,
-                account_login=account_login,
-                account_type=account_type,
-                state=state,
-                repository_selection=repository_selection,
-                permissions=permissions,
-                last_event=last_event,
-            )
-            self.db.add(install_state)
-        delivery = GitHubWebhookDelivery(
-            organization_id=organization_id,
-            delivery_id=delivery_id,
-            event=event,
-            action=action,
-            installation_id=installation_id,
-            repository=repository_name,
-            status="PROCESSED",
-            detail=last_event,
-        )
-        self.db.add(delivery)
-        self.db.flush()
-        self.db.add(
-            AuditEvent(
-                organization_id=organization_id,
-                actor_subject="github-app",
-                action=f"github.webhook.{event}",
-                entity_type="github_app_installation",
-                entity_id=install_state.id,
-                detail=last_event | {"state": state},
-            )
-        )
-        self.db.commit()
-        return {
-            "status": "PROCESSED",
-            "delivery_id": delivery_id,
-            "event": event,
-            "action": action,
-            "installation_id": installation_id,
-            "repository": repository_name,
-            "state": state,
-            "execution": execution,
-        }
-
-    def _github_webhook_organization_id(self, payload: dict[str, Any]) -> str:
-        requested = (payload.get("davdeploy") or {}).get("organization_id")
-        organization_id = str(requested or os.getenv("DAVDEPLOY_DEFAULT_WEBHOOK_ORG", "org-demo"))
-        if not self.db.get(Organization, organization_id):
-            raise PermissionError("GitHub webhook installation is not mapped to a workspace")
-        return organization_id
-
-    @staticmethod
-    def _github_installation_state(event: str, action: str | None, payload: dict[str, Any]) -> str:
-        permissions = (
-            (payload.get("installation") or {}).get("permissions")
-            or payload.get("permissions")
-            or {}
-        )
-        if permissions and permissions.get("metadata") not in {None, "read"}:
-            return "MISSING_PERMISSION"
-        if event == "installation" and action == "deleted":
-            return "REVOKED"
-        if event == "installation" and action == "suspend":
-            return "SUSPENDED"
-        if event == "repository" and action in {"deleted", "transferred"}:
-            return "REPOSITORY_INACCESSIBLE"
-        if event == "installation_repositories":
-            return "REPOSITORY_ACCESS_CHANGED"
-        if event == "push":
-            return "BRANCH_UPDATED"
-        return "CONNECTED"
-
-    def github_repositories(
-        self, principal: Principal, installation_id: str
-    ) -> list[dict[str, str]]:
-        del (
-            principal
-        )  # The configured adapter independently scopes access to installation repositories.
-        try:
-            return [item.__dict__ for item in self.github.repositories(installation_id)]
-        except HTTPError as error:
-            raise ValueError(
-                "GitHub repository list is unavailable, expired, or missing permissions"
-            ) from error
-
-    def github_branches(
-        self, principal: Principal, installation_id: str, repository: str
-    ) -> list[str]:
-        del principal
-        try:
-            return self.github.branches(installation_id, repository)
-        except HTTPError as error:
-            raise ValueError(
-                "GitHub branch list is unavailable, expired, or missing permissions"
-            ) from error
-
-    def public_github_repository(self, principal: Principal, repository_url: str) -> dict[str, Any]:
-        self.workspace_profile(principal)
-        try:
-            metadata = self.public_github.inspect_repository(repository_url)
-            branches = self.public_github.branches(repository_url)
-        except HTTPError as error:
-            raise ValueError("public GitHub repository is unavailable") from error
-        return {
-            "full_name": metadata.repository,
-            "html_url": f"https://github.com/{metadata.repository}",
-            "default_branch": metadata.default_branch,
-            "branches": branches,
-            "execution": self.public_github.execution,
-        }
-
     def disconnect_project_repository(self, principal: Principal, project_id: str) -> None:
         project = self._project(principal, project_id)
         self.db.query(RepositoryConnection).filter(
@@ -7606,7 +7137,7 @@ class ProductService:
             and repository_connection.selected_branch != branch
         ):
             raise ValueError("selected repository branch changed after approval")
-        self._assert_github_installation_publishable(principal)
+        self.github_app.assert_publishable(principal)
         existing = self.db.scalar(
             select(DesiredStatePublication).where(
                 DesiredStatePublication.organization_id == principal.organization_id,
@@ -7663,17 +7194,6 @@ class ProductService:
         )
         self.db.commit()
         return self._desired_state_publication_payload(stored)
-
-    def _assert_github_installation_publishable(self, principal: Principal) -> None:
-        blocked_states = {"REVOKED", "SUSPENDED", "MISSING_PERMISSION", "REPOSITORY_INACCESSIBLE"}
-        state = self.db.scalar(
-            select(GitHubAppInstallationState)
-            .where(GitHubAppInstallationState.organization_id == principal.organization_id)
-            .order_by(GitHubAppInstallationState.updated_at.desc())
-            .limit(1)
-        )
-        if state and state.state in blocked_states:
-            raise PermissionError(f"GitHub App installation is not publishable: {state.state}")
 
     def update_desired_state_publication_state(
         self,
@@ -8102,7 +7622,11 @@ class ProductService:
                 {
                     "path": "main.tf.json",
                     "purpose": "Nova-generated, typed AWS resource graph for review and offline validation.",
-                    "content": self.terraform_generator.terraform_json(generated.proposal),
+                    "content": self.terraform_generator.terraform_json(
+                        generated.proposal,
+                        expected_account_id=target.get("account_id"),
+                        region=target.get("region") or generated.proposal.requirements.region,
+                    ),
                 },
                 {
                     "path": "README.md",
@@ -11520,6 +11044,8 @@ class ProductService:
         ):
             if field in metadata:
                 detail[field] = metadata[field]
+        detail["input_tokens"] = int(usage.get("input_tokens") or 0)
+        detail["output_tokens"] = int(usage.get("output_tokens") or 0)
         for metric, quantity in (
             ("model_calls", 1),
             ("model_input_tokens", int(usage.get("input_tokens") or 0)),
@@ -11735,6 +11261,16 @@ class ProductService:
                     "resources": snapshot.snapshot.get("approved_resources", []),
                     "pricing_evidence": snapshot.snapshot.get("pricing_evidence"),
                 }
+        capability_allowlist = known_capabilities()
+        required_capabilities = sorted(
+            {
+                capability
+                for capability in deployment.payload["spec"].get(
+                    "capability_requirements", []
+                )
+                if isinstance(capability, str) and capability in capability_allowlist
+            }
+        )
         content = {
             "kind": "davdeploy.aws.infrastructure-plan.review.v1",
             "source_deployment_plan_id": deployment.id,
@@ -11762,6 +11298,12 @@ class ProductService:
                 # so an execution request can compile the exact approved
                 # module set against that revision's digest.
                 "modules": architecture.get("modules", []),
+                # Nova needs the selected module contracts to translate an
+                # explicitly requested composition into resources and controls.
+                # They are implementation guidance, not authority to deploy
+                # every resource listed by a module.
+                "module_contracts": architecture.get("module_contracts", []),
+                "required_capabilities": required_capabilities,
                 "dependencies": architecture["dependencies"],
                 "capacity": architecture["estimated_capacity"],
                 "operational_characteristics": architecture["operational_characteristics"],

@@ -219,6 +219,50 @@ def test_schema_validation_accepts_typed_resource_output_reference():
     validate_generated_proposal(generated, document)
 
 
+def test_schema_validation_preserves_typed_numeric_references():
+    document = schema()
+    attributes = document["provider_schemas"][PROVIDER]["resource_schemas"][
+        "aws_test_resource"
+    ]["block"]["attributes"]
+    attributes["number_output"] = {"type": "number", "computed": True}
+    attributes["number_input"] = {"type": "number", "optional": True}
+    generated = GeneratedDeploymentProposal.model_validate(
+        {
+            "contract_version": "1.1",
+            "source_revision": "revision",
+            "context_digest": "a" * 64,
+            "requirements": {"region": "us-east-1"},
+            "resources": [
+                {
+                    "resource_id": "source",
+                    "resource_type": "aws_test_resource",
+                    "name": "source",
+                    "arguments": {"name": "source"},
+                    "outputs": [{"name": "number_output", "value_type": "number"}],
+                    "rationale": "Produces a number.",
+                },
+                {
+                    "resource_id": "consumer",
+                    "resource_type": "aws_test_resource",
+                    "name": "consumer",
+                    "arguments": {
+                        "name": "consumer",
+                        "number_input": {
+                            "kind": "resource_reference",
+                            "resource_id": "source",
+                            "output_name": "number_output",
+                            "value_type": "number",
+                        },
+                    },
+                    "rationale": "Consumes the declared number.",
+                },
+            ],
+        }
+    )
+
+    validate_generated_proposal(generated, document)
+
+
 def test_schema_validation_accepts_rds_managed_nested_secret_arn_reference():
     document = schema()
     document["provider_schemas"][PROVIDER]["resource_schemas"][
@@ -270,6 +314,77 @@ def test_schema_validation_accepts_rds_managed_nested_secret_arn_reference():
     )
 
     validate_generated_proposal(generated, document)
+
+
+def test_schema_validation_compiles_rds_secret_grant_with_trusted_context():
+    document = schema()
+    schemas = document["provider_schemas"][PROVIDER]["resource_schemas"]
+    schemas["aws_rds_cluster"] = {
+        "block": {
+            "attributes": {
+                "cluster_identifier": {"type": "string", "required": True},
+                "manage_master_user_password": {"type": "bool", "optional": True},
+                "master_user_secret": {
+                    "type": ["list", ["object", {"secret_arn": "string"}]],
+                    "computed": True,
+                    "sensitive": True,
+                },
+            },
+            "block_types": {},
+        }
+    }
+    schemas["aws_iam_role"] = {
+        "block": {
+            "attributes": {"name": {"type": "string", "required": True}, "arn": {"type": "string", "computed": True}},
+            "block_types": {},
+        }
+    }
+    schemas["aws_iam_role_policy"] = {
+        "block": {
+            "attributes": {
+                "name": {"type": "string", "required": True},
+                "role": {"type": "string", "required": True},
+                "policy": {"type": "string", "required": True},
+            },
+            "block_types": {},
+        }
+    }
+    schemas["aws_lambda_function"]["block"]["attributes"]["role"] = {
+        "type": "string",
+        "required": True,
+    }
+    secret = {
+        "kind": "resource_reference",
+        "resource_id": "database",
+        "output_name": "master_user_secret[0].secret_arn",
+        "value_type": "secret_reference",
+    }
+    role = {
+        "kind": "resource_reference",
+        "resource_id": "role",
+        "output_name": "arn",
+        "value_type": "aws_arn",
+    }
+    generated = GeneratedDeploymentProposal.model_validate(
+        {
+            "contract_version": "1.1",
+            "source_revision": "revision",
+            "context_digest": "a" * 64,
+            "requirements": {"region": "us-east-1"},
+            "resources": [
+                {"resource_id": "database", "resource_type": "aws_rds_cluster", "name": "database", "arguments": {"cluster_identifier": "app-database", "manage_master_user_password": True}, "outputs": [{"name": "master_user_secret[0].secret_arn", "value_type": "secret_reference", "sensitive": True}], "rationale": "Stores application records."},
+                {"resource_id": "role", "resource_type": "aws_iam_role", "name": "role", "arguments": {"name": "app-role"}, "outputs": [{"name": "arn", "value_type": "aws_arn"}], "rationale": "Runs the application."},
+                {"resource_id": "api", "resource_type": "aws_lambda_function", "name": "api", "arguments": {"function_name": "app-api", "role": role, "environment": [{"variables": {"DATABASE_SECRET_ARN": secret}}]}, "rationale": "Connects to the application database."},
+                {"resource_id": "secret-access", "resource_type": "aws_iam_role_policy", "name": "secret_access", "arguments": {"role": role, "policy": {"kind": "rds_managed_secret_access", "secret_reference": secret}}, "rationale": "Allows the API to read the database credential."},
+            ],
+        }
+    )
+
+    validate_generated_proposal(
+        generated, document, expected_account_id="654654474502", region="us-east-1"
+    )
+    with pytest.raises(GeneratedProviderSchemaError, match="trusted account context"):
+        validate_generated_proposal(generated, document)
 
 
 def test_schema_validation_rejects_nested_reference_path_missing_from_provider():

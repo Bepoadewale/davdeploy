@@ -88,10 +88,14 @@ def test_repaired_name_collision_with_existing_valid_name_is_suffixed():
     "name",
     ["api-secret", "api-password", "api name", "api.name", "api-123456789012", "api!"]
 )
-def test_sensitive_or_ambiguous_names_fail_closed(name: str):
+def test_sensitive_or_ambiguous_names_are_replaced_with_validated_resource_id(name: str):
     output = {"resources": [resource("api-main", name)]}
 
-    assert normalize_generated_resource_names(output) is output
+    normalized = normalize_generated_resource_names(output)
+
+    assert normalized["resources"][0]["name"] == "api_main"
+    assert NAME_PATTERN.fullmatch(normalized["resources"][0]["name"])
+    assert output["resources"][0]["name"] == name
 
 
 def test_duplicate_resource_ids_fail_closed():

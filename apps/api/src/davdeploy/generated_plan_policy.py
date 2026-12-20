@@ -12,7 +12,10 @@ from enum import StrEnum
 from fnmatch import fnmatchcase
 from typing import Any
 
-from davdeploy.generated_deployment_contract import GeneratedDeploymentProposal
+from davdeploy.generated_deployment_contract import (
+    GeneratedDeploymentProposal,
+    terraform_resource_blocks,
+)
 from davdeploy.generated_plan_inspection import (
     TerraformPlanInspectionError,
     inspect_terraform_plan,
@@ -117,7 +120,7 @@ POLICY_CRITICAL_UNKNOWN_PATHS: dict[str, tuple[tuple[str, ...], ...]] = {
     ),
     "aws_iam_policy": (("policy",),),
     "aws_iam_role": (("assume_role_policy",),),
-    "aws_iam_role_policy": (("policy",),),
+    "aws_iam_role_policy": (("role",), ("policy",)),
     "aws_ecr_repository": (
         ("image_tag_mutability",),
         ("image_scanning_configuration", "scan_on_push"),
@@ -389,6 +392,170 @@ def evaluate_generated_plan_policy(
         )
 
 
+def _true_unknown_paths(value: Any, path: tuple[str | int, ...] = ()) -> frozenset[tuple[str | int, ...]]:
+    if value is True:
+        return frozenset({path})
+    if isinstance(value, dict):
+        return frozenset(
+            unknown_path
+            for key, child in value.items()
+            for unknown_path in _true_unknown_paths(child, (*path, key))
+        )
+    if isinstance(value, list):
+        return frozenset(
+            unknown_path
+            for index, child in enumerate(value)
+            for unknown_path in _true_unknown_paths(child, (*path, index))
+        )
+    return frozenset()
+
+
+def _expected_reference_traversal(address: str, output_name: str) -> frozenset[str]:
+    """Return Terraform's full traversal and every significant implied prefix."""
+    result = {address}
+    current = address
+    for step in re.findall(r"[^.\[\]]+|\[\d+\]", output_name):
+        current = f"{current}{step}" if step.startswith("[") else f"{current}.{step}"
+        result.add(current)
+    return frozenset(result)
+
+
+def _rds_managed_secret_lambda_unknown_paths(
+    proposal: GeneratedDeploymentProposal, document: dict[str, Any]
+) -> dict[str, frozenset[tuple[str | int, ...]]]:
+    """Allow only the two computed values proven by the typed RDS grant."""
+    grants = [
+        resource for resource in proposal.resources
+        if resource.resource_type == "aws_iam_role_policy"
+        and isinstance(resource.arguments.get("policy"), dict)
+        and resource.arguments["policy"].get("kind") == "rds_managed_secret_access"
+    ]
+    if len(grants) != 1:
+        return {}
+    grant = grants[0]
+    role_ref = grant.arguments.get("role")
+    policy = grant.arguments.get("policy")
+    secret_ref = policy.get("secret_reference") if isinstance(policy, dict) else None
+    if (
+        not isinstance(role_ref, dict)
+        or role_ref.get("kind") != "resource_reference"
+        or role_ref.get("output_name") != "arn"
+        or role_ref.get("value_type") != "aws_arn"
+        or not isinstance(secret_ref, dict)
+        or secret_ref.get("kind") != "resource_reference"
+        or secret_ref.get("output_name") != "master_user_secret[0].secret_arn"
+        or secret_ref.get("value_type") != "secret_reference"
+    ):
+        return {}
+    role = next(
+        (item for item in proposal.resources if item.resource_id == role_ref.get("resource_id")),
+        None,
+    )
+    database = next(
+        (item for item in proposal.resources if item.resource_id == secret_ref.get("resource_id")),
+        None,
+    )
+    if (
+        role is None or role.resource_type != "aws_iam_role"
+        or not isinstance(role.arguments.get("name"), str)
+        or not role.arguments.get("name")
+        or "name_prefix" in role.arguments
+        or database is None or database.resource_type != "aws_rds_cluster"
+        or database.arguments.get("manage_master_user_password") is not True
+        or database.arguments.get("master_user_secret_kms_key_id") not in (None, "")
+    ):
+        return {}
+    consumers = []
+    for item in proposal.resources:
+        if item.resource_type != "aws_lambda_function":
+            continue
+        function_role = item.arguments.get("role")
+        if (
+            not isinstance(function_role, dict)
+            or function_role.get("kind") != "resource_reference"
+            or function_role.get("resource_id") != role.resource_id
+            or function_role.get("output_name") != "arn"
+            or function_role.get("value_type") != "aws_arn"
+        ):
+            continue
+        secret_refs = [
+            (path, ref)
+            for path, ref in _proposal_secret_reference_paths(item.arguments)
+        ]
+        consumers.append((item, secret_refs))
+    if len(consumers) != 1:
+        return {}
+    function, secret_refs = consumers[0]
+    if len(secret_refs) != 1 or secret_refs[0][1] != secret_ref:
+        return {}
+    secret_path = secret_refs[0][0]
+    if (
+        len(secret_path) != 4
+        or secret_path[:3] != ("environment", 0, "variables")
+        or not isinstance(secret_path[3], str)
+        or not secret_path[3].endswith("_SECRET_ARN")
+    ):
+        return {}
+    function_address = f"aws_lambda_function.{function.name}"
+    role_address = f"aws_iam_role.{role.name}"
+    database_address = f"aws_rds_cluster.{database.name}"
+    configured = _configured_resources(document)
+    configured_function = configured.get(function_address)
+    expressions = configured_function.get("expressions") if isinstance(configured_function, dict) else None
+    role_expression = expressions.get("role") if isinstance(expressions, dict) else None
+    environment_expression = expressions.get("environment") if isinstance(expressions, dict) else None
+    role_references = _expression_references(role_expression)
+    environment_references = _expression_references(environment_expression)
+    if (
+        set(role_references) != _expected_reference_traversal(role_address, "arn")
+        or set(environment_references)
+        != _expected_reference_traversal(
+            database_address, "master_user_secret[0].secret_arn"
+        )
+    ):
+        return {}
+    changes = document.get("resource_changes", [])
+    function_change = next(
+        (
+            item for item in changes
+            if isinstance(item, dict) and item.get("address") == function_address
+        ),
+        None,
+    ) if isinstance(changes, list) else None
+    change = function_change.get("change") if isinstance(function_change, dict) else None
+    unknown = change.get("after_unknown") if isinstance(change, dict) else None
+    actual_unknowns = _true_unknown_paths(unknown)
+    allowed = frozenset(
+        path for path in (("role",), secret_path) if path in actual_unknowns
+    )
+    if any(
+        path and path[0] in {"role", "environment"} and path not in allowed
+        for path in actual_unknowns
+    ):
+        return {}
+    return {function_address: allowed} if allowed else {}
+
+
+def _proposal_secret_reference_paths(
+    value: Any, path: tuple[str | int, ...] = ()
+) -> list[tuple[tuple[str | int, ...], dict[str, Any]]]:
+    if isinstance(value, dict):
+        if value.get("kind") == "resource_reference" and value.get("value_type") == "secret_reference":
+            return [(path, value)]
+        return [
+            match
+            for key, child in value.items()
+            for match in _proposal_secret_reference_paths(child, (*path, key))
+        ]
+    if isinstance(value, list):
+        return [
+            match
+            for index, child in enumerate(value)
+            for match in _proposal_secret_reference_paths(child, (*path, index))
+        ]
+    return []
+
+
 def _evaluate(
     document: dict[str, Any],
     proposal: GeneratedDeploymentProposal,
@@ -427,7 +594,7 @@ def _evaluate(
     _check_resource_ownership(
         document, resources, ownership_scope, findings, untagged_resource_ownership
     )
-    _check_policy_critical_unknowns(document, findings)
+    _check_policy_critical_unknowns(document, findings, proposal)
     _check_s3(document, resources, expected_region, findings, expected_account_id)
     _check_cloudfront_viewer_tls(resources, findings)
     _check_cloudfront_origin_tls(resources, findings)
@@ -460,11 +627,11 @@ def _evaluate(
         document, resources, findings, expected_account_id, expected_region
     )
     _check_lambda_functions(
-        document, resources, findings, expected_account_id, expected_region
+        document, resources, findings, expected_account_id, expected_region, proposal
     )
     _check_lambda_permissions(resources, findings)
     _check_api_gateway_routes(document, resources, proposal, findings)
-    _check_iam(resources, findings, expected_account_id)
+    _check_iam(resources, findings, expected_account_id, expected_region, proposal, document)
     _check_network(resources, findings)
     _check_databases(resources, findings)
     _check_dynamodb_table_safety(resources, findings)
@@ -729,7 +896,9 @@ def _check_resource_tag_values(
 
 
 def _check_policy_critical_unknowns(
-    document: dict[str, Any], findings: list[PlanPolicyFinding]
+    document: dict[str, Any],
+    findings: list[PlanPolicyFinding],
+    proposal: GeneratedDeploymentProposal,
 ) -> None:
     changes = document.get("resource_changes", [])
     if not isinstance(changes, list):
@@ -754,7 +923,26 @@ def _check_policy_critical_unknowns(
                 "DavDeploy could not verify safety-critical values in this plan.",
             )
             continue
-        if any(_path_contains_unknown(after_unknown, path) for path in paths):
+        allowed_lambda_unknowns = _rds_managed_secret_lambda_unknown_paths(
+            proposal, document
+        ).get(address, frozenset()) if kind == "aws_lambda_function" else frozenset()
+        unknown_paths = _true_unknown_paths(after_unknown)
+        if any(
+            _path_contains_unknown(after_unknown, path)
+            and not any(
+                unknown_path[: len(path)] == path
+                and unknown_path in allowed_lambda_unknowns
+                for unknown_path in unknown_paths
+            )
+            for path in paths
+        ) or (
+            kind == "aws_lambda_function"
+            and any(
+                path and path[0] in {"role", "environment"}
+                and path not in allowed_lambda_unknowns
+                for path in unknown_paths
+            )
+        ):
             _deny(
                 findings,
                 "policy_critical_value_unknown",
@@ -1676,7 +1864,86 @@ def _check_iam(
     resources: tuple[dict[str, Any], ...],
     findings: list[PlanPolicyFinding],
     expected_account_id: str,
+    expected_region: str,
+    proposal: GeneratedDeploymentProposal,
+    document: dict[str, Any],
 ) -> None:
+    expected_secret_grants: dict[str, dict[str, Any]] = {}
+    expected_secret_grant_roles: dict[str, str] = {}
+    grant_role_ids: set[str] = set()
+    grant_role_policy_addresses: dict[str, str] = {}
+    compiled = terraform_resource_blocks(
+        proposal, expected_account_id=expected_account_id, region=expected_region
+    )
+    for resource in proposal.resources:
+        if resource.resource_type != "aws_iam_role_policy":
+            continue
+        original_policy = resource.arguments.get("policy")
+        if isinstance(original_policy, dict) and original_policy.get("kind") == "rds_managed_secret_access":
+            role_reference = resource.arguments.get("role")
+            if isinstance(role_reference, dict) and isinstance(role_reference.get("resource_id"), str):
+                grant_role_ids.add(role_reference["resource_id"])
+                grant_role_policy_addresses[role_reference["resource_id"]] = (
+                    f"aws_iam_role_policy.{resource.name}"
+                )
+                role_resource = next(
+                    (
+                        item
+                        for item in proposal.resources
+                        if item.resource_id == role_reference["resource_id"]
+                        and item.resource_type == "aws_iam_role"
+                    ),
+                    None,
+                )
+                role_name = role_resource.arguments.get("name") if role_resource else None
+                if isinstance(role_name, str) and role_name:
+                    expected_secret_grant_roles[f"aws_iam_role_policy.{resource.name}"] = role_name
+            expected_secret_grants[f"aws_iam_role_policy.{resource.name}"] = json.loads(
+                compiled[resource.resource_type][resource.name]["policy"]
+            )
+    grant_role_names: set[str] = set()
+    unknown_grant_role_identity = False
+    role_changes = {
+        item.get("address"): item
+        for item in document.get("resource_changes", [])
+        if isinstance(item, dict) and isinstance(item.get("address"), str)
+    }
+    proposal_roles = {
+        resource.resource_id: resource
+        for resource in proposal.resources
+        if resource.resource_type == "aws_iam_role"
+    }
+    for role_id in grant_role_ids:
+        role = proposal_roles.get(role_id)
+        role_address = f"aws_iam_role.{role.name}" if role is not None else None
+        role_change = role_changes.get(role_address)
+        change = role_change.get("change") if isinstance(role_change, dict) else None
+        actions = change.get("actions") if isinstance(change, dict) else None
+        if actions != ["create"]:
+            _deny(
+                findings,
+                "iam_secret_grant_role_must_be_new",
+                grant_role_policy_addresses.get(role_id),
+                "Database-secret access requires a newly created, workload-scoped Lambda role.",
+            )
+        role_name = role.arguments.get("name") if role is not None else None
+        if isinstance(role_name, str) and role_name:
+            grant_role_names.add(role_name)
+            continue
+        planned_role = next(
+            (
+                item
+                for item in resources
+                if isinstance(item, dict) and item.get("address") == role_address
+            ),
+            None,
+        )
+        planned_values = planned_role.get("values") if isinstance(planned_role, dict) else None
+        planned_name = planned_values.get("name") if isinstance(planned_values, dict) else None
+        if isinstance(planned_name, str) and planned_name:
+            grant_role_names.add(planned_name)
+        else:
+            unknown_grant_role_identity = True
     for item in resources:
         kind = item.get("type")
         values = item.get("values", {})
@@ -1686,12 +1953,50 @@ def _check_iam(
         if kind in {"aws_iam_policy", "aws_iam_role_policy"}:
             policy = _json_document(values.get("policy"), findings, address)
             if policy is not None:
-                _check_iam_permissions(policy, address, expected_account_id, findings)
+                _check_iam_permissions(
+                    policy,
+                    address,
+                    expected_account_id,
+                    findings,
+                    allow_exact_rds_secret_grant=(
+                        kind == "aws_iam_role_policy"
+                        and address in expected_secret_grants
+                        and policy == expected_secret_grants[address]
+                        and values.get("role") == expected_secret_grant_roles.get(address)
+                        and _configured_resource_literal_matches(
+                            document,
+                            address,
+                            "role",
+                            expected_secret_grant_roles.get(address),
+                        )
+                    ),
+                )
         if kind == "aws_iam_role":
             trust = _json_document(values.get("assume_role_policy"), findings, address)
             if trust is not None:
                 _check_role_trust(trust, address, expected_account_id, findings)
         if kind in {"aws_iam_role_policy_attachment", "aws_iam_policy_attachment"}:
+            attachment_roles = (
+                [values.get("role")]
+                if kind == "aws_iam_role_policy_attachment"
+                else values.get("roles")
+            )
+            if expected_secret_grants and (
+                unknown_grant_role_identity
+                or not isinstance(attachment_roles, (list, tuple))
+                and kind == "aws_iam_policy_attachment"
+                or isinstance(attachment_roles, list)
+                and any(not isinstance(role_name, str) for role_name in attachment_roles)
+                or isinstance(attachment_roles, list)
+                and bool(set(attachment_roles) & grant_role_names)
+            ):
+                _deny(
+                    findings,
+                    "iam_secret_grant_role_managed_attachment_denied",
+                    address,
+                    "The Lambda role with direct database-secret access also receives an uninspected managed policy.",
+                )
+                continue
             policy_arn = values.get("policy_arn")
             if not isinstance(policy_arn, str) or not policy_arn:
                 _deny(
@@ -1714,6 +2019,101 @@ def _check_iam(
                     address,
                     "The attached managed policy contents are not present in this plan and require explicit review.",
                 )
+
+
+def _vpc_attribute_references(
+    document: dict[str, Any], address: Any, attribute: str
+) -> tuple[str, ...]:
+    configured = _configured_resources(document)
+    item = configured.get(address) if isinstance(address, str) else None
+    if item is None and isinstance(address, str):
+        matches = [
+            configured_item
+            for configured_address, configured_item in configured.items()
+            if address.startswith(f"{configured_address}[")
+        ]
+        if len(matches) == 1:
+            item = matches[0]
+    expressions = item.get("expressions") if isinstance(item, dict) else None
+    expression = expressions.get(attribute) if isinstance(expressions, dict) else None
+    pending: list[Any] = [expression]
+    found: list[str] = []
+    visited = 0
+    while pending:
+        visited += 1
+        if visited > 10_000:
+            return ()
+        current = pending.pop()
+        if isinstance(current, dict):
+            refs = current.get("references")
+            if isinstance(refs, list):
+                found.extend(value for value in refs if isinstance(value, str))
+            pending.extend(value for key, value in current.items() if key != "references")
+        elif isinstance(current, list):
+            pending.extend(current)
+    return tuple(found)
+
+
+def _vpc_reference_matches(reference: str, target: dict[str, Any]) -> bool:
+    address = target.get("address")
+    kind = target.get("type")
+    if not isinstance(address, str) or not isinstance(kind, str):
+        return False
+    # Terraform configuration can reference an entire for_each collection
+    # (for example aws_subnet.public); bind that collection to its planned
+    # instances while preserving exact-key references when present.
+    marker = f"{kind}."
+    position = address.rfind(marker)
+    if position < 0:
+        return _reference_targets_resource(reference, address, kind)
+    root = address[:position] + address[position:].split("[", 1)[0]
+    if reference == address or reference.startswith(f"{address}."):
+        return True
+    resource_suffix = address[position:]
+    relative_root = resource_suffix.split("[", 1)[0]
+    for candidate_root, candidate_address in ((root, address), (relative_root, resource_suffix)):
+        if reference == candidate_root or reference.startswith(f"{candidate_root}."):
+            return True
+        if reference.startswith(f"{candidate_root}["):
+            closing_bracket = reference.find("]", len(candidate_root))
+            instance_reference = (
+                reference[: closing_bracket + 1] if closing_bracket >= 0 else reference
+            )
+            if instance_reference == candidate_address:
+                return True
+    return False
+
+
+def _vpc_bound_targets(
+    document: dict[str, Any],
+    item: dict[str, Any],
+    attribute: str,
+    candidates: list[dict[str, Any]],
+) -> set[str]:
+    refs = _vpc_attribute_references(document, item.get("address"), attribute)
+    return {
+        candidate["address"]
+        for candidate in candidates
+        if isinstance(candidate.get("address"), str)
+        and any(_vpc_reference_matches(ref, candidate) for ref in refs)
+    }
+
+
+def _vpc_references_only_targets(
+    document: dict[str, Any],
+    item: dict[str, Any],
+    attribute: str,
+    candidates: list[dict[str, Any]],
+    expected: set[Any],
+) -> bool:
+    refs = _vpc_attribute_references(document, item.get("address"), attribute)
+    if not refs:
+        return False
+    matched = _vpc_bound_targets(document, item, attribute, candidates)
+    return matched == expected and all(
+        any(_vpc_reference_matches(ref, candidate) for candidate in candidates if candidate.get("address") in expected)
+        for ref in refs
+    )
 
 
 def _check_vpc_topology(
@@ -1773,52 +2173,15 @@ def _check_vpc_topology(
         kind: [item for item in resources if item.get("type") == kind]
         for kind in supported_types | route_resource_types
     }
-    required_counts = {
-        "aws_vpc": (1, 1),
-        "aws_internet_gateway": (1, 1),
-        "aws_route_table": (2, 2),
-        "aws_eip": (1, 1),
-        "aws_nat_gateway": (1, 1),
-    }
-    invalid = False
-    for kind, (minimum, maximum) in required_counts.items():
-        count = len(by_type[kind])
-        if not minimum <= count <= maximum:
-            invalid = True
-            _deny(
-                findings,
-                "vpc_supported_shape_incomplete",
-                None,
-                "The supported VPC plan requires one VPC, internet gateway, public/private route table, EIP, and NAT gateway.",
-            )
-            break
     subnets = by_type["aws_subnet"]
-    if not 4 <= len(subnets) <= 6 or len(subnets) % 2:
-        invalid = True
-        _deny(
-            findings,
-            "vpc_subnet_count_unsupported",
-            None,
-            "The supported VPC plan requires two or three public and private subnet pairs.",
-        )
     associations = by_type["aws_route_table_association"]
-    if len(associations) != len(subnets):
-        invalid = True
-        _deny(
-            findings,
-            "vpc_route_association_incomplete",
-            None,
-            "Every supported VPC subnet must have exactly one route-table association.",
-        )
-    if any(by_type[kind] for kind in route_resource_types):
-        invalid = True
-        _deny(
-            findings,
-            "vpc_route_resource_unsupported",
-            None,
-            "The supported VPC profile excludes separate routes, endpoints, peering, transit gateways, IPv6 egress, and secondary CIDR associations.",
-        )
-    if invalid:
+    if _vpc_resource_shape_is_invalid(
+        findings,
+        associations=associations,
+        by_type=by_type,
+        route_resource_types=route_resource_types,
+        subnets=subnets,
+    ):
         return
 
     vpc = by_type["aws_vpc"][0]
@@ -1851,101 +2214,174 @@ def _check_vpc_topology(
             "The supported VPC requires a known private IPv4 CIDR, DNS support, DNS hostnames, and no generated IPv6 CIDR.",
         )
 
-    def attribute_references(address: Any, attribute: str) -> tuple[str, ...]:
-        configured = _configured_resources(document)
-        item = configured.get(address) if isinstance(address, str) else None
-        if item is None and isinstance(address, str):
-            matches = [
-                configured_item
-                for configured_address, configured_item in configured.items()
-                if address.startswith(f"{configured_address}[")
-            ]
-            if len(matches) == 1:
-                item = matches[0]
-        expressions = item.get("expressions") if isinstance(item, dict) else None
-        expression = expressions.get(attribute) if isinstance(expressions, dict) else None
-        pending: list[Any] = [expression]
-        found: list[str] = []
-        visited = 0
-        while pending:
-            visited += 1
-            if visited > 10_000:
-                return ()
-            current = pending.pop()
-            if isinstance(current, dict):
-                refs = current.get("references")
-                if isinstance(refs, list):
-                    found.extend(value for value in refs if isinstance(value, str))
-                pending.extend(value for key, value in current.items() if key != "references")
-            elif isinstance(current, list):
-                pending.extend(current)
-        return tuple(found)
-
-    def reference_matches(reference: str, target: dict[str, Any]) -> bool:
-        address = target.get("address")
-        kind = target.get("type")
-        if not isinstance(address, str) or not isinstance(kind, str):
-            return False
-        # Terraform configuration can reference an entire for_each collection
-        # (for example aws_subnet.public); bind that collection to its planned
-        # instances while preserving exact-key references when present.
-        marker = f"{kind}."
-        position = address.rfind(marker)
-        if position < 0:
-            return _reference_targets_resource(reference, address, kind)
-        root = address[:position] + address[position:].split("[", 1)[0]
-        if reference == address or reference.startswith(f"{address}."):
-            return True
-        resource_suffix = address[position:]
-        relative_root = resource_suffix.split("[", 1)[0]
-        for candidate_root, candidate_address in ((root, address), (relative_root, resource_suffix)):
-            if reference == candidate_root or reference.startswith(f"{candidate_root}."):
-                return True
-            if reference.startswith(f"{candidate_root}["):
-                closing_bracket = reference.find("]", len(candidate_root))
-                instance_reference = (
-                    reference[: closing_bracket + 1] if closing_bracket >= 0 else reference
-                )
-                if instance_reference == candidate_address:
-                    return True
-        return False
-
-    def bound_targets(item: dict[str, Any], attribute: str, candidates: list[dict[str, Any]]) -> set[str]:
-        refs = attribute_references(item.get("address"), attribute)
-        return {
-            candidate["address"]
-            for candidate in candidates
-            if isinstance(candidate.get("address"), str)
-            and any(reference_matches(ref, candidate) for ref in refs)
-        }
-
-    def references_only_targets(
-        item: dict[str, Any], attribute: str, candidates: list[dict[str, Any]], expected: set[str]
-    ) -> bool:
-        refs = attribute_references(item.get("address"), attribute)
-        if not refs:
-            return False
-        matched = bound_targets(item, attribute, candidates)
-        return matched == expected and all(
-            any(reference_matches(ref, candidate) for candidate in candidates if candidate.get("address") in expected)
-            for ref in refs
-        )
-
     vpc_candidates = [vpc]
+    _check_vpc_subnets(
+        document,
+        findings,
+        by_type=by_type,
+        subnets=subnets,
+        vpc_address=vpc_address,
+        vpc_candidates=vpc_candidates,
+        vpc_network=vpc_network,
+    )
+
+    subnet_by_address = {
+        item.get("address"): item for item in subnets if isinstance(item.get("address"), str)
+    }
+    route_tables = by_type["aws_route_table"]
+    public_tables = []
+    private_tables = []
+    _classify_vpc_route_tables(
+        document,
+        findings,
+        by_type=by_type,
+        private_tables=private_tables,
+        public_tables=public_tables,
+        route_tables=route_tables,
+    )
+
+    if len(public_tables) != 1 or len(private_tables) != 1:
+        _deny(
+            findings,
+            "vpc_public_private_route_tables_invalid",
+            None,
+            "The VPC requires one public-to-IGW route table and one private-to-NAT route table.",
+        )
+        return
+
+    igw = by_type["aws_internet_gateway"][0]
+    nat = by_type["aws_nat_gateway"][0]
+    eip = by_type["aws_eip"][0]
+    public_table = public_tables[0]
+    private_table = private_tables[0]
+    _check_vpc_gateway_bindings(
+        document,
+        findings,
+        eip=eip,
+        igw=igw,
+        nat=nat,
+        private_table=private_table,
+        public_table=public_table,
+        subnets=subnets,
+    )
+
+    public_addresses: set[str] = set()
+    private_addresses: set[str] = set()
+    _check_vpc_subnet_associations(
+        document,
+        findings,
+        associations=associations,
+        nat=nat,
+        private_addresses=private_addresses,
+        private_table=private_table,
+        public_addresses=public_addresses,
+        public_table=public_table,
+        subnet_by_address=subnet_by_address,
+        subnets=subnets,
+    )
+
+    # Endpoint support is limited to the exact services priced by
+    # generated_plan_pricing and the already classified private path.
+    endpoints = by_type["aws_vpc_endpoint"]
+    _check_vpc_endpoints(
+        document,
+        resources,
+        findings,
+        expected_region,
+        endpoints=endpoints,
+        private_addresses=private_addresses,
+        private_table=private_table,
+        route_tables=route_tables,
+        subnet_by_address=subnet_by_address,
+        subnets=subnets,
+        vpc_address=vpc_address,
+        vpc_candidates=vpc_candidates,
+    )
+    _review(
+        findings,
+        "vpc_nat_egress_cost_review",
+        nat.get("address"),
+        "This VPC includes a chargeable NAT gateway and outbound data transfer. Confirm the egress need and expected monthly cost.",
+    )
+
+
+def _vpc_resource_shape_is_invalid(
+    findings: list[PlanPolicyFinding],
+    *,
+    associations: list[dict[str, Any]],
+    by_type: dict[str, list[dict[str, Any]]],
+    route_resource_types: set[str],
+    subnets: list[dict[str, Any]],
+) -> bool:
+    required_counts = {
+        "aws_vpc": (1, 1),
+        "aws_internet_gateway": (1, 1),
+        "aws_route_table": (2, 2),
+        "aws_eip": (1, 1),
+        "aws_nat_gateway": (1, 1),
+    }
+    invalid = False
+    for kind, (minimum, maximum) in required_counts.items():
+        count = len(by_type[kind])
+        if not minimum <= count <= maximum:
+            invalid = True
+            _deny(
+                findings,
+                "vpc_supported_shape_incomplete",
+                None,
+                "The supported VPC plan requires one VPC, internet gateway, public/private route table, EIP, and NAT gateway.",
+            )
+            break
+    if not 4 <= len(subnets) <= 6 or len(subnets) % 2:
+        invalid = True
+        _deny(
+            findings,
+            "vpc_subnet_count_unsupported",
+            None,
+            "The supported VPC plan requires two or three public and private subnet pairs.",
+        )
+    if len(associations) != len(subnets):
+        invalid = True
+        _deny(
+            findings,
+            "vpc_route_association_incomplete",
+            None,
+            "Every supported VPC subnet must have exactly one route-table association.",
+        )
+    if any(by_type[kind] for kind in route_resource_types):
+        invalid = True
+        _deny(
+            findings,
+            "vpc_route_resource_unsupported",
+            None,
+            "The supported VPC profile excludes separate routes, endpoints, peering, transit gateways, IPv6 egress, and secondary CIDR associations.",
+        )
+    return invalid
+
+
+def _check_vpc_subnets(
+    document: dict[str, Any],
+    findings: list[PlanPolicyFinding],
+    *,
+    by_type: dict[str, list[dict[str, Any]]],
+    subnets: list[dict[str, Any]],
+    vpc_address: str,
+    vpc_candidates: list[dict[str, Any]],
+    vpc_network: ipaddress.IPv4Network | ipaddress.IPv6Network | None,
+) -> None:
     for item in subnets + by_type["aws_internet_gateway"] + by_type["aws_route_table"]:
         values = item.get("values")
         address = item.get("address")
         if not isinstance(values, dict):
             _deny(findings, "vpc_values_unknown", address, "A required VPC topology value is unknown.")
             continue
-        if not references_only_targets(item, "vpc_id", vpc_candidates, {vpc_address}):
+        if not _vpc_references_only_targets(document, item, "vpc_id", vpc_candidates, {vpc_address}):
             _deny(
                 findings,
                 "vpc_resource_binding_invalid",
                 address,
                 "Every subnet, internet gateway, and route table must bind to the same planned VPC.",
             )
-
     subnet_networks: list[tuple[dict[str, Any], ipaddress.IPv4Network]] = []
     for subnet in subnets:
         values = subnet.get("values")
@@ -1980,12 +2416,16 @@ def _check_vpc_topology(
             )
         subnet_networks.append((subnet, subnet_network))
 
-    subnet_by_address = {
-        item.get("address"): item for item in subnets if isinstance(item.get("address"), str)
-    }
-    route_tables = by_type["aws_route_table"]
-    public_tables = []
-    private_tables = []
+
+def _classify_vpc_route_tables(
+    document: dict[str, Any],
+    findings: list[PlanPolicyFinding],
+    *,
+    by_type: dict[str, list[dict[str, Any]]],
+    private_tables: list[dict[str, Any]],
+    public_tables: list[dict[str, Any]],
+    route_tables: list[dict[str, Any]],
+) -> None:
     for table in route_tables:
         values = table.get("values")
         routes = values.get("route") if isinstance(values, dict) else None
@@ -2033,40 +2473,38 @@ def _check_vpc_topology(
         else:
             # Gateway identifiers can be unknown in planned_values; use the
             # configuration reference to classify their exact planned target.
-            refs = attribute_references(address, "route")
-            if any(reference_matches(ref, by_type["aws_internet_gateway"][0]) for ref in refs):
+            refs = _vpc_attribute_references(document, address, "route")
+            if any(_vpc_reference_matches(ref, by_type["aws_internet_gateway"][0]) for ref in refs):
                 public_tables.append(table)
-            elif any(reference_matches(ref, by_type["aws_nat_gateway"][0]) for ref in refs):
+            elif any(_vpc_reference_matches(ref, by_type["aws_nat_gateway"][0]) for ref in refs):
                 private_tables.append(table)
             else:
                 _deny(findings, "vpc_route_target_unknown", address, "The VPC default route target is not bound to a supported same-plan gateway.")
 
-    if len(public_tables) != 1 or len(private_tables) != 1:
-        _deny(
-            findings,
-            "vpc_public_private_route_tables_invalid",
-            None,
-            "The VPC requires one public-to-IGW route table and one private-to-NAT route table.",
-        )
-        return
 
-    igw = by_type["aws_internet_gateway"][0]
-    nat = by_type["aws_nat_gateway"][0]
-    eip = by_type["aws_eip"][0]
-    public_table = public_tables[0]
-    private_table = private_tables[0]
-    if not references_only_targets(public_table, "route", [igw], {igw.get("address")}):
+def _check_vpc_gateway_bindings(
+    document: dict[str, Any],
+    findings: list[PlanPolicyFinding],
+    *,
+    eip: dict[str, Any],
+    igw: dict[str, Any],
+    nat: dict[str, Any],
+    private_table: dict[str, Any],
+    public_table: dict[str, Any],
+    subnets: list[dict[str, Any]],
+) -> None:
+    if not _vpc_references_only_targets(document, public_table, "route", [igw], {igw.get("address")}):
         _deny(findings, "vpc_public_route_binding_invalid", public_table.get("address"), "The public default route must bind only to the planned internet gateway.")
-    if not references_only_targets(private_table, "route", [nat], {nat.get("address")}):
+    if not _vpc_references_only_targets(document, private_table, "route", [nat], {nat.get("address")}):
         _deny(findings, "vpc_private_route_binding_invalid", private_table.get("address"), "The private default route must bind only to the planned NAT gateway.")
-    if not references_only_targets(nat, "allocation_id", [eip], {eip.get("address")}):
+    if not _vpc_references_only_targets(document, nat, "allocation_id", [eip], {eip.get("address")}):
         _deny(findings, "vpc_nat_address_binding_invalid", nat.get("address"), "The NAT gateway must use the planned VPC Elastic IP.")
     nat_values = nat.get("values")
     eip_values = eip.get("values")
     if (
         not isinstance(nat_values, dict)
         or nat_values.get("connectivity_type", "public") != "public"
-        or not references_only_targets(nat, "subnet_id", subnets, {
+        or not _vpc_references_only_targets(document, nat, "subnet_id", subnets, {
             item.get("address") for item in subnets
             if isinstance(item.get("values"), dict)
             and isinstance(item["values"].get("tags"), dict)
@@ -2083,19 +2521,31 @@ def _check_vpc_topology(
             "The supported NAT gateway must be public, use a VPC Elastic IP, and attach to a same-plan public subnet.",
         )
 
-    public_addresses: set[str] = set()
-    private_addresses: set[str] = set()
+
+def _check_vpc_subnet_associations(
+    document: dict[str, Any],
+    findings: list[PlanPolicyFinding],
+    *,
+    associations: list[dict[str, Any]],
+    nat: dict[str, Any],
+    private_addresses: set[str],
+    private_table: dict[str, Any],
+    public_addresses: set[str],
+    public_table: dict[str, Any],
+    subnet_by_address: dict[Any, dict[str, Any]],
+    subnets: list[dict[str, Any]],
+) -> None:
     for association in associations:
         values = association.get("values")
         address = association.get("address")
         if not isinstance(values, dict):
             continue
-        subnet_refs = attribute_references(address, "subnet_id")
-        table_refs = attribute_references(address, "route_table_id")
+        subnet_refs = _vpc_attribute_references(document, address, "subnet_id")
+        table_refs = _vpc_attribute_references(document, address, "route_table_id")
         subnet_targets = {
             item["address"] for item in subnets
             if isinstance(item.get("address"), str)
-            and any(reference_matches(ref, item) for ref in subnet_refs)
+            and any(_vpc_reference_matches(ref, item) for ref in subnet_refs)
         }
         # for_each association instances in modules/vpc use the same index as
         # their corresponding subnet. Configuration references identify the
@@ -2121,8 +2571,8 @@ def _check_vpc_topology(
         if subnet_address not in subnet_by_address or subnet_address in public_addresses | private_addresses:
             _deny(findings, "vpc_route_association_duplicate", address, "A VPC subnet may have only one explicit route-table association.")
             continue
-        public_target = any(reference_matches(ref, public_table) for ref in table_refs)
-        private_target = any(reference_matches(ref, private_table) for ref in table_refs)
+        public_target = any(_vpc_reference_matches(ref, public_table) for ref in table_refs)
+        private_target = any(_vpc_reference_matches(ref, private_table) for ref in table_refs)
         if public_target == private_target:
             _deny(findings, "vpc_route_association_binding_invalid", address, "Each subnet association must bind to exactly one supported route table.")
             continue
@@ -2140,7 +2590,6 @@ def _check_vpc_topology(
             private_addresses.add(subnet_address)
             if not tagged_private or tagged_public:
                 _deny(findings, "vpc_subnet_classification_invalid", subnet_address, "Private subnets must carry only the reviewed internal load-balancer role tag.")
-
     if (
         len(public_addresses) != len(subnets) // 2
         or len(private_addresses) != len(subnets) // 2
@@ -2158,15 +2607,28 @@ def _check_vpc_topology(
     if len(public_azs) != len(public_addresses) or public_azs != private_azs:
         _deny(findings, "vpc_availability_zone_pairing_invalid", None, "Each public subnet must pair with one private subnet in the same distinct availability zone set.")
     if public_addresses and not any(
-        reference_matches(ref, subnet_by_address[address])
-        for ref in attribute_references(nat.get("address"), "subnet_id")
+        _vpc_reference_matches(ref, subnet_by_address[address])
+        for ref in _vpc_attribute_references(document, nat.get("address"), "subnet_id")
         for address in public_addresses
     ):
         _deny(findings, "vpc_nat_subnet_not_public", nat.get("address"), "The NAT gateway must attach to a subnet associated with the public route table.")
 
-    # Endpoint support is limited to the exact services priced by
-    # generated_plan_pricing and the already classified private path.
-    endpoints = by_type["aws_vpc_endpoint"]
+
+def _check_vpc_endpoints(
+    document: dict[str, Any],
+    resources: tuple[dict[str, Any], ...],
+    findings: list[PlanPolicyFinding],
+    expected_region: str,
+    *,
+    endpoints: list[dict[str, Any]],
+    private_addresses: set[str],
+    private_table: dict[str, Any],
+    route_tables: list[dict[str, Any]],
+    subnet_by_address: dict[Any, dict[str, Any]],
+    subnets: list[dict[str, Any]],
+    vpc_address: str,
+    vpc_candidates: list[dict[str, Any]],
+) -> None:
     if endpoints:
         configured = _configured_resources(document)
 
@@ -2205,13 +2667,13 @@ def _check_vpc_topology(
             refs = (
                 nested_references(address, nested_path)
                 if nested_path is not None
-                else attribute_references(address, attribute)
+                else _vpc_attribute_references(document, address, attribute)
             )
             matched = {
                 candidate["address"]
                 for candidate in candidates
                 if isinstance(candidate.get("address"), str)
-                and any(reference_matches(ref, candidate) for ref in refs)
+                and any(_vpc_reference_matches(ref, candidate) for ref in refs)
             }
             configured_item = configured.get(address) if isinstance(address, str) else None
             planned = next(
@@ -2241,7 +2703,7 @@ def _check_vpc_topology(
                 if isinstance(service_name, str)
                 else None
             )
-            if not references_only_targets(endpoint, "vpc_id", vpc_candidates, {vpc_address}):
+            if not _vpc_references_only_targets(document, endpoint, "vpc_id", vpc_candidates, {vpc_address}):
                 _deny(findings, "vpc_endpoint_vpc_binding_invalid", address, "A VPC endpoint must bind to the same planned VPC.")
             if values.get("policy") not in (None, ""):
                 _deny(findings, "vpc_endpoint_policy_unsupported", address, "Custom VPC endpoint policies require separate deterministic review.")
@@ -2260,7 +2722,7 @@ def _check_vpc_topology(
                 endpoint_subnet_ids = endpoint_subnet_ids if isinstance(endpoint_subnet_ids, list) else []
                 selected_subnets = endpoint_bound_targets(address, "subnet_ids", subnets)
                 if (
-                    not references_only_targets(endpoint, "subnet_ids", subnets, selected_subnets)
+                    not _vpc_references_only_targets(document, endpoint, "subnet_ids", subnets, selected_subnets)
                     or not selected_subnets
                     or not selected_subnets.issubset(private_addresses)
                     or len(selected_subnets) != len(endpoint_subnet_ids)
@@ -2273,7 +2735,7 @@ def _check_vpc_topology(
                     not isinstance(values.get("security_group_ids"), list)
                     or not values.get("security_group_ids")
                     or len(endpoint_groups) != len(values.get("security_group_ids", []))
-                    or not references_only_targets(endpoint, "security_group_ids", security_groups, endpoint_groups)
+                    or not _vpc_references_only_targets(document, endpoint, "security_group_ids", security_groups, endpoint_groups)
                 ):
                     _deny(findings, "vpc_interface_endpoint_security_group_binding_invalid", address, "Interface endpoints must bind only known same-plan security groups.")
                     continue
@@ -2288,7 +2750,7 @@ def _check_vpc_topology(
                     for group_address in batch_sources
                     for group in security_groups
                     if group.get("address") == group_address
-                    and references_only_targets(group, "vpc_id", vpc_candidates, {vpc_address})
+                    and _vpc_references_only_targets(document, group, "vpc_id", vpc_candidates, {vpc_address})
                 }
                 for rule in resources:
                     if rule.get("type") not in {
@@ -2314,7 +2776,7 @@ def _check_vpc_topology(
                     if group_address not in endpoint_groups or not isinstance(group_values, dict):
                         continue
                     if (
-                        not references_only_targets(group, "vpc_id", vpc_candidates, {vpc_address})
+                        not _vpc_references_only_targets(document, group, "vpc_id", vpc_candidates, {vpc_address})
                         or group_values.get("ingress") != []
                         or group_values.get("egress") != []
                     ):
@@ -2372,7 +2834,7 @@ def _check_vpc_topology(
                 endpoint_route_table_ids = endpoint_route_table_ids if isinstance(endpoint_route_table_ids, list) else []
                 selected_tables = endpoint_bound_targets(address, "route_table_ids", route_tables)
                 if (
-                    not references_only_targets(endpoint, "route_table_ids", route_tables, selected_tables)
+                    not _vpc_references_only_targets(document, endpoint, "route_table_ids", route_tables, selected_tables)
                     or not selected_tables
                     or selected_tables != {private_table.get("address")}
                     or len(selected_tables) != len(endpoint_route_table_ids)
@@ -2380,12 +2842,6 @@ def _check_vpc_topology(
                     _deny(findings, "vpc_gateway_endpoint_route_table_binding_invalid", address, "Gateway endpoints must bind only to the planned private NAT route table.")
             else:
                 _deny(findings, "vpc_endpoint_type_unsupported", address, "Only the specifically bounded interface and gateway endpoint types are supported.")
-    _review(
-        findings,
-        "vpc_nat_egress_cost_review",
-        nat.get("address"),
-        "This VPC includes a chargeable NAT gateway and outbound data transfer. Confirm the egress need and expected monthly cost.",
-    )
 
 
 def _check_network(resources: tuple[dict[str, Any], ...], findings: list[PlanPolicyFinding]) -> None:
@@ -3475,6 +3931,21 @@ def _configured_resource_references(document: dict[str, Any]) -> dict[str, tuple
                 references.extend(item for item in expression["references"] if isinstance(item, str))
         result[resource["address"]] = tuple(references)
     return result
+
+
+def _configured_resource_literal_matches(
+    document: dict[str, Any], address: Any, field: str, expected: Any
+) -> bool:
+    if not isinstance(address, str) or not isinstance(expected, str):
+        return False
+    resource = _configured_resources(document).get(address)
+    expressions = resource.get("expressions") if isinstance(resource, dict) else None
+    expression = expressions.get(field) if isinstance(expressions, dict) else None
+    return (
+        isinstance(expression, dict)
+        and expression.get("constant_value") == expected
+        and not expression.get("references")
+    )
 
 
 def _configured_resources(document: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -7738,6 +8209,7 @@ def _check_lambda_functions(
     findings: list[PlanPolicyFinding],
     expected_account_id: str,
     expected_region: str,
+    proposal: GeneratedDeploymentProposal,
 ) -> None:
     """Bound the ZIP Lambda configuration priced by the generated-plan evaluator."""
     changes = document.get("resource_changes", [])
@@ -7751,6 +8223,7 @@ def _check_lambda_functions(
         for item in resources
         if item.get("type") == "aws_iam_role" and isinstance(item.get("values"), dict)
     ]
+    allowed_unknowns = _rds_managed_secret_lambda_unknown_paths(proposal, document)
 
     required_fields = (
         "function_name",
@@ -7784,6 +8257,8 @@ def _check_lambda_functions(
         change = change_item.get("change") if isinstance(change_item, dict) else None
         after = change.get("after") if isinstance(change, dict) else None
         after_unknown = change.get("after_unknown") if isinstance(change, dict) else None
+        bound_unknown_paths = allowed_unknowns.get(address, frozenset())
+        unknown_paths = _true_unknown_paths(after_unknown)
         if (
             not isinstance(address, str)
             or not isinstance(values, dict)
@@ -7791,10 +8266,21 @@ def _check_lambda_functions(
             or not isinstance(after_unknown, dict)
             or not _valid_unknown_tree(after_unknown)
             or any(
+                path and path[0] in required_fields and path not in bound_unknown_paths
+                for path in unknown_paths
+            )
+            or any(
                 field not in values
                 or field not in after
                 or values[field] != after[field]
-                or _path_contains_unknown(after_unknown, (field,))
+                or (
+                    _path_contains_unknown(after_unknown, (field,))
+                    and (field,) not in bound_unknown_paths
+                    and not (
+                        field == "environment"
+                        and any(path[0] == "environment" for path in bound_unknown_paths)
+                    )
+                )
                 for field in required_fields
             )
         ):
@@ -7873,7 +8359,65 @@ def _check_lambda_functions(
             )
 
         role_arn = values.get("role")
-        if not _aws_arn_matches(role_arn, "iam", "", expected_account_id, "role/"):
+        bound_role = next(
+            (
+                path for path in bound_unknown_paths
+                if path == ("role",)
+            ),
+            None,
+        )
+        proposal_function = next(
+            (
+                resource for resource in proposal.resources
+                if resource.resource_type == "aws_lambda_function"
+                and f"aws_lambda_function.{resource.name}" == address
+            ),
+            None,
+        )
+        role_reference = (
+            proposal_function.arguments.get("role")
+            if proposal_function is not None
+            else None
+        )
+        referenced_role = (
+            next(
+                (
+                    resource for resource in proposal.resources
+                    if resource.resource_id == role_reference.get("resource_id")
+                    and resource.resource_type == "aws_iam_role"
+                ),
+                None,
+            )
+            if isinstance(role_reference, dict)
+            else None
+        )
+        if bound_role:
+            roles = [
+                role for role in planned_roles
+                if role.get("address") == f"aws_iam_role.{referenced_role.name}"
+                and role["values"].get("name") == referenced_role.arguments.get("name")
+            ] if referenced_role is not None else []
+            if len(roles) != 1:
+                _deny(
+                    findings,
+                    "lambda_execution_role_binding_invalid",
+                    address,
+                    "The unknown Lambda role is not bound to its one declared, planned execution role.",
+                )
+            else:
+                trust = _json_document(
+                    roles[0]["values"].get("assume_role_policy"),
+                    findings,
+                    roles[0].get("address"),
+                )
+                if trust is None or not _lambda_execution_role_trust_is_exact(trust):
+                    _deny(
+                        findings,
+                        "lambda_execution_role_trust_invalid",
+                        roles[0].get("address"),
+                        "A planned Lambda execution role must trust only the Lambda service.",
+                    )
+        elif not _aws_arn_matches(role_arn, "iam", "", expected_account_id, "role/"):
             _deny(
                 findings,
                 "lambda_execution_role_scope_invalid",
@@ -8034,6 +8578,11 @@ def _check_lambda_functions(
         raw_environment = values.get("environment")
         environment = _single_nested_plan_block(raw_environment)
         variables = environment.get("variables", {}) if isinstance(environment, dict) else {}
+        bound_secret_keys = {
+            path[3]
+            for path in bound_unknown_paths
+            if len(path) == 4 and path[:3] == ("environment", 0, "variables")
+        }
         if raw_environment not in (None, [], {}) and not isinstance(environment, dict):
             _deny(
                 findings,
@@ -8042,7 +8591,8 @@ def _check_lambda_functions(
                 "Lambda environment configuration must be absent or one known variables block.",
             )
         elif not isinstance(variables, dict) or any(
-            not isinstance(key, str) or not isinstance(value, str)
+            not isinstance(key, str)
+            or (not isinstance(value, str) and not (key in bound_secret_keys and value is None))
             for key, value in variables.items()
         ):
             _deny(
@@ -8051,7 +8601,11 @@ def _check_lambda_functions(
                 address,
                 "Lambda environment variables must be known string key/value pairs.",
             )
-        elif sum(len(key.encode("utf-8")) + len(value.encode("utf-8")) for key, value in variables.items()) > 4096:
+        elif sum(
+            len(key.encode("utf-8"))
+            + (len(value.encode("utf-8")) if isinstance(value, str) else 2048)
+            for key, value in variables.items()
+        ) > 4096:
             _deny(
                 findings,
                 "lambda_environment_too_large",
@@ -8060,8 +8614,11 @@ def _check_lambda_functions(
             )
         elif any(
             _lambda_environment_key_is_secret_like(key)
-            and not _lambda_environment_secret_arn_is_scoped(
-                key, value, expected_account_id, expected_region
+            and not (
+                key in bound_secret_keys
+                or _lambda_environment_secret_arn_is_scoped(
+                    key, value, expected_account_id, expected_region
+                )
             )
             for key, value in variables.items()
         ):
@@ -8247,6 +8804,8 @@ def _check_iam_permissions(
     address: Any,
     expected_account_id: str,
     findings: list[PlanPolicyFinding],
+    *,
+    allow_exact_rds_secret_grant: bool = False,
 ) -> None:
     for statement in _statements(policy, require_resource=True):
         if str(statement.get("Effect", "")).lower() != "allow":
@@ -8270,7 +8829,7 @@ def _check_iam_permissions(
         actions = _string_list(statement.get("Action"))
         resources = _string_list(statement.get("Resource"))
         normalized_actions = {item.lower() for item in actions}
-        if any(
+        if not allow_exact_rds_secret_grant and any(
             fnmatchcase(secret_action.lower(), action.lower())
             for action in actions
             for secret_action in SECRET_VALUE_READ_ACTIONS

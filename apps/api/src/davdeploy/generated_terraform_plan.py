@@ -233,7 +233,12 @@ class GeneratedTerraformPlanRunner:
         try:
             schema = json.loads(schema_output.stdout)
             provider_schema_format, provider_schema_sha256 = provider_schema_provenance(schema)
-            validate_generated_proposal(proposal, schema)
+            validate_generated_proposal(
+                proposal,
+                schema,
+                expected_account_id=expected_account_id,
+                region=region,
+            )
             untagged_resource_ownership = inject_trusted_ownership_tags(
                 config,
                 schema,
@@ -404,7 +409,9 @@ class GeneratedTerraformPlanRunner:
             },
             "provider": {"aws": {"region": region}},
             "data": {"aws_caller_identity": {"trusted": {}}},
-            "resource": terraform_resource_blocks(proposal),
+            "resource": terraform_resource_blocks(
+                proposal, expected_account_id=expected_account_id, region=region
+            ),
         }
         if "terraform_data" in generated["resource"] and "account_guard" in generated["resource"]["terraform_data"]:
             raise TerraformPlanExecutionError("proposal uses a reserved trusted Terraform resource address")

@@ -417,6 +417,120 @@ def test_contract_accepts_typed_secret_reference_without_secret_material() -> No
     assert len(result.resources) == 2
 
 
+def rds_secret_grant_proposal(*, extra_lambda: bool = False, kms_key: str | None = None):
+    cluster_arguments = {
+        "cluster_identifier": "app-database",
+        "manage_master_user_password": True,
+    }
+    if kms_key is not None:
+        cluster_arguments["master_user_secret_kms_key_id"] = kms_key
+    secret_reference = {
+        "kind": "resource_reference",
+        "resource_id": "database",
+        "output_name": "master_user_secret[0].secret_arn",
+        "value_type": "secret_reference",
+    }
+    role_reference = {
+        "kind": "resource_reference",
+        "resource_id": "role",
+        "output_name": "arn",
+        "value_type": "aws_arn",
+    }
+    resources = [
+        resource(
+            "database",
+            "database",
+            resource_type="aws_rds_cluster",
+            arguments=cluster_arguments,
+            outputs=(
+                {
+                    "name": "master_user_secret[0].secret_arn",
+                    "value_type": "secret_reference",
+                    "sensitive": True,
+                },
+            ),
+        ),
+        resource(
+            "role",
+            "role",
+            resource_type="aws_iam_role",
+            arguments={"name": "app-role"},
+            outputs=({"name": "arn", "value_type": "aws_arn"},),
+        ),
+        resource(
+            "api",
+            "api",
+            resource_type="aws_lambda_function",
+            arguments={
+                "role": role_reference,
+                "environment": [{"variables": {"DATABASE_SECRET_ARN": secret_reference}}],
+            },
+        ),
+        resource(
+            "secret-access",
+            "secret_access",
+            resource_type="aws_iam_role_policy",
+            depends_on=("database",),
+            arguments={
+                "role": role_reference,
+                "policy": {
+                    "kind": "rds_managed_secret_access",
+                    "secret_reference": secret_reference,
+                },
+            },
+        ),
+    ]
+    if extra_lambda:
+        resources.append(
+            resource("worker", "worker", resource_type="aws_lambda_function", arguments={"role": role_reference})
+        )
+    return proposal(resources)
+
+
+def test_contract_accepts_typed_rds_secret_grant_and_compiles_exact_policy():
+    from davdeploy.generated_deployment_contract import terraform_resource_blocks
+
+    parsed = GeneratedDeploymentProposal.model_validate(rds_secret_grant_proposal())
+    blocks = terraform_resource_blocks(
+        parsed, expected_account_id="654654474502", region="us-east-1"
+    )
+    policy = blocks["aws_iam_role_policy"]["secret_access"]["policy"]
+    assert policy == (
+        '{"Statement":[{"Action":"secretsmanager:GetSecretValue","Condition":'
+        '{"StringEquals":{"aws:ResourceTag/aws:rds:primaryDBClusterArn":'
+        '"arn:aws:rds:us-east-1:654654474502:cluster:app-database",'
+        '"aws:ResourceTag/aws:secretsmanager:owningService":"rds"}},"Effect":"Allow",'
+        '"Resource":"arn:aws:secretsmanager:us-east-1:654654474502:secret:rds!cluster-*"}],'
+        '"Version":"2012-10-17"}'
+    )
+    assert blocks["aws_iam_role_policy"]["secret_access"]["name"] == "secret_access"
+    assert blocks["aws_iam_role_policy"]["secret_access"]["role"] == "app-role"
+    assert blocks["aws_iam_role_policy"]["secret_access"]["depends_on"] == [
+        "aws_rds_cluster.database",
+        "aws_iam_role.role",
+    ]
+
+
+@pytest.mark.parametrize(
+    "updates",
+    [
+        {"extra_lambda": True},
+        {"kms_key": "arn:aws:kms:us-east-1:654654474502:key/example"},
+    ],
+)
+def test_contract_rejects_ambiguous_or_customer_kms_rds_secret_grants(updates):
+    with pytest.raises(ValidationError):
+        GeneratedDeploymentProposal.model_validate(rds_secret_grant_proposal(**updates))
+
+
+def test_rds_secret_grant_requires_trusted_account_and_region_to_compile():
+    from davdeploy.generated_deployment_contract import terraform_resource_blocks
+
+    parsed = GeneratedDeploymentProposal.model_validate(rds_secret_grant_proposal())
+    with pytest.raises(ValueError, match="trusted account and region"):
+        terraform_resource_blocks(parsed)
+
+
 def test_contract_rejects_secret_arn_reference_as_a_password_value() -> None:
     with pytest.raises(ValidationError, match="Lambda secret ARN environment variable"):
         GeneratedDeploymentProposal.model_validate(

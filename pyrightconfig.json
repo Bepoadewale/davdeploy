@@ -1,0 +1,20 @@
+{
+  "include": [
+    "apps/api/src/davdeploy/state.py",
+    "apps/api/src/davdeploy/credential_contracts.py",
+    "apps/api/src/davdeploy/runner_credentials.py",
+    "apps/api/src/davdeploy/blog.py",
+    "apps/api/src/davdeploy/audit_log.py",
+    "apps/api/src/davdeploy/nova_plan_credentials.py",
+    "apps/api/src/davdeploy/nova_apply_clients.py",
+    "apps/api/src/davdeploy/nova_terraform_state_client.py",
+    "apps/api/src/davdeploy/github_app.py",
+    "apps/api/src/davdeploy/workspace_invitations.py",
+    "apps/api/src/davdeploy/model_generation_report.py",
+    "apps/api/src/davdeploy/generated_plan_pricing.py"
+  ],
+  "pythonVersion": "3.12",
+  "typeCheckingMode": "basic",
+  "venvPath": ".",
+  "venv": ".venv"
+}

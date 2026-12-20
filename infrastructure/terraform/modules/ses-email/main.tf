@@ -1,5 +1,4 @@
 variable "domain" { type = string }
-variable "tags" { type = map(string) }
 
 resource "aws_ses_domain_identity" "this" {
   domain = var.domain

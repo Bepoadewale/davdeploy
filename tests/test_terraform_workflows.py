@@ -80,7 +80,8 @@ def test_apply_invokes_and_verifies_release_migrations_after_saved_plan() -> Non
     refresh_position = apply.index("Refresh the short-lived apply session")
     migration_position = apply.index("Run and verify database migrations")
     assert apply_position < refresh_position < migration_position
-    assert apply.count("uses: aws-actions/configure-aws-credentials@v4") == 2
+    # The version is Dependabot's to move; tests/test_supply_chain.py enforces SHA pinning.
+    assert apply.count("uses: aws-actions/configure-aws-credentials@") == 2
     assert "unset-current-credentials: true" in apply
     assert "terraform output -raw migration_function_name" in apply
     assert "aws lambda invoke" in apply

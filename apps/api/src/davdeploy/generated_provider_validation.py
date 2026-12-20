@@ -11,6 +11,7 @@ from davdeploy.generated_deployment_contract import (
     GENERATED_OUTPUT_PATH_PATTERN,
     GeneratedDeploymentProposal,
     ResourceReference,
+    terraform_resource_blocks,
 )
 
 
@@ -222,6 +223,8 @@ def validate_generated_proposal(
     *,
     provider_address: str = "registry.terraform.io/hashicorp/aws",
     expected_provider_schema_version: int | None = None,
+    expected_account_id: str | None = None,
+    region: str | None = None,
 ) -> None:
     """Check resource names, arguments and declared reference outputs.
 
@@ -242,14 +245,30 @@ def validate_generated_proposal(
             )
     resource_schemas = provider.get("resource_schemas", {})
     by_id = {item.resource_id: item for item in proposal.resources}
+    try:
+        compiled_resources = terraform_resource_blocks(
+            proposal, expected_account_id=expected_account_id, region=region
+        )
+    except (TypeError, ValueError) as error:
+        raise GeneratedProviderSchemaError(
+            "generated resource could not be compiled with trusted account context"
+        ) from error
     for resource in proposal.resources:
         schema = resource_schemas.get(resource.resource_type)
         if not isinstance(schema, dict):
             raise GeneratedProviderSchemaError(
                 f"resource type {resource.resource_type} is absent from the pinned AWS provider"
             )
+        validation_arguments = resource.arguments
+        policy = resource.arguments.get("policy")
+        if (
+            resource.resource_type == "aws_iam_role_policy"
+            and isinstance(policy, dict)
+            and policy.get("kind") == "rds_managed_secret_access"
+        ):
+            validation_arguments = compiled_resources[resource.resource_type][resource.name]
         _validate_block(
-            resource.arguments,
+            validation_arguments,
             schema.get("block", {}),
             f"{resource.resource_type}.{resource.name}",
         )

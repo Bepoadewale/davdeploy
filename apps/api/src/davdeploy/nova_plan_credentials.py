@@ -8,6 +8,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -15,6 +16,12 @@ from uuid import UUID
 
 from botocore.auth import SigV4Auth
 from botocore.awsrequest import AWSRequest
+
+from davdeploy.credential_contracts import (
+    NOVA_PLAN_CREDENTIAL_FIELDS,
+    NOVA_PLAN_CREDENTIALS_CONTRACT,
+    TEMPORARY_AWS_CREDENTIAL_FIELDS,
+)
 
 MAX_RESPONSE_BYTES = 64 * 1024
 MAX_CREDENTIAL_TTL = timedelta(minutes=15)
@@ -51,6 +58,13 @@ class _RejectRedirects(HTTPRedirectHandler):
         return None
 
 
+def _signed_body(body: object) -> bytes:
+    """Return the SigV4-signed request body, which these clients always build as bytes."""
+    if not isinstance(body, bytes):
+        raise NovaPlanCredentialError("signed request body must be bytes")
+    return body
+
+
 def _open_without_redirects(request: Request, *, timeout: int):
     return build_opener(_RejectRedirects()).open(request, timeout=timeout)
 
@@ -65,7 +79,7 @@ def request_nova_plan_credentials(
     expected_policy_version: str,
     expected_policy_sha256: str,
     credentials,
-    opener: Callable[..., object] = _open_without_redirects,
+    opener: Callable[..., Any] = _open_without_redirects,
     sleeper: Callable[[float], None] = time.sleep,
 ) -> NovaPlanRoleCredentials:
     """Request one exact customer role session from the authenticated API."""
@@ -113,7 +127,7 @@ def request_nova_plan_credentials(
     prepared = aws_request.prepare()
     request = Request(
         prepared.url,
-        data=prepared.body,
+        data=_signed_body(prepared.body),
         headers=dict(prepared.headers.items()),
         method=prepared.method,
     )
@@ -170,27 +184,13 @@ def _validate_credentials_document(
     expected_policy_version: str,
     expected_policy_sha256: str,
 ) -> NovaPlanRoleCredentials:
-    fields = {
-        "contract",
-        "role_arn",
-        "account_id",
-        "region",
-        "policy_version",
-        "policy_sha256",
-        "credentials",
-    }
-    if not isinstance(document, dict) or set(document) != fields:
+    if not isinstance(document, dict) or set(document) != NOVA_PLAN_CREDENTIAL_FIELDS:
         raise NovaPlanCredentialError("Nova plan credential response shape is invalid")
     credentials = document.get("credentials")
-    if not isinstance(credentials, dict) or set(credentials) != {
-        "access_key_id",
-        "secret_access_key",
-        "session_token",
-        "expires_at",
-    }:
+    if not isinstance(credentials, dict) or set(credentials) != TEMPORARY_AWS_CREDENTIAL_FIELDS:
         raise NovaPlanCredentialError("Nova plan credential response shape is invalid")
     if (
-        document.get("contract") != "davdeploy.nova-plan-credentials.v1"
+        document.get("contract") != NOVA_PLAN_CREDENTIALS_CONTRACT
         or document.get("role_arn") != expected_role_arn
         or document.get("account_id") != expected_account_id
         or document.get("region") != expected_region
@@ -198,6 +198,15 @@ def _validate_credentials_document(
         or document.get("policy_sha256") != expected_policy_sha256
     ):
         raise NovaPlanCredentialError("Nova plan credentials do not match the requested trust scope")
+    profile_version = document.get("plan_role_profile_version")
+    profile_sha256 = document.get("plan_role_profile_sha256")
+    if (
+        not isinstance(profile_version, str)
+        or not 1 <= len(profile_version) <= 128
+        or not isinstance(profile_sha256, str)
+        or not re.fullmatch(r"[a-f0-9]{64}", profile_sha256)
+    ):
+        raise NovaPlanCredentialError("Nova plan role profile in the response is invalid")
     access_key = credentials.get("access_key_id")
     secret_key = credentials.get("secret_access_key")
     token = credentials.get("session_token")
@@ -212,7 +221,10 @@ def _validate_credentials_document(
     ):
         raise NovaPlanCredentialError("temporary Nova plan credentials are malformed")
     try:
-        expires_at = datetime.fromisoformat(credentials.get("expires_at"))
+        expires_value = credentials.get("expires_at")
+        if not isinstance(expires_value, str):
+            raise TypeError
+        expires_at = datetime.fromisoformat(expires_value)
         if expires_at.tzinfo is None:
             raise ValueError
     except (AttributeError, TypeError, ValueError):

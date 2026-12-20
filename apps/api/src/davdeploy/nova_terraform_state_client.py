@@ -16,6 +16,8 @@ from uuid import UUID
 from botocore.auth import SigV4Auth
 from botocore.awsrequest import AWSRequest
 
+from davdeploy.credential_contracts import TERRAFORM_STATE_CREDENTIAL_FIELDS
+
 MAX_BOOTSTRAP_RESPONSE_BYTES = 64 * 1024
 MAX_CREDENTIAL_TTL = timedelta(minutes=30)
 
@@ -23,6 +25,13 @@ MAX_CREDENTIAL_TTL = timedelta(minutes=30)
 class _RejectRedirects(HTTPRedirectHandler):
     def redirect_request(self, *_args, **_kwargs):
         return None
+
+
+def _signed_body(body: object) -> bytes:
+    """Return the SigV4-signed request body, which these clients always build as bytes."""
+    if not isinstance(body, bytes):
+        raise TerraformStateBootstrapError("signed request body must be bytes")
+    return body
 
 
 def _open_without_redirects(request: Request, *, timeout: int):
@@ -118,7 +127,7 @@ def request_terraform_http_backend(
     prepared = aws_request.prepare()
     request = Request(
         prepared.url,
-        data=prepared.body,
+        data=_signed_body(prepared.body),
         headers=dict(prepared.headers.items()),
         method=prepared.method,
     )
@@ -143,7 +152,7 @@ def request_terraform_http_backend(
 def _validate_backend_document(
     document: Any, *, expected_state_api_url: str
 ) -> TerraformHTTPBackend:
-    if not isinstance(document, dict):
+    if not isinstance(document, dict) or set(document) != TERRAFORM_STATE_CREDENTIAL_FIELDS:
         raise TerraformStateBootstrapError("state credential bootstrap response is invalid")
     state_id = document.get("state_id")
     try:
@@ -179,6 +188,8 @@ def _validate_backend_document(
         raise TerraformStateBootstrapError("short-lived state credentials are invalid")
     expires_value = document.get("expires_at")
     try:
+        if not isinstance(expires_value, str):
+            raise TypeError
         expires_at = datetime.fromisoformat(expires_value)
         if expires_at.tzinfo is None:
             raise ValueError
@@ -190,9 +201,9 @@ def _validate_backend_document(
     return TerraformHTTPBackend(
         state_id=state_id,
         scope_sha256=scope_sha256,
-        address=address,
-        lock_address=lock_address,
-        unlock_address=unlock_address,
+        address=expected_address,
+        lock_address=f"{expected_address}/lock",
+        unlock_address=f"{expected_address}/unlock",
         username=username,
         password=password,
         expires_at=expires_at,

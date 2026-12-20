@@ -33,4 +33,6 @@ Each ticket must include:
 - Evidence files produced, if any.
 - Boundaries and follow-up work.
 
+Dependabot dependency-update PRs (author `dependabot[bot]`) are exempt from the ticket and PR verification-report checks. They still need green CI and owner review before merge.
+
 `docs/VALIDATION.md` may summarize executed evidence, but tickets are the source of truth for what each PR intended to change and whether its acceptance criteria were met.

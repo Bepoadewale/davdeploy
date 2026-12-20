@@ -7,6 +7,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -15,6 +16,11 @@ from uuid import UUID
 from botocore.auth import SigV4Auth
 from botocore.awsrequest import AWSRequest
 
+from davdeploy.credential_contracts import (
+    NOVA_APPLY_CREDENTIAL_FIELDS,
+    NOVA_APPLY_CREDENTIALS_CONTRACT,
+    TEMPORARY_AWS_CREDENTIAL_FIELDS,
+)
 from davdeploy.nova_apply_access import NOVA_APPLY_ACCESS_POLICY_VERSION
 from davdeploy.nova_apply_contract import (
     NovaApplyContractError,
@@ -58,6 +64,13 @@ class _RejectRedirects(HTTPRedirectHandler):
         return None
 
 
+def _signed_body(body: object) -> bytes:
+    """Return the SigV4-signed request body, which these clients always build as bytes."""
+    if not isinstance(body, bytes):
+        raise NovaApplyApiError("signed request body must be bytes")
+    return body
+
+
 def _open_without_redirects(request: Request, *, timeout: int):
     return build_opener(_RejectRedirects()).open(request, timeout=timeout)
 
@@ -70,7 +83,7 @@ def request_nova_apply_input(
     codebuild_build_arn: str,
     artifact_bucket: str,
     credentials,
-    opener: Callable[..., object] = _open_without_redirects,
+    opener: Callable[..., Any] = _open_without_redirects,
 ) -> NovaApplyRequest:
     """Fetch and strictly validate the server-issued, build-specific request."""
     _validate_identity(run_id, input_url, INPUT_PATH)
@@ -104,7 +117,7 @@ def request_nova_apply_credentials(
     expected_policy_version: str,
     expected_policy_sha256: str,
     credentials,
-    opener: Callable[..., object] = _open_without_redirects,
+    opener: Callable[..., Any] = _open_without_redirects,
 ) -> NovaApplyRoleCredentials:
     """Request customer credentials only for the exact active apply run."""
     _validate_identity(run_id, broker_url, CREDENTIAL_PATH)
@@ -141,7 +154,7 @@ def _signed_post(
     document: dict[str, str],
     credentials,
     maximum_bytes: int,
-    opener: Callable[..., object],
+    opener: Callable[..., Any],
 ) -> bytes:
     signing_region = _signing_region(url)
     if signing_region is None or credentials is None:
@@ -166,7 +179,7 @@ def _signed_post(
     prepared = aws_request.prepare()
     request = Request(
         prepared.url,
-        data=prepared.body,
+        data=_signed_body(prepared.body),
         headers=dict(prepared.headers.items()),
         method=prepared.method,
     )
@@ -210,28 +223,14 @@ def _validate_credentials(
             raise ValueError
     except (AttributeError, TypeError, ValueError):
         raise NovaApplyApiError("durable apply run ID is invalid") from None
-    expected_fields = {
-        "contract",
-        "role_arn",
-        "account_id",
-        "region",
-        "policy_version",
-        "policy_sha256",
-        "credentials",
-    }
-    if not isinstance(document, dict) or set(document) != expected_fields:
+    if not isinstance(document, dict) or set(document) != NOVA_APPLY_CREDENTIAL_FIELDS:
         raise NovaApplyApiError("Nova apply credential response shape is invalid")
     credentials = document.get("credentials")
-    if not isinstance(credentials, dict) or set(credentials) != {
-        "access_key_id",
-        "secret_access_key",
-        "session_token",
-        "expires_at",
-    }:
+    if not isinstance(credentials, dict) or set(credentials) != TEMPORARY_AWS_CREDENTIAL_FIELDS:
         raise NovaApplyApiError("Nova apply credential response shape is invalid")
     role_arn = document.get("role_arn")
     if (
-        document.get("contract") != "davdeploy.nova-apply-credentials.v1"
+        document.get("contract") != NOVA_APPLY_CREDENTIALS_CONTRACT
         or document.get("account_id") != expected_account_id
         or document.get("region") != expected_region
         or document.get("policy_version") != expected_policy_version
@@ -256,7 +255,10 @@ def _validate_credentials(
     ):
         raise NovaApplyApiError("temporary Nova apply credentials are malformed")
     try:
-        expires_at = datetime.fromisoformat(credentials.get("expires_at"))
+        expires_value = credentials.get("expires_at")
+        if not isinstance(expires_value, str):
+            raise TypeError
+        expires_at = datetime.fromisoformat(expires_value)
         if expires_at.tzinfo is None:
             raise ValueError
     except (AttributeError, TypeError, ValueError):

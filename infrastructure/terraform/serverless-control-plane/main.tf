@@ -24,9 +24,7 @@ locals {
   nova_exact_plan_apply_input_key            = "plans/nova-generated/apply-requests/*/input.json"
   nova_exact_plan_apply_build_prefix         = "plans/nova-generated/apply-builds/*"
   nova_exact_plan_apply_build_scoped_prefix  = "plans/nova-generated/apply-builds/$${codebuild:buildArn}"
-  nova_exact_plan_apply_build_input_key      = "${local.nova_exact_plan_apply_build_prefix}/input.json"
   nova_exact_plan_apply_build_result_key     = "${local.nova_exact_plan_apply_build_prefix}/result.json"
-  nova_exact_plan_apply_scoped_input_key     = "${local.nova_exact_plan_apply_build_scoped_prefix}/input.json"
   nova_exact_plan_apply_scoped_result_key    = "${local.nova_exact_plan_apply_build_scoped_prefix}/result.json"
   nova_exact_plan_apply_staged_plan_key      = "${local.nova_exact_plan_apply_build_prefix}/artifacts/*/saved.tfplan"
   nova_exact_plan_apply_staged_workspace_key = "${local.nova_exact_plan_apply_build_prefix}/artifacts/*/execution-workspace.tar.gz"
@@ -62,6 +60,19 @@ resource "aws_db_subnet_group" "control_plane" {
   tags       = local.common_tags
 }
 
+resource "aws_rds_cluster_parameter_group" "control_plane" {
+  name        = "${local.name}-aurora-postgresql${split(".", var.aurora_engine_version)[0]}"
+  family      = "aurora-postgresql${split(".", var.aurora_engine_version)[0]}"
+  description = "Aurora PostgreSQL parameters for the DavDeploy control plane"
+  tags        = local.common_tags
+
+  parameter {
+    name         = "idle_session_timeout"
+    value        = "900000"
+    apply_method = "immediate"
+  }
+}
+
 resource "aws_security_group" "database" {
   name        = "${local.name}-database"
   description = "Aurora has no network clients; application access uses the Data API"
@@ -79,6 +90,7 @@ resource "aws_rds_cluster" "control_plane" {
   manage_master_user_password     = true
   enable_http_endpoint            = true
   db_subnet_group_name            = aws_db_subnet_group.control_plane.name
+  db_cluster_parameter_group_name = aws_rds_cluster_parameter_group.control_plane.name
   vpc_security_group_ids          = [aws_security_group.database.id]
   backup_retention_period         = 7
   preferred_backup_window         = "03:00-04:00"
@@ -86,7 +98,8 @@ resource "aws_rds_cluster" "control_plane" {
   deletion_protection             = var.database_deletion_protection
   skip_final_snapshot             = false
   final_snapshot_identifier       = "${local.name}-final"
-  apply_immediately               = false
+  # The new cluster parameter group requires a reboot before its settings take effect.
+  apply_immediately               = true
   enabled_cloudwatch_logs_exports = ["postgresql"]
 
   serverlessv2_scaling_configuration {
@@ -1559,15 +1572,14 @@ locals {
       DAVDEPLOY_OIDC_AUDIENCE                              = aws_cognito_user_pool_client.frontend.id
       DAVDEPLOY_POLICY_FUNCTION_ARN                        = aws_lambda_function.policy.arn
       DAVDEPLOY_MODEL_PROVIDER                             = "bedrock"
-      DAVDEPLOY_ENABLE_NOVA_MODEL                          = "true"
       DAVDEPLOY_BEDROCK_MODEL_ID                           = var.nova_model_id
       DAVDEPLOY_INTENT_SCHEMA_REPAIR_ATTEMPTS              = tostring(var.nova_intent_schema_repair_attempts)
+      DAVDEPLOY_NOVA_INPUT_PRICE_PER_MILLION_USD           = tostring(var.nova_input_price_per_million_usd)
+      DAVDEPLOY_NOVA_OUTPUT_PRICE_PER_MILLION_USD          = tostring(var.nova_output_price_per_million_usd)
+      DAVDEPLOY_NOVA_PRICING_CATALOG_VERSION               = var.nova_pricing_catalog_version
       DAVDEPLOY_EXECUTOR_MODE                              = "embedded_fixture"
       DAVDEPLOY_EMAIL_PROVIDER                             = var.resend_invitation_parameter_name != "" ? "resend" : (var.ses_identity_arn == "" ? "disabled" : "ses")
-      DAVDEPLOY_SES_FROM_ADDRESS                           = var.ses_from_address
-      DAVDEPLOY_RESEND_API_KEY_SSM_PARAMETER               = var.resend_invitation_parameter_name
-      DAVDEPLOY_RESEND_FROM_ADDRESS                        = var.resend_invitation_parameter_name == "" ? "" : "DavDeploy <notify@davdeploy.tech>"
-      DAVDEPLOY_RESEND_REPLY_TO_ADDRESS                    = var.resend_invitation_parameter_name == "" ? "" : "support@davdeploy.tech"
+      DAVDEPLOY_ENABLE_SERVERLESS_API_HOSTED_CERTIFICATION = tostring(var.enable_serverless_api_hosted_certification)
       DAVDEPLOY_EDGE_ORIGIN_TOKEN_SSM_PARAMETER            = var.edge_origin_token_parameter_name
       DAVDEPLOY_FRONTEND_ORIGIN                            = var.frontend_origin
       DAVDEPLOY_CONNECTION_SECRET_BACKEND                  = "aws_secrets_manager"
@@ -1590,8 +1602,6 @@ locals {
       DAVDEPLOY_CLOUD_EXECUTION_BACKEND                    = "codebuild"
       DAVDEPLOY_CLOUD_EXECUTION_COMMAND_ENABLED            = tostring(var.enable_customer_cloud_execution)
       DAVDEPLOY_ENABLE_APP_RUNNER_EXECUTION                = tostring(var.enable_customer_cloud_execution)
-      DAVDEPLOY_ENABLE_SERVERLESS_API_HOSTED_CERTIFICATION = tostring(var.enable_serverless_api_hosted_certification)
-      DAVDEPLOY_SERVERLESS_CERTIFICATION_WORKSPACE_IDS     = join(",", var.serverless_certification_workspace_ids)
       ALLOW_CLOUD_PLAN                                     = tostring(var.enable_customer_cloud_execution)
       ALLOW_CLOUD_APPLY                                    = tostring(var.enable_customer_cloud_execution)
       DAVDEPLOY_CUSTOMER_EXECUTION_ARTIFACT_S3_URI         = "s3://${var.artifact_bucket}/${var.customer_execution_artifact_key}"
@@ -1620,10 +1630,27 @@ locals {
       DAVDEPLOY_NOVA_APPLY_ROLE_TEMPLATE_URL  = var.nova_apply_role_template_url
       DAVDEPLOY_NOVA_APPLY_BROKER_ROLE_ARN    = aws_iam_role.api.arn
     } : {},
+    var.resend_invitation_parameter_name != "" ? {
+      DAVDEPLOY_RESEND_API_KEY_SSM_PARAMETER = var.resend_invitation_parameter_name
+      DAVDEPLOY_RESEND_FROM_ADDRESS          = "DavDeploy <notify@davdeploy.tech>"
+      DAVDEPLOY_RESEND_REPLY_TO_ADDRESS      = "support@davdeploy.tech"
+    } : {},
+    var.resend_invitation_parameter_name == "" && var.ses_identity_arn != "" ? {
+      DAVDEPLOY_SES_FROM_ADDRESS = var.ses_from_address
+    } : {},
+    var.enable_serverless_api_hosted_certification ? {
+      DAVDEPLOY_SERVERLESS_CERTIFICATION_WORKSPACE_IDS = join(",", var.serverless_certification_workspace_ids)
+    } : {},
   )
   runtime_environment_size_bytes = sum([
     for key, value in local.runtime_environment : length(key) + length(value)
   ])
+  migration_environment = {
+    DAVDEPLOY_HOSTED_MODE         = "true"
+    DAVDEPLOY_AURORA_CLUSTER_ARN  = aws_rds_cluster.control_plane.arn
+    DAVDEPLOY_DATABASE_SECRET_ARN = aws_rds_cluster.control_plane.master_user_secret[0].secret_arn
+    DAVDEPLOY_DATABASE_NAME       = var.database_name
+  }
 }
 
 resource "aws_lambda_function" "api" {
@@ -1643,8 +1670,8 @@ resource "aws_lambda_function" "api" {
   }
   lifecycle {
     precondition {
-      condition     = local.runtime_environment_size_bytes <= 4096
-      error_message = "The shared Lambda environment exceeds AWS's 4 KiB limit."
+      condition     = local.runtime_environment_size_bytes <= 4000
+      error_message = "The Lambda environment must leave at least 96 bytes of headroom under AWS's 4 KiB limit."
     }
   }
   tags = local.common_tags
@@ -1663,13 +1690,7 @@ resource "aws_lambda_function" "migrate" {
   depends_on        = [aws_cloudwatch_log_group.lambda]
 
   environment {
-    variables = local.runtime_environment
-  }
-  lifecycle {
-    precondition {
-      condition     = local.runtime_environment_size_bytes <= 4096
-      error_message = "The shared Lambda environment exceeds AWS's 4 KiB limit."
-    }
+    variables = local.migration_environment
   }
   tags = local.common_tags
 }
@@ -2135,8 +2156,8 @@ resource "aws_lambda_function" "worker" {
   }
   lifecycle {
     precondition {
-      condition     = local.runtime_environment_size_bytes <= 4096
-      error_message = "The shared Lambda environment exceeds AWS's 4 KiB limit."
+      condition     = local.runtime_environment_size_bytes <= 4000
+      error_message = "The Lambda environment must leave at least 96 bytes of headroom under AWS's 4 KiB limit."
     }
   }
   tags = local.common_tags

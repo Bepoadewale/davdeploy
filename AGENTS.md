@@ -37,10 +37,11 @@ Build and maintain **davdeploy**, the private commercial product. Use plain Engl
 - Each file must state whether the run was local, simulated, statically validated, or real AWS execution.
 - For real AWS workload runs, record the exact repository, commit, account, region, commands, resources created, observed readiness result, teardown command, absence check, retained resources, and limitations.
 - `docs/VALIDATION.md` may summarize multiple runs, but `docs/test/test<PR_NUMBER>.md` is the per-PR customer workload evidence source of truth.
+- When the evidence records a hosted Nova generation run, name it as run `<id>` with its full prompt version (`terraform-nova2-contract-vN`), then run `python scripts/nova_run_corpus.py --update` so the replay corpus stays current. CI fails if it is out of date.
 
 ## PR tickets
 
-- Every PR must have a PR-numbered ticket file under `docs/tickets/`.
+- Every PR must have a PR-numbered ticket file under `docs/tickets/`. The only exception is a Dependabot dependency-update PR, which CI identifies by its `dependabot[bot]` author; it still needs green checks and owner review before merge.
 - Use the GitHub PR number as the filename: PR #42 uses `ticket42.md`, PR #43 uses `ticket43.md`, and so on.
 - Create the ticket file before implementation work starts whenever the PR number is already known. If the PR does not exist yet, create the branch, open a draft PR early to get the number, then add the matching ticket before substantive implementation.
 - Do not overwrite, rename, or renumber older tickets.
@@ -50,6 +51,8 @@ Build and maintain **davdeploy**, the private commercial product. Use plain Engl
 ## Validation gate
 
 - Run focused local tests for every runnable change and record the exact commands and results.
+- **PR verification report:** every pull request must list exact validation commands and outcomes, relevant logs or artifacts, and any unverified behavior. CI checks these fields; see [quality gates](docs/QUALITY_GATES.md).
+- **Nova hosted acceptance owner preference:** for the active Nova customer workload goal, do not run local test suites. Use the required GitHub Actions checks and hosted acceptance gates instead, unless the owner changes this instruction. See [development workflow](docs/DEVELOPMENT_WORKFLOW.md).
 - Required GitHub CI is the merge gate for every PR and performs the clean integration proof on a
   fresh GitHub-hosted runner. The `local-e2e` job owns its Compose stack and cleanup.
 - Do not start a separate local Compose stack or run `make local-proof` to satisfy a PR integration

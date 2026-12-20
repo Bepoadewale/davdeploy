@@ -19,6 +19,8 @@ spec:
           imagePullPolicy: IfNotPresent
           ports: [{ containerPort: 8080, name: http }]
           env:
+            # Hosted mode disables local fixture login and requires OIDC/JWKS settings.
+            - { name: DAVDEPLOY_HOSTED_MODE, value: "true" }
             - { name: DAVDEPLOY_DATABASE_SECRET_ARN, value: REPLACE_WITH_RDS_SECRET_ARN }
             - { name: DAVDEPLOY_OTEL_ENDPOINT, value: http://otel-collector.davdeploy.svc:4318 }
           securityContext:

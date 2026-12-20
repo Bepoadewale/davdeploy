@@ -7,7 +7,7 @@ strategic review and scale goal are in
 It describes the long-term millions-customer target without claiming that
 current infrastructure already operates at that scale.
 
-Start with the [current-state audit](product/CURRENT_STATE_AUDIT.md), [frontend/API boundary](architecture/frontend-api-boundary.md), [product flow](product/PRODUCT_FLOW.md), [user stories](product/USER_STORIES.md), [plan approval architecture](architecture/PLAN_APPROVAL_ARCHITECTURE.md), [plan lifecycle](architecture/PLAN_LIFECYCLE.md), [approval RBAC](security/APPROVAL_RBAC.md), [minimum-necessary infrastructure](product/minimum-necessary-infrastructure.md), [the planner](architecture/planner.md), [Nova 2 Lite model boundary](architecture/nova-2-lite.md), [same-account pilot boundary](architecture/same-account-pilot.md), [append-only CloudFormation template publishing](architecture/append-only-template-publishing.md), [platform runtime readiness](architecture/platform-runtime-readiness.md), [AWS and observability](architecture/AWS_AND_OBSERVABILITY.md), [Day-2 operations](architecture/day2.md), [agent client strategy](product/agent-client-strategy.md), [customer AWS connection](architecture/customer-aws-connection.md), [cloud-pilot design](architecture/cloud-pilot.md), [validation evidence](VALIDATION.md), numbered [customer workload test evidence](test/README.md), and PR-numbered [PR tickets](tickets/README.md).
+Start with the [current-state audit](product/CURRENT_STATE_AUDIT.md), [frontend/API boundary](architecture/frontend-api-boundary.md), [product flow](product/PRODUCT_FLOW.md), [user stories](product/USER_STORIES.md), [plan approval architecture](architecture/PLAN_APPROVAL_ARCHITECTURE.md), [plan lifecycle](architecture/PLAN_LIFECYCLE.md), [approval RBAC](security/APPROVAL_RBAC.md), [minimum-necessary infrastructure](product/minimum-necessary-infrastructure.md), [the planner](architecture/planner.md), [Nova 2 Lite model boundary](architecture/nova-2-lite.md), [AI engineering practices](architecture/ai-engineering-practices.md), [same-account pilot boundary](architecture/same-account-pilot.md), [append-only CloudFormation template publishing](architecture/append-only-template-publishing.md), [platform runtime readiness](architecture/platform-runtime-readiness.md), [AWS and observability](architecture/AWS_AND_OBSERVABILITY.md), [Day-2 operations](architecture/day2.md), [agent client strategy](product/agent-client-strategy.md), [customer AWS connection](architecture/customer-aws-connection.md), [cloud-pilot design](architecture/cloud-pilot.md), [validation evidence](VALIDATION.md), numbered [customer workload test evidence](test/README.md), PR-numbered [PR tickets](tickets/README.md), and dated status history in `status/` (for example the [completed backlog items](status/completed-backlog.md)).
 
 The [AI infrastructure and operations platform goal](product/AI_INFRASTRUCTURE_PLATFORM_GOAL.md)
 is a queued future goal. The [composed Nova execution handoff](product/COMPOSED_EXECUTION_GOAL.md)
@@ -25,9 +25,15 @@ are in [email operations](EMAIL_OPERATIONS.md).
 The current hosted-control-plane DLQ assessment, incident procedure, recovery-drill boundary, and
 customer support handoff are in [operations readiness](OPERATIONS_READINESS.md).
 
+The repeatable [development workflow](DEVELOPMENT_WORKFLOW.md) covers batching hosted acceptance
+fixes, read-only provider preflight, CI/deployment watchers, and the active Nova validation preference.
+
+The [engineering quality gates](QUALITY_GATES.md) page records what CI enforces today, what remains
+planned, and the required PR verification report.
+
 - `product/`: current customer, product, packaging and roadmap material.
 - `architecture/`, `security/`, cloud/reliability/GitOps pages: current technical contracts.
-- `strategy/`: preserved historical strategy and commercial thinking. It is private and not public-repository material.
+- `strategy/`: preserved historical strategy and commercial thinking. It is private and not public-repository material. The numbered review (`01` to `10`) and the decision log stay as separate files; notes superseded on 2026-10-08 are collected in [superseded strategy notes](strategy/superseded-2026-10.md).
 - `decisions/`: active architectural decisions, including [provider and private-beta boundaries](decisions/ADR-011-provider-and-private-beta-boundaries.md) and the [separated static frontend](decisions/ADR-012-separated-static-frontend.md).
 
 Every document must clearly say whether a capability is executed locally, simulated, statically validated, planned for a cloud pilot or executed in cloud evidence.

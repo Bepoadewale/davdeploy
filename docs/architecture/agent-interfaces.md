@@ -12,7 +12,7 @@ The MCP `execute_approved_plan` name is deliberate: it forwards a request to the
 
 ## Local use
 
-Start the local stack, obtain a local fixture API token, then set it only in your shell:
+Start the local stack (Docker Compose sets `DAVDEPLOY_LOCAL_FIXTURE_AUTH=true`; local login is off without it), obtain a local fixture API token, then set it only in your shell:
 
 ```bash
 export DAVDEPLOY_API_URL=http://127.0.0.1:8080

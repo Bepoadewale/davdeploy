@@ -17,11 +17,17 @@ unsupported. davdeploy therefore sends a JSON schema with the request and
 accepts only a plain JSON object or that object inside one exact `json` code
 fence. It rejects surrounding prose and non-object JSON, validates the decoded
 object locally, permits one bounded JSON-format repair attempt per structured
-request, and fails closed if the response remains invalid. Terraform proposal
-generation permits at most two semantic attempts under a 120-second total
-deadline by default. It sends only sanitized schema error codes and allowlisted
-field paths in the repair request. It does not claim provider-enforced schema
-compliance.
+request, and fails closed if the response remains invalid. The hosted product
+service runs Terraform proposal generation with 5 semantic attempts, the
+generator's maximum of 5, under a 120-second total deadline. It sends only
+sanitized schema error codes and allowlisted field paths in the repair request.
+It does not claim provider-enforced schema compliance.
+
+Do not raise these limits without hosted evidence that more attempts recover
+runs. PR #625 raised the hosted limit from 4 to 5 after one failed run. The
+hosted run corpus (below) shows no run producing a validated proposal at any
+attempt count, and every run since prompt v79 used all five attempts.
+`tests/test_documented_limits.py` fails if these numbers and the code disagree.
 
 ## Configuration
 
@@ -74,6 +80,52 @@ labelled `SIMULATED` and never masquerades as Nova evidence.
 Pricing estimates remain unset unless both current per-million-token rates and a
 catalog version are configured. This prevents stale model-memory pricing from
 being presented as an AWS charge.
+
+The serverless control plane sets them from Terraform variables read from the
+AWS Price List (AmazonBedrock, us-east-1, publication `20261204184017`):
+$0.33 per million input tokens (`USE1-Nova2.0Lite-input-tokens`) and $2.75 per
+million output tokens (`USE1-Nova2.0Lite-output-tokens`). These are the
+standard on-demand regional rates that apply to the `us.` geographic profile,
+not the lower global-profile rates. When AWS publishes new prices, update
+`nova_input_price_per_million_usd`, `nova_output_price_per_million_usd` and
+`nova_pricing_catalog_version` together. Costs are estimates, not an AWS bill.
+
+## Success rate and cost per prompt version
+
+`GET /api/v1/usage/model-generations` groups the workspace's Terraform
+generation runs by prompt version. For each version it reports runs, successes,
+failures, success rate, mean attempts, tokens and estimated cost. The cost of a
+run covers every attempt in it, and cost per successful plan divides all spend
+for that version, failed runs included, by the number of validated proposals.
+Runs recorded before token prices were configured, or before token counts were
+added to the usage record, are flagged `cost_complete: false` or
+`tokens_complete: false` rather than counted as free.
+
+## Hosted run corpus
+
+`tests/fixtures/nova_hosted_runs.json` records every hosted Terraform
+generation run whose evidence in `docs/test/` or `docs/tickets/` names the run
+ID, the full prompt version and the failure. `scripts/nova_run_corpus.py`
+builds it from those files; values the prose does not state unambiguously are
+null. `python scripts/nova_run_corpus.py --report` prints runs, successes, mean
+attempts, tokens and estimated cost per prompt version.
+
+As of PR #699 the corpus holds 34 runs, one each for prompt versions v10 to
+v113. None produced a validated proposal. Since v79 every run used all five
+attempts, at roughly $0.05 to $0.06 of estimated model cost per run.
+
+`tests/test_nova_hosted_runs.py` replays the corpus against the current code:
+the fixture must match the evidence files, every recorded value must appear in
+its source, and every recorded failure class must still survive feedback
+sanitizing, so a prompt or validator change cannot silently stop reporting a
+failure seen in hosted runs. After recording a new hosted run, run
+`python scripts/nova_run_corpus.py --update`.
+
+Two numbering schemes appear in tickets and evidence. Release labels such as
+"v116" in PR titles and branch names count control-plane releases. Prompt
+versions (`terraform-nova2-contract-vN`, the `NOVA_TERRAFORM_PROMPT_VERSION`
+constant) count prompt contracts, and are what the corpus and report use. For
+example, release v114 ran prompt v112. Name both when recording a hosted run.
 
 ## Activation gate
 

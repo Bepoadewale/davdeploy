@@ -25,29 +25,29 @@ def test_only_verified_davdeploy_team_email_can_create_public_blog_posts():
     service, _ = make_service()
     founder = principal("founder", email="founder@davdeploy.tech", email_verified=True)
 
-    post = service.create_blog_post(founder, blog_payload())
+    post = service.blog.create_post(founder, blog_payload())
 
     assert post["state"] == "PUBLISHED"
-    assert service.public_blog_posts()[0]["slug"] == post["slug"]
+    assert service.blog.public_posts()[0]["slug"] == post["slug"]
     founder_gmail = principal(
         "administrator", email="bepoadewale1@gmail.com", email_verified=True
     )
-    gmail_post = service.create_blog_post(
+    gmail_post = service.blog.create_post(
         founder_gmail, blog_payload(slug="founder-gmail-post")
     )
     assert gmail_post["state"] == "PUBLISHED"
     with pytest.raises(PermissionError, match="team publishing"):
-        service.create_blog_post(
+        service.blog.create_post(
             principal("administrator", email="customer@example.com", email_verified=True),
             blog_payload(slug="not-allowed"),
         )
     with pytest.raises(PermissionError, match="team publishing"):
-        service.create_blog_post(
+        service.blog.create_post(
             principal("administrator", email="another@gmail.com", email_verified=True),
             blog_payload(slug="another-gmail-address"),
         )
     with pytest.raises(PermissionError, match="team publishing"):
-        service.create_blog_post(
+        service.blog.create_post(
             principal("administrator", email="writer@davdeploy.tech", email_verified=False),
             blog_payload(slug="unverified-team-email"),
         )
@@ -56,16 +56,16 @@ def test_only_verified_davdeploy_team_email_can_create_public_blog_posts():
 def test_signed_in_reader_can_edit_only_own_public_comment():
     service, _ = make_service()
     founder = principal("founder", email="founder@davdeploy.tech", email_verified=True)
-    service.create_blog_post(founder, blog_payload())
+    service.blog.create_post(founder, blog_payload())
 
-    comment = service.create_blog_comment(
+    comment = service.blog.create_comment(
         principal("administrator"), "building-clearer-cloud-decisions", "Useful perspective.")
-    edited = service.update_blog_comment(principal("administrator"), comment["id"], "Very useful.")
+    edited = service.blog.update_comment(principal("administrator"), comment["id"], "Very useful.")
 
     assert edited["body"] == "Very useful."
-    assert service.blog_comments("building-clearer-cloud-decisions")[0]["author_name"] == "DavDeploy reader"
+    assert service.blog.comments("building-clearer-cloud-decisions")[0]["author_name"] == "DavDeploy reader"
     with pytest.raises(PermissionError, match="comment author"):
-        service.update_blog_comment(founder, comment["id"], "Changed by someone else.")
+        service.blog.update_comment(founder, comment["id"], "Changed by someone else.")
 
 
 def test_only_a_post_author_can_edit_that_post():
@@ -74,7 +74,7 @@ def test_only_a_post_author_can_edit_that_post():
     other_team_member = principal(
         "administrator", email="writer@davdeploy.tech", email_verified=True
     )
-    post = service.create_blog_post(founder, blog_payload())
+    post = service.blog.create_post(founder, blog_payload())
 
     with pytest.raises(PermissionError, match="post author"):
-        service.update_blog_post(other_team_member, post["id"], blog_payload())
+        service.blog.update_post(other_team_member, post["id"], blog_payload())

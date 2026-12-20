@@ -64,14 +64,16 @@ jobs:
       TF_VAR_budget_notification_email: ${{ secrets.BUDGET_NOTIFICATION_EMAIL }}
 
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
-      - uses: hashicorp/setup-terraform@v3
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with: { version: '0.9.15', enable-cache: false }
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         with:
           terraform_version: '1.14.7'
-      - uses: aws-actions/configure-aws-credentials@v4
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
           role-to-assume: ${{ vars.AWS_TERRAFORM_PLAN_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
@@ -85,6 +87,58 @@ jobs:
           done
           actual_account_id="$(aws sts get-caller-identity --query Account --output text)"
           test "${actual_account_id}" = "${EXPECTED_AWS_ACCOUNT_ID}" || { echo "AWS account mismatch" >&2; exit 1; }
+
+      - name: Safely inspect control-plane Lambda KMS metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          caller_arn="$(aws sts get-caller-identity --query Arn --output text)"
+          python scripts/summarize_lambda_kms_preflight.py --caller "${caller_arn}" "${EXPECTED_AWS_ACCOUNT_ID}"
+          lambda_cli_error="$(mktemp)"
+          trap 'rm -f "${lambda_cli_error}"' EXIT
+          while IFS=: read -r function_label function_name; do
+            if response="$(aws lambda get-function \
+              --function-name "${function_name}" \
+              --query '{Code:{SourceKMSKeyArn:Code.SourceKMSKeyArn,ErrorCode:Code.Error.ErrorCode},Configuration:{KMSKeyArn:Configuration.KMSKeyArn}}' \
+              --output json 2>"${lambda_cli_error}")"; then
+              printf '%s\n' "${response}" | python scripts/summarize_lambda_kms_preflight.py "${function_label}" get_function ok
+            else
+              python scripts/summarize_lambda_kms_preflight.py "${function_label}" get_function error <"${lambda_cli_error}"
+            fi
+            if response="$(aws lambda get-function-configuration \
+              --function-name "${function_name}" \
+              --query '{Configuration:{KMSKeyArn:KMSKeyArn}}' \
+              --output json 2>"${lambda_cli_error}")"; then
+              printf '%s\n' "${response}" | python scripts/summarize_lambda_kms_preflight.py "${function_label}" get_function_configuration ok
+            else
+              python scripts/summarize_lambda_kms_preflight.py "${function_label}" get_function_configuration error <"${lambda_cli_error}"
+            fi
+          done <<'FUNCTIONS'
+          api:davdeploy-api
+          cognito_email_sender:davdeploy-cognito-email-sender
+          cognito_link:davdeploy-cognito-link
+          migrate:davdeploy-migrate
+          policy:davdeploy-policy
+          worker:davdeploy-worker
+          FUNCTIONS
+
+          iam_simulation_error="$(mktemp)"
+          trap 'rm -f "${lambda_cli_error}" "${iam_simulation_error}"' EXIT
+          if iam_simulation="$(aws iam simulate-principal-policy \
+            --policy-source-arn "arn:aws:iam::${EXPECTED_AWS_ACCOUNT_ID}:role/davdeploy-terraform-plan-github" \
+            --action-names lambda:GetFunction lambda:GetFunctionConfiguration \
+            --resource-arns \
+              "arn:aws:lambda:${AWS_REGION}:${EXPECTED_AWS_ACCOUNT_ID}:function:davdeploy-api" \
+              "arn:aws:lambda:${AWS_REGION}:${EXPECTED_AWS_ACCOUNT_ID}:function:davdeploy-cognito-email-sender" \
+              "arn:aws:lambda:${AWS_REGION}:${EXPECTED_AWS_ACCOUNT_ID}:function:davdeploy-cognito-link" \
+              "arn:aws:lambda:${AWS_REGION}:${EXPECTED_AWS_ACCOUNT_ID}:function:davdeploy-migrate" \
+              "arn:aws:lambda:${AWS_REGION}:${EXPECTED_AWS_ACCOUNT_ID}:function:davdeploy-policy" \
+              "arn:aws:lambda:${AWS_REGION}:${EXPECTED_AWS_ACCOUNT_ID}:function:davdeploy-worker" \
+            --output json 2>"${iam_simulation_error}")"; then
+            printf '%s\n' "${iam_simulation}" | python scripts/summarize_plan_role_iam_simulation.py "${EXPECTED_AWS_ACCOUNT_ID}" "${AWS_REGION}"
+          else
+            python scripts/summarize_plan_role_iam_simulation.py --error <"${iam_simulation_error}"
+          fi
 
       - name: Build and publish immutable Lambda package
         id: release
@@ -131,10 +185,14 @@ jobs:
             -backend-config="encrypt=true"
           terraform fmt -check -recursive
           terraform validate
-          if ! terraform plan -input=false -out=tfplan -no-color >/dev/null 2>/dev/null; then
-            echo "Terraform planning failed; raw plan diagnostics were suppressed." >&2
+          terraform_diagnostics="$(mktemp)"
+          trap 'rm -f "${terraform_diagnostics}"' EXIT
+          if ! terraform plan -input=false -out=tfplan -no-color >/dev/null 2>"${terraform_diagnostics}"; then
+            python ../../../scripts/summarize_terraform_failure.py "${terraform_diagnostics}"
             exit 1
           fi
+          rm -f "${terraform_diagnostics}"
+          trap - EXIT
           if ! terraform show -json -no-color tfplan 2>/dev/null | python ../../../scripts/summarize_terraform_plan.py; then
             echo "Terraform plan summary failed closed; no saved plan was published." >&2
             exit 1
