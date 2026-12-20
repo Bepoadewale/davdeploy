@@ -34,12 +34,13 @@ The apply role grants Create, Update, and Delete event source mapping actions ag
 
 ## Acceptance status
 
-Implementation and CI are pending. The immediately preceding protected apply already updated the API, migration, worker, policy, Cognito functions, Nova plan-only CodeBuild environment, and IAM policy; it failed only when updating the worker event source mapping.
+Implementation is ready for review. The immediately preceding protected apply already updated the API, migration, worker, policy, Cognito functions, Nova plan-only CodeBuild environment, and IAM policy; it failed only when updating the worker event source mapping. The first CI event used the initial draft PR description and failed the required verification-report check; the PR description is now complete and a new synchronized run will recheck it.
 
 ## Tests / validation performed
 
 - No local test suite run. Regression assertions and policy validation will run in GitHub CI.
 - AWS documentation research confirms the required resource and condition pattern.
+- Initial CI run `50619580718`: policy and Python checks passed; the report check read the initial draft description before it was updated.
 
 ## Evidence files produced
 
