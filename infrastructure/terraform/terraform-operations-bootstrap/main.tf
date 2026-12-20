@@ -675,6 +675,17 @@ data "aws_iam_policy_document" "apply_control_plane" {
     resources = ["*"]
   }
   statement {
+    sid    = "DavDeployClusterParameterGroups"
+    effect = "Allow"
+    actions = [
+      "rds:CreateDBClusterParameterGroup",
+      "rds:ModifyDBClusterParameterGroup",
+    ]
+    resources = [
+      "arn:${data.aws_partition.current.partition}:rds:${var.region}:${data.aws_caller_identity.current.account_id}:cluster-pg:davdeploy-aurora-postgresql*"
+    ]
+  }
+  statement {
     sid    = "Runtime"
     effect = "Allow"
     actions = [
