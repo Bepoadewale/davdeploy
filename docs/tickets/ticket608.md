@@ -16,8 +16,9 @@ formally documented completion of the existing Nova goal.
 
 ## Current repo state
 
-- PR base is backend `main` at `219bd57e968a7e46019947bc408d62ac801fa55e`
-  (PR #606), checked out in an isolated worktree.
+- At PR start, the branch was based on `main` at
+  `219bd57e968a7e46019947bc408d62ac801fa55e` (PR #606). This is the dated
+  repository snapshot used for the audit, not a claim about the current backend.
 - The active Nova handoff is `docs/product/COMPOSED_EXECUTION_GOAL.md`; it is
   authoritative and is not changed by this PR.
 - Source and repository evidence include the Nova capability matrix, adapter
@@ -76,23 +77,26 @@ formally documented completion of the existing Nova goal.
       application, infrastructure, frontend, hosted, or customer resources are
       changed.
 - [x] Documentation validation and all seven required GitHub Actions checks
-      pass. Automated Codex review found no issues. PR remains open and unmerged
-      pending any required human review/merge authorization.
+      passed on the original documentation revision. Automated Codex review
+      found no issues; no unresolved review feedback is recorded.
 
 ## Acceptance status
 
 - [x] Documentation revision and evidence-aware capability audit complete.
-- [x] Local documentation checks pass.
-- [x] Required GitHub CI passed; automated review found no issues. Any required
-      human review/merge authorization remains pending.
-- [x] PR #608 is ready for review and remains unmerged subject to the
-      repository's review rules.
+- [x] The original documentation revision passed the required GitHub CI; the
+      automated review found no issues.
+- [x] PR #608 is ready to merge after the current branch checks pass. The
+      project owner has directed completion of this PR.
 
 ## Tests / validation performed
 
-- Read-only repository audit at base `219bd57e`; exact documentation checks
-  will be recorded after the revision. This is a docs-only PR; no application
-  tests, Terraform operations, or AWS calls are planned.
+- GitHub Actions run `46475781020` passed all seven checks on the original
+  documentation revision: `docs-conventions`, `python`, `secrets`, `policy`,
+  `cloud-contracts`, `supply-chain`, and `local-e2e`.
+- The Codex review comment records no findings for the documentation revision.
+- No application tests, Terraform operations, or AWS calls were run for this
+  docs-only change. The rebased branch must pass its current required checks
+  before merge.
 
 ## Evidence files produced
 
