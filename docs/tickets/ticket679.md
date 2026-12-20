@@ -33,19 +33,19 @@ Allow the production Aurora Serverless v2 control-plane cluster to reach zero ca
 - [x] The auto-pausing control-plane cluster is associated with that parameter group.
 - [x] The Terraform apply role receives no parameter-group delete permission and is scoped to `cluster-pg:davdeploy-aurora-postgresql*`.
 - [x] The cluster applies the association immediately; AWS requires a writer reboot before a new cluster parameter group takes effect.
-- [ ] GitHub CI validates the updated Terraform and permission scope.
+- [x] GitHub CI validates the updated Terraform and permission scope.
 - [ ] The operations-bootstrap IAM policy is deployed before the serverless control-plane apply.
 - [ ] The protected serverless plan/apply completes and the effective database parameter is verified.
 
 ## Acceptance status
 
-Implementation is ready for CI. Deployment and runtime verification remain open.
+Implementation and hosted CI are complete. Deployment and runtime verification remain open.
 
 ## Tests / validation performed
 
 - No local tests run, per the project owner's instruction to use hosted CI instead.
 - `git diff --check` — passed.
-- The earlier Terraform-only change passed GitHub Actions run [47656978677](https://github.com/Bepoadewale/davdeploy/actions/runs/47656978677). This run does not validate the added apply-role permission or immediate-apply behavior.
+- GitHub Actions run [50604830175](https://github.com/Bepoadewale/davdeploy/actions/runs/50604830175) — all eight jobs passed for implementation commit `c4a961e7`, including repository tests, Terraform/OpenTofu validation and formatting, TFLint, Checkov, and documentation conventions.
 
 ## Evidence files produced
 
