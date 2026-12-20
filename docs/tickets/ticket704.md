@@ -33,13 +33,17 @@ The API, migration, and worker shared one 70-variable environment map. Terraform
 - [ ] Required GitHub Actions checks pass.
 - [ ] Protected AWS plan confirms the configured API and worker maps fit; apply and runtime behavior remain unverified.
 
-## Validation performed
+## Acceptance status
+
+Implementation is ready for review. Required GitHub checks are rerunning after corrections to the initial ticket and regression assertions; protected AWS plan and apply remain pending.
+
+## Tests / validation performed
 
 - `terraform -chdir=infrastructure/terraform/serverless-control-plane fmt -check` — passed.
 - `git diff --check` — passed.
 - Regression tests updated; not run locally. CI is pending.
 
-## Evidence files
+## Evidence files produced
 
 - The prior protected Terraform apply run contains the rejection logs and plan artifact.
 - No customer workload run was performed by this PR.
