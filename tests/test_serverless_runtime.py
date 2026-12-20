@@ -382,6 +382,38 @@ def test_serverless_stack_scopes_release_migration_invocation():
     assert "Resource = aws_lambda_function.migrate.arn" in terraform
 
 
+def test_operations_apply_role_scopes_event_source_mapping_changes_to_worker():
+    terraform = (
+        ROOT / "infrastructure/terraform/terraform-operations-bootstrap/main.tf"
+    ).read_text()
+    compact = "".join(terraform.split())
+    runtime_policy = compact.split('sid="Runtime"', 1)[1].split(
+        'sid="RuntimeEventSources"', 1
+    )[0]
+    event_mapping_policy = compact.split('sid="RuntimeEventSources"', 1)[1].split(
+        "statement{", 1
+    )[0]
+
+    assert "lambda:CreateEventSourceMapping" not in runtime_policy
+    assert "lambda:UpdateEventSourceMapping" not in runtime_policy
+    assert "lambda:DeleteEventSourceMapping" not in runtime_policy
+    assert (
+        'resources=["arn:${data.aws_partition.current.partition}:lambda:${var.region}:'
+        '${data.aws_caller_identity.current.account_id}:function:davdeploy-*"]'
+        in runtime_policy
+    )
+    assert "lambda:CreateEventSourceMapping" in event_mapping_policy
+    assert "lambda:UpdateEventSourceMapping" in event_mapping_policy
+    assert "lambda:DeleteEventSourceMapping" in event_mapping_policy
+    assert 'resources=["*"]' in event_mapping_policy
+    assert 'variable="lambda:FunctionArn"' in event_mapping_policy
+    assert (
+        'values=["arn:${data.aws_partition.current.partition}:lambda:${var.region}:'
+        '${data.aws_caller_identity.current.account_id}:function:davdeploy-worker"]'
+        in event_mapping_policy
+    )
+
+
 def test_embedded_fixture_executor_is_stateless_and_bounded(monkeypatch):
     monkeypatch.setenv("DAVDEPLOY_EXECUTOR_MODE", "embedded_fixture")
     adapter = executor.configured_executor()
