@@ -30,18 +30,19 @@ The API, migration, and worker shared one 70-variable environment map. Terraform
 - [x] Migration Lambda receives only the database settings its migration code reads.
 - [x] Optional email and certification settings are absent when their features are disabled.
 - [x] API and worker have a Terraform size guard below AWS's hard limit.
-- [ ] Required GitHub Actions checks pass.
+- [x] Required GitHub Actions checks pass.
 - [ ] Protected AWS plan confirms the configured API and worker maps fit; apply and runtime behavior remain unverified.
 
 ## Acceptance status
 
-Implementation is ready for review. Required GitHub checks are rerunning after corrections to the initial ticket and regression assertions; protected AWS plan and apply remain pending.
+Implementation and required GitHub checks pass. The automated review's alignment-sensitive assertion finding was fixed and covered by the passing CI run. Protected AWS plan and apply remain pending.
 
 ## Tests / validation performed
 
 - `terraform -chdir=infrastructure/terraform/serverless-control-plane fmt -check` — passed.
 - `git diff --check` — passed.
-- Regression tests updated; not run locally. CI is pending.
+- `gh pr checks 704 --watch --interval 120` — all required checks passed, including `cloud-contracts`, `docs-conventions`, `local-e2e`, `policy`, `python`, `secrets`, `supply-chain`, and `terraform-security`.
+- Regression tests passed in GitHub-hosted CI; local test suites were not run.
 
 ## Evidence files produced
 
