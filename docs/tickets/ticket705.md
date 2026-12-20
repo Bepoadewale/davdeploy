@@ -26,21 +26,22 @@ The apply role grants Create, Update, and Delete event source mapping actions ag
 
 ## Acceptance criteria
 
-- [ ] Event source mapping actions use `Resource = "*"` with an exact `lambda:FunctionArn` condition for `davdeploy-worker`.
-- [ ] Function operations remain scoped to DavDeploy Lambda function ARNs.
-- [ ] Required GitHub Actions checks pass.
+- [x] Event source mapping actions use `Resource = "*"` with an exact `lambda:FunctionArn` condition for `davdeploy-worker`.
+- [x] Function operations remain scoped to DavDeploy Lambda function ARNs.
+- [x] Required GitHub Actions checks pass.
 - [ ] Remote operations-bootstrap plan and apply succeed through the PID-based monitor.
 - [ ] A fresh protected serverless apply completes and runs its database migration verification.
 
 ## Acceptance status
 
-Implementation is ready for review. The immediately preceding protected apply already updated the API, migration, worker, policy, Cognito functions, Nova plan-only CodeBuild environment, and IAM policy; it failed only when updating the worker event source mapping. The first CI event used the initial draft PR description and failed the required verification-report check; the PR description is now complete and a new synchronized run will recheck it.
+Implementation and required GitHub Actions checks pass. The immediately preceding protected apply already updated the API, migration, worker, policy, Cognito functions, Nova plan-only CodeBuild environment, and IAM policy; it failed only when updating the worker event source mapping. The first CI event used the initial draft PR description and failed the required verification-report check; the corrected synchronized run passed.
 
 ## Tests / validation performed
 
-- No local test suite run. Regression assertions and policy validation will run in GitHub CI.
+- No local test suite run. Regression assertions and policy validation passed in GitHub CI.
 - AWS documentation research confirms the required resource and condition pattern.
 - Initial CI run `50619580718`: policy and Python checks passed; the report check read the initial draft description before it was updated.
+- Synchronized CI run `50620237424` — all eight required checks passed, including Python regression tests, Terraform security, cloud contracts, and local E2E.
 
 ## Evidence files produced
 
