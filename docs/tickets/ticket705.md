@@ -29,12 +29,12 @@ The apply role grants Create, Update, and Delete event source mapping actions ag
 - [x] Event source mapping actions use `Resource = "*"` with an exact `lambda:FunctionArn` condition for `davdeploy-worker`.
 - [x] Function operations remain scoped to DavDeploy Lambda function ARNs.
 - [x] Required GitHub Actions checks pass.
-- [ ] Remote operations-bootstrap plan and apply succeed through the PID-based monitor.
-- [ ] A fresh protected serverless apply completes and runs its database migration verification.
+- [x] Remote operations-bootstrap plan is reviewed and its apply succeeds through the PID-based monitor.
+- [x] A fresh protected serverless apply completes and runs its database migration verification.
 
 ## Acceptance status
 
-Implementation and required GitHub Actions checks pass. The immediately preceding protected apply already updated the API, migration, worker, policy, Cognito functions, Nova plan-only CodeBuild environment, and IAM policy; it failed only when updating the worker event source mapping. The first CI event used the initial draft PR description and failed the required verification-report check; the corrected synchronized run passed.
+Implementation, required GitHub Actions checks, and deployment pass. PR #705 was merged as `8eff8e9`. The operations-bootstrap monitor run `event-source-705-operations-bootstrap` applied the scoped worker mapping policy. Protected plan `50622388354` and apply `50622887362` completed; the worker event mapping is Enabled and the apply verified database migrations. The first CI event used the initial draft PR description and failed the required verification-report check; the corrected synchronized run passed.
 
 ## Tests / validation performed
 
@@ -42,6 +42,12 @@ Implementation and required GitHub Actions checks pass. The immediately precedin
 - AWS documentation research confirms the required resource and condition pattern.
 - Initial CI run `50619580718`: policy and Python checks passed; the report check read the initial draft description before it was updated.
 - Synchronized CI run `50620237424` — all eight required checks passed, including Python regression tests, Terraform security, cloud contracts, and local E2E.
+- `terraform -chdir=infrastructure/terraform/terraform-operations-bootstrap state list` with the configured AWS profile confirmed this root uses the existing remote state.
+- `terraform -chdir=infrastructure/terraform/terraform-operations-bootstrap plan -input=false -no-color` — reviewed plan had 2 additions, 1 update, and no destroy; the scoped policy change allowed only the worker event mapping.
+- PID monitor run `event-source-705-operations-bootstrap` — succeeded; log: `/var/folders/p1/wtz8hss162jgrh2bgrn3fwn40000gn/T/davdeploy-terraform-runs/event-source-705-operations-bootstrap.log`.
+- Protected plan `50622388354` — 0 additions, 9 updates, 0 destructions.
+- Protected apply `50622887362` — 0 additions, 9 updates, 0 destructions; database migrations completed successfully.
+- Read-only AWS check confirmed the worker event source mapping is Enabled and the Aurora cluster is available with `idle_session_timeout=900000` (dynamic, user-set).
 
 ## Evidence files produced
 
@@ -54,4 +60,4 @@ This change only grants Terraform permission to manage event source mappings ass
 
 ## Follow-up work
 
-Apply this policy through the operations-bootstrap remote state, then rerun the saved-plan workflow from the new main commit and verify the migration result.
+Permission and deployment blockers are resolved. Resume the separate customer workload acceptance gates.
