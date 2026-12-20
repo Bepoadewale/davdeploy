@@ -56,7 +56,8 @@ def test_apply_boundary_is_disabled_and_requires_plan_and_remote_state_gates() -
     assert "DAVDEPLOY_NOVA_EXACT_PLAN_APPLY_RUNNER_READY" in runtime_env
     assert "DAVDEPLOY_JWKS_URL" not in runtime_env
     assert "runtime_environment_size_bytes = sum([" in runtime_env
-    assert MAIN.count("condition     = local.runtime_environment_size_bytes <= 4096") == 3
+    assert MAIN.count("condition     = local.runtime_environment_size_bytes <= 4000") == 2
+    assert 'variables = local.migration_environment' in MAIN
     api_policy = block(MAIN, 'resource "aws_iam_role_policy" "api"')
     assert "var.enable_nova_exact_plan_apply_credential_broker ? [{" in api_policy
     assert "role/davdeployNovaApply-*" in api_policy
