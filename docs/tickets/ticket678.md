@@ -10,7 +10,7 @@ Replace hosted Nova resource-by-resource Terraform authoring with bounded bluepr
 
 ## Current repo state
 
-- The candidate worktree is based on current `origin/main` `1da88fe8ecaf5dbc899a3d3a0b139d99160cbf74` (merged dependency update #688). That commit is an ancestor of the candidate. The remote PR still points to the older head `66387c61142af8f215ff84603beb7acb67587d15`; implementation and evidence updates are not yet pushed.
+- The candidate worktree is based on current `origin/main` `1da88fe8ecaf5dbc899a3d3a0b139d99160cbf74` (merged dependency update #688). That commit is an ancestor of the candidate branch.
 - PR #678 is open and draft. The last draft-contract run, `49156787894`, passed on that old head. It did not run the full PR matrix and does not validate current worktree changes.
 - Latest recorded hosted Nova run is v115 (`proposal_invalid` before a valid proposal or plan). Latest recorded protected control-plane plan is `47509006190` (Lambda read denial); neither is evidence for this candidate.
 - A fresh read-only AWS CLI preflight now passes for the expected account, the API and worker Lambdas, Nova 2 Lite availability, plan and release S3 buckets, and their configured KMS keys. This replaces the older owner-reported restriction as the current CLI evidence. The official GitHub canary has not run; its workflow requires `main`, so it follows merge and merged-main CI.
@@ -62,7 +62,7 @@ Replace hosted Nova resource-by-resource Terraform authoring with bounded bluepr
 
 ## Acceptance status
 
-- [ ] Candidate implementation is complete and pushed to the PR.
+- [x] Candidate implementation is complete and committed on the PR branch.
 - [ ] Full PR CI passes on the final candidate head.
 - [ ] Merged-main CI and the official read-only AWS canary pass.
 - [ ] Hosted proposal and saved-plan gates are proven for the selected workload.
@@ -72,7 +72,7 @@ Replace hosted Nova resource-by-resource Terraform authoring with bounded bluepr
 
 - See [`docs/test/test678.md`](../test/test678.md), the single RC evidence log.
 - No local test suite is run for the active Nova workload goal.
-- Current worktree changes have not yet passed GitHub CI. The old draft-contract run did not validate this candidate; skipped full-matrix checks are not passes.
+- The prior draft-contract run did not validate this candidate; skipped full-matrix checks are not passes. The final candidate requires the full PR matrix.
 
 ## Evidence files produced
 

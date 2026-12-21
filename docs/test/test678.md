@@ -1,6 +1,6 @@
 # test678 — Nova blueprint release candidate evidence
 
-Date: 2026-12-21
+Date: 2026-12-22
 
 Execution type: repository review, GitHub metadata, and read-only AWS CLI preflight
 
@@ -8,7 +8,7 @@ Customer workload gate: 0/6
 
 Customer repository: `Bepoadewale/fitness-backend` (read-only compatibility inspection)
 
-Commit: `319008b2a4f2a62d0cff34e57194725a37a3f3b5` (customer source; current candidate head is listed below)
+Commit: `319008b2a4f2a62d0cff34e57194725a37a3f3b5` (customer source; candidate implementation commit is listed below)
 
 AWS account: expected protected-plan account; caller matched the configured account
 
@@ -19,15 +19,15 @@ AWS region: `us-east-1`
 - Repository: `Bepoadewale/davdeploy`
 - Local branch: `feat/nova-blueprint-rc-678`
 - Current local base: `origin/main` `1da88fe8ecaf5dbc899a3d3a0b139d99160cbf74`, confirmed as an ancestor of this branch.
-- Local candidate HEAD before this evidence update: `2fd646ff5b322c88fc6c9f6d1f590be563eb0a14`.
-- PR #678 remains open and draft. Its remote head is `66387c61142af8f215ff84603beb7acb67587d15`; the current local code and this evidence have not yet been pushed.
+- Source implementation commit: `c7dcbc53dafde6b9edb8b9b33bf45ff8204ff4c5`; this evidence update is committed separately in the same RC branch.
+- PR #678 remains open and draft. Check its current head and status on GitHub before review; it must remain draft until the candidate is fully ready.
 
 ## Commands executed
 
 - `git fetch origin main` — passed; fetched the current remote `main`.
 - `git merge-base --is-ancestor origin/main HEAD` — passed; the candidate contains current `main`.
 - `git diff --check` — passed for the current worktree.
-- `gh pr view 678` — confirmed open, draft, base `main`, clean merge state; remote head is older than the local candidate.
+- `gh pr view 678` — confirmed open, draft, base `main`, clean merge state.
 - `gh pr checks 678` — latest draft-contract job, run [49156787894](https://github.com/Bepoadewale/davdeploy/actions/runs/49156787894), passed on the old remote head. The full-matrix jobs were skipped because the PR is draft; this does not validate current worktree changes.
 - No local test suite was run, following the active Nova-goal instruction. The fixture suite, provider-schema checks, Terraform validation, lint, and all required checks must run on the final GitHub candidate head.
 
