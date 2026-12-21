@@ -9,6 +9,7 @@ import threading
 import time
 import uuid
 from collections.abc import Mapping
+from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -51,7 +52,11 @@ from davdeploy.domain import (
 )
 from davdeploy.execution_profiles import execution_profile
 from davdeploy.executor import ExecutionAdapter, configured_executor
-from davdeploy.generated_deployment_contract import GeneratedDeploymentProposal
+from davdeploy.generated_deployment_contract import (
+    GeneratedDeploymentProposal,
+    RecoveryRequirement,
+    WorkloadRequirements,
+)
 from davdeploy.generated_plan_artifacts import (
     GeneratedPlanArtifactError,
     StoredPlanObject,
@@ -171,6 +176,16 @@ from davdeploy.nova_plan_access import (
     nova_plan_access_repair_code,
 )
 from davdeploy.nova_plan_dispatch import NovaPlanDispatchError, NovaPlanOnlyDispatcher
+from davdeploy.nova_blueprint_selection import (
+    NOVA_BLUEPRINT_SELECTION_PROMPT_VERSION,
+    select_blueprint,
+)
+from davdeploy.nova_blueprints import BlueprintContext
+from davdeploy.nova_source_artifact import (
+    ArtifactBuildBinding,
+    read_bound_source_artifact,
+    source_artifact_evidence,
+)
 from davdeploy.planner import AwsV1Planner
 from davdeploy.policy import PolicyClient
 from davdeploy.security import IdentityClaims, Principal
@@ -296,6 +311,7 @@ class ProductService:
         generated_plan_artifact_store: Any | None = None,
         nova_plan_dispatcher: NovaPlanOnlyDispatcher | None = None,
         nova_apply_dispatcher: NovaExactPlanApplyDispatcher | None = None,
+        nova_blueprint_selector=select_blueprint,
     ):
         self.db = db
         self.intent_provider = intent_provider or configured_intent_provider()
@@ -315,6 +331,7 @@ class ProductService:
         self.generated_plan_artifact_store = generated_plan_artifact_store
         self.nova_plan_dispatcher = nova_plan_dispatcher
         self.nova_apply_dispatcher = nova_apply_dispatcher
+        self.nova_blueprint_selector = nova_blueprint_selector
         self.blog = BlogService(db)
         self.github_app = GitHubAppService(
             db, self.github, self.public_github, self.workspace_profile
@@ -2049,7 +2066,6 @@ class ProductService:
         if not source_id:
             raise ValueError("customer revision has no source deployment plan")
         self._plan(principal, str(source_id))
-
         request_document = {
             "contract": "davdeploy.nova-plan-request.v1",
             "organization_id": principal.organization_id,
@@ -2888,6 +2904,7 @@ class ProductService:
         build,
         *,
         request_payload: dict[str, Any] | None,
+        source_artifact_content: bytes | None = None,
     ) -> None:
         """Bind the exact build before copying its input into build-scoped S3 access."""
         runner_run_id = run.runner_run_id or run.id
@@ -2918,7 +2935,19 @@ class ProductService:
                 outcome_uncertain=True,
                 phase="input_stage",
             )
-        build_payload = {**request_payload, "codebuild_build_arn": build_arn}
+        staged_source_artifact = self._stage_nova_source_artifact_for_build(
+            run,
+            dispatcher,
+            build_arn,
+            request_payload,
+            source_artifact_content=source_artifact_content,
+        )
+        build_payload = {
+            **request_payload,
+            "codebuild_build_arn": build_arn,
+        }
+        if staged_source_artifact is not None:
+            build_payload["staged_source_artifact"] = staged_source_artifact
         build_input_sha256 = canonical_json_digest(build_payload)
         build_input_key = dispatcher.build_input_key(build_arn)
         build_result_key = dispatcher.build_result_key(build_arn)
@@ -3050,6 +3079,67 @@ class ProductService:
         set_committed_value(run, "error_code", None)
         set_committed_value(run, "error_summary", None)
 
+    def _stage_nova_source_artifact_for_build(
+        self,
+        run: GeneratedPlanRun,
+        dispatcher: NovaPlanOnlyDispatcher,
+        build_arn: str,
+        request_payload: dict[str, Any],
+        *,
+        source_artifact_content: bytes | None = None,
+    ) -> dict[str, Any] | None:
+        source_document = request_payload.get("source_artifact")
+        proposal = request_payload.get("proposal")
+        resources = proposal.get("resources") if isinstance(proposal, dict) else None
+        has_lambda = isinstance(resources, list) and any(
+            isinstance(resource, dict)
+            and resource.get("resource_type") == "aws_lambda_function"
+            for resource in resources
+        )
+        if not has_lambda:
+            if source_document is not None:
+                raise NovaPlanDispatchError(
+                    "source artifact was supplied without a Lambda proposal"
+                )
+            return None
+        if (
+            not isinstance(source_document, dict)
+            or set(source_document) != {"binding", "receipt"}
+            or not isinstance(source_document.get("binding"), dict)
+            or not isinstance(source_document.get("receipt"), dict)
+        ):
+            raise NovaPlanDispatchError("durable Nova source artifact evidence is unavailable")
+        try:
+            source_binding = ArtifactBuildBinding(**source_document["binding"])
+        except (TypeError, ValueError):
+            raise NovaPlanDispatchError("durable Nova source artifact binding is invalid") from None
+        if (
+            source_binding.organization_id != run.organization_id
+            or source_binding.project_id != run.project_id
+            or source_binding.revision_id != run.revision_id
+            or source_binding.revision_sha256 != run.revision_sha256
+        ):
+            raise NovaPlanDispatchError("source artifact does not match the durable Nova run")
+        if source_artifact_content is None:
+            try:
+                source_artifact_content = read_bound_source_artifact(
+                    boto3.client("s3", region_name=os.getenv("AWS_REGION")),
+                    source_binding,
+                    source_document["receipt"],
+                ).content
+            except (BotoCoreError, ClientError, OSError, TypeError, ValueError):
+                raise NovaPlanDispatchError(
+                    "the exact source artifact could not be recovered for the plan build",
+                    outcome_uncertain=True,
+                    phase="source_artifact_stage",
+                ) from None
+        return dispatcher.stage_build_source_artifact(
+            run.runner_run_id or run.id,
+            build_arn,
+            source_artifact_content,
+            source_binding.artifact_sha256,
+        )
+
     def _recover_build_scoped_input(
         self,
         principal: Principal,
@@ -3096,7 +3186,15 @@ class ProductService:
             run.input_version_id,
             run.input_sha256,
         )
-        build_document = {**pending_document, "codebuild_build_arn": build_arn}
+        staged_source_artifact = self._stage_nova_source_artifact_for_build(
+            run, dispatcher, build_arn, pending_document
+        )
+        build_document = {
+            **pending_document,
+            "codebuild_build_arn": build_arn,
+        }
+        if staged_source_artifact is not None:
+            build_document["staged_source_artifact"] = staged_source_artifact
         expected_input_sha256 = canonical_json_digest(build_document)
         metadata = run.result_metadata if isinstance(run.result_metadata, dict) else {}
         if (
@@ -3741,6 +3839,132 @@ class ProductService:
         self.db.commit()
         return True
 
+    def _verified_nova_source_artifact(
+        self,
+        principal: Principal,
+        revision: InfrastructurePlanRevision,
+        customer_plan: InfrastructurePlan,
+        connection: CloudConnection,
+        target: dict[str, Any],
+        source_artifact_document: dict[str, Any] | None = None,
+    ) -> tuple[dict[str, Any], bytes]:
+        """Resolve the exact successful artifact build for this immutable revision."""
+        expected_binding = None
+        if source_artifact_document is not None:
+            if (
+                not isinstance(source_artifact_document, dict)
+                or set(source_artifact_document) != {"binding", "receipt"}
+                or not isinstance(source_artifact_document.get("binding"), dict)
+                or not isinstance(source_artifact_document.get("receipt"), dict)
+            ):
+                raise ValueError("durable source-artifact request binding is invalid")
+            try:
+                expected_binding = ArtifactBuildBinding(**source_artifact_document["binding"])
+            except (TypeError, ValueError):
+                raise ValueError("durable source-artifact request binding is invalid") from None
+        candidates = self.db.scalars(
+            select(CloudExecutionRun)
+            .where(
+                CloudExecutionRun.organization_id == principal.organization_id,
+                CloudExecutionRun.project_id == customer_plan.project_id,
+                CloudExecutionRun.revision_id == revision.id,
+                CloudExecutionRun.content_digest == revision.content_digest,
+                CloudExecutionRun.profile == "aws-serverless-api",
+                CloudExecutionRun.mode == "AUTHENTICATED_SERVERLESS_CERTIFICATION",
+                CloudExecutionRun.state == "ARTIFACT_READY",
+                *(
+                    [CloudExecutionRun.id == expected_binding.run_id]
+                    if expected_binding is not None
+                    else []
+                ),
+            )
+            .order_by(CloudExecutionRun.created_at.desc())
+            .limit(20)
+        )
+        artifact_run = next(
+            (
+                candidate
+                for candidate in candidates
+                if (candidate.command or {}).get("operation") == "build-artifact"
+            ),
+            None,
+        )
+        if artifact_run is None:
+            raise ValueError(
+                "a successful pinned source-artifact build is required for this customer revision"
+            )
+        evidence = artifact_run.evidence if isinstance(artifact_run.evidence, dict) else {}
+        environment = evidence.get("execution_environment")
+        receipt = (artifact_run.outputs or {}).get("runner_artifact")
+        detail = receipt.get("detail") if isinstance(receipt, dict) else None
+        application = (revision.content or {}).get("application_analysis") or {}
+        repository = application.get("repository") if isinstance(application, dict) else None
+        if (
+            not isinstance(environment, dict)
+            or not isinstance(detail, dict)
+            or not isinstance(repository, str)
+            or environment.get("DAVDEPLOY_EXECUTION_OPERATION") != "build-artifact"
+            or environment.get("DAVDEPLOY_CUSTOMER_CONNECTION_ID") != connection.id
+            or environment.get("DAVDEPLOY_CUSTOMER_PROJECT_ID") != customer_plan.project_id
+            or environment.get("EXPECTED_AWS_ACCOUNT_ID") != target.get("account_id")
+            or environment.get("AWS_REGION") != target.get("region")
+            or environment.get("DAVDEPLOY_CUSTOMER_SOURCE_REPOSITORY") != repository
+        ):
+            raise ValueError("the source-artifact build does not match the approved revision")
+        bucket = os.getenv("DAVDEPLOY_CUSTOMER_EXECUTION_STATE_BUCKET", "").strip()
+        bucket_owner = (
+            os.getenv("DAVDEPLOY_CUSTOMER_EXECUTION_STATE_BUCKET_OWNER")
+            or os.getenv("DAVDEPLOY_NOVA_PLAN_BUCKET_OWNER", "")
+        ).strip()
+        if not bucket or not re.fullmatch(r"[0-9]{12}", bucket_owner):
+            raise ValueError("the trusted customer artifact bucket owner is not configured")
+        expected_key = (
+            f"davdeploy/customer/{connection.id}/projects/{customer_plan.project_id}/"
+            f"artifacts/{revision.content_digest}/{artifact_run.id}/lambda.zip"
+        )
+        expected_uri = f"s3://{bucket}/{expected_key}"
+        source_commit = str(environment.get("DAVDEPLOY_CUSTOMER_SOURCE_COMMIT") or "")
+        if (
+            environment.get("DAVDEPLOY_EXECUTION_RESULT_S3_URI")
+            != evidence.get("result_s3_uri")
+            or detail.get("artifact_s3_uri") != expected_uri
+            or detail.get("artifact_version_id") in {None, "", "null"}
+            or not isinstance(detail.get("artifact_sha256"), str)
+            or not re.fullmatch(r"[a-f0-9]{64}", detail["artifact_sha256"])
+            or detail.get("source_repository") != repository
+            or detail.get("source_commit") != source_commit
+            or not re.fullmatch(r"[a-f0-9]{40}", source_commit)
+        ):
+            raise ValueError("the source-artifact receipt does not match its durable build")
+        binding = ArtifactBuildBinding(
+            organization_id=principal.organization_id,
+            project_id=customer_plan.project_id,
+            connection_id=connection.id,
+            revision_id=revision.id,
+            revision_sha256=revision.content_digest,
+            run_id=artifact_run.id,
+            repository=repository,
+            source_commit=source_commit,
+            bucket=bucket,
+            bucket_owner=bucket_owner,
+            version_id=str(detail.get("artifact_version_id") or ""),
+            artifact_sha256=str(detail.get("artifact_sha256") or ""),
+        )
+        if expected_binding is not None and (
+            asdict(binding) != asdict(expected_binding)
+            or receipt != source_artifact_document.get("receipt")
+        ):
+            raise ValueError("source-artifact build changed after the request was recorded")
+        try:
+            source = read_bound_source_artifact(
+                boto3.client("s3", region_name=os.getenv("AWS_REGION") or str(target["region"])),
+                binding,
+                receipt,
+            )
+        except (BotoCoreError, ClientError, OSError, TypeError, ValueError):
+            raise ValueError("the exact source artifact could not be verified") from None
+        return source_artifact_document or {"binding": asdict(binding), "receipt": receipt}, source.content
+
     def _prepare_generated_plan_run(
         self,
         principal: Principal,
@@ -3785,6 +4009,7 @@ class ProductService:
         input_sha256 = run.input_sha256
         input_version_id = run.input_version_id
         request_payload: dict[str, Any] | None = None
+        source_artifact_content: bytes | None = None
         try:
             if lease_lost.is_set() or not self._generated_plan_run_lease_is_current(
                 run.id, lease_token
@@ -3817,7 +4042,69 @@ class ProductService:
                         "Nova plan worker lease was lost before generation",
                         outcome_uncertain=True,
                     )
-                generated = self.terraform_generator.generate(
+                source_artifact_document, source_artifact_content = (
+                    self._verified_nova_source_artifact(
+                        principal,
+                        revision,
+                        customer_plan,
+                        connection,
+                        target,
+                    )
+                )
+                architecture = (revision.content or {}).get("architecture") or {}
+                capabilities = architecture.get("required_capabilities")
+                if (
+                    not isinstance(capabilities, list)
+                    or not capabilities
+                    or not all(isinstance(value, str) for value in capabilities)
+                ):
+                    raise ValueError(
+                        "the approved revision must carry its normalized workload capabilities"
+                    )
+                pricing_context = TrustedPlanPricingContext.from_persisted_revision(
+                    revision.content, expected_sha256=revision.content_digest
+                )
+                application = (revision.content or {}).get("application_analysis") or {}
+                workload_spec = (
+                    application.get("workload_spec") if isinstance(application, dict) else None
+                )
+                workload_spec = workload_spec if isinstance(workload_spec, dict) else {}
+                recovery_document = workload_spec.get("recovery_requirements")
+                if "backup_recovery" in capabilities and not isinstance(recovery_document, dict):
+                    raise ValueError(
+                        "backup_recovery requires typed recovery_requirements in the approved revision"
+                    )
+                recovery = RecoveryRequirement.model_validate(
+                    recovery_document if isinstance(recovery_document, dict) else {}
+                )
+                if "backup_recovery" in capabilities and not recovery.backup_required:
+                    raise ValueError(
+                        "backup_recovery requires backup_required=true in the approved revision"
+                    )
+                blueprint_context = BlueprintContext(
+                    account_id=str(target.get("account_id") or ""),
+                    region=str(target.get("region") or ""),
+                    project_id=customer_plan.project_id,
+                    revision_id=revision.id,
+                    context_sha256=generation_context_digest(revision.content, revision.id),
+                    artifact_sha256=(
+                        source_artifact_document["binding"]["artifact_sha256"]
+                        if source_artifact_document is not None
+                        else ""
+                    ),
+                    requirements=WorkloadRequirements(
+                        region=pricing_context.region,
+                        monthly_budget_minor=pricing_context.monthly_budget_minor,
+                        currency=pricing_context.currency,
+                    ),
+                    required_capabilities=tuple(capabilities),
+                    organization_id=principal.organization_id,
+                    environment_id=target.get("environment_id"),
+                    recovery=recovery,
+                )
+                generated = self.nova_blueprint_selector(
+                    gateway=getattr(self.terraform_generator, "gateway", None),
+                    model_id=getattr(self.terraform_generator, "model_id", ""),
                     approved_plan=revision.content,
                     tenant=TenantScope(
                         organization_id=principal.organization_id,
@@ -3825,12 +4112,8 @@ class ProductService:
                         project_id=customer_plan.project_id,
                         actor_id=principal.subject,
                     ),
-                    source_revision=revision.id,
-                    proposal_validator=lambda proposal: _nova_plan_access_repair_code(
-                        proposal,
-                        account_id=str(target.get("account_id") or ""),
-                        region=str(target.get("region") or ""),
-                    ),
+                    context=blueprint_context,
+                    timeout_seconds=getattr(self.terraform_generator, "timeout_seconds", 60),
                 )
                 proposal = generated.proposal
                 if (
@@ -3838,6 +4121,16 @@ class ProductService:
                     or proposal.requirements.region != target.get("region")
                 ):
                     raise ValueError("Nova proposal did not match the trusted revision and region")
+                proposal_has_lambda = any(
+                    resource.resource_type == "aws_lambda_function"
+                    for resource in proposal.resources
+                )
+                if proposal_has_lambda and (
+                    source_artifact_document is None or source_artifact_content is None
+                ):
+                    raise ValueError("a Lambda blueprint requires its verified source artifact")
+                if not proposal_has_lambda and source_artifact_document is not None:
+                    raise ValueError("source artifact was supplied without a Lambda proposal")
                 proposal_sha256 = canonical_json_digest(proposal.model_dump(mode="json"))
                 request_payload = {
                     **request_document,
@@ -3866,6 +4159,8 @@ class ProductService:
                     "proposal": proposal.model_dump(mode="json"),
                     "created_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
                 }
+                if proposal_has_lambda:
+                    request_payload["source_artifact"] = source_artifact_document
                 expected_input_sha256 = canonical_json_digest(request_payload)
                 if lease_lost.is_set() or not self._generated_plan_run_lease_is_current(
                     run.id, lease_token
@@ -4011,6 +4306,7 @@ class ProductService:
                 dispatcher,
                 build,
                 request_payload=request_payload,
+                source_artifact_content=source_artifact_content,
             )
         except NovaTerraformGenerationFailed as error:
             self.db.rollback()
@@ -4018,7 +4314,7 @@ class ProductService:
             generation_diagnostics = {
                 "failure_code": error.failure_code,
                 "model": self.terraform_generator.model_id,
-                "prompt_version": NOVA_TERRAFORM_PROMPT_VERSION,
+                "prompt_version": NOVA_BLUEPRINT_SELECTION_PROMPT_VERSION,
                 "attempt_count": error.attempt_count,
                 "retry_count": error.usage.retry_count,
                 "input_tokens": error.usage.input_tokens,
@@ -4062,7 +4358,7 @@ class ProductService:
                 {
                     "provider": "bedrock",
                     "model": self.terraform_generator.model_id,
-                    "prompt_version": NOVA_TERRAFORM_PROMPT_VERSION,
+                    "prompt_version": NOVA_BLUEPRINT_SELECTION_PROMPT_VERSION,
                     "usage": error.usage.model_dump(mode="json"),
                     "attempt_count": error.attempt_count,
                     "retry_count": error.usage.retry_count,
@@ -4763,6 +5059,9 @@ class ProductService:
         generation_diagnostics = result_metadata.get("generation_diagnostics")
         if not isinstance(generation_diagnostics, dict):
             generation_diagnostics = None
+        source_artifact = result_metadata.get("source_artifact")
+        if not isinstance(source_artifact, dict):
+            source_artifact = None
         return {
             "id": run.id,
             "project_id": run.project_id,
@@ -4783,6 +5082,7 @@ class ProductService:
             "error_code": run.error_code,
             "error_summary": run.error_summary,
             "generation_diagnostics": generation_diagnostics,
+            "source_artifact": source_artifact,
             "execution_boundary": (
                 "A CodeBuild start is not a verified Terraform plan. A completed build remains "
                 "unverified until its exact result and saved-plan artifact are validated. "
@@ -4876,6 +5176,7 @@ class ProductService:
                     "saved_plan_sha256": result["manifest"]["digests"]["saved_plan_sha256"],
                     "artifact_id": artifact.id,
                     "planning_boundary": "INITIAL_PLAN_NO_REMOTE_STATE",
+                    "source_artifact": result["manifest"].get("source_artifact"),
                 }
                 artifact_id = artifact.id
             except (
@@ -5394,25 +5695,6 @@ class ProductService:
             "approval_allowed": False,
             "execution_allowed": False,
         }
-        expected_manifest_version = (
-            (
-                22
-                if untagged_records
-                else 21
-                if boundary_mode == "TENANT_ISOLATED_HTTP_STATE"
-                else 20
-            )
-            if pricing_document is not None
-            else (
-                19
-                if untagged_records
-                else 18
-                if boundary_mode == "TENANT_ISOLATED_HTTP_STATE"
-                else 17
-            )
-        )
-        if manifest.get("manifest_version") != expected_manifest_version:
-            raise ValueError("Nova result manifest version does not match its state boundary")
         remote_state = None
         if boundary_mode == "TENANT_ISOLATED_HTTP_STATE":
             remote_state = result.get("remote_state")
@@ -5497,6 +5779,63 @@ class ProductService:
             or manifest.get("planning_boundary") != expected_boundary
         ):
             raise ValueError("Nova result manifest digest binding is invalid")
+        lambda_resources = [
+            resource
+            for resource in proposal.resources
+            if resource.resource_type == "aws_lambda_function"
+        ]
+        source_artifact_document = staged_input.get("source_artifact")
+        source_artifact_manifest = None
+        if lambda_resources:
+            try:
+                if (
+                    not isinstance(source_artifact_document, dict)
+                    or set(source_artifact_document) != {"binding", "receipt"}
+                    or not isinstance(source_artifact_document.get("binding"), dict)
+                    or not isinstance(source_artifact_document.get("receipt"), dict)
+                ):
+                    raise ValueError
+                source_binding = ArtifactBuildBinding(**source_artifact_document["binding"])
+                if (
+                    source_binding.organization_id != run.organization_id
+                    or source_binding.project_id != run.project_id
+                    or source_binding.revision_id != revision.id
+                    or source_binding.revision_sha256 != revision.content_digest
+                    or source_binding.connection_id != connection.id
+                ):
+                    raise ValueError
+                source_artifact_manifest = source_artifact_evidence(
+                    source_binding, source_artifact_document["receipt"]
+                )
+            except (TypeError, ValueError):
+                raise ValueError("durable Nova source-artifact evidence is invalid") from None
+            if manifest.get("source_artifact") != source_artifact_manifest:
+                raise ValueError("Nova source-artifact manifest differs from its staged input")
+        elif source_artifact_document is not None or "source_artifact" in manifest:
+            raise ValueError("Nova result contains source-artifact evidence without a Lambda")
+        expected_manifest_version = (
+            23
+            if source_artifact_manifest is not None
+            else (
+                (
+                    22
+                    if untagged_records
+                    else 21
+                    if boundary_mode == "TENANT_ISOLATED_HTTP_STATE"
+                    else 20
+                )
+                if pricing_document is not None
+                else (
+                    19
+                    if untagged_records
+                    else 18
+                    if boundary_mode == "TENANT_ISOLATED_HTTP_STATE"
+                    else 17
+                )
+            )
+        )
+        if manifest.get("manifest_version") != expected_manifest_version:
+            raise ValueError("Nova result manifest version does not match its artifact binding")
         generated_plan = GeneratedTerraformPlan(
             summary=summary,
             policy=policy,
@@ -5520,6 +5859,7 @@ class ProductService:
             plan_access_policy_version=access_policy.version,
             plan_access_policy_sha256=access_policy.sha256,
             pricing=pricing,
+            source_artifact=source_artifact_manifest,
         )
         expected_manifest = generated_plan_manifest(
             organization_id=run.organization_id,
@@ -6010,6 +6350,7 @@ class ProductService:
                 "findings": artifact.policy_findings,
             },
             "summary": artifact.safe_summary,
+            "source_artifact": artifact.manifest.get("source_artifact"),
             "planning_boundary": planning_boundary
             or {
                 "mode": "INITIAL_PLAN_NO_REMOTE_STATE",

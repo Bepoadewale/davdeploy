@@ -17,6 +17,7 @@ locals {
   nova_plan_only_build_saved_plan_key        = "${local.nova_plan_only_build_prefix}/org-????????????????????????????????/project-????????????????????????????????/revision-????????????????????????????????/*.tfplan"
   nova_plan_only_build_workspace_key         = "${local.nova_plan_only_build_prefix}/org-????????????????????????????????/project-????????????????????????????????/revision-????????????????????????????????/*.workspace.tar.gz"
   nova_plan_only_scoped_input_key            = "${local.nova_plan_only_scoped_prefix}/input.json"
+  nova_plan_only_scoped_source_artifact_key  = "${local.nova_plan_only_scoped_prefix}/source-artifact.zip"
   nova_plan_only_scoped_result_key           = "${local.nova_plan_only_scoped_prefix}/result.json"
   nova_plan_only_scoped_saved_plan_key       = "${local.nova_plan_only_scoped_prefix}/org-*/project-*/revision-*/*.tfplan"
   nova_plan_only_scoped_workspace_key        = "${local.nova_plan_only_scoped_prefix}/org-*/project-*/revision-*/*.workspace.tar.gz"
@@ -254,6 +255,14 @@ resource "aws_iam_role_policy" "api" {
         Action   = ["s3:GetObject"]
         Resource = ["arn:aws:s3:::${var.customer_execution_state_bucket}/davdeploy/customer/*"]
       },
+      var.enable_nova_plan_only_runner ? [{
+        # The Nova planner reads only immutable Lambda ZIP versions produced by
+        # the customer artifact builder; ordinary execution results keep their
+        # existing object-read path.
+        Effect   = "Allow"
+        Action   = ["s3:GetObjectVersion"]
+        Resource = "arn:${data.aws_partition.current.partition}:s3:::${var.customer_execution_state_bucket}/davdeploy/customer/*/projects/*/artifacts/*/*/lambda.zip"
+      }] : [],
       {
         # Customer runner results are encrypted. The control-plane worker needs
         # decrypt-only access to verify the immutable result artifact; it never
@@ -583,6 +592,19 @@ resource "aws_iam_role_policy" "api_nova_plan_only_artifacts" {
         }
       },
       {
+        # Stage source bytes under their exact plan-build prefix, encrypted by
+        # the reviewed Nova plan key; CodeBuild can read only that same object.
+        Effect   = "Allow"
+        Action   = ["s3:PutObject"]
+        Resource = "arn:${data.aws_partition.current.partition}:s3:::${var.nova_plan_artifact_bucket}/${local.nova_plan_only_scoped_source_artifact_key}"
+        Condition = {
+          StringEquals = {
+            "s3:x-amz-server-side-encryption"                = "aws:kms"
+            "s3:x-amz-server-side-encryption-aws-kms-key-id" = var.nova_plan_kms_key_arn
+          }
+        }
+      },
+      {
         Effect   = "Allow"
         Action   = ["s3:GetObject"]
         Resource = "arn:${data.aws_partition.current.partition}:s3:::${var.nova_plan_artifact_bucket}/${local.nova_plan_only_build_result_key}"
@@ -796,6 +818,12 @@ resource "aws_iam_role_policy" "nova_plan_only" {
         Effect   = "Allow"
         Action   = ["s3:GetObject", "s3:GetObjectVersion"]
         Resource = "arn:${data.aws_partition.current.partition}:s3:::${var.nova_plan_artifact_bucket}/${local.nova_plan_only_scoped_input_key}"
+      },
+      {
+        # The plan runner reads one API-staged, build-scoped copy of the source ZIP.
+        Effect   = "Allow"
+        Action   = ["s3:GetObjectVersion"]
+        Resource = "arn:${data.aws_partition.current.partition}:s3:::${var.nova_plan_artifact_bucket}/${local.nova_plan_only_scoped_source_artifact_key}"
       },
       {
         Effect   = "Allow"
@@ -1175,6 +1203,11 @@ resource "aws_codebuild_project" "nova_plan_only" {
     environment_variable {
       name  = "DAVDEPLOY_NOVA_PLAN_BUCKET_OWNER"
       value = data.aws_caller_identity.current.account_id
+      type  = "PLAINTEXT"
+    }
+    environment_variable {
+      name  = "DAVDEPLOY_CUSTOMER_EXECUTION_STATE_BUCKET"
+      value = var.customer_execution_state_bucket
       type  = "PLAINTEXT"
     }
     environment_variable {

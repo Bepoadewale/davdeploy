@@ -11,13 +11,14 @@ import base64
 import hashlib
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from davdeploy.generated_deployment_contract import (
     GeneratedDeploymentProposal,
+    RecoveryRequirement,
     WorkloadRequirements,
 )
 
@@ -45,6 +46,7 @@ class BlueprintContext:
     required_capabilities: tuple[str, ...]
     organization_id: str
     environment_id: str | None
+    recovery: RecoveryRequirement = field(default_factory=RecoveryRequirement)
 
 
 def _ref(resource_id: str, output_name: str, value_type: str) -> dict[str, str]:
@@ -90,8 +92,15 @@ def validate_blueprint_context(context: BlueprintContext) -> None:
     required = set(context.required_capabilities)
     if ("file_storage" not in required or not required.intersection({"jobs", "events"})
             or len(required.intersection({"nosql_data", "relational_data"})) != 1
-            or not required <= {"file_storage", "nosql_data", "relational_data", "jobs", "events"}):
+            or not required <= {"backup_recovery", "file_storage", "nosql_data", "relational_data", "jobs", "events"}):
         raise ValueError("workload requirements are not supported by this blueprint")
+    if "backup_recovery" in required and (
+        not isinstance(context.recovery, RecoveryRequirement)
+        or not context.recovery.backup_required
+        or context.recovery.recovery_point_objective_minutes is None
+        or context.recovery.recovery_time_objective_minutes is None
+    ):
+        raise ValueError("backup recovery needs explicit typed RPO and RTO objectives")
 
 
 def _runtime_policy(context: BlueprintContext, name: str, bucket: str, relational: bool) -> str:
@@ -186,7 +195,7 @@ def _compute_resources(context: BlueprintContext, selection: BlueprintSelection,
             "role": role_ref, "policy": {"kind": "rds_managed_secret_access", "secret_reference": secret},
         })] if relational else []),
         _resource("api-function", "aws_lambda_function", {
-            "function_name": f"{name}-api", "role": role_ref if relational else f"arn:aws:iam::{context.account_id}:role/{role_name}",
+            "function_name": f"{name}-api", "role": role_ref,
             "filename": "customer-lambda.zip", "source_code_hash": source_hash,
             "runtime": "python3.12", "handler": "index.handler", "package_type": "Zip",
             "memory_size": selection.memory_mb, "timeout": selection.timeout_seconds,
@@ -195,7 +204,11 @@ def _compute_resources(context: BlueprintContext, selection: BlueprintSelection,
             "environment": [{"variables": variables}],
         }, depends_on=("runtime-logs", "runtime-role", "runtime-policy", "uploads", "records", "queue",
                        *(("database-secret-access", "database-writer") if relational else ())),
-            outputs=(_output("arn", "aws_arn"), _output("invoke_arn", "aws_arn"))),
+            outputs=(
+                _output("name", "resource_name"),
+                _output("arn", "aws_arn"),
+                _output("invoke_arn", "aws_arn"),
+            )),
         _resource("queue-consumer", "aws_lambda_event_source_mapping", {
             "function_name": _ref("api-function", "arn", "aws_arn"),
             "event_source_arn": _ref("queue", "arn", "aws_arn"),
@@ -221,7 +234,8 @@ def _api_resources(name: str) -> list[dict]:
         }),
         _resource("api-permission", "aws_lambda_permission", {
             "statement_id": "AllowOwnedHttpApi", "action": "lambda:InvokeFunction",
-            "function_name": f"{name}-api", "principal": "apigateway.amazonaws.com",
+            "function_name": _ref("api-function", "name", "resource_name"),
+            "principal": "apigateway.amazonaws.com",
             "source_arn": _ref("http-api", "execution_arn", "aws_arn"),
         }, depends_on=("api-function",)),
     ]
@@ -296,6 +310,11 @@ def compile_blueprint(selection: BlueprintSelection, context: BlueprintContext) 
             {"kind": "storage_roundtrip", "target_resource_id": "uploads", "description": "A synthetic object can be written and removed."},
             {"kind": "event_processing", "target_resource_id": "api-function", "source_resource_id": "queue", "description": "The function processes a queued synthetic event."},
         ],
+        "recovery": context.recovery.model_dump(mode="json"),
         "assumptions": [selection.rationale, "The source handler supports HTTP requests and SQS events with the specified environment variables."],
-        "limitations": ["This blueprint requires a verified source artifact and exact-plan review before execution."],
+        "limitations": [
+            "This blueprint requires a verified source artifact and exact-plan review before execution.",
+            *(["Configured backup settings express the approved recovery objectives; a restore exercise is still required to measure actual RPO and RTO."]
+              if context.recovery.backup_required else []),
+        ],
     })

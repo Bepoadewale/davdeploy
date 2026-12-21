@@ -216,11 +216,17 @@ def execution_workspace(root, *, provider_bytes=b"provider fixture"):
 def lambda_source_fixture():
     output = io.BytesIO()
     with zipfile.ZipFile(output, "w") as archive:
-        archive.writestr("handler.py", "def handler(event, context): return {}\n")
+        archive.writestr("index.py", "def handler(event, context): return {}\n")
     content = output.getvalue()
     digest = hashlib.sha256(content).hexdigest()
     artifact = LambdaSourceArtifact(
-        revision_id="test-revision", source_commit="a" * 40, sha256=digest, content=content
+        revision_id="test-revision",
+        source_commit="a" * 40,
+        sha256=digest,
+        content=content,
+        repository="https://github.com/example/customer",
+        build_run_id="fixture-build-run",
+        revision_sha256="c" * 64,
     )
     payload = proposal().model_dump(mode="json")
     payload["resources"] = [{
@@ -253,11 +259,20 @@ def test_lambda_source_artifact_rejects_unbound_inputs(tmp_path, failure):
     if failure == "missing":
         artifact = None
     elif failure == "revision":
-        artifact = LambdaSourceArtifact("other", artifact.source_commit, artifact.sha256, artifact.content)
+        artifact = LambdaSourceArtifact(
+            "other", artifact.source_commit, artifact.sha256, artifact.content,
+            artifact.repository, artifact.build_run_id, artifact.revision_sha256,
+        )
     elif failure == "commit":
-        artifact = LambdaSourceArtifact(artifact.revision_id, "main", artifact.sha256, artifact.content)
+        artifact = LambdaSourceArtifact(
+            artifact.revision_id, "main", artifact.sha256, artifact.content,
+            artifact.repository, artifact.build_run_id, artifact.revision_sha256,
+        )
     elif failure == "digest":
-        artifact = LambdaSourceArtifact(artifact.revision_id, artifact.source_commit, "0" * 64, artifact.content)
+        artifact = LambdaSourceArtifact(
+            artifact.revision_id, artifact.source_commit, "0" * 64, artifact.content,
+            artifact.repository, artifact.build_run_id, artifact.revision_sha256,
+        )
     else:
         payload = generated.model_dump(mode="json")
         payload["resources"][0]["arguments"]["filename"] = "other.zip"

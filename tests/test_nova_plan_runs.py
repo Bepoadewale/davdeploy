@@ -248,6 +248,16 @@ class FakeDispatcher:
 def service_with_dispatcher(status="IN_PROGRESS"):
     generator = StaticGenerator()
     service, db = make_service(terraform_generator=generator)
+
+    def fixture_blueprint_selector(*, approved_plan, tenant, context, **_kwargs):
+        return service.terraform_generator.generate(
+            approved_plan=approved_plan,
+            tenant=tenant,
+            source_revision=context.revision_id,
+        )
+
+    service.nova_blueprint_selector = fixture_blueprint_selector
+    service._verified_nova_source_artifact = lambda *_args, **_kwargs: (None, None)
     dispatcher = FakeDispatcher(status=status)
     service.nova_plan_dispatcher = dispatcher
     return service, db, generator, dispatcher

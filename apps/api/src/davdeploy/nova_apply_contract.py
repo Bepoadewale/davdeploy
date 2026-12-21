@@ -201,6 +201,33 @@ def validate_nova_apply_request(
         or target.get("region") != request.region
     ):
         raise NovaApplyContractError("Nova apply target or tenant does not match its manifest")
+    source_artifact = manifest.get("source_artifact")
+    if manifest.get("manifest_version") == 23 and not isinstance(source_artifact, dict):
+        raise NovaApplyContractError("approved Lambda source provenance is missing")
+    if source_artifact is not None:
+        if (
+            not isinstance(source_artifact, dict)
+            or set(source_artifact) != {
+                "build_run_id", "repository", "source_commit", "revision_id",
+                "revision_sha256", "artifact_sha256", "artifact_size_bytes",
+            }
+            or not isinstance(source_artifact.get("build_run_id"), str)
+            or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", source_artifact["build_run_id"])
+            or not isinstance(source_artifact.get("repository"), str)
+            or not re.fullmatch(
+                r"https://github\.com/[A-Za-z0-9_-][A-Za-z0-9_.-]*/[A-Za-z0-9_-][A-Za-z0-9_.-]*",
+                source_artifact["repository"],
+            )
+            or not isinstance(source_artifact.get("source_commit"), str)
+            or not re.fullmatch(r"[a-f0-9]{40}", source_artifact["source_commit"])
+            or source_artifact.get("revision_id") != request.tenant.revision_id
+            or source_artifact.get("revision_sha256") != digests.get("customer_revision_sha256")
+            or not isinstance(source_artifact.get("artifact_sha256"), str)
+            or not re.fullmatch(r"[a-f0-9]{64}", source_artifact["artifact_sha256"])
+            or type(source_artifact.get("artifact_size_bytes")) is not int
+            or not 0 < source_artifact["artifact_size_bytes"] <= 50 * 1024 * 1024
+        ):
+            raise NovaApplyContractError("approved Lambda source provenance is invalid")
     remote_state = manifest.get("remote_state")
     if not isinstance(remote_state, dict) or set(remote_state) != {"state_id", "scope_sha256"}:
         raise NovaApplyContractError("Nova apply requires tenant-scoped remote Terraform state")

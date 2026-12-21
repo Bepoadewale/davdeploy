@@ -549,6 +549,44 @@ def generated_plan_manifest(
         raise GeneratedPlanArtifactError(
             "proposal verification evidence does not match the saved plan digest"
         )
+    lambda_resources = [
+        resource for resource in proposal.resources if resource.resource_type == "aws_lambda_function"
+    ]
+    source_artifact = plan.source_artifact
+    if bool(lambda_resources) != isinstance(source_artifact, dict):
+        raise GeneratedPlanArtifactError("Lambda source provenance is incomplete")
+    if source_artifact is not None:
+        if set(source_artifact) != {
+            "build_run_id", "repository", "source_commit", "revision_id",
+            "revision_sha256", "artifact_sha256", "artifact_size_bytes",
+        }:
+            raise GeneratedPlanArtifactError("Lambda source provenance is malformed")
+        artifact_sha256 = source_artifact.get("artifact_sha256")
+        expected_source_code_hash = base64.b64encode(bytes.fromhex(artifact_sha256)).decode("ascii") \
+            if isinstance(artifact_sha256, str) and re.fullmatch(r"[a-f0-9]{64}", artifact_sha256) \
+            else None
+        if (
+            not isinstance(source_artifact.get("build_run_id"), str)
+            or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", source_artifact["build_run_id"])
+            or not isinstance(source_artifact.get("repository"), str)
+            or not re.fullmatch(
+                r"https://github\.com/[A-Za-z0-9_-][A-Za-z0-9_.-]*/[A-Za-z0-9_-][A-Za-z0-9_.-]*",
+                source_artifact["repository"],
+            )
+            or not isinstance(source_artifact.get("source_commit"), str)
+            or not re.fullmatch(r"[a-f0-9]{40}", source_artifact["source_commit"])
+            or source_artifact.get("revision_id") != revision_id
+            or source_artifact.get("revision_sha256") != revision_sha256
+            or not expected_source_code_hash
+            or type(source_artifact.get("artifact_size_bytes")) is not int
+            or not 0 < source_artifact["artifact_size_bytes"] <= 50 * 1024 * 1024
+            or any(
+                resource.arguments.get("filename") != "customer-lambda.zip"
+                or resource.arguments.get("source_code_hash") != expected_source_code_hash
+                for resource in lambda_resources
+            )
+        ):
+            raise GeneratedPlanArtifactError("Lambda source provenance does not match the proposal")
     untagged_resources = plan.untagged_resource_ownership
     if untagged_resources and remote_state is None:
         raise GeneratedPlanArtifactError(
@@ -568,7 +606,7 @@ def generated_plan_manifest(
     )
     pricing_summary = pricing_evidence_safe_summary(pricing_document)
     manifest = {
-        "manifest_version": (
+        "manifest_version": 23 if source_artifact is not None else (
             (22 if untagged_resources else 21 if remote_state is not None else 20)
             if pricing_document is not None
             else (19 if untagged_resources else 18 if remote_state is not None else 17)
@@ -624,6 +662,7 @@ def generated_plan_manifest(
             "assumptions": list(proposal.assumptions),
             "limitations": list(proposal.limitations),
         },
+        **({"source_artifact": source_artifact} if source_artifact is not None else {}),
         "summary": {
             "create_count": plan.summary.create_count,
             "update_count": plan.summary.update_count,

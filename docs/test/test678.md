@@ -1,46 +1,69 @@
 # test678 — Nova blueprint release candidate evidence
 
-Date: 2026-12-05
-Execution type: GitHub CI fixture validation only; no customer workload run
-Customer repository: None; representative synthetic workload cases
-Commit: Bootstrap documentation commit; final RC commit pending
-AWS account: Not used
-AWS region: us-east-1 is the configured target; no AWS API was called by this evidence log
+Date: 2026-12-21
 
-## Resources created
+Execution type: repository review, GitHub metadata, and read-only AWS CLI preflight
 
-None. No AWS resource was created by this release candidate so far.
+Customer workload gate: 0/6
+
+Customer repository: `Bepoadewale/fitness-backend` (read-only compatibility inspection)
+
+Commit: `319008b2a4f2a62d0cff34e57194725a37a3f3b5` (customer source; current candidate head is listed below)
+
+AWS account: expected protected-plan account; caller matched the configured account
+
+AWS region: `us-east-1`
+
+## Candidate identity
+
+- Repository: `Bepoadewale/davdeploy`
+- Local branch: `feat/nova-blueprint-rc-678`
+- Current local base: `origin/main` `1da88fe8ecaf5dbc899a3d3a0b139d99160cbf74`, confirmed as an ancestor of this branch.
+- Local candidate HEAD before this evidence update: `2fd646ff5b322c88fc6c9f6d1f590be563eb0a14`.
+- PR #678 remains open and draft. Its remote head is `66387c61142af8f215ff84603beb7acb67587d15`; the current local code and this evidence have not yet been pushed.
 
 ## Commands executed
 
-- `git diff --check` — passed through commit `ce350a0f`; no local test suites were run
-- GitHub PR CI — pending the completed release candidate; this draft skips the matrix
-- Blueprint fixture Terraform validation — pending blueprint implementation
-- Hosted AWS environment canary workflow added but not run; deferred until AWS Support restores account services
-- Protected Terraform plan now requires a successful canary run for the same commit
-- Protected Terraform plan rejects reruns and a second plan run for the same candidate commit
-- Added regression coverage for batched independent plan-access findings and one-attempt model feedback; not run locally, awaiting the final RC GitHub CI run
-- Merged `origin/main` at `7a18e562` into the draft branch and reconciled the protected-plan workflow with SHA-pinned actions.
-- Tightened the protected-plan canary check to require an actually successful canary job, so a skipped workflow job cannot count as a passing canary. Regression coverage is pending GitHub CI.
-- Draft PR checks were skipped; they do not count as passing validation.
-- GitHub Actions draft-contract run [48595115989](https://github.com/Bepoadewale/davdeploy/actions/runs/48595115989) passed 286 focused tests, Ruff and the complexity ratchet on commit `3c1baddb`. The full PR matrix remains pending the complete candidate.
-- Draft-contract run [48595779599](https://github.com/Bepoadewale/davdeploy/actions/runs/48595779599) passed 295 focused tests, Ruff and the complexity ratchet on commit `0b64f620`. The Lambda source builder now records an immutable S3 version and rejects unversioned artifacts; the hosted Nova worker does not yet consume it.
-- Draft-contract run [48728553926](https://github.com/Bepoadewale/davdeploy/actions/runs/48728553926) passed the focused tests and all five synthetic provider-schema and Terraform validation cases on commit `ef4591d1`. It failed the complexity ratchet for the resource renderer. The Linux provider checksum was added after the previous fixture run exposed an incomplete cross-platform lock.
-- Draft-contract run [48729939352](https://github.com/Bepoadewale/davdeploy/actions/runs/48729939352) passed its focused tests, five Terraform fixture validations, Ruff and the complexity ratchet on commit `cdc55d8a`. These checks use synthetic plans and do not establish hosted readiness.
-- Draft-contract run [48730321994](https://github.com/Bepoadewale/davdeploy/actions/runs/48730321994) passed those checks on commit `485dec66`, including tenant/environment-specific blueprint names.
-- Draft-contract run [49154329273](https://github.com/Bepoadewale/davdeploy/actions/runs/49154329273) passed 1,154 focused tests, five Terraform and provider-schema fixtures, Ruff and the complexity ratchet on commit `f3d3cb9b`. The composed relational blueprint has not yet produced a real saved plan; source-artifact integration, log-group support and hosted verification remain open.
-- Draft-contract run [49155768009](https://github.com/Bepoadewale/davdeploy/actions/runs/49155768009) passed all five provider-schema, ownership and Terraform validation fixtures and the API contract on `bc64e2c5`. It failed two prompt-description tests and the complexity ratchet; follow-up changes are pending CI.
-- Draft-contract run [49156161258](https://github.com/Bepoadewale/davdeploy/actions/runs/49156161258) passed on `a2e09c0f`, including the corrected guidance and complexity checks. The full PR matrix remains pending.
-- Read-only GitHub inspection of `Bepoadewale/fitness-backend` at `319008b2a4f2a62d0cff34e57194725a37a3f3b5` found a Flask `app.py` and no root `index.py`; the inspected application uses in-memory data. It is not evidence that the blueprint's required Lambda, relational, storage and queue behavior exists. The new static artifact-entrypoint check awaits CI and cannot prove application behavior.
+- `git fetch origin main` — passed; fetched the current remote `main`.
+- `git merge-base --is-ancestor origin/main HEAD` — passed; the candidate contains current `main`.
+- `git diff --check` — passed for the current worktree.
+- `gh pr view 678` — confirmed open, draft, base `main`, clean merge state; remote head is older than the local candidate.
+- `gh pr checks 678` — latest draft-contract job, run [49156787894](https://github.com/Bepoadewale/davdeploy/actions/runs/49156787894), passed on the old remote head. The full-matrix jobs were skipped because the PR is draft; this does not validate current worktree changes.
+- No local test suite was run, following the active Nova-goal instruction. The fixture suite, provider-schema checks, Terraform validation, lint, and all required checks must run on the final GitHub candidate head.
 
 ## Observed result
 
-No customer workload was submitted or deployed. The blueprint compiler passes five synthetic Terraform validation cases, but historical failure replay and hosted integration remain unfinished. The plan runner now has source code for staging a supplied ZIP, checking its digest against the proposal, and preserving it in the approved workspace bundle. The hosted worker does not yet supply that ZIP or independently establish its source provenance. Those integrations and final GitHub CI remain required. Live Bedrock benchmarking, protected planning, and customer workload execution remain unverified while the account-level AWS service restriction is active.
+All checks used the existing AWS CLI identity and `us-east-1`; no deployment, resource mutation, direct Nova invocation, or customer request was made.
+
+- `aws sts get-caller-identity` — passed; caller account matches the configured protected-plan account.
+- `aws lambda get-function-configuration --function-name davdeploy-api` and `...davdeploy-worker` — both `Active`, last update `Successful`.
+- `aws bedrock get-foundation-model-availability --model-id amazon.nova-2-lite-v1:0` — authorization, entitlement, region, and agreement all `AVAILABLE`/`AUTHORIZED`.
+- `aws s3api head-bucket` for the configured Terraform plan and release buckets — both passed in the configured region.
+- `aws kms describe-key` for the configured plan and release key ARNs — both `Enabled`.
+- The official GitHub hosted-environment canary has not run. The workflow is main-only and is not yet present on the current default branch; it must run against the exact merged candidate commit before a protected plan or hosted request.
+
+## Code and artifact evidence
+
+- Hosted plan preparation now calls the bounded blueprint selector and compiles deterministic resource wiring. The chosen relational path uses a private Aurora PostgreSQL cluster and the Data API; it does not imply customer application compatibility.
+- Typed recovery objectives are preserved in the proposal. The hosted path fails closed when `backup_recovery` is present without explicit typed RPO/RTO values.
+- Source ZIP resolution requires a successful tenant/project/revision-scoped artifact build, checks its immutable receipt/version/hash/size and `index.handler` packaging contract, stages the bytes under the exact CodeBuild build prefix, and includes source identity in manifest v23 and the apply workspace check.
+- Eight named fixture cases are configured for the candidate CI workflow. A loop-unpacking defect found during review was corrected before final CI. No current-head fixture result exists yet.
+- `Bepoadewale/fitness-backend` at previously recorded commit `319008b2a4f2a62d0cff34e57194725a37a3f3b5` remains incompatible: Flask `app.py`, no root `index.py`, in-memory data, and no required relational/storage/queue behavior. A compatible pinned customer source revision and artifact build are still required.
+- The current exact-plan apply profile does not authorize all resources in the selected blueprint. Customer apply is therefore not ready; no permission expansion or customer plan approval has occurred.
+
+## Not run / unverified
+
+- Full GitHub PR checks on the current candidate head: pending.
+- Merged-main CI and the official same-commit GitHub AWS canary: pending.
+- Protected control-plane plan for this candidate: not run.
+- Hosted Nova proposal or saved customer plan: not run.
+- Exact-plan customer approval, protected customer apply, health check, recovery/restore, lifecycle observation, and teardown: not run.
+- Runtime behavior of the customer application and actual observed recovery objectives: unverified.
 
 ## Teardown
 
-Not applicable. No resources were created.
+No AWS resource was created, so no teardown was required. No Terraform state, customer approval, workload, or customer data was changed. The CLI preflight was read-only. A successful environment canary is only a prerequisite for one protected control-plane plan; it is not customer-plan approval.
 
 ## Final boundary
 
-This is one release-candidate evidence log, not evidence of a real AWS customer workload. No approval, apply, or destroy was performed. Preserve the protected control-plane state and all existing test/audit evidence.
+No customer proposal, saved plan, approval, apply, health check, recovery/restore, lifecycle observation, or teardown is claimed. No customer action is authorized by this evidence.

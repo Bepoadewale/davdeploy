@@ -6,7 +6,11 @@ import zipfile
 from dataclasses import replace
 
 import pytest
-from davdeploy.nova_source_artifact import ArtifactBuildBinding, read_bound_source_artifact
+from davdeploy.nova_source_artifact import (
+    ArtifactBuildBinding,
+    read_bound_source_artifact,
+    read_staged_source_artifact,
+)
 
 
 def fixture():
@@ -98,3 +102,80 @@ def test_artifact_rejects_missing_or_invalid_lambda_entrypoint(filename, source)
     receipt["detail"]["artifact_size_bytes"] = len(content)
     with pytest.raises(ValueError, match="entrypoint|index.handler"):
         read_bound_source_artifact(S3(content), binding, receipt)
+
+
+def test_staged_artifact_reader_binds_exact_encrypted_build_copy():
+    binding, receipt, content, _key = fixture()
+    build_arn = "arn:aws:codebuild:us-east-1:123456789012:build/davdeploy-nova-plan-only:build-1"
+    staged_key = f"plans/nova-generated/builds/{build_arn}/source-artifact.zip"
+
+    class StagedS3:
+        request = None
+
+        def get_object(self, **kwargs):
+            self.request = kwargs
+            return {
+                "VersionId": "staged-version-1",
+                "ServerSideEncryption": "aws:kms",
+                "SSEKMSKeyId": "arn:aws:kms:us-east-1:123456789012:key/12345678-1234-1234-1234-123456789012",
+                "BucketKeyEnabled": True,
+                "ContentLength": len(content),
+                "Metadata": {
+                    "davdeploy-run-id": "plan-run-1",
+                    "davdeploy-source-artifact-sha256": binding.artifact_sha256,
+                },
+                "Body": io.BytesIO(content),
+            }
+
+    s3 = StagedS3()
+    artifact = read_staged_source_artifact(
+        s3,
+        binding,
+        receipt,
+        {
+            "bucket": "davdeploy-tfplans-123456789012",
+            "key": staged_key,
+            "version_id": "staged-version-1",
+            "sha256": binding.artifact_sha256,
+            "size_bytes": len(content),
+        },
+        expected_bucket="davdeploy-tfplans-123456789012",
+        expected_bucket_owner="123456789012",
+        expected_kms_key_arn="arn:aws:kms:us-east-1:123456789012:key/12345678-1234-1234-1234-123456789012",
+        run_id="plan-run-1",
+        build_arn=build_arn,
+    )
+
+    assert artifact.content == content
+    assert artifact.sha256 == binding.artifact_sha256
+    assert s3.request == {
+        "Bucket": "davdeploy-tfplans-123456789012",
+        "Key": staged_key,
+        "VersionId": "staged-version-1",
+        "ExpectedBucketOwner": "123456789012",
+    }
+
+
+def test_staged_artifact_reader_rejects_another_build_or_key_without_reading():
+    binding, receipt, content, _key = fixture()
+
+    class UnusedS3:
+        def get_object(self, **_kwargs):
+            pytest.fail("an invalid staged source binding must fail before S3 access")
+
+    with pytest.raises(ValueError, match="binding"):
+        read_staged_source_artifact(
+            UnusedS3(), binding, receipt,
+            {
+                "bucket": "davdeploy-tfplans-123456789012",
+                "key": "plans/nova-generated/builds/other/source-artifact.zip",
+                "version_id": "staged-version-1",
+                "sha256": binding.artifact_sha256,
+                "size_bytes": len(content),
+            },
+            expected_bucket="davdeploy-tfplans-123456789012",
+            expected_bucket_owner="123456789012",
+            expected_kms_key_arn="arn:aws:kms:us-east-1:123456789012:key/12345678-1234-1234-1234-123456789012",
+            run_id="plan-run-1",
+            build_arn="arn:aws:codebuild:us-east-1:123456789012:build/davdeploy-nova-plan-only:build-1",
+        )

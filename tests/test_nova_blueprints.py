@@ -5,7 +5,11 @@ import json
 from dataclasses import replace
 
 import pytest
-from davdeploy.generated_deployment_contract import WorkloadRequirements, terraform_resource_blocks
+from davdeploy.generated_deployment_contract import (
+    RecoveryRequirement,
+    WorkloadRequirements,
+    terraform_resource_blocks,
+)
 from davdeploy.nova_blueprints import BlueprintContext, BlueprintSelection, compile_blueprint
 from davdeploy.nova_plan_access import build_nova_plan_access_policy
 from pydantic import ValidationError
@@ -42,6 +46,14 @@ def test_blueprint_compiles_complete_graph_with_scoped_access(memory, timeout):
     assert function.arguments["memory_size"] == memory
     assert function.arguments["timeout"] == timeout
     assert function.arguments["source_code_hash"] == base64.b64encode(bytes.fromhex("b" * 64)).decode()
+    assert function.arguments["role"] == {
+        "kind": "resource_reference", "resource_id": "runtime-role",
+        "output_name": "arn", "value_type": "aws_arn",
+    }
+    assert resources["api-permission"].arguments["function_name"] == {
+        "kind": "resource_reference", "resource_id": "api-function",
+        "output_name": "name", "value_type": "resource_name",
+    }
     assert resources["queue"].arguments["visibility_timeout_seconds"] == timeout * 6
     policy = json.loads(resources["runtime-policy"].arguments["policy"])
     assert all("NotAction" not in item and "NotResource" not in item for item in policy["Statement"])
@@ -53,6 +65,12 @@ def test_blueprint_compiles_complete_graph_with_scoped_access(memory, timeout):
     rendered = terraform_resource_blocks(result, expected_account_id=context().account_id, region=context().region)
     assert rendered["aws_lambda_permission"]["api_permission"]["source_arn"] == (
         "${aws_apigatewayv2_api.http_api.execution_arn}/*/*"
+    )
+    assert rendered["aws_lambda_function"]["api_function"]["role"] == (
+        "${aws_iam_role.runtime_role.arn}"
+    )
+    assert rendered["aws_lambda_permission"]["api_permission"]["function_name"] == (
+        "${aws_lambda_function.api_function.function_name}"
     )
     assert rendered["aws_iam_role_policy"]["runtime_policy"]["role"] == (
         resources["runtime-role"].arguments["name"]
@@ -113,9 +131,17 @@ def test_original_customer_recovery_requirement_is_not_silently_discarded():
     original_request = replace(context(), required_capabilities=(
         "backup_recovery", "file_storage", "jobs", "relational_data",
     ))
-    # Automatic backup settings alone do not establish the requested recovery behavior.
-    with pytest.raises(ValueError, match="not supported"):
+    with pytest.raises(ValueError, match="explicit typed RPO and RTO"):
         compile_blueprint(selection, original_request)
+    recovery_target = RecoveryRequirement(
+        backup_required=True,
+        recovery_point_objective_minutes=60,
+        recovery_time_objective_minutes=240,
+    )
+    accepted = replace(original_request, recovery=recovery_target)
+    proposal = compile_blueprint(selection, accepted)
+    assert proposal.recovery == recovery_target
+    assert any("restore exercise" in item for item in proposal.limitations)
 
 
 def test_postgres_blueprint_preserves_relational_secret_and_network_bindings():

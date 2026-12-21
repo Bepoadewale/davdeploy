@@ -2,7 +2,8 @@
 
 The binding must come from a successful, tenant-scoped durable build record. It
 must never be constructed from model output or an unauthenticated request. The
-hosted Nova worker is not connected to this reader yet.
+hosted Nova worker verifies the original immutable object, stages a build-scoped
+copy, and verifies that exact encrypted copy before planning.
 """
 from __future__ import annotations
 
@@ -47,7 +48,11 @@ def read_bound_source_artifact(
                                  ExpectedBucketOwner=binding.bucket_owner)
         if not _valid_artifact_response(response, binding.version_id):
             raise ValueError("source artifact version or metadata is invalid")
-        content = response["Body"].read(MAX_LAMBDA_ARTIFACT_BYTES + 1)
+        body = response["Body"]
+        try:
+            content = body.read(MAX_LAMBDA_ARTIFACT_BYTES + 1)
+        finally:
+            body.close()
     except (BotoCoreError, ClientError, OSError, KeyError, TypeError, AttributeError) as error:
         raise ValueError("source artifact could not be read safely") from error
     if (not isinstance(content, bytes) or len(content) != response["ContentLength"]
@@ -59,7 +64,120 @@ def read_bound_source_artifact(
     return LambdaSourceArtifact(
         revision_id=binding.revision_id, source_commit=binding.source_commit,
         sha256=binding.artifact_sha256, content=content,
+        repository=binding.repository, build_run_id=binding.run_id,
+        revision_sha256=binding.revision_sha256,
     )
+
+
+def read_staged_source_artifact(
+    s3: Any,
+    binding: ArtifactBuildBinding,
+    receipt: dict[str, Any],
+    staged_object: dict[str, Any],
+    *,
+    expected_bucket: str,
+    expected_bucket_owner: str,
+    expected_kms_key_arn: str,
+    run_id: str,
+    build_arn: str,
+) -> LambdaSourceArtifact:
+    """Read the exact encrypted copy staged for one Nova plan build."""
+    _validate_binding(binding, receipt)
+    expected_key = f"plans/nova-generated/builds/{build_arn}/source-artifact.zip"
+    if (
+        not isinstance(staged_object, dict)
+        or set(staged_object) != {"bucket", "key", "version_id", "sha256", "size_bytes"}
+        or staged_object.get("bucket") != expected_bucket
+        or staged_object.get("key") != expected_key
+        or staged_object.get("sha256") != binding.artifact_sha256
+        or type(staged_object.get("size_bytes")) is not int
+        or not 0 < staged_object["size_bytes"] <= MAX_LAMBDA_ARTIFACT_BYTES
+        or staged_object.get("size_bytes") != receipt["detail"].get("artifact_size_bytes")
+        or not isinstance(expected_bucket_owner, str)
+        or not re.fullmatch(r"[0-9]{12}", expected_bucket_owner)
+        or not isinstance(expected_kms_key_arn, str)
+        or not re.fullmatch(r"arn:aws:kms:[a-z0-9-]+:[0-9]{12}:key/[a-f0-9-]+", expected_kms_key_arn)
+        or not isinstance(run_id, str)
+        or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", run_id)
+        or not isinstance(build_arn, str)
+        or not re.fullmatch(
+            r"arn:aws(?:-us-gov|-cn)?:codebuild:[a-z0-9-]+:[0-9]{12}:build/[A-Za-z0-9_-]+:[A-Za-z0-9-]+",
+            build_arn,
+        )
+        or not isinstance(staged_object.get("version_id"), str)
+        or staged_object["version_id"] in {"", "null"}
+    ):
+        raise ValueError("staged source artifact binding is invalid")
+    try:
+        response = s3.get_object(
+            Bucket=expected_bucket,
+            Key=expected_key,
+            VersionId=staged_object["version_id"],
+            ExpectedBucketOwner=expected_bucket_owner,
+        )
+        if (
+            not isinstance(response, dict)
+            or response.get("VersionId") != staged_object["version_id"]
+            or response.get("ServerSideEncryption") != "aws:kms"
+            or response.get("SSEKMSKeyId") != expected_kms_key_arn
+            or response.get("BucketKeyEnabled") is not True
+            or response.get("ContentLength") != staged_object["size_bytes"]
+        ):
+            raise ValueError("staged source artifact version metadata is invalid")
+        metadata = response.get("Metadata")
+        if (
+            not isinstance(metadata, dict)
+            or metadata.get("davdeploy-run-id") != run_id
+            or metadata.get("davdeploy-source-artifact-sha256") != binding.artifact_sha256
+        ):
+            raise ValueError("staged source artifact metadata does not match its build")
+        body = response.get("Body")
+        if body is None:
+            raise ValueError("staged source artifact body is unavailable")
+        try:
+            content = body.read(MAX_LAMBDA_ARTIFACT_BYTES + 1)
+        finally:
+            body.close()
+    except (BotoCoreError, ClientError, OSError, KeyError, TypeError, AttributeError) as error:
+        raise ValueError("staged source artifact could not be read safely") from error
+    if (
+        not isinstance(content, bytes)
+        or len(content) != staged_object["size_bytes"]
+        or len(content) != response.get("ContentLength")
+        or hashlib.sha256(content).hexdigest() != binding.artifact_sha256
+        or not zipfile.is_zipfile(io.BytesIO(content))
+    ):
+        raise ValueError("staged source artifact content failed verification")
+    _validate_entrypoint(content)
+    return LambdaSourceArtifact(
+        revision_id=binding.revision_id,
+        source_commit=binding.source_commit,
+        sha256=binding.artifact_sha256,
+        content=content,
+        repository=binding.repository,
+        build_run_id=binding.run_id,
+        revision_sha256=binding.revision_sha256,
+    )
+
+
+def source_artifact_evidence(
+    binding: ArtifactBuildBinding, receipt: dict[str, Any]
+) -> dict[str, Any]:
+    """Return the non-secret source identity committed into the plan manifest."""
+    _validate_binding(binding, receipt)
+    detail = receipt.get("detail")
+    size_bytes = detail.get("artifact_size_bytes") if isinstance(detail, dict) else None
+    if type(size_bytes) is not int or not 0 < size_bytes <= MAX_LAMBDA_ARTIFACT_BYTES:
+        raise ValueError("source artifact size evidence is invalid")
+    return {
+        "build_run_id": binding.run_id,
+        "repository": binding.repository,
+        "source_commit": binding.source_commit,
+        "revision_id": binding.revision_id,
+        "revision_sha256": binding.revision_sha256,
+        "artifact_sha256": binding.artifact_sha256,
+        "artifact_size_bytes": size_bytes,
+    }
 
 
 def _validate_entrypoint(content: bytes) -> None:

@@ -13,6 +13,12 @@ on:
       - 'apps/api/src/davdeploy/nova_blueprints.py'
       - 'apps/api/src/davdeploy/nova_blueprint_selection.py'
       - 'apps/api/src/davdeploy/nova_source_artifact.py'
+      - 'apps/api/src/davdeploy/nova_plan_dispatch.py'
+      - 'apps/api/src/davdeploy/nova_plan_codebuild.py'
+      - 'apps/api/src/davdeploy/generated_plan_artifacts.py'
+      - 'apps/api/src/davdeploy/nova_apply_contract.py'
+      - 'apps/api/src/davdeploy/nova_apply_workspace.py'
+      - 'apps/api/src/davdeploy/service.py'
       - 'apps/api/src/davdeploy/nova_plan_access.py'
       - 'apps/api/src/davdeploy/terraform_generation.py'
       - 'apps/api/src/davdeploy/terraform-provider.lock.hcl'
@@ -26,6 +32,14 @@ on:
       - 'tests/test_serverless_artifact_builder.py'
       - 'tests/test_nova_blueprints.py'
       - 'tests/test_nova_source_artifact.py'
+      - 'tests/test_nova_plan_dispatch.py'
+      - 'tests/test_nova_plan_codebuild.py'
+      - 'tests/test_nova_plan_runs.py'
+      - 'tests/test_generated_plan_artifacts.py'
+      - 'tests/test_generated_plan_review.py'
+      - 'tests/test_nova_apply_contract.py'
+      - 'tests/test_nova_apply_workspace.py'
+      - 'tests/test_nova_plan_only_infra.py'
       - 'scripts/validate_nova_blueprints.py'
       - 'scripts/customer-serverless-artifact-build.py'
       - '.github/workflows/nova-draft-contracts.yml'
@@ -61,7 +75,15 @@ jobs:
           tests/test_serverless_artifact_builder.py
           tests/test_nova_blueprints.py
           tests/test_nova_source_artifact.py
-      - name: Validate five blueprint fixtures with Terraform
+          tests/test_nova_plan_dispatch.py
+          tests/test_nova_plan_codebuild.py
+          tests/test_nova_plan_runs.py
+          tests/test_generated_plan_artifacts.py
+          tests/test_generated_plan_review.py
+          tests/test_nova_apply_contract.py
+          tests/test_nova_apply_workspace.py
+          tests/test_nova_plan_only_infra.py
+      - name: Validate representative blueprint fixtures with Terraform
         if: ${{ !cancelled() }}
         run: .venv/bin/python scripts/validate_nova_blueprints.py
       - name: Check Python lint and complexity ratchet

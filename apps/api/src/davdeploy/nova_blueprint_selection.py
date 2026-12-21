@@ -1,7 +1,8 @@
 """Bounded model selection for deterministic blueprints, not execution authority.
 
 Callers must establish artifact provenance and all context values before use.
-This component is not connected to the hosted execution path yet.
+The hosted plan worker supplies those bindings and remains responsible for
+the exact saved-plan approval and apply boundaries.
 """
 from __future__ import annotations
 
@@ -27,6 +28,8 @@ from davdeploy.nova_blueprints import (
     validate_blueprint_context,
 )
 from davdeploy.terraform_generation import _generation_failure, generation_context_digest
+
+NOVA_BLUEPRINT_SELECTION_PROMPT_VERSION = "nova-blueprint-selection-v1"
 
 
 class SelectionResponse(BaseModel):
@@ -79,7 +82,7 @@ def select_blueprint(
     }
     request = ModelRequest(
         tenant=tenant, purpose=ModelPurpose.TERRAFORM_GENERATION, provider="bedrock",
-        model=model_id, prompt_version="nova-blueprint-selection-v1",
+        model=model_id, prompt_version=NOVA_BLUEPRINT_SELECTION_PROMPT_VERSION,
         input_digest=model_input_digest(document), timeout_seconds=timeout_seconds,
         max_output_tokens=512, data_policy="bedrock-no-training",
     )

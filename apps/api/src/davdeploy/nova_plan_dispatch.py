@@ -14,6 +14,7 @@ import boto3
 from botocore.exceptions import BotoCoreError, ClientError
 
 from davdeploy.generated_plan_artifacts import canonical_json_digest
+from davdeploy.generated_terraform_plan import MAX_LAMBDA_ARTIFACT_BYTES
 
 
 class NovaPlanDispatchError(RuntimeError):
@@ -118,6 +119,10 @@ class NovaPlanOnlyDispatcher:
     def build_result_key(build_arn: str) -> str:
         return f"plans/nova-generated/builds/{_validate_build_arn(build_arn)}/result.json"
 
+    @staticmethod
+    def build_source_artifact_key(build_arn: str) -> str:
+        return f"plans/nova-generated/builds/{_validate_build_arn(build_arn)}/source-artifact.zip"
+
     def stage_input(self, run_id: str, document: dict[str, Any]) -> tuple[str, str, str]:
         run_id = _validate_run_id(run_id)
         key = self.input_key(run_id)
@@ -129,6 +134,96 @@ class NovaPlanOnlyDispatcher:
         return self._stage_input_at_key(
             _validate_run_id(run_id), self.build_input_key(build_arn), document
         )
+
+    def stage_build_source_artifact(
+        self, run_id: str, build_arn: str, content: bytes, expected_sha256: str
+    ) -> dict[str, Any]:
+        """Stage verified Lambda bytes under the exact plan build's S3 prefix."""
+        run_id = _validate_run_id(run_id)
+        build_arn = _validate_build_arn(build_arn)
+        if (
+            not isinstance(content, bytes)
+            or not 0 < len(content) <= MAX_LAMBDA_ARTIFACT_BYTES
+            or not isinstance(expected_sha256, str)
+            or not re.fullmatch(r"[a-f0-9]{64}", expected_sha256)
+            or hashlib.sha256(content).hexdigest() != expected_sha256
+        ):
+            raise NovaPlanDispatchError("verified Nova source artifact is invalid")
+        key = self.build_source_artifact_key(build_arn)
+        metadata = {
+            "davdeploy-run-id": run_id,
+            "davdeploy-source-artifact-sha256": expected_sha256,
+        }
+        try:
+            response = self.s3.put_object(
+                Bucket=self.bucket,
+                Key=key,
+                Body=content,
+                ContentLength=len(content),
+                ContentType="application/zip",
+                ServerSideEncryption="aws:kms",
+                SSEKMSKeyId=self.kms_key_arn,
+                BucketKeyEnabled=True,
+                IfNoneMatch="*",
+                ExpectedBucketOwner=self.expected_bucket_owner,
+                Metadata=metadata,
+            )
+        except (BotoCoreError, ClientError, OSError, TypeError, ValueError):
+            response = None
+        version_id = self._version_id(response)
+        if not version_id:
+            try:
+                response = self.s3.head_object(
+                    Bucket=self.bucket,
+                    Key=key,
+                    ExpectedBucketOwner=self.expected_bucket_owner,
+                )
+            except (BotoCoreError, ClientError, OSError, TypeError, ValueError):
+                raise NovaPlanDispatchError(
+                    "Nova source artifact staging could not be confirmed",
+                    outcome_uncertain=True,
+                    phase="source_artifact_stage",
+                ) from None
+            version_id = self._version_id(response)
+        if version_id:
+            try:
+                response = self.s3.head_object(
+                    Bucket=self.bucket,
+                    Key=key,
+                    VersionId=version_id,
+                    ExpectedBucketOwner=self.expected_bucket_owner,
+                )
+            except (BotoCoreError, ClientError, OSError, TypeError, ValueError):
+                raise NovaPlanDispatchError(
+                    "Nova source artifact version could not be verified",
+                    outcome_uncertain=True,
+                    phase="source_artifact_stage",
+                ) from None
+        response_metadata = response.get("Metadata") if isinstance(response, dict) else None
+        if (
+            not isinstance(response, dict)
+            or not version_id
+            or response.get("VersionId") != version_id
+            or response.get("ContentLength") != len(content)
+            or response.get("ServerSideEncryption") != "aws:kms"
+            or response.get("SSEKMSKeyId") != self.kms_key_arn
+            or response.get("BucketKeyEnabled") is not True
+            or not isinstance(response_metadata, dict)
+            or response_metadata.get("davdeploy-run-id") != run_id
+            or response_metadata.get("davdeploy-source-artifact-sha256") != expected_sha256
+        ):
+            raise NovaPlanDispatchError(
+                "Nova source artifact object did not match its durable build binding",
+                outcome_uncertain=True,
+                phase="source_artifact_stage",
+            )
+        return {
+            "bucket": self.bucket,
+            "key": key,
+            "version_id": version_id,
+            "sha256": expected_sha256,
+            "size_bytes": len(content),
+        }
 
     def _stage_input_at_key(
         self, run_id: str, key: str, document: dict[str, Any]

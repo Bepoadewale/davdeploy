@@ -8,6 +8,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, model_validator
 
 from davdeploy.contracts import EvidenceRef
+from davdeploy.generated_deployment_contract import RecoveryRequirement
 
 
 class EnvironmentName(StrEnum):
@@ -619,6 +620,7 @@ class WorkloadSpec(BaseModel):
     multi_service: bool = False
     execution_duration_minutes: int | None = Field(default=None, ge=1)
     capability_requirements: list[str] = Field(default_factory=list, max_length=40)
+    recovery_requirements: RecoveryRequirement | None = None
     existing_approved_resources: list[str] = Field(default_factory=list)
     repository_analysis: dict[str, Any] = Field(default_factory=dict)
     field_status: dict[str, str] = Field(default_factory=dict)

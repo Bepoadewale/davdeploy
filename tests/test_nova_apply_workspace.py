@@ -6,6 +6,7 @@ import stat
 from copy import deepcopy
 from io import BytesIO
 from pathlib import Path
+import zipfile
 
 import pytest
 from davdeploy.generated_plan_artifacts import (
@@ -22,6 +23,7 @@ from davdeploy.nova_apply_contract import (
 )
 from davdeploy.nova_apply_workspace import (
     NovaApplyWorkspaceError,
+    _verify_source_artifact_workspace,
     prepare_nova_apply_workspace,
 )
 from test_nova_apply_contract import _request_document
@@ -278,3 +280,24 @@ def test_refuses_workspace_with_a_different_approved_lockfile_digest(tmp_path):
             expected_kms_key_arn=KMS_KEY,
             workspace_root=tmp_path / "apply-workspace",
         )
+
+
+def test_apply_workspace_rechecks_lambda_source_bytes_against_manifest(tmp_path):
+    output = BytesIO()
+    with zipfile.ZipFile(output, "w") as archive:
+        archive.writestr("index.py", "def handler(event, context): return {}\n")
+    content = output.getvalue()
+    source = tmp_path / "customer-lambda.zip"
+    source.write_bytes(content)
+    manifest = {
+        "source_artifact": {
+            "artifact_sha256": hashlib.sha256(content).hexdigest(),
+            "artifact_size_bytes": len(content),
+        }
+    }
+
+    _verify_source_artifact_workspace(tmp_path, manifest)
+
+    source.write_bytes(content + b"changed")
+    with pytest.raises(NovaApplyWorkspaceError, match="differs from the approved identity"):
+        _verify_source_artifact_workspace(tmp_path, manifest)

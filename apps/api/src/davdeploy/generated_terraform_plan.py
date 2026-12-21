@@ -83,6 +83,9 @@ class LambdaSourceArtifact:
     source_commit: str
     sha256: str
     content: bytes
+    repository: str = ""
+    build_run_id: str = ""
+    revision_sha256: str = ""
 
 
 def _stage_lambda_source_artifact(
@@ -100,6 +103,15 @@ def _stage_lambda_source_artifact(
         or artifact.revision_id != proposal.source_revision
         or not isinstance(artifact.source_commit, str)
         or not re.fullmatch(r"[a-f0-9]{40}", artifact.source_commit)
+        or not isinstance(artifact.repository, str)
+        or not re.fullmatch(
+            r"https://github\.com/[A-Za-z0-9_-][A-Za-z0-9_.-]*/[A-Za-z0-9_-][A-Za-z0-9_.-]*",
+            artifact.repository,
+        )
+        or not isinstance(artifact.build_run_id, str)
+        or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", artifact.build_run_id)
+        or not isinstance(artifact.revision_sha256, str)
+        or not re.fullmatch(r"[a-f0-9]{64}", artifact.revision_sha256)
         or not isinstance(artifact.sha256, str)
         or not re.fullmatch(r"[a-f0-9]{64}", artifact.sha256)
         or not isinstance(artifact.content, bytes)
@@ -148,6 +160,7 @@ class GeneratedTerraformPlan:
     apply_access_policy_sha256: str = "0" * 64
     apply_access_policy_document: dict[str, Any] | None = None
     pricing: GeneratedPlanPricingEvidence | None = None
+    source_artifact: dict[str, Any] | None = None
 
 
 class GeneratedTerraformPlanRunner:
@@ -420,6 +433,19 @@ class GeneratedTerraformPlanRunner:
                 apply_access.document if apply_access is not None else None
             ),
             pricing=pricing,
+            source_artifact=(
+                {
+                    "build_run_id": lambda_source_artifact.build_run_id,
+                    "repository": lambda_source_artifact.repository,
+                    "source_commit": lambda_source_artifact.source_commit,
+                    "revision_id": lambda_source_artifact.revision_id,
+                    "revision_sha256": lambda_source_artifact.revision_sha256,
+                    "artifact_sha256": lambda_source_artifact.sha256,
+                    "artifact_size_bytes": len(lambda_source_artifact.content),
+                }
+                if lambda_source_artifact is not None
+                else None
+            ),
         )
 
     def _run(
