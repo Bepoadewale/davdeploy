@@ -5,9 +5,9 @@ import base64
 import hashlib
 import io
 import json
+from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from dataclasses import asdict
 from types import SimpleNamespace
 
 import davdeploy.nova_plan_codebuild as codebuild_runner
@@ -390,6 +390,7 @@ class FakePlanRunner:
         remote_state=None,
         plan_access_policy_version="NOT_APPLICABLE",
         plan_access_policy_sha256="0" * 64,
+        lambda_source_artifact=None,
     ):
         self.calls.append(
             {
@@ -403,6 +404,7 @@ class FakePlanRunner:
                 "remote_state": remote_state,
                 "plan_access_policy_version": plan_access_policy_version,
                 "plan_access_policy_sha256": plan_access_policy_sha256,
+                "lambda_source_artifact": lambda_source_artifact,
             }
         )
         saved_plan = Path(workspace) / "saved.tfplan"

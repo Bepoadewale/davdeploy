@@ -183,12 +183,14 @@ def test_accepts_exact_fresh_priced_approval_and_both_artifact_versions():
 
 def test_lambda_apply_manifest_requires_valid_source_revision_provenance():
     document = _request_document()
+    revision_sha256 = "e" * 64
+    document["manifest"]["digests"]["customer_revision_sha256"] = revision_sha256
     source = {
         "build_run_id": "source-build-1",
         "repository": "https://github.com/example/customer",
         "source_commit": "a" * 40,
         "revision_id": document["tenant"]["revision_id"],
-        "revision_sha256": document["manifest"]["digests"]["customer_revision_sha256"],
+        "revision_sha256": revision_sha256,
         "artifact_sha256": "b" * 64,
         "artifact_size_bytes": 512,
     }

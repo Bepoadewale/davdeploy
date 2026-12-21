@@ -169,6 +169,11 @@ from davdeploy.module_ports import (
     validate_module_outputs,
 )
 from davdeploy.nova_apply_dispatch import NovaApplyDispatchError, NovaExactPlanApplyDispatcher
+from davdeploy.nova_blueprint_selection import (
+    NOVA_BLUEPRINT_SELECTION_PROMPT_VERSION,
+    select_blueprint,
+)
+from davdeploy.nova_blueprints import BlueprintContext
 from davdeploy.nova_plan_access import (
     PLAN_ACCESS_ARGUMENT_FIELDS,
     NovaPlanAccessError,
@@ -176,11 +181,6 @@ from davdeploy.nova_plan_access import (
     nova_plan_access_repair_code,
 )
 from davdeploy.nova_plan_dispatch import NovaPlanDispatchError, NovaPlanOnlyDispatcher
-from davdeploy.nova_blueprint_selection import (
-    NOVA_BLUEPRINT_SELECTION_PROMPT_VERSION,
-    select_blueprint,
-)
-from davdeploy.nova_blueprints import BlueprintContext
 from davdeploy.nova_source_artifact import (
     ArtifactBuildBinding,
     read_bound_source_artifact,

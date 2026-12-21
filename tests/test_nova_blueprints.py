@@ -52,7 +52,7 @@ def test_blueprint_compiles_complete_graph_with_scoped_access(memory, timeout):
     }
     assert resources["api-permission"].arguments["function_name"] == {
         "kind": "resource_reference", "resource_id": "api-function",
-        "output_name": "name", "value_type": "resource_name",
+        "output_name": "function_name", "value_type": "resource_name",
     }
     assert resources["queue"].arguments["visibility_timeout_seconds"] == timeout * 6
     policy = json.loads(resources["runtime-policy"].arguments["policy"])

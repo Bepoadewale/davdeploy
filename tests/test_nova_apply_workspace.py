@@ -3,10 +3,10 @@ from __future__ import annotations
 import base64
 import hashlib
 import stat
+import zipfile
 from copy import deepcopy
 from io import BytesIO
 from pathlib import Path
-import zipfile
 
 import pytest
 from davdeploy.generated_plan_artifacts import (

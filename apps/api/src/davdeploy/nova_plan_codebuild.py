@@ -38,7 +38,6 @@ from davdeploy.generated_terraform_plan import (
     PINNED_AWS_PROVIDER_VERSION,
     PINNED_TERRAFORM_VERSION,
     GeneratedTerraformPlanRunner,
-    LambdaSourceArtifact,
     TerraformPlanExecutionError,
 )
 from davdeploy.nova_plan_access import (

@@ -1,9 +1,9 @@
 from __future__ import annotations
 
+import base64
 import hashlib
 import os
 import uuid
-import base64
 from dataclasses import replace
 from io import BytesIO
 
@@ -604,6 +604,7 @@ def test_lambda_manifest_commits_verified_source_build_and_revision():
     source_proposal = GeneratedDeploymentProposal.model_validate(
         base.model_dump(mode="json")
         | {
+            "health_assertions": [],
             "resources": [
                 {
                     "resource_id": "function",

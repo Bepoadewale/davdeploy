@@ -2,7 +2,7 @@
 
 Date: 2026-12-22
 
-Execution type: repository review, GitHub metadata, and read-only AWS CLI preflight
+Execution type: repository implementation, GitHub CI evidence, and read-only AWS CLI preflight
 
 Customer workload gate: 0/6
 
@@ -20,7 +20,7 @@ AWS region: `us-east-1`
 - Local branch: `feat/nova-blueprint-rc-678`
 - Current local base: `origin/main` `1da88fe8ecaf5dbc899a3d3a0b139d99160cbf74`, confirmed as an ancestor of this branch.
 - Source implementation commit: `c7dcbc53dafde6b9edb8b9b33bf45ff8204ff4c5`; this evidence update is committed separately in the same RC branch.
-- PR #678 remains open and draft. Check its current head and status on GitHub before review; it must remain draft until the candidate is fully ready.
+- PR #678 is open and ready for review. The previously pushed head is `68f27ce0127f36d0a558b4b979b4ebf92b35ae3e`; it is not the final candidate head after the batched fixes below.
 
 ## Commands executed
 
@@ -28,7 +28,7 @@ AWS region: `us-east-1`
 - `git merge-base --is-ancestor origin/main HEAD` — passed; the candidate contains current `main`.
 - `git diff --check` — passed for the current worktree.
 - `gh pr view 678` — confirmed open, draft, base `main`, clean merge state.
-- `gh pr checks 678` — latest draft-contract job, run [49156787894](https://github.com/Bepoadewale/davdeploy/actions/runs/49156787894), passed on the old remote head. The full-matrix jobs were skipped because the PR is draft; this does not validate current worktree changes.
+- `gh pr checks 678` — contract run [50920685521](https://github.com/Bepoadewale/davdeploy/actions/runs/50920685521) failed on head `68f27ce0`; full-matrix run [50920689604](https://github.com/Bepoadewale/davdeploy/actions/runs/50920689604) was skipped after the draft-to-ready transition did not trigger the full workflow. The old draft-contract run [49156787894](https://github.com/Bepoadewale/davdeploy/actions/runs/49156787894) passed only on an older head.
 - No local test suite was run, following the active Nova-goal instruction. The fixture suite, provider-schema checks, Terraform validation, lint, and all required checks must run on the final GitHub candidate head.
 
 ## Observed result
@@ -48,12 +48,13 @@ All checks used the existing AWS CLI identity and `us-east-1`; no deployment, re
 - Typed recovery objectives are preserved in the proposal. The hosted path fails closed when `backup_recovery` is present without explicit typed RPO/RTO values.
 - Source ZIP resolution requires a successful tenant/project/revision-scoped artifact build, checks its immutable receipt/version/hash/size and `index.handler` packaging contract, stages the bytes under the exact CodeBuild build prefix, and includes source identity in manifest v23 and the apply workspace check.
 - Eight named fixture cases are configured for the candidate CI workflow. A loop-unpacking defect found during review was corrected before final CI. No current-head fixture result exists yet.
+- The failed contract run found 18 failures (including parameterized cases): Lambda attribute references rendered as unsupported `.name`, plan-access validation rejected the exact API permission binding, the CodeBuild fake did not accept the new staged-source-artifact argument, and several older fixture expectations did not include the current prompt/status/manifest contracts. The Terraform validation job independently confirmed `.name` is not a provider attribute. The candidate now uses the provider's `function_name` output, proves the exact API-to-Lambda binding, updates the fake interface and fixtures, and resolves the reported Ruff failures. Replacement full CI is pending on the next pushed head.
 - `Bepoadewale/fitness-backend` at previously recorded commit `319008b2a4f2a62d0cff34e57194725a37a3f3b5` remains incompatible: Flask `app.py`, no root `index.py`, in-memory data, and no required relational/storage/queue behavior. A compatible pinned customer source revision and artifact build are still required.
 - The current exact-plan apply profile does not authorize all resources in the selected blueprint. Customer apply is therefore not ready; no permission expansion or customer plan approval has occurred.
 
 ## Not run / unverified
 
-- Full GitHub PR checks on the current candidate head: pending.
+- Replacement full GitHub PR checks on the candidate head: pending; the last run failed as recorded above.
 - Merged-main CI and the official same-commit GitHub AWS canary: pending.
 - Protected control-plane plan for this candidate: not run.
 - Hosted Nova proposal or saved customer plan: not run.

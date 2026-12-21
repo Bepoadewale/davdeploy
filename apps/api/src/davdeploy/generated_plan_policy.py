@@ -975,6 +975,9 @@ def _owned_api_permission_source_proven(
     if pair is None or not isinstance(configuration, dict):
         return False
     permission, api = pair
+    function_name = _owned_api_permission_function_name(permission, proposal)
+    if function_name is None:
+        return False
     api_address = f"aws_apigatewayv2_api.{api.name}"
     resource_blocks = configuration.get("resource")
     permissions_config = resource_blocks.get("aws_lambda_permission") if isinstance(resource_blocks, dict) else None
@@ -983,7 +986,9 @@ def _owned_api_permission_source_proven(
     after = change.get("after")
     expected = "${" + api_address + ".execution_arn}/*/*"
     if (not isinstance(apis_config, dict) or api.name not in apis_config
-            or not _owned_api_permission_configuration_matches(block, after, permission, expected)):
+            or not _owned_api_permission_configuration_matches(
+                block, after, expected, function_name
+            )):
         return False
     configured_resources = _configured_resources(document)
     configured = configured_resources.get(address)
@@ -997,17 +1002,48 @@ def _owned_api_permission_source_proven(
 
 
 def _owned_api_permission_configuration_matches(
-    block: Any, after: Any, permission: GeneratedResource, expected: str,
+    block: Any, after: Any, expected_source_arn: str, expected_function_name: str,
 ) -> bool:
     return (
         isinstance(block, dict) and isinstance(after, dict)
-        and block.get("source_arn") == expected
+        and block.get("source_arn") == expected_source_arn
         and block.get("principal") == "apigateway.amazonaws.com"
         and block.get("action") == "lambda:InvokeFunction"
         and isinstance(block.get("function_name"), str) and bool(block["function_name"])
-        and block.get("function_name") == permission.arguments.get("function_name")
+        and block.get("function_name") == expected_function_name
         and all(after.get(key) == block.get(key) for key in ("principal", "action", "function_name"))
     )
+
+
+def _owned_api_permission_function_name(
+    permission: GeneratedResource, proposal: GeneratedDeploymentProposal,
+) -> str | None:
+    reference = permission.arguments.get("function_name")
+    if (
+        not isinstance(reference, dict)
+        or set(reference) != {"kind", "resource_id", "output_name", "value_type"}
+        or reference.get("kind") != "resource_reference"
+        or reference.get("output_name") != "function_name"
+        or reference.get("value_type") != "resource_name"
+    ):
+        return None
+    functions = [
+        resource for resource in proposal.resources
+        if resource.resource_id == reference.get("resource_id")
+        and resource.resource_type == "aws_lambda_function"
+    ]
+    if len(functions) != 1:
+        return None
+    function = functions[0]
+    declared_outputs = {output.name: output.value_type for output in function.outputs}
+    literal_function_name = function.arguments.get("function_name")
+    if (
+        declared_outputs.get("function_name") != "resource_name"
+        or not isinstance(literal_function_name, str)
+        or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", literal_function_name)
+    ):
+        return None
+    return f"${{aws_lambda_function.{function.name}.function_name}}"
 
 
 def _owned_api_permission_pair(

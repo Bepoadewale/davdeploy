@@ -407,7 +407,7 @@ def test_plan_only_object_keys_require_object_level_sse_kms_context() -> None:
     )
     dispatcher = (ROOT / "apps/api/src/davdeploy/nova_plan_dispatch.py").read_text()
     codebuild_runner = (ROOT / "apps/api/src/davdeploy/nova_plan_codebuild.py").read_text()
-    assert dispatcher.count("BucketKeyEnabled=True") == 1
+    assert dispatcher.count("BucketKeyEnabled=True") == 2
     assert codebuild_runner.count("BucketKeyEnabled=True") == 3
 
 
