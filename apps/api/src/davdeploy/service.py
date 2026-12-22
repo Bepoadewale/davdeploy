@@ -63,6 +63,7 @@ from davdeploy.generated_plan_artifacts import (
     canonical_json_digest,
     configured_generated_plan_artifact_store,
     generated_plan_manifest,
+    generated_plan_manifest_version,
     has_complete_pricing_evidence,
     policy_allows_human_review,
     policy_evidence,
@@ -184,6 +185,7 @@ from davdeploy.nova_plan_dispatch import NovaPlanDispatchError, NovaPlanOnlyDisp
 from davdeploy.nova_source_artifact import (
     ArtifactBuildBinding,
     read_bound_source_artifact,
+    source_artifact_document_parts,
     source_artifact_evidence,
 )
 from davdeploy.planner import AwsV1Planner
@@ -294,6 +296,168 @@ def _optional_number(value: Any) -> float | None:
     if isinstance(value, bool) or not isinstance(value, int | float):
         return None
     return float(value)
+
+
+def _nova_blueprint_context(
+    principal: Principal,
+    revision: InfrastructurePlanRevision,
+    customer_plan: InfrastructurePlan,
+    target: dict[str, Any],
+    source_artifact_document: dict[str, Any] | None,
+) -> BlueprintContext:
+    revision_content = revision.content or {}
+    architecture = revision_content.get("architecture") or {}
+    capabilities = architecture.get("required_capabilities")
+    if (
+        not isinstance(capabilities, list)
+        or not capabilities
+        or not all(isinstance(value, str) for value in capabilities)
+    ):
+        raise ValueError("the approved revision must carry its normalized workload capabilities")
+    pricing_context = TrustedPlanPricingContext.from_persisted_revision(
+        revision_content, expected_sha256=revision.content_digest
+    )
+    application = revision_content.get("application_analysis") or {}
+    workload_spec = application.get("workload_spec") if isinstance(application, dict) else None
+    workload_spec = workload_spec if isinstance(workload_spec, dict) else {}
+    recovery_document = workload_spec.get("recovery_requirements")
+    if "backup_recovery" in capabilities and not isinstance(recovery_document, dict):
+        raise ValueError(
+            "backup_recovery requires typed recovery_requirements in the approved revision"
+        )
+    recovery = RecoveryRequirement.model_validate(
+        recovery_document if isinstance(recovery_document, dict) else {}
+    )
+    if "backup_recovery" in capabilities and not recovery.backup_required:
+        raise ValueError("backup_recovery requires backup_required=true in the approved revision")
+    return BlueprintContext(
+        account_id=str(target.get("account_id") or ""),
+        region=str(target.get("region") or ""),
+        project_id=customer_plan.project_id,
+        revision_id=revision.id,
+        context_sha256=generation_context_digest(revision_content, revision.id),
+        artifact_sha256=(
+            source_artifact_document["binding"]["artifact_sha256"]
+            if source_artifact_document is not None
+            else ""
+        ),
+        requirements=WorkloadRequirements(
+            region=pricing_context.region,
+            monthly_budget_minor=pricing_context.monthly_budget_minor,
+            currency=pricing_context.currency,
+        ),
+        required_capabilities=tuple(capabilities),
+        organization_id=principal.organization_id,
+        environment_id=target.get("environment_id"),
+        recovery=recovery,
+    )
+
+
+def _validate_nova_blueprint_result(
+    generated: Any,
+    *,
+    revision_id: str,
+    region: Any,
+    source_artifact_document: dict[str, Any] | None,
+    source_artifact_content: bytes | None,
+) -> tuple[GeneratedDeploymentProposal, bool]:
+    proposal = generated.proposal
+    if proposal.source_revision != revision_id or proposal.requirements.region != region:
+        raise ValueError("Nova proposal did not match the trusted revision and region")
+    proposal_has_lambda = any(
+        resource.resource_type == "aws_lambda_function" for resource in proposal.resources
+    )
+    if proposal_has_lambda and (
+        source_artifact_document is None or source_artifact_content is None
+    ):
+        raise ValueError("a Lambda blueprint requires its verified source artifact")
+    if not proposal_has_lambda and source_artifact_document is not None:
+        raise ValueError("source artifact was supplied without a Lambda proposal")
+    return proposal, proposal_has_lambda
+
+
+def _nova_plan_request_payload(
+    request_document: dict[str, Any],
+    run: GeneratedPlanRun,
+    runner_run_id: str,
+    revision: InfrastructurePlanRevision,
+    customer_plan: InfrastructurePlan,
+    connection: CloudConnection,
+    ownership_scope: PlanOwnershipScope,
+    proposal: GeneratedDeploymentProposal,
+    proposal_sha256: str,
+    source_artifact_document: dict[str, Any] | None,
+    proposal_has_lambda: bool,
+) -> dict[str, Any]:
+    payload = {
+        **request_document,
+        "request_document": request_document,
+        "request_sha256": run.request_sha256,
+        "run_id": runner_run_id,
+        "control_plane_run_id": run.id,
+        "revision_id": revision.id,
+        "revision_sha256": revision.content_digest,
+        "customer_revision": revision.content,
+        "plan_role": {"arn": connection.plan_role_arn},
+        "proposal_sha256": proposal_sha256,
+        "ownership_scope": {
+            "organization_id": ownership_scope.organization_id,
+            "workspace_id": ownership_scope.workspace_id,
+            "project_id": ownership_scope.project_id,
+            "plan_id": ownership_scope.plan_id,
+            "revision_id": ownership_scope.revision_id,
+            "environment_id": ownership_scope.environment_id,
+            "scope_sha256": ownership_scope.scope_sha256(),
+            "plan_id_sha256": ownership_scope.plan_id_sha256(),
+            "tags": ownership_scope.tags(),
+        },
+        "proposal": proposal.model_dump(mode="json"),
+        "created_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+    }
+    if proposal_has_lambda:
+        payload["source_artifact"] = source_artifact_document
+    return payload
+
+
+def _verified_source_artifact_manifest_for_result(
+    proposal: GeneratedDeploymentProposal,
+    staged_input: dict[str, Any],
+    manifest: dict[str, Any],
+    run: GeneratedPlanRun,
+    revision: InfrastructurePlanRevision,
+    connection: CloudConnection,
+) -> dict[str, Any] | None:
+    has_lambda = any(
+        resource.resource_type == "aws_lambda_function" for resource in proposal.resources
+    )
+    source_document = staged_input.get("source_artifact")
+    if has_lambda:
+        source_parts = source_artifact_document_parts(source_document)
+        if source_parts is None:
+            raise ValueError("durable Nova source-artifact evidence is invalid")
+        binding_document, receipt = source_parts
+        try:
+            source_binding = ArtifactBuildBinding(**binding_document)
+            if not all((
+                source_binding.organization_id == run.organization_id,
+                source_binding.project_id == run.project_id,
+                source_binding.revision_id == revision.id,
+                source_binding.revision_sha256 == revision.content_digest,
+                source_binding.connection_id == connection.id,
+            )):
+                raise ValueError
+            source_manifest = source_artifact_evidence(
+                source_binding, receipt
+            )
+        except (TypeError, ValueError):
+            raise ValueError("durable Nova source-artifact evidence is invalid") from None
+        if manifest.get("source_artifact") != source_manifest:
+            raise ValueError("Nova source-artifact manifest differs from its staged input")
+        return source_manifest
+    if source_document is not None or "source_artifact" in manifest:
+        raise ValueError("Nova result contains source-artifact evidence without a Lambda")
+    return None
+
 
 class ProductService:
     def __init__(
@@ -4051,56 +4215,12 @@ class ProductService:
                         target,
                     )
                 )
-                architecture = (revision.content or {}).get("architecture") or {}
-                capabilities = architecture.get("required_capabilities")
-                if (
-                    not isinstance(capabilities, list)
-                    or not capabilities
-                    or not all(isinstance(value, str) for value in capabilities)
-                ):
-                    raise ValueError(
-                        "the approved revision must carry its normalized workload capabilities"
-                    )
-                pricing_context = TrustedPlanPricingContext.from_persisted_revision(
-                    revision.content, expected_sha256=revision.content_digest
-                )
-                application = (revision.content or {}).get("application_analysis") or {}
-                workload_spec = (
-                    application.get("workload_spec") if isinstance(application, dict) else None
-                )
-                workload_spec = workload_spec if isinstance(workload_spec, dict) else {}
-                recovery_document = workload_spec.get("recovery_requirements")
-                if "backup_recovery" in capabilities and not isinstance(recovery_document, dict):
-                    raise ValueError(
-                        "backup_recovery requires typed recovery_requirements in the approved revision"
-                    )
-                recovery = RecoveryRequirement.model_validate(
-                    recovery_document if isinstance(recovery_document, dict) else {}
-                )
-                if "backup_recovery" in capabilities and not recovery.backup_required:
-                    raise ValueError(
-                        "backup_recovery requires backup_required=true in the approved revision"
-                    )
-                blueprint_context = BlueprintContext(
-                    account_id=str(target.get("account_id") or ""),
-                    region=str(target.get("region") or ""),
-                    project_id=customer_plan.project_id,
-                    revision_id=revision.id,
-                    context_sha256=generation_context_digest(revision.content, revision.id),
-                    artifact_sha256=(
-                        source_artifact_document["binding"]["artifact_sha256"]
-                        if source_artifact_document is not None
-                        else ""
-                    ),
-                    requirements=WorkloadRequirements(
-                        region=pricing_context.region,
-                        monthly_budget_minor=pricing_context.monthly_budget_minor,
-                        currency=pricing_context.currency,
-                    ),
-                    required_capabilities=tuple(capabilities),
-                    organization_id=principal.organization_id,
-                    environment_id=target.get("environment_id"),
-                    recovery=recovery,
+                blueprint_context = _nova_blueprint_context(
+                    principal,
+                    revision,
+                    customer_plan,
+                    target,
+                    source_artifact_document,
                 )
                 generated = self.nova_blueprint_selector(
                     gateway=getattr(self.terraform_generator, "gateway", None),
@@ -4115,52 +4235,27 @@ class ProductService:
                     context=blueprint_context,
                     timeout_seconds=getattr(self.terraform_generator, "timeout_seconds", 60),
                 )
-                proposal = generated.proposal
-                if (
-                    proposal.source_revision != revision.id
-                    or proposal.requirements.region != target.get("region")
-                ):
-                    raise ValueError("Nova proposal did not match the trusted revision and region")
-                proposal_has_lambda = any(
-                    resource.resource_type == "aws_lambda_function"
-                    for resource in proposal.resources
+                proposal, proposal_has_lambda = _validate_nova_blueprint_result(
+                    generated,
+                    revision_id=revision.id,
+                    region=target.get("region"),
+                    source_artifact_document=source_artifact_document,
+                    source_artifact_content=source_artifact_content,
                 )
-                if proposal_has_lambda and (
-                    source_artifact_document is None or source_artifact_content is None
-                ):
-                    raise ValueError("a Lambda blueprint requires its verified source artifact")
-                if not proposal_has_lambda and source_artifact_document is not None:
-                    raise ValueError("source artifact was supplied without a Lambda proposal")
                 proposal_sha256 = canonical_json_digest(proposal.model_dump(mode="json"))
-                request_payload = {
-                    **request_document,
-                    "request_document": request_document,
-                    "request_sha256": run.request_sha256,
-                    "run_id": runner_run_id,
-                    "control_plane_run_id": run.id,
-                    "revision_id": revision.id,
-                    "revision_sha256": revision.content_digest,
-                    "customer_revision": revision.content,
-                    "plan_role": {
-                        "arn": connection.plan_role_arn,
-                    },
-                    "proposal_sha256": proposal_sha256,
-                    "ownership_scope": {
-                        "organization_id": ownership_scope.organization_id,
-                        "workspace_id": ownership_scope.workspace_id,
-                        "project_id": ownership_scope.project_id,
-                        "plan_id": ownership_scope.plan_id,
-                        "revision_id": ownership_scope.revision_id,
-                        "environment_id": ownership_scope.environment_id,
-                        "scope_sha256": ownership_scope.scope_sha256(),
-                        "plan_id_sha256": ownership_scope.plan_id_sha256(),
-                        "tags": ownership_scope.tags(),
-                    },
-                    "proposal": proposal.model_dump(mode="json"),
-                    "created_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
-                }
-                if proposal_has_lambda:
-                    request_payload["source_artifact"] = source_artifact_document
+                request_payload = _nova_plan_request_payload(
+                    request_document,
+                    run,
+                    runner_run_id,
+                    revision,
+                    customer_plan,
+                    connection,
+                    ownership_scope,
+                    proposal,
+                    proposal_sha256,
+                    source_artifact_document,
+                    proposal_has_lambda,
+                )
                 expected_input_sha256 = canonical_json_digest(request_payload)
                 if lease_lost.is_set() or not self._generated_plan_run_lease_is_current(
                     run.id, lease_token
@@ -5779,60 +5874,14 @@ class ProductService:
             or manifest.get("planning_boundary") != expected_boundary
         ):
             raise ValueError("Nova result manifest digest binding is invalid")
-        lambda_resources = [
-            resource
-            for resource in proposal.resources
-            if resource.resource_type == "aws_lambda_function"
-        ]
-        source_artifact_document = staged_input.get("source_artifact")
-        source_artifact_manifest = None
-        if lambda_resources:
-            try:
-                if (
-                    not isinstance(source_artifact_document, dict)
-                    or set(source_artifact_document) != {"binding", "receipt"}
-                    or not isinstance(source_artifact_document.get("binding"), dict)
-                    or not isinstance(source_artifact_document.get("receipt"), dict)
-                ):
-                    raise ValueError
-                source_binding = ArtifactBuildBinding(**source_artifact_document["binding"])
-                if (
-                    source_binding.organization_id != run.organization_id
-                    or source_binding.project_id != run.project_id
-                    or source_binding.revision_id != revision.id
-                    or source_binding.revision_sha256 != revision.content_digest
-                    or source_binding.connection_id != connection.id
-                ):
-                    raise ValueError
-                source_artifact_manifest = source_artifact_evidence(
-                    source_binding, source_artifact_document["receipt"]
-                )
-            except (TypeError, ValueError):
-                raise ValueError("durable Nova source-artifact evidence is invalid") from None
-            if manifest.get("source_artifact") != source_artifact_manifest:
-                raise ValueError("Nova source-artifact manifest differs from its staged input")
-        elif source_artifact_document is not None or "source_artifact" in manifest:
-            raise ValueError("Nova result contains source-artifact evidence without a Lambda")
-        expected_manifest_version = (
-            23
-            if source_artifact_manifest is not None
-            else (
-                (
-                    22
-                    if untagged_records
-                    else 21
-                    if boundary_mode == "TENANT_ISOLATED_HTTP_STATE"
-                    else 20
-                )
-                if pricing_document is not None
-                else (
-                    19
-                    if untagged_records
-                    else 18
-                    if boundary_mode == "TENANT_ISOLATED_HTTP_STATE"
-                    else 17
-                )
-            )
+        source_artifact_manifest = _verified_source_artifact_manifest_for_result(
+            proposal, staged_input, manifest, run, revision, connection
+        )
+        expected_manifest_version = generated_plan_manifest_version(
+            has_source_artifact=source_artifact_manifest is not None,
+            has_untagged_resources=bool(untagged_records),
+            has_remote_state=boundary_mode == "TENANT_ISOLATED_HTTP_STATE",
+            has_pricing=pricing_document is not None,
         )
         if manifest.get("manifest_version") != expected_manifest_version:
             raise ValueError("Nova result manifest version does not match its artifact binding")

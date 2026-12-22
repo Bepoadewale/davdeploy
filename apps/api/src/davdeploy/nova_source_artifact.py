@@ -36,6 +36,19 @@ class ArtifactBuildBinding:
     artifact_sha256: str
 
 
+def source_artifact_document_parts(
+    document: object,
+) -> tuple[dict[str, Any], dict[str, Any]] | None:
+    """Return the binding and receipt only for the exact durable envelope shape."""
+    if not isinstance(document, dict) or set(document) != {"binding", "receipt"}:
+        return None
+    binding = document.get("binding")
+    receipt = document.get("receipt")
+    if not isinstance(binding, dict) or not isinstance(receipt, dict):
+        return None
+    return binding, receipt
+
+
 def read_bound_source_artifact(
     s3: Any, binding: ArtifactBuildBinding, receipt: dict[str, Any],
 ) -> LambdaSourceArtifact:

@@ -219,6 +219,32 @@ def test_untagged_relationships_require_exact_same_plan_parents():
         assert not _untagged_relationship_is_bound(resources, kind, {**arguments, field: invalid})
 
 
+def test_lambda_permission_accepts_only_exact_same_plan_function_name_reference():
+    resources = {
+        "aws_lambda_function": {"api": {"function_name": "app-api"}},
+        "aws_apigatewayv2_api": {"http": {}},
+    }
+    permission = {
+        "principal": "apigateway.amazonaws.com",
+        "action": "lambda:InvokeFunction",
+        "function_name": "${aws_lambda_function.api.function_name}",
+        "depends_on": ["aws_lambda_function.api"],
+        "source_arn": "${aws_apigatewayv2_api.http.execution_arn}/*/*",
+    }
+
+    assert _untagged_relationship_is_bound(resources, "aws_lambda_permission", permission)
+    assert not _untagged_relationship_is_bound(
+        resources,
+        "aws_lambda_permission",
+        {**permission, "function_name": "${aws_lambda_function.other.function_name}"},
+    )
+    assert not _untagged_relationship_is_bound(
+        resources,
+        "aws_lambda_permission",
+        {**permission, "depends_on": ["aws_lambda_function.other"]},
+    )
+
+
 @pytest.mark.parametrize(
     "field, value",
     [

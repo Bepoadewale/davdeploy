@@ -11,7 +11,7 @@ Replace hosted Nova resource-by-resource Terraform authoring with bounded bluepr
 ## Current repo state
 
 - The candidate worktree is based on current `origin/main` `1da88fe8ecaf5dbc899a3d3a0b139d99160cbf74` (merged dependency update #688). That commit is an ancestor of the candidate branch.
-- PR #678 is open and ready for review. The latest pushed head `68f27ce0` failed candidate CI run `50920685521`; the full matrix run `50920689604` was skipped because the previous push occurred while the PR was draft. The failed contract run exposed reference-rendering, source-policy, test-fixture, and lint issues. This RC batches those findings before the next full run.
+- PR #678 is open and ready for review. The prior ready-head run `50920685521` exposed reference-rendering, source-policy, test-fixture, and lint issues, which were batched into the next candidate. Full run `51001629981` on `c77edae1` passed docs, policy, secrets, supply-chain, Terraform security, and cloud-contracts, but Python and local-e2e failed the complexity ratchet. The current worktree extracts the source-artifact and blueprint validation branches into smaller helpers; the updated full CI run is still required.
 - Latest recorded hosted Nova run is v115 (`proposal_invalid` before a valid proposal or plan). Latest recorded protected control-plane plan is `47509006190` (Lambda read denial); neither is evidence for this candidate.
 - A fresh read-only AWS CLI preflight now passes for the expected account, the API and worker Lambdas, Nova 2 Lite availability, plan and release S3 buckets, and their configured KMS keys. This replaces the older owner-reported restriction as the current CLI evidence. The official GitHub canary has not run; its workflow requires `main`, so it follows merge and merged-main CI.
 - The furthest hosted workload gate remains **0/6**: valid proposal, saved plan, exact-plan approval, protected apply, health check, lifecycle observed.
@@ -36,6 +36,8 @@ Replace hosted Nova resource-by-resource Terraform authoring with bounded bluepr
 - The original recorded `Bepoadewale/fitness-backend` commit `319008b2a4f2a62d0cff34e57194725a37a3f3b5` has a Flask `app.py`, no required root `index.py` Lambda entrypoint, and in-memory data. It does not implement the requested relational, storage, and queue behavior. A compatible pinned source revision and successful artifact build are required before the real hosted request.
 - The candidate now resolves an immutable source artifact from a successful tenant/project/revision-scoped build record, verifies its receipt/version/bytes and entrypoint, stages those exact bytes under the CodeBuild build ARN, and binds source identity into manifest v23. Apply contract/workspace checks verify the same artifact digest. Entrypoint validation is a packaging check, not runtime compatibility evidence.
 - The failed CI run caught a Terraform-invalid `aws_lambda_function.api_function.name` traversal and an access-scope mismatch for the Lambda permission. The blueprint now binds the permission to the provider's `function_name` attribute, and policy validation proves that exact Lambda binding before allowing an API Gateway source ARN to remain unknown in the plan.
+- The latest automated review found that the ownership validator rejected the exact generated `aws_lambda_function.api_function.function_name` reference before the plan could run. The current worktree accepts only the exact same-plan function expression with its matching dependency and adds a negative check for an unknown parent.
+- Full run `51001629981` passed Pyright and Ruff. Its complexity ratchet then failed because `_persist_verified_nova_plan_result`, `_prepare_generated_plan_run`, `generated_plan_manifest`, `run_nova_plan_build`, and `validate_nova_apply_request` grew beyond their recorded baselines, and `_validate_input_document` exceeded the per-function limit. The local-e2e demos and customer-plan E2E passed before `make verify` stopped at the same complexity gate; the Python and local-e2e test suites were not reached.
 - The CI feedback also caught a stale fake plan-runner interface and stale expectations after diagnostics became batched and the status payload gained source provenance. The fixtures now match the production call contract; the plan-history expectation includes the added provenance summary.
 - The exact-plan apply profile currently supports S3, SQS, and DynamoDB. It does not support this blueprint's Lambda, API Gateway, IAM, Aurora, and VPC resources. A reviewed least-privilege profile for the actual saved plan remains necessary before any customer apply; the role-policy size must remain within AWS STS's 2,048-byte limit.
 - The PR adds a bounded Aurora Data API cost path. Current catalog evidence and actual usage assumptions must be present on a hosted saved plan before approval.
@@ -57,7 +59,7 @@ Replace hosted Nova resource-by-resource Terraform authoring with bounded bluepr
 - [x] Up to eight independent plan-access findings are collected into one sanitized repair response; strict final validation remains in force.
 - [x] A read-only same-commit environment canary is required before a protected plan, and a candidate commit is limited to one protected plan attempt.
 - [x] The RC process batches related changes and keeps one evidence log; no customer approval, apply, or destroy was performed.
-- [ ] Full PR checks pass on the final candidate head; the replacement run is pending after the fixes above.
+- [ ] Full PR checks pass on the final candidate head; complexity and ownership fixes are in progress and need a replacement run.
 - [ ] Merged-main CI passes.
 - [ ] Official same-main-commit hosted environment canary passes.
 - [ ] One protected control-plane plan and one hosted plan request reach a new workload gate.
@@ -74,7 +76,7 @@ Replace hosted Nova resource-by-resource Terraform authoring with bounded bluepr
 
 - See [`docs/test/test678.md`](../test/test678.md), the single RC evidence log.
 - No local test suite is run for the active Nova workload goal.
-- CI run `50920685521` failed on the prior ready head; its full-matrix companion `50920689604` was skipped. The final candidate requires a fresh run on the pushed fixes. No local suite is run for this goal.
+- CI run `50920685521` failed on the prior ready head; full-matrix run `50925235217` found documentation, typing, and import-order issues. Run `51001629981` passed Pyright, Ruff, cloud-contracts, and other infrastructure checks but failed complexity ratcheting before the test suites. The replacement full CI must validate the current complexity and ownership fixes. No local suite is run for this goal.
 
 ## Evidence files produced
 

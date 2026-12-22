@@ -162,8 +162,16 @@ def _same_plan_named_parent(resources: dict[str, Any], arguments: dict[str, Any]
     name, dependencies, targets = arguments.get(field), arguments.get("depends_on"), resources.get(kind)
     if not isinstance(name, str) or not isinstance(dependencies, list) or not isinstance(targets, dict):
         return False
-    matches = [address for address, target in targets.items()
-               if isinstance(address, str) and isinstance(target, dict) and target.get(name_field) == name]
+    matches = [
+        address
+        for address, target in targets.items()
+        if isinstance(address, str)
+        and isinstance(target, dict)
+        and (
+            target.get(name_field) == name
+            or name == f"${{{kind}.{address}.{name_field}}}"
+        )
+    ]
     return len(matches) == 1 and f"{kind}.{matches[0]}" in dependencies
 
 
