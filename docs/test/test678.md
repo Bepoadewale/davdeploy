@@ -19,16 +19,21 @@ AWS region: `us-east-1`
 - Repository: `Bepoadewale/davdeploy`
 - Local branch: `feat/nova-blueprint-rc-678`
 - Current local base: `origin/main` `1da88fe8ecaf5dbc899a3d3a0b139d99160cbf74`, confirmed as an ancestor of this branch.
-- Source implementation commit: `c7dcbc53dafde6b9edb8b9b33bf45ff8204ff4c5`; this evidence update is committed separately in the same RC branch.
-- PR #678 is open and ready for review. The previously pushed head is `68f27ce0127f36d0a558b4b979b4ebf92b35ae3e`; it is not the final candidate head after the batched fixes below.
+- The source implementation is in commits `c7dcbc53` and `6448b9b9`, followed by this CI-fix batch on the same RC branch.
+- PR #678 is open and ready for review. The most recent completed full CI run was against `6448b9b9`; this follow-up will trigger a fresh run.
+
+## Resources created
+
+None. The GitHub CI run and AWS preflight created no AWS resources.
 
 ## Commands executed
 
 - `git fetch origin main` — passed; fetched the current remote `main`.
 - `git merge-base --is-ancestor origin/main HEAD` — passed; the candidate contains current `main`.
 - `git diff --check` — passed for the current worktree.
-- `gh pr view 678` — confirmed open, draft, base `main`, clean merge state.
+- `gh pr view 678` — confirmed open, ready for review, base `main`, clean merge state.
 - `gh pr checks 678` — contract run [50920685521](https://github.com/Bepoadewale/davdeploy/actions/runs/50920685521) failed on head `68f27ce0`; full-matrix run [50920689604](https://github.com/Bepoadewale/davdeploy/actions/runs/50920689604) was skipped after the draft-to-ready transition did not trigger the full workflow. The old draft-contract run [49156787894](https://github.com/Bepoadewale/davdeploy/actions/runs/49156787894) passed only on an older head.
+- Full PR run [50925235217](https://github.com/Bepoadewale/davdeploy/actions/runs/50925235217) on candidate head `6448b9b9` completed with `cloud-contracts`, `policy`, `secrets`, `supply-chain`, and `terraform-security` passing. `docs-conventions` failed because this evidence file lacked `## Resources created`; `python` found eight Pyright optional-member errors in Aurora pricing evidence; `local-e2e` stopped at Ruff import ordering before tests ran. This pushed follow-up adds the missing evidence section, explicit optional-value guards, and sorted imports.
 - No local test suite was run, following the active Nova-goal instruction. The fixture suite, provider-schema checks, Terraform validation, lint, and all required checks must run on the final GitHub candidate head.
 
 ## Observed result
@@ -47,14 +52,14 @@ All checks used the existing AWS CLI identity and `us-east-1`; no deployment, re
 - Hosted plan preparation now calls the bounded blueprint selector and compiles deterministic resource wiring. The chosen relational path uses a private Aurora PostgreSQL cluster and the Data API; it does not imply customer application compatibility.
 - Typed recovery objectives are preserved in the proposal. The hosted path fails closed when `backup_recovery` is present without explicit typed RPO/RTO values.
 - Source ZIP resolution requires a successful tenant/project/revision-scoped artifact build, checks its immutable receipt/version/hash/size and `index.handler` packaging contract, stages the bytes under the exact CodeBuild build prefix, and includes source identity in manifest v23 and the apply workspace check.
-- Eight named fixture cases are configured for the candidate CI workflow. A loop-unpacking defect found during review was corrected before final CI. No current-head fixture result exists yet.
-- The failed contract run found 18 failures (including parameterized cases): Lambda attribute references rendered as unsupported `.name`, plan-access validation rejected the exact API permission binding, the CodeBuild fake did not accept the new staged-source-artifact argument, and several older fixture expectations did not include the current prompt/status/manifest contracts. The Terraform validation job independently confirmed `.name` is not a provider attribute. The candidate now uses the provider's `function_name` output, proves the exact API-to-Lambda binding, updates the fake interface and fixtures, and resolves the reported Ruff failures. Replacement full CI is pending on the next pushed head.
+- Eight named fixture cases are configured for the candidate CI workflow. A loop-unpacking defect found during review was corrected before final CI. The latest cloud-contracts job passed; a clean full CI run on the current head is still required.
+- The failed contract run found 18 failures (including parameterized cases): Lambda attribute references rendered as unsupported `.name`, plan-access validation rejected the exact API permission binding, the CodeBuild fake did not accept the new staged-source-artifact argument, and several older fixture expectations did not include the current prompt/status/manifest contracts. The Terraform validation job independently confirmed `.name` is not a provider attribute. The candidate now uses the provider's `function_name` output, proves the exact API-to-Lambda binding, and updates the fake interface and fixtures. A second full CI run found the documentation, optional-typing, and import-order issues recorded above; replacement full CI is pending on this follow-up.
 - `Bepoadewale/fitness-backend` at previously recorded commit `319008b2a4f2a62d0cff34e57194725a37a3f3b5` remains incompatible: Flask `app.py`, no root `index.py`, in-memory data, and no required relational/storage/queue behavior. A compatible pinned customer source revision and artifact build are still required.
 - The current exact-plan apply profile does not authorize all resources in the selected blueprint. Customer apply is therefore not ready; no permission expansion or customer plan approval has occurred.
 
 ## Not run / unverified
 
-- Replacement full GitHub PR checks on the candidate head: pending; the last run failed as recorded above.
+- Replacement full GitHub PR checks on the current candidate head: pending.
 - Merged-main CI and the official same-commit GitHub AWS canary: pending.
 - Protected control-plane plan for this candidate: not run.
 - Hosted Nova proposal or saved customer plan: not run.

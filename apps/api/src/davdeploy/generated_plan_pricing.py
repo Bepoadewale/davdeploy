@@ -4712,28 +4712,39 @@ def _aurora_evidence_matches_usage(lines: list[dict[str, Any]], trusted_context:
             return False
         if not _aurora_evidence_usage_is_complete(aurora_usage):
             return False
+        storage_usage = aurora_usage.aurora_monthly_storage_gb_month
+        io_usage = aurora_usage.aurora_monthly_io_requests
+        backup_overage_usage = aurora_usage.aurora_monthly_backup_overage_gb_month
+        secret_api_usage = aurora_usage.aurora_monthly_secret_api_requests
+        if (
+            storage_usage is None
+            or io_usage is None
+            or backup_overage_usage is None
+            or secret_api_usage is None
+        ):
+            return False
         data_api_usage = aurora_usage.aurora_monthly_data_api_units
         expected_aurora_lines = {
             "Aurora PostgreSQL Serverless v2 ACU-hours": (0 if data_api_usage is not None else 365, 1488 if data_api_usage is not None else 1460, "ACU-Hr"),
             "Aurora Standard storage": (
-                aurora_usage.aurora_monthly_storage_gb_month.minimum,
-                aurora_usage.aurora_monthly_storage_gb_month.maximum,
+                storage_usage.minimum,
+                storage_usage.maximum,
                 "GB-Mo",
             ),
             "Aurora Standard I/O requests": (
-                aurora_usage.aurora_monthly_io_requests.minimum,
-                aurora_usage.aurora_monthly_io_requests.maximum,
+                io_usage.minimum,
+                io_usage.maximum,
                 "IOs",
             ),
             "Aurora billable backup storage overage": (
-                aurora_usage.aurora_monthly_backup_overage_gb_month.minimum,
-                aurora_usage.aurora_monthly_backup_overage_gb_month.maximum,
+                backup_overage_usage.minimum,
+                backup_overage_usage.maximum,
                 "GB-Mo",
             ),
             "AWS Secrets Manager secret storage for the RDS-managed credential": (1, 1, "Secrets"),
             "AWS Secrets Manager API requests for credential reads and rotation": (
-                aurora_usage.aurora_monthly_secret_api_requests.minimum,
-                aurora_usage.aurora_monthly_secret_api_requests.maximum,
+                secret_api_usage.minimum,
+                secret_api_usage.maximum,
                 "API Requests",
             ),
         }

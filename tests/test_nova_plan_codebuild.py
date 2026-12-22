@@ -32,11 +32,11 @@ from davdeploy.generated_terraform_plan import (
     GeneratedTerraformPlan,
     create_execution_workspace_bundle,
 )
+from davdeploy.nova_source_artifact import ArtifactBuildBinding
 from davdeploy.nova_terraform_state_client import (
     TerraformHTTPBackend,
     TerraformStateBootstrapError,
 )
-from davdeploy.nova_source_artifact import ArtifactBuildBinding
 from davdeploy.terraform_generation import generation_context_digest
 from davdeploy.terraform_state import terraform_state_scope_digest
 from test_nova_plan_only_infra import ROOT
