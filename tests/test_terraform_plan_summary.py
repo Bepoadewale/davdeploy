@@ -258,6 +258,7 @@ def test_iam_policy_summary_exposes_scope_shape_but_not_condition_values():
                 "Resource": [
                     "arn:aws:s3:::davdeploy-artifacts/plans/*",
                     "arn:aws:execute-api:us-east-1:654654474502:api/*/POST/terraform-state",
+                    "arn:aws:secretsmanager:us-east-1:654654474502:secret:rds!cluster-033d7456-2c96-450d-9d48-f5de3025e51c-xmJRDx",
                 ],
                 "Principal": {
                     "Service": "codebuild.amazonaws.com",
@@ -301,6 +302,10 @@ def test_iam_policy_summary_exposes_scope_shape_but_not_condition_values():
     assert "s3:GetObjectVersion" in summary
     assert "s3:DeleteObject" in summary
     assert "arn:aws:execute-api:us-east-1:ACCOUNT:" in summary
+    assert (
+        "arn:aws:secretsmanager:us-east-1:ACCOUNT:secret:"
+        "rds!cluster-033d7456-2c96-450d-9d48-f5de3025e51c-xmJRDx"
+    ) in summary
     assert "principals=ACCOUNT,codebuild.amazonaws.com" in summary
     assert "codebuild:BuildArn" in summary
     assert "private-condition-value" not in summary

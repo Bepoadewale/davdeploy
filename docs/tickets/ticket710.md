@@ -1,6 +1,6 @@
 # ticket710 — Accept valid exclamation marks in IAM resource summaries
 
-PR: Draft PR to be linked after creation.
+PR: https://github.com/Bepoadewale/davdeploy/pull/710
 
 Branch: `fix/terraform-policy-summary-arn-char-710`
 
@@ -10,9 +10,9 @@ The first protected control-plane plan for merged Nova blueprint candidate #678
 failed closed while summarizing an existing IAM policy. The plan could not be
 published, so it was not reviewed or applied. The value-free diagnosis was
 `invalid_policy_summary` for `aws_iam_role_policy.api` on the prior policy.
-Read-only inspection of the remote state confirmed that one Secrets Manager
-resource ARN contains a literal exclamation mark, which the summary allowlist
-does not currently accept.
+Read-only inspection of the remote state confirmed that the ARN is for the
+RDS-managed master-user secret and contains the documented `rds!cluster` name
+form. The summary allowlist does not currently accept that literal character.
 
 Permit that character in summarized IAM policy values and add regression
 coverage. Preserve the existing fail-closed behavior, account-ID redaction,
@@ -40,25 +40,23 @@ the policy itself.
   `_policy_values` constrain the resource strings shown in policy summaries.
 - `tests/test_terraform_plan_summary.py`: existing IAM summary tests cover
   account-ID redaction and policy-value suppression.
-- [AWS ARN reference](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference-arns.html):
-  ARNs identify resources and are used in IAM policies; their resource syntax
-  is service-specific.
+- [RDS managed master-user secrets](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/rds-secrets-manager.html):
+  AWS shows `rds!cluster-...` in an RDS-managed secret ARN example.
 
-## Work to be done
+## Implementation
 
-- Extend the safe policy-value character allowlist to accept a literal `!`.
-- Add a regression test using a Secrets Manager resource ARN containing `!`.
-- Confirm the safe summary still redacts account IDs and never emits policy
-  condition values.
-- Run the required GitHub checks on the complete candidate and record their
-  exact outcomes here.
+- Extended the safe IAM policy-value allowlist to accept a literal `!`, with a
+  code comment explaining the RDS-generated ARN form.
+- Extended the IAM summary regression test with an `rds!cluster` ARN. The same
+  test verifies account-ID redaction and that condition values are not emitted.
+- No IAM permissions, cloud resources, or Terraform policy contents changed.
 
 ## Acceptance criteria
 
-- [ ] A Secrets Manager resource ARN containing `!` is summarized without
-  failing the plan summary.
+- [ ] An RDS-managed Secrets Manager resource ARN containing `!` is summarized
+  without failing the plan summary.
 - [ ] Existing account-ID redaction and condition-value suppression remain
-  covered.
+  covered by passing CI.
 - [ ] Required GitHub checks pass for the final PR head.
 - [ ] A new protected plan is attempted only for a new merged commit and after
   a successful same-commit environment canary.
@@ -68,7 +66,8 @@ the policy itself.
 - Read-only hosted environment canary: passed, run `51403064872`.
 - Protected control-plane plan: failed closed before publishing a plan, run
   `51403792452`; this is the evidence motivating the fix.
-- Candidate implementation and GitHub CI: pending.
+- Candidate implementation and regression coverage are committed; GitHub CI is
+  pending.
 - No local test suite was run, following the active Nova hosted-acceptance
   preference.
 

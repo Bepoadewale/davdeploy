@@ -21,8 +21,9 @@ SAFE_VARIABLE_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,127}\Z")
 SAFE_POLICY_NAME = re.compile(r"[A-Za-z0-9+=,.@_-]{1,128}\Z")
 SAFE_OUTPUT_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_-]{0,127}\Z")
 SAFE_POLICY_ACTION = re.compile(r"[A-Za-z0-9-]+:[A-Za-z0-9*]+\Z")
+# RDS-generated master-user secret ARNs use the `rds!cluster-...` name form.
 SAFE_POLICY_VALUE = re.compile(
-    r"(?:[A-Za-z0-9:_./*?+=,-]|\$\{[A-Za-z0-9:_-]+\}){1,512}\Z"
+    r"(?:[A-Za-z0-9:_./*?+=,!-]|\$\{[A-Za-z0-9:_-]+\}){1,512}\Z"
 )
 SAFE_POLICY_KEY = re.compile(r"[A-Za-z0-9:_./-]{1,256}\Z")
 SAFE_POLICY_OPERATOR = re.compile(r"[A-Za-z0-9:_-]{1,128}\Z")
