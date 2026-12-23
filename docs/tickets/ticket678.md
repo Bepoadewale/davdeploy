@@ -57,11 +57,11 @@ Replace hosted Nova resource-by-resource Terraform authoring with bounded bluepr
 
 ## Acceptance criteria
 
-- [ ] Hosted preparation uses blueprint selection and deterministic compilation; final-head GitHub CI passes.
-- [ ] The relational graph passes typed proposal, provider schema, ownership, plan-access, and Terraform validation in GitHub CI.
-- [x] The customer API route requires AWS_IAM authentication for health and application requests (final-head CI pending).
-- [ ] The exact Lambda source bytes are bound to the approved revision and included in the saved-plan/apply workspace contract; final-head GitHub CI passes.
-- [ ] All eight representative fixture cases pass in GitHub CI.
+- [x] Hosted preparation uses blueprint selection and deterministic compilation; implementation head `bd530dc3` passed full GitHub CI run `51345219135`.
+- [x] The relational graph passes typed proposal, provider schema, ownership, plan-access, and Terraform validation in GitHub CI run `51345219135`.
+- [x] The customer API route requires AWS_IAM authentication for health and application requests; its assertion passed in CI run `51345219135`.
+- [x] The exact Lambda source bytes are bound to the approved revision and included in the saved-plan/apply workspace contract; CI run `51345219135` passed.
+- [x] All eight representative fixture cases pass in GitHub CI run `51345219135`.
 - [x] Up to eight independent plan-access findings are collected into one sanitized repair response; strict final validation remains in force.
 - [x] A read-only same-commit environment canary is required before a protected plan, and a candidate commit is limited to one protected plan attempt.
 - [x] The RC process batches related changes and keeps one evidence log; no customer approval, apply, or destroy was performed.
@@ -72,8 +72,8 @@ Replace hosted Nova resource-by-resource Terraform authoring with bounded bluepr
 
 ## Acceptance status
 
-- [x] Candidate implementation and both P1 review fixes are committed on the PR branch; latest regression fixtures are included (final-head CI pending).
-- [ ] Replacement full PR CI passes on the final candidate head.
+- [x] Candidate implementation and both P1 review fixes are committed on the PR branch; both review threads are resolved.
+- [x] Full PR CI run `51345219135` passed on implementation/evidence head `bd530dc3`.
 - [ ] Merged-main CI and the official read-only AWS canary pass.
 - [ ] Hosted proposal and saved-plan gates are proven for the selected workload.
 - [ ] Approval/apply and lifecycle gates remain unproven and are not authorized by this PR.
@@ -82,7 +82,7 @@ Replace hosted Nova resource-by-resource Terraform authoring with bounded bluepr
 
 - See [`docs/test/test678.md`](../test/test678.md), the single RC evidence log.
 - No local test suite is run for the active Nova workload goal.
-- CI run `50920685521` failed on the prior ready head; full-matrix run `50925235217` found documentation, typing, and import-order issues. Run `51001629981` passed Pyright/Ruff and infrastructure checks but failed complexity ratcheting before the test suites. Run `51338975558` passed complexity, Pyright/Ruff, and all infrastructure checks; 2,559 tests passed and two tests failed due to a stale cost-assumption fixture and unpinned workflow actions. Run `51342339446` passed all non-test checks and 2,560 tests, with two policy regression fixtures failing. The current worktree corrects those fixture models, makes the API route require AWS_IAM, and retains the exact Lambda identity policy fix. No local test suite is run for this goal.
+- CI run `50920685521` failed on an earlier head; `50925235217` found documentation, typing, and import-order issues; `51001629981` failed the complexity ratchet; `51338975558` passed non-test gates but found two stale fixtures; and `51342339446` passed non-test gates but found two policy-fixture mismatches. The final candidate corrected those issues and passed all eight required CI checks in run `51345219135`. No local test suite was run for this goal.
 
 ## Evidence files produced
 

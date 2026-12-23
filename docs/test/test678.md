@@ -40,7 +40,9 @@ None. The GitHub CI run and AWS preflight created no AWS resources.
 - Automated review also found a second P1 mismatch in the API permission policy proof: the proposal's typed Lambda reference, Terraform interpolation, and planned literal function name were compared across representations. The current worktree validates each against the same declared Lambda function and adds positive and negative unknown-value regression coverage. A full CI run on the follow-up is still required.
 - The customer workload gate requires authenticated API operations. The original blueprint exposed its default route without auth; commit `4631385d` changes it to AWS_IAM and adds a blueprint assertion.
 - Local static checks passed on the candidate worktree: the complexity ratchet, Ruff for the changed Python files, and `git diff --check`. No local test suite was run.
-- No local test suite was run, following the active Nova-goal instruction. The fixture suite, provider-schema checks, Terraform validation, lint, and all required checks must run on the final GitHub candidate head.
+- Final candidate run [51345219135](https://github.com/Bepoadewale/davdeploy/actions/runs/51345219135) on `bd530dc3` passed all eight required checks: Python (including `make lint`, `make test`, and `make audit`), local-e2e, cloud-contracts, docs conventions, policy, secrets, supply-chain, and Terraform security. The Nova draft-contract workflow was skipped because the PR is ready for review; it is not a required full-matrix check.
+- The two automated P1 review threads are resolved after the exact Lambda permission ownership/policy fixes and passing final-candidate CI.
+- No local test suite was run, following the active Nova-goal instruction. GitHub CI provides the fixture suite, provider-schema checks, Terraform validation, lint, and required integration proof.
 
 ## Observed result
 
@@ -65,7 +67,7 @@ All checks used the existing AWS CLI identity and `us-east-1`; no deployment, re
 
 ## Not run / unverified
 
-- Replacement full GitHub PR checks on candidate commit `4631385d`, including the policy fixture corrections and AWS_IAM route: pending.
+- Merged-main CI and the official same-commit GitHub AWS canary: pending.
 - Merged-main CI and the official same-commit GitHub AWS canary: pending.
 - Protected control-plane plan for this candidate: not run.
 - Hosted Nova proposal or saved customer plan: not run.
