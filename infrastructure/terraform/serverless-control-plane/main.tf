@@ -2341,7 +2341,7 @@ resource "aws_cloudwatch_metric_alarm" "api_unauthorized_burst" {
   statistic           = "Sum"
   period              = 300
   evaluation_periods  = 1
-  threshold           = 10
+  threshold           = 50
   comparison_operator = "GreaterThanOrEqualToThreshold"
   treat_missing_data  = "notBreaching"
   alarm_actions       = local.alarm_actions
