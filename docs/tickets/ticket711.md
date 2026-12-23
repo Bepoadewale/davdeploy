@@ -91,7 +91,12 @@ remaining policy-summary failure can be traced without exposing policy values.
   draft; `.github/workflows/ci.yml` intentionally skips all standard CI jobs
   for draft pull requests. The PR is now marked ready for review, and a new
   head update will trigger the full suite.
-- Candidate CI: pending.
+- Full CI run `51418482530` passed docs conventions, policy, secrets,
+  infrastructure contracts, supply-chain, and Terraform security. Python and
+  local end-to-end verification failed because the added diagnostic handling
+  increased `main` complexity from 16 to 18. The local end-to-end demos reached
+  the final `make verify` step and hit the same complexity failure. Diagnostic
+  formatting is being moved into a helper; the updated head still needs CI.
 
 ## Evidence files produced
 

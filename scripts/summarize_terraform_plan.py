@@ -704,6 +704,37 @@ def summarize_plan(plan: Any) -> list[str]:
     return lines
 
 
+def _policy_diagnostic_detail(error: PlanSummaryError) -> str:
+    """Format only allowlisted policy metadata for a failed summary."""
+    detail = ""
+    context = error.policy_context
+    if (
+        isinstance(context, tuple)
+        and len(context) == 3
+        and isinstance(context[0], str)
+        and SAFE_ADDRESS.fullmatch(context[0])
+        and context[1] in {"before", "after"}
+        and context[2] in {"policy", "assume_role_policy", "inline_policy"}
+    ):
+        address, side, field = context
+        detail += f" policy_resource={address} policy_side={side} policy_field={field}"
+    issue = error.policy_issue
+    if (
+        isinstance(issue, tuple)
+        and len(issue) == 2
+        and isinstance(issue[0], str)
+        and issue[0] in SAFE_POLICY_COMPONENTS
+        and isinstance(issue[1], str)
+        and (
+            issue[1] in {"unavailable", "length"}
+            or SAFE_POLICY_CODEPOINT.fullmatch(issue[1])
+        )
+    ):
+        component, codepoint = issue
+        detail += f" policy_component={component} policy_codepoint={codepoint}"
+    return detail
+
+
 def main() -> int:
     try:
         raw = sys.stdin.buffer.read(MAX_PLAN_JSON_BYTES + 1)
@@ -723,8 +754,6 @@ def main() -> int:
         missing_gates = ()
         gate_shape = ()
         gate_names = ()
-        policy_context = ()
-        policy_issue = ()
         if isinstance(error, PlanSummaryError) and reason == "runtime_gates_missing":
             candidates = error.missing_gates
             if (
@@ -768,32 +797,9 @@ def main() -> int:
             ):
                 gate_names = name_candidates
         if isinstance(error, PlanSummaryError) and reason == "invalid_policy_summary":
-            candidates = error.policy_context
-            if (
-                isinstance(candidates, tuple)
-                and len(candidates) == 3
-                and isinstance(candidates[0], str)
-                and SAFE_ADDRESS.fullmatch(candidates[0])
-                and isinstance(candidates[1], str)
-                and candidates[1] in {"before", "after"}
-                and isinstance(candidates[2], str)
-                and candidates[2] in {"policy", "assume_role_policy", "inline_policy"}
-            ):
-                policy_context = candidates
-            issue_candidates = error.policy_issue
-            if (
-                isinstance(issue_candidates, tuple)
-                and len(issue_candidates) == 2
-                and issue_candidates[0] in SAFE_POLICY_COMPONENTS
-                and (
-                    issue_candidates[1] in {"unavailable", "length"}
-                    or (
-                        isinstance(issue_candidates[1], str)
-                        and SAFE_POLICY_CODEPOINT.fullmatch(issue_candidates[1])
-                    )
-                )
-            ):
-                policy_issue = issue_candidates
+            policy_detail = _policy_diagnostic_detail(error)
+        else:
+            policy_detail = ""
         detail = f" missing_gates={','.join(missing_gates)}" if missing_gates else ""
         if gate_shape:
             detail += " gate_shape=" + ",".join(f"{name}:{count}" for name, count in gate_shape)
@@ -801,12 +807,7 @@ def main() -> int:
             detail += " gate_names=" + ";".join(
                 f"{source}:{','.join(names) if names else 'none'}" for source, names in gate_names
             )
-        if policy_context:
-            address, side, field = policy_context
-            detail += f" policy_resource={address} policy_side={side} policy_field={field}"
-        if policy_issue:
-            component, codepoint = policy_issue
-            detail += f" policy_component={component} policy_codepoint={codepoint}"
+        detail += policy_detail
         print(
             "Terraform plan summary failed closed; "
             f"reason={reason};{detail} raw plan output was suppressed.",
