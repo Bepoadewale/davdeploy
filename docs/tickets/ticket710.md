@@ -52,7 +52,7 @@ the policy itself.
 - [x] Keep IAM permissions, cloud resources, and Terraform policy contents
   unchanged.
 - [x] Record the completed required GitHub CI results for the implementation
-  candidate in run `51408373437` (all eight checks passed).
+  candidate in runs `51408373437` and `51410220141` (all eight checks passed).
 
 ## Acceptance criteria
 
@@ -60,8 +60,8 @@ the policy itself.
   without failing the plan summary.
 - [x] Existing account-ID redaction and condition-value suppression remain
   covered by passing CI.
-- [ ] Required GitHub checks pass for the final PR head after this evidence
-  update.
+- [x] Required GitHub checks passed for implementation/evidence commit
+  `3dd99c97ffbb2bc62ccca7051b709957ee648a99` in run `51410220141`.
 - [ ] A new protected plan is attempted only for a new merged commit and after
   a successful same-commit environment canary.
 
@@ -73,7 +73,8 @@ the policy itself.
   value suppression; it passed in CI run `51406535159`.
 - [x] All eight required PR checks passed for implementation/evidence commit
   `349cc829747552038c613a2976a270711f98af61` in run `51408373437`.
-- [ ] Final PR-head checks after this post-run ticket update.
+- [x] All eight required PR checks passed for the subsequent ticket/evidence
+  commit `3dd99c97ffbb2bc62ccca7051b709957ee648a99` in run `51410220141`.
 - [ ] A new protected plan is attempted only on a new merged commit after its
   same-commit canary passes.
 
@@ -91,10 +92,11 @@ the policy itself.
   fresh-runner local-e2e job failed for that same missing-marker issue. The
   documentation has now been updated to include every required marker; CI
   reran successfully in run `51408373437`.
-- Final implementation-head run `51408373437` passed all eight required
-  checks, including `make lint && make test && make audit`, fresh-runner
-  `local-e2e`, docs conventions, cloud contracts, policy, Terraform security,
-  secrets, and supply-chain checks.
+- The following full run `51410220141` passed all eight checks on
+  `3dd99c97ffbb2bc62ccca7051b709957ee648a99`, including
+  `make lint && make test && make audit`, fresh-runner `local-e2e`, docs
+  conventions, cloud contracts, policy, Terraform security, secrets, and
+  supply-chain checks.
 - No local test suite was run, following the active Nova hosted-acceptance
   preference.
 
@@ -108,6 +110,8 @@ the policy itself.
   https://github.com/Bepoadewale/davdeploy/actions/runs/51406535159
 - Successful all-checks run for the implementation head:
   https://github.com/Bepoadewale/davdeploy/actions/runs/51408373437
+- Successful final-head run before this ticket update:
+  https://github.com/Bepoadewale/davdeploy/actions/runs/51410220141
 
 ## Boundaries
 
@@ -117,7 +121,7 @@ the policy itself.
 
 ## Follow-up work
 
-- Obtain passing CI on the final post-run evidence commit.
+- Confirm the latest PR head's check suite is green before merging.
 - Merge through the PR after review and checks pass.
 - Wait for merged-main CI, then run the same-commit hosted canary and one new
   protected control-plane plan. Review the exact plan before using the protected
