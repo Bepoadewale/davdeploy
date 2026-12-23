@@ -255,6 +255,9 @@ resource "aws_iam_role_policy" "api" {
         Action   = ["s3:GetObject"]
         Resource = ["arn:aws:s3:::${var.customer_execution_state_bucket}/davdeploy/customer/*"]
       },
+      ],
+      # Keep this gated list as a separate concat argument. Nesting it in the
+      # base list produces a nested Statement array rather than a statement.
       var.enable_nova_plan_only_runner ? [{
         # The Nova planner reads only immutable Lambda ZIP versions produced by
         # the customer artifact builder; ordinary execution results keep their
@@ -263,6 +266,7 @@ resource "aws_iam_role_policy" "api" {
         Action   = ["s3:GetObjectVersion"]
         Resource = "arn:${data.aws_partition.current.partition}:s3:::${var.customer_execution_state_bucket}/davdeploy/customer/*/projects/*/artifacts/*/*/lambda.zip"
       }] : [],
+      [
       {
         # Customer runner results are encrypted. The control-plane worker needs
         # decrypt-only access to verify the immutable result artifact; it never

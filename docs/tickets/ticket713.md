@@ -1,6 +1,6 @@
 # ticket713 — Flatten the API role policy statement list
 
-PR: Draft pull request to be linked after creation.
+PR: https://github.com/Bepoadewale/davdeploy/pull/713
 
 Branch: `fix/flatten-api-policy-statement-713`
 
@@ -45,10 +45,10 @@ to its own `concat` argument without changing the statement or permissions.
 
 ## Work planned for the PR
 
-- [ ] Split the API policy's first `concat` argument so the feature-gated
+- [x] Split the API policy's first `concat` argument so the feature-gated
   runner statement list is passed as a separate argument.
-- [ ] Preserve the gated statement's action, resource, and condition exactly.
-- [ ] Keep all IAM permissions and AWS resources unchanged.
+- [x] Preserve the gated statement's action, resource, and condition exactly.
+- [x] Keep all IAM permissions and AWS resources unchanged.
 - [ ] Run the full GitHub CI suite on the final PR head.
 
 ## Acceptance criteria
@@ -63,7 +63,8 @@ to its own `concat` argument without changing the statement or permissions.
 
 ## Acceptance status
 
-- [ ] Implementation and hosted plan confirmation are pending.
+- [x] Implementation is present on the PR branch; hosted plan confirmation is
+  pending.
 - [ ] No plan was saved or applied in run `51431478010`.
 - [ ] No customer workload proposal, plan approval, apply, health check, or
   lifecycle run has passed.
