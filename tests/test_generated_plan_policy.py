@@ -6365,7 +6365,7 @@ def test_api_gateway_permission_matches_lambda_reference_and_known_plan_value():
                         "address": permission_address,
                         "expressions": {
                             "source_arn": {
-                                "references": [f"{api_address}.execution_arn"]
+                                "references": [api_address, f"{api_address}.execution_arn"]
                             }
                         },
                     },

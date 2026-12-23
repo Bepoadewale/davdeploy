@@ -40,6 +40,8 @@ Replace hosted Nova resource-by-resource Terraform authoring with bounded bluepr
 - A second P1 review finding identified a representation mismatch in the API permission policy proof: the proposal contains a typed Lambda reference, trusted configuration contains its Terraform interpolation, and the saved plan contains the known literal function name. The current worktree validates those three values against the same declared Lambda resource and adds positive and negative regression coverage. This finding must be included in the next full CI run and the review thread resolved only after that evidence passes.
 - Full run `51001629981` passed Pyright and Ruff. Its complexity ratchet then failed because `_persist_verified_nova_plan_result`, `_prepare_generated_plan_run`, `generated_plan_manifest`, `run_nova_plan_build`, and `validate_nova_apply_request` grew beyond their recorded baselines, and `_validate_input_document` exceeded the per-function limit. The local-e2e demos and customer-plan E2E passed before `make verify` stopped at the same complexity gate; the Python and local-e2e test suites were not reached.
 - Full run `51338975558` passed complexity, Ruff, Pyright, docs conventions, policy, secrets, supply-chain, Terraform security, and cloud-contracts. The Python suite ran 2,561 tests: 2,559 passed and the two test assertions above failed. Local-e2e completed its smoke checks, demos, customer-plan persistence path, and trace check, then failed at `make verify` on the same two tests. The full test outcome is therefore not yet green.
+- Full run `51342339446` on `0e85ec04` passed complexity, Ruff, Pyright, docs, policy, secrets, supply-chain, Terraform security, and cloud-contracts. Python ran 2,562 tests: 2,560 passed and two policy regression fixtures failed. The new fixture omitted Terraform's significant address prefix from a reference traversal; an existing blueprint fixture represented the permission's planned Lambda name as an HCL expression rather than its known planned string. The current worktree corrects both fixtures. Local-e2e passed smoke, demo, customer-plan, persistence, and trace checks, then failed at `make verify` on those same tests.
+- The workload acceptance requires an authenticated API call. The original blueprint's `$default` route used `NONE`, which did not satisfy that requirement. The current worktree sets the route to `AWS_IAM` and asserts that mode in the blueprint test; this preserves authenticated invocation without adding a separate identity-provider resource.
 - The CI feedback also caught a stale fake plan-runner interface and stale expectations after diagnostics became batched and the status payload gained source provenance. The fixtures now match the production call contract; the plan-history expectation includes the added provenance summary.
 - The exact-plan apply profile currently supports S3, SQS, and DynamoDB. It does not support this blueprint's Lambda, API Gateway, IAM, Aurora, and VPC resources. A reviewed least-privilege profile for the actual saved plan remains necessary before any customer apply; the role-policy size must remain within AWS STS's 2,048-byte limit.
 - The PR adds a bounded Aurora Data API cost path. Current catalog evidence and actual usage assumptions must be present on a hosted saved plan before approval.
@@ -51,11 +53,13 @@ Replace hosted Nova resource-by-resource Terraform authoring with bounded bluepr
 - Bind Lambda ZIP bytes to the immutable customer build record through plan staging, saved-plan manifest, approval workspace, and apply verification.
 - Add eight named representative blueprint cases covering prior wiring classes, both data paths, private relational networking, and typed recovery. CI runs schema, ownership, plan-access, and pinned Terraform validation.
 - Keep the existing bounded multi-finding feedback, canary guard, one-plan-per-commit guard, and RC workflow.
+- Require AWS_IAM authentication on the workload API route so the acceptance's write/read check is authenticated.
 
 ## Acceptance criteria
 
 - [ ] Hosted preparation uses blueprint selection and deterministic compilation; final-head GitHub CI passes.
 - [ ] The relational graph passes typed proposal, provider schema, ownership, plan-access, and Terraform validation in GitHub CI.
+- [ ] The customer API route requires AWS_IAM authentication for health and application requests.
 - [ ] The exact Lambda source bytes are bound to the approved revision and included in the saved-plan/apply workspace contract; final-head GitHub CI passes.
 - [ ] All eight representative fixture cases pass in GitHub CI.
 - [x] Up to eight independent plan-access findings are collected into one sanitized repair response; strict final validation remains in force.
@@ -78,7 +82,7 @@ Replace hosted Nova resource-by-resource Terraform authoring with bounded bluepr
 
 - See [`docs/test/test678.md`](../test/test678.md), the single RC evidence log.
 - No local test suite is run for the active Nova workload goal.
-- CI run `50920685521` failed on the prior ready head; full-matrix run `50925235217` found documentation, typing, and import-order issues. Run `51001629981` passed Pyright/Ruff and infrastructure checks but failed complexity ratcheting before the test suites. Run `51338975558` passed complexity, Pyright/Ruff, and all infrastructure checks; 2,559 tests passed and two tests failed due to a stale cost-assumption fixture and unpinned workflow actions. Those fixes and the second P1 policy fix are in the current worktree. No local test suite is run for this goal.
+- CI run `50920685521` failed on the prior ready head; full-matrix run `50925235217` found documentation, typing, and import-order issues. Run `51001629981` passed Pyright/Ruff and infrastructure checks but failed complexity ratcheting before the test suites. Run `51338975558` passed complexity, Pyright/Ruff, and all infrastructure checks; 2,559 tests passed and two tests failed due to a stale cost-assumption fixture and unpinned workflow actions. Run `51342339446` passed all non-test checks and 2,560 tests, with two policy regression fixtures failing. The current worktree corrects those fixture models, makes the API route require AWS_IAM, and retains the exact Lambda identity policy fix. No local test suite is run for this goal.
 
 ## Evidence files produced
 

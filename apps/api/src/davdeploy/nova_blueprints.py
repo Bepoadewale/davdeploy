@@ -227,7 +227,7 @@ def _api_resources(name: str) -> list[dict]:
         }, outputs=(_output("id", "resource_name"),)),
         _resource("route", "aws_apigatewayv2_route", {
             "api_id": _ref("http-api", "id", "resource_name"), "route_key": "$default",
-            "target": _ref("integration", "id", "resource_name"), "authorization_type": "NONE",
+            "target": _ref("integration", "id", "resource_name"), "authorization_type": "AWS_IAM",
         }),
         _resource("stage", "aws_apigatewayv2_stage", {
             "api_id": _ref("http-api", "id", "resource_name"), "name": "$default", "auto_deploy": True,

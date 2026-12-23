@@ -54,6 +54,7 @@ def test_blueprint_compiles_complete_graph_with_scoped_access(memory, timeout):
         "kind": "resource_reference", "resource_id": "api-function",
         "output_name": "function_name", "value_type": "resource_name",
     }
+    assert resources["route"].arguments["authorization_type"] == "AWS_IAM"
     assert resources["queue"].arguments["visibility_timeout_seconds"] == timeout * 6
     policy = json.loads(resources["runtime-policy"].arguments["policy"])
     assert all("NotAction" not in item and "NotResource" not in item for item in policy["Statement"])
@@ -276,10 +277,19 @@ def test_unknown_api_source_requires_exact_owned_api_expression():
     permission = blocks["aws_lambda_permission"]["api_permission"]
     api = "aws_apigatewayv2_api.http_api"
     address = "aws_lambda_permission.api_permission"
+    function_name = next(
+        resource.arguments["function_name"]
+        for resource in proposal.resources
+        if resource.resource_id == "api-function"
+    )
     document = {
         "resource_changes": [{"address": address, "type": "aws_lambda_permission", "change": {
             "after_unknown": {"source_arn": True},
-            "after": {key: permission[key] for key in ("principal", "action", "function_name")},
+            "after": {
+                "principal": permission["principal"],
+                "action": permission["action"],
+                "function_name": function_name,
+            },
         }}],
         "configuration": {"root_module": {"resources": [
             {"address": api, "expressions": {}},
