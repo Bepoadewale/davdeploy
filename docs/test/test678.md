@@ -1,6 +1,6 @@
 # test678 — Nova blueprint release candidate evidence
 
-Date: 2026-12-22
+Date: 2026-12-23
 
 Execution type: repository implementation, GitHub CI evidence, and read-only AWS CLI preflight
 
@@ -19,8 +19,8 @@ AWS region: `us-east-1`
 - Repository: `Bepoadewale/davdeploy`
 - Local branch: `feat/nova-blueprint-rc-678`
 - Current local base: `origin/main` `1da88fe8ecaf5dbc899a3d3a0b139d99160cbf74`, confirmed as an ancestor of this branch.
-- The source implementation is in commits `c7dcbc53` and `6448b9b9`; CI-fix commit `c77edae1` was the head for run `51001629981`.
-- PR #678 is open and ready for review. This follow-up addresses the latest complexity failures and ownership review finding; its replacement full CI run is pending.
+- The source implementation is in commits `c7dcbc53` and `6448b9b9`; CI follow-ups `c77edae1` and `f0999bc9` preceded the pushed complexity fix `c050f4b7773cf2b8d738a7bbb6e466740e0e7350`.
+- PR #678 is open and ready for review. Full run `51338975558` on `c050f4b7` completed with two test failures after its complexity, typing, lint, and infrastructure checks passed. The current worktree contains one batched follow-up for those failures and the second P1 policy review finding; it is not yet committed.
 
 ## Resources created
 
@@ -35,17 +35,20 @@ None. The GitHub CI run and AWS preflight created no AWS resources.
 - `gh pr checks 678` — contract run [50920685521](https://github.com/Bepoadewale/davdeploy/actions/runs/50920685521) failed on head `68f27ce0`; full-matrix run [50920689604](https://github.com/Bepoadewale/davdeploy/actions/runs/50920689604) was skipped after the draft-to-ready transition did not trigger the full workflow. The old draft-contract run [49156787894](https://github.com/Bepoadewale/davdeploy/actions/runs/49156787894) passed only on an older head.
 - Full PR run [50925235217](https://github.com/Bepoadewale/davdeploy/actions/runs/50925235217) on candidate head `6448b9b9` completed with `cloud-contracts`, `policy`, `secrets`, `supply-chain`, and `terraform-security` passing. `docs-conventions` failed because this evidence file lacked `## Resources created`; `python` found eight Pyright optional-member errors in Aurora pricing evidence; `local-e2e` stopped at Ruff import ordering before tests ran. This pushed follow-up adds the missing evidence section, explicit optional-value guards, and sorted imports.
 - Full PR run [51001629981](https://github.com/Bepoadewale/davdeploy/actions/runs/51001629981) on `c77edae1` passed docs, policy, secrets, supply-chain, Terraform security, and cloud-contracts. Pyright and Ruff passed, but both Python and local-e2e failed the complexity ratchet: six existing functions grew beyond their baselines and `_validate_input_document` exceeded the limit. Local-e2e's earlier demos and customer-plan E2E passed; the suite stopped before `make test`. Automated review also found that the generated Lambda permission's exact function reference was not accepted by the ownership check. The current worktree splits the affected validation/generation code into helpers and adds exact-reference ownership validation with a regression case.
+- Full PR run [51338975558](https://github.com/Bepoadewale/davdeploy/actions/runs/51338975558) on `c050f4b7` passed Ruff, complexity, Pyright, docs conventions, policy, secrets, supply-chain, Terraform security, and cloud-contracts. Python ran 2,561 tests: 2,559 passed and two failed. The Lambda manifest test replaced base resources while retaining cost assumptions that referenced them; the test fixture now preserves those base resources. The supply-chain unit test found the new canary workflow used tag-pinned `actions/checkout@v4` and `aws-actions/configure-aws-credentials@v4`; the current worktree pins both to the same immutable SHAs used by the protected plan workflow. Local-e2e completed smoke, demo, customer-plan, persistence, and trace checks, then `make verify` failed on those same two tests.
+- Automated review also found a second P1 mismatch in the API permission policy proof: the proposal's typed Lambda reference, Terraform interpolation, and planned literal function name were compared across representations. The current worktree validates each against the same declared Lambda function and adds positive and negative unknown-value regression coverage. A full CI run on the follow-up is still required.
+- Local static checks passed on the current worktree: the complexity ratchet, Ruff for the changed Python files, and `git diff --check`. No local test suite was run.
 - No local test suite was run, following the active Nova-goal instruction. The fixture suite, provider-schema checks, Terraform validation, lint, and all required checks must run on the final GitHub candidate head.
 
 ## Observed result
 
 All checks used the existing AWS CLI identity and `us-east-1`; no deployment, resource mutation, direct Nova invocation, or customer request was made.
 
-- `aws sts get-caller-identity` — passed; caller account matches the configured protected-plan account.
+- `aws sts get-caller-identity` — passed; caller account `654654474502` matches the protected-plan account.
 - `aws lambda get-function-configuration --function-name davdeploy-api` and `...davdeploy-worker` — both `Active`, last update `Successful`.
 - `aws bedrock get-foundation-model-availability --model-id amazon.nova-2-lite-v1:0` — authorization, entitlement, region, and agreement all `AVAILABLE`/`AUTHORIZED`.
-- `aws s3api head-bucket` for the configured Terraform plan and release buckets — both passed in the configured region.
-- `aws kms describe-key` for the configured plan and release key ARNs — both `Enabled`.
+- `aws s3api head-bucket` for the plan and release buckets — both passed in `us-east-1`.
+- `aws kms describe-key` for aliases `davdeploy-terraform-plans` and `davdeploy-lambda-releases` — both `Enabled`.
 - The official GitHub hosted-environment canary has not run. The workflow is main-only and is not yet present on the current default branch; it must run against the exact merged candidate commit before a protected plan or hosted request.
 
 ## Code and artifact evidence
@@ -60,7 +63,7 @@ All checks used the existing AWS CLI identity and `us-east-1`; no deployment, re
 
 ## Not run / unverified
 
-- Replacement full GitHub PR checks after the complexity and ownership fixes: pending.
+- Replacement full GitHub PR checks after run `51338975558`, including the cost-assumption fixture, pinned action references, and both P1 policy fixes: pending.
 - Merged-main CI and the official same-commit GitHub AWS canary: pending.
 - Protected control-plane plan for this candidate: not run.
 - Hosted Nova proposal or saved customer plan: not run.

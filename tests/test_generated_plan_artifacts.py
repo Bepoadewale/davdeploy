@@ -601,11 +601,13 @@ def test_lambda_manifest_commits_verified_source_build_and_revision():
     )
     base = verification_proposal()
     source_sha256 = "d" * 64
+    base_document = base.model_dump(mode="json")
     source_proposal = GeneratedDeploymentProposal.model_validate(
-        base.model_dump(mode="json")
+        base_document
         | {
             "health_assertions": [],
             "resources": [
+                *base_document["resources"],
                 {
                     "resource_id": "function",
                     "resource_type": "aws_lambda_function",

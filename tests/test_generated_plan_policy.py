@@ -9,6 +9,7 @@ from davdeploy.generated_plan_ownership import PlanOwnershipScope, UntaggedResou
 from davdeploy.generated_plan_policy import (
     GeneratedPlanPolicyError,
     PlanPolicyVerdict,
+    _allowed_policy_unknown_paths,
     _check_appconfig_bindings,
     _check_ecr_repositories,
     _check_ecs_express_pilot,
@@ -6306,6 +6307,125 @@ def test_unknown_api_gateway_route_authorization_is_denied():
 
     assert result.verdict == PlanPolicyVerdict.DENY
     assert "policy_critical_value_unknown" in codes(result)
+
+
+def test_api_gateway_permission_matches_lambda_reference_and_known_plan_value():
+    proposal_value = proposal(
+        [
+            {
+                "resource_id": "api-function",
+                "resource_type": "aws_lambda_function",
+                "name": "api",
+                "arguments": {"function_name": "application-api"},
+                "outputs": [{"name": "function_name", "value_type": "resource_name"}],
+                "rationale": "Run the application API.",
+            },
+            {
+                "resource_id": "http-api",
+                "resource_type": "aws_apigatewayv2_api",
+                "name": "http",
+                "arguments": {"name": "application-api"},
+                "outputs": [{"name": "execution_arn", "value_type": "aws_arn"}],
+                "rationale": "Expose the application API.",
+            },
+            {
+                "resource_id": "api-permission",
+                "resource_type": "aws_lambda_permission",
+                "name": "api",
+                "arguments": {
+                    "action": "lambda:InvokeFunction",
+                    "function_name": {
+                        "kind": "resource_reference",
+                        "resource_id": "api-function",
+                        "output_name": "function_name",
+                        "value_type": "resource_name",
+                    },
+                    "principal": "apigateway.amazonaws.com",
+                    "source_arn": {
+                        "kind": "resource_reference",
+                        "resource_id": "http-api",
+                        "output_name": "execution_arn",
+                        "value_type": "aws_arn",
+                    },
+                },
+                "depends_on": ["api-function"],
+                "rationale": "Allow only the owned API to invoke its function.",
+            },
+        ]
+    )
+    permission_address = "aws_lambda_permission.api"
+    api_address = "aws_apigatewayv2_api.http"
+    function_reference = "${aws_lambda_function.api.function_name}"
+    source_reference = "${aws_apigatewayv2_api.http.execution_arn}/*/*"
+    document = {
+        "configuration": {
+            "root_module": {
+                "resources": [
+                    {
+                        "address": permission_address,
+                        "expressions": {
+                            "source_arn": {
+                                "references": [f"{api_address}.execution_arn"]
+                            }
+                        },
+                    },
+                    {"address": api_address, "expressions": {}},
+                ]
+            }
+        }
+    }
+    trusted_configuration = {
+        "resource": {
+            "aws_lambda_function": {"api": {"function_name": "application-api"}},
+            "aws_apigatewayv2_api": {"http": {"name": "application-api"}},
+            "aws_lambda_permission": {
+                "api": {
+                    "action": "lambda:InvokeFunction",
+                    "function_name": function_reference,
+                    "principal": "apigateway.amazonaws.com",
+                    "source_arn": source_reference,
+                }
+            },
+        }
+    }
+    change_value = {
+        "after": {
+            "action": "lambda:InvokeFunction",
+            "function_name": "application-api",
+            "principal": "apigateway.amazonaws.com",
+            "source_arn": None,
+        }
+    }
+
+    assert _allowed_policy_unknown_paths(
+        "aws_lambda_permission",
+        permission_address,
+        change_value,
+        proposal_value,
+        document,
+        trusted_configuration,
+    ) == frozenset({("source_arn",)})
+    change_value["after"]["function_name"] = "different-api"
+    assert not _allowed_policy_unknown_paths(
+        "aws_lambda_permission",
+        permission_address,
+        change_value,
+        proposal_value,
+        document,
+        trusted_configuration,
+    )
+    change_value["after"]["function_name"] = "application-api"
+    trusted_configuration["resource"]["aws_lambda_permission"]["api"][
+        "function_name"
+    ] = "${aws_lambda_function.other.function_name}"
+    assert not _allowed_policy_unknown_paths(
+        "aws_lambda_permission",
+        permission_address,
+        change_value,
+        proposal_value,
+        document,
+        trusted_configuration,
+    )
 
 
 @pytest.mark.parametrize(
