@@ -83,6 +83,8 @@ without exposing policy values, then correct the specific safe-summary gap.
   protected plan failed closed during summary; no plan artifact was published
   and no apply occurred.
 - `git diff --check`: passed.
+- The PR is marked ready for review; the next head update will run the full
+  standard CI suite. Candidate CI is not yet recorded as passing.
 - No local test suite was run. Candidate tests will run in GitHub Actions.
 
 ## Evidence files produced
