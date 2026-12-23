@@ -87,6 +87,10 @@ remaining policy-summary failure can be traced without exposing policy values.
 - Read-only AWS identity and policy inspections only; no local test suite was
   run, following the active Nova hosted-acceptance preference.
 - `git diff --check`: passed.
+- CI run `51418113222` was skipped because it was created while the PR was a
+  draft; `.github/workflows/ci.yml` intentionally skips all standard CI jobs
+  for draft pull requests. The PR is now marked ready for review, and a new
+  head update will trigger the full suite.
 - Candidate CI: pending.
 
 ## Evidence files produced
