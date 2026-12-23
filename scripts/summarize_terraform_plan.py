@@ -39,7 +39,13 @@ SAFE_POLICY_COMPONENTS = {
     "Principal",
     "NotPrincipal",
     "Condition",
+    "ConditionOperator",
     "Document",
+    "PolicyEntry",
+    "PolicyName",
+    "Statement",
+    "Effect",
+    "Summary",
 }
 SAFE_POLICY_CODEPOINT = re.compile(r"U\+[0-9A-F]{4,6}\Z")
 SAFE_TERRAFORM_VERSION = re.compile(r"\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?\Z")
@@ -160,29 +166,37 @@ def _policy_entries(value: Any) -> list[tuple[str, Any]]:
         try:
             return [("", json.loads(value))]
         except (json.JSONDecodeError, RecursionError):
-            raise PlanSummaryError("plan policy summary metadata is invalid") from None
+            raise _policy_summary_error("Document") from None
     if isinstance(value, dict):
         if "policy" in value:
             name = value.get("name", "")
             if name and (not isinstance(name, str) or not SAFE_POLICY_NAME.fullmatch(name)):
-                raise PlanSummaryError("plan policy summary metadata is invalid")
+                raise _policy_summary_error("PolicyName")
             nested = _policy_entries(value["policy"])
             return [(name, policy) for _, policy in nested]
         return [("", value)]
     if isinstance(value, list):
         if len(value) > MAX_POLICY_DETAILS:
-            raise PlanSummaryError("plan policy summary metadata is invalid")
+            raise _policy_summary_error("PolicyEntry", "length")
         entries: list[tuple[str, Any]] = []
         for item in value:
             if not isinstance(item, dict) or "policy" not in item:
-                raise PlanSummaryError("plan policy summary metadata is invalid")
+                raise _policy_summary_error("PolicyEntry")
             name = item.get("name", "")
             if name and (not isinstance(name, str) or not SAFE_POLICY_NAME.fullmatch(name)):
-                raise PlanSummaryError("plan policy summary metadata is invalid")
+                raise _policy_summary_error("PolicyName")
             nested = _policy_entries(item.get("policy"))
             entries.extend((name, policy) for _, policy in nested)
         return entries
-    raise PlanSummaryError("plan policy summary metadata is invalid")
+    raise _policy_summary_error("Document")
+
+
+def _policy_summary_error(component: str, codepoint: str = "unavailable") -> PlanSummaryError:
+    """Create a fixed, value-free IAM policy summary diagnostic."""
+    return PlanSummaryError(
+        "plan policy summary metadata is invalid",
+        policy_issue=(component, codepoint),
+    )
 
 
 def _policy_value_error(component: str, value: Any) -> PlanSummaryError:
@@ -223,18 +237,17 @@ def _policy_value_error(component: str, value: Any) -> PlanSummaryError:
                     codepoint = f"U+{ord(character):04X}"
                     break
                 index += 1
-    return PlanSummaryError(
-        "plan policy summary metadata is invalid",
-        policy_issue=(component, codepoint),
-    )
+    return _policy_summary_error(component, codepoint)
 
 
 def _policy_values(value: Any, *, field: str) -> list[str]:
     if value is None:
         return []
     items = [value] if isinstance(value, str) else value
-    if not isinstance(items, list) or len(items) > MAX_POLICY_DETAILS:
-        raise PlanSummaryError("plan policy summary metadata is invalid")
+    if not isinstance(items, list):
+        raise _policy_summary_error(field)
+    if len(items) > MAX_POLICY_DETAILS:
+        raise _policy_summary_error(field, "length")
     pattern = SAFE_POLICY_ACTION if field.endswith("Action") else SAFE_POLICY_VALUE
     result = []
     for item in items:
@@ -260,16 +273,16 @@ def _principal_values(value: Any) -> list[str]:
         values = []
         for key, nested in value.items():
             if not isinstance(key, str) or not SAFE_FIELD.fullmatch(key):
-                raise PlanSummaryError("plan policy summary metadata is invalid")
+                raise _policy_summary_error("Principal")
             values.extend([nested] if isinstance(nested, str) else nested if isinstance(nested, list) else [])
             if not isinstance(nested, (str, list)):
-                raise PlanSummaryError("plan policy summary metadata is invalid")
+                raise _policy_summary_error("Principal")
     elif isinstance(value, list):
         values = value
     else:
-        raise PlanSummaryError("plan policy summary metadata is invalid")
+        raise _policy_summary_error("Principal")
     if len(values) > MAX_POLICY_DETAILS:
-        raise PlanSummaryError("plan policy summary metadata is invalid")
+        raise _policy_summary_error("Principal", "length")
     result = []
     for item in values:
         if not isinstance(item, str) or len(item) > 512 or not SAFE_POLICY_VALUE.fullmatch(item):
@@ -281,14 +294,18 @@ def _principal_values(value: Any) -> list[str]:
 def _condition_keys(value: Any) -> list[str]:
     if value is None:
         return []
-    if not isinstance(value, dict) or len(value) > MAX_POLICY_DETAILS:
-        raise PlanSummaryError("plan policy summary metadata is invalid")
+    if not isinstance(value, dict):
+        raise _policy_summary_error("Condition")
+    if len(value) > MAX_POLICY_DETAILS:
+        raise _policy_summary_error("Condition", "length")
     result = []
     for operator, conditions in value.items():
         if not isinstance(operator, str) or not SAFE_POLICY_OPERATOR.fullmatch(operator):
-            raise PlanSummaryError("plan policy summary metadata is invalid")
-        if not isinstance(conditions, dict) or len(conditions) > MAX_POLICY_DETAILS:
-            raise PlanSummaryError("plan policy summary metadata is invalid")
+            raise _policy_value_error("ConditionOperator", operator)
+        if not isinstance(conditions, dict):
+            raise _policy_summary_error("Condition")
+        if len(conditions) > MAX_POLICY_DETAILS:
+            raise _policy_summary_error("Condition", "length")
         for key in conditions:
             if not isinstance(key, str) or not SAFE_POLICY_KEY.fullmatch(key):
                 raise _policy_value_error("Condition", key)
@@ -298,12 +315,14 @@ def _condition_keys(value: Any) -> list[str]:
 
 def _policy_line(address: str, side: str, name: str, document: Any) -> str:
     if not isinstance(document, dict):
-        raise PlanSummaryError("plan policy summary metadata is invalid")
+        raise _policy_summary_error("Document")
     statements = document.get("Statement")
     if isinstance(statements, dict):
         statements = [statements]
-    if not isinstance(statements, list) or len(statements) > MAX_POLICY_DETAILS:
-        raise PlanSummaryError("plan policy summary metadata is invalid")
+    if not isinstance(statements, list):
+        raise _policy_summary_error("Statement")
+    if len(statements) > MAX_POLICY_DETAILS:
+        raise _policy_summary_error("Statement", "length")
     effects: set[str] = set()
     actions: set[str] = set()
     resources: set[str] = set()
@@ -311,10 +330,10 @@ def _policy_line(address: str, side: str, name: str, document: Any) -> str:
     condition_keys: set[str] = set()
     for statement in statements:
         if not isinstance(statement, dict):
-            raise PlanSummaryError("plan policy summary metadata is invalid")
+            raise _policy_summary_error("Statement")
         effect = statement.get("Effect")
-        if effect not in {"Allow", "Deny"}:
-            raise PlanSummaryError("plan policy summary metadata is invalid")
+        if not isinstance(effect, str) or effect not in {"Allow", "Deny"}:
+            raise _policy_summary_error("Effect")
         effects.add(effect)
         for field, destination in (
             ("Action", actions),
@@ -338,7 +357,7 @@ def _policy_line(address: str, side: str, name: str, document: Any) -> str:
     ]
     line = " ".join(parts)
     if len(line) > MAX_POLICY_TEXT:
-        raise PlanSummaryError("plan policy summary metadata is invalid")
+        raise _policy_summary_error("Summary", "length")
     return line
 
 

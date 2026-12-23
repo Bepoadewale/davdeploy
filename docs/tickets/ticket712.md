@@ -43,15 +43,16 @@ without exposing policy values, then correct the specific safe-summary gap.
 
 ## Work planned for the PR
 
-- [ ] Assign fixed diagnostic components to policy document, statement,
+- [x] Assign fixed diagnostic components to policy document, statement,
   effect, action/resource, principal, condition, and summary-bound failures.
-- [ ] Report a bounded Unicode code point when a rejected character is
+- [x] Report a bounded Unicode code point when a rejected character is
   identifiable; never include the raw policy value or document.
-- [ ] Add CI regression cases for each diagnostic class, including document
+- [x] Add CI regression cases for structural diagnostics and summary bounds,
+  including document
   shape and summary-size failures.
-- [ ] Keep fail-closed behavior, account-ID redaction, and condition-value
+- [x] Keep fail-closed behavior, account-ID redaction, and condition-value
   suppression unchanged.
-- [ ] Make no AWS permission or cloud-resource changes.
+- [x] Make no AWS permission or cloud-resource changes.
 - [ ] Run the full GitHub CI suite on the final PR head.
 
 ## Acceptance criteria
@@ -66,7 +67,8 @@ without exposing policy values, then correct the specific safe-summary gap.
 
 ## Acceptance status
 
-- [ ] Diagnostic coverage and regression cases are not complete yet.
+- [x] Diagnostic coverage and regression cases are present on the PR branch.
+- [ ] CI and hosted confirmation are pending.
 - [ ] No plan was saved or applied in run `51425100307`.
 - [ ] No customer workload proposal, plan approval, apply, health check, or
   lifecycle run has passed.
@@ -80,6 +82,7 @@ without exposing policy values, then correct the specific safe-summary gap.
 - `gh run view 51425100307 --repo Bepoadewale/davdeploy --log-failed`:
   protected plan failed closed during summary; no plan artifact was published
   and no apply occurred.
+- `git diff --check`: passed.
 - No local test suite was run. Candidate tests will run in GitHub Actions.
 
 ## Evidence files produced

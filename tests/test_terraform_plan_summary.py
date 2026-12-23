@@ -529,6 +529,124 @@ def test_malformed_iam_policy_fails_with_fixed_error_without_echoing_input(
     assert "private-policy-value" not in output.err
 
 
+def test_malformed_iam_statement_reports_component_without_echoing_policy_values(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+):
+    plan = _plan()
+    plan["resource_changes"].append(
+        {
+            "address": "aws_iam_role_policy.nova_plan_only",
+            "type": "aws_iam_role_policy",
+            "change": {
+                "actions": ["update"],
+                "before": {
+                    "policy": json.dumps(
+                        {
+                            "Statement": {
+                                "Effect": "Allow",
+                                "Action": "s3:GetObject",
+                                "Resource": "arn:aws:s3:::bucket/*",
+                            }
+                        }
+                    )
+                },
+                "after": {
+                    "policy": json.dumps({"Statement": "private-statement-marker"})
+                },
+            },
+        }
+    )
+
+    result, output = _run_main(monkeypatch, capsys, json.dumps(plan).encode())
+
+    assert result == 2
+    assert "policy_component=Statement policy_codepoint=unavailable" in output.err
+    assert "private-statement-marker" not in output.out + output.err
+
+
+def test_invalid_iam_effect_reports_component_without_echoing_value(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+):
+    plan = _plan()
+    malformed_policy = {
+        "Statement": {
+            "Effect": "private-effect-marker",
+            "Action": "s3:GetObject",
+            "Resource": "arn:aws:s3:::bucket/*",
+        }
+    }
+    plan["resource_changes"].append(
+        {
+            "address": "aws_iam_role_policy.nova_plan_only",
+            "type": "aws_iam_role_policy",
+            "change": {
+                "actions": ["update"],
+                "before": {
+                    "policy": json.dumps(
+                        {
+                            "Statement": {
+                                "Effect": "Allow",
+                                "Action": "s3:GetObject",
+                                "Resource": "arn:aws:s3:::bucket/*",
+                            }
+                        }
+                    )
+                },
+                "after": {"policy": json.dumps(malformed_policy)},
+            },
+        }
+    )
+
+    result, output = _run_main(monkeypatch, capsys, json.dumps(plan).encode())
+
+    assert result == 2
+    assert "policy_component=Effect policy_codepoint=unavailable" in output.err
+    assert "private-effect-marker" not in output.out + output.err
+
+
+def test_oversized_iam_policy_summary_reports_bound_without_echoing_resources(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+):
+    plan = _plan()
+    large_policy = {
+        "Statement": {
+            "Effect": "Allow",
+            "Action": "s3:GetObject",
+            "Resource": [
+                f"arn:aws:s3:::{index}/private-resource-marker-" + "x" * 400
+                for index in range(12)
+            ],
+        }
+    }
+    plan["resource_changes"].append(
+        {
+            "address": "aws_iam_role_policy.nova_plan_only",
+            "type": "aws_iam_role_policy",
+            "change": {
+                "actions": ["update"],
+                "before": {
+                    "policy": json.dumps(
+                        {
+                            "Statement": {
+                                "Effect": "Allow",
+                                "Action": "s3:GetObject",
+                                "Resource": "arn:aws:s3:::bucket/*",
+                            }
+                        }
+                    )
+                },
+                "after": {"policy": json.dumps(large_policy)},
+            },
+        }
+    )
+
+    result, output = _run_main(monkeypatch, capsys, json.dumps(plan).encode())
+
+    assert result == 2
+    assert "policy_component=Summary policy_codepoint=length" in output.err
+    assert "private-resource-marker" not in output.out + output.err
+
+
 def test_malformed_output_change_actions_fail_closed_without_echoing_value(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
 ):
