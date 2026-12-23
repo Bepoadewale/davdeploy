@@ -1,6 +1,6 @@
 # ticket712 — Locate the API policy summary failure
 
-PR: Draft pull request to be linked after creation.
+PR: https://github.com/Bepoadewale/davdeploy/pull/712
 
 Branch: `fix/policy-summary-structure-diagnostics-712`
 
