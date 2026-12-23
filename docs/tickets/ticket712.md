@@ -53,22 +53,28 @@ without exposing policy values, then correct the specific safe-summary gap.
 - [x] Keep fail-closed behavior, account-ID redaction, and condition-value
   suppression unchanged.
 - [x] Make no AWS permission or cloud-resource changes.
-- [ ] Run the full GitHub CI suite on the final PR head.
+- [x] Run the full GitHub CI suite on the implementation candidate; a later
+  documentation-only evidence update is receiving a separate final CI run.
 
 ## Acceptance criteria
 
 - [ ] The protected-plan summary failure reports a specific safe component
   instead of the generic `Document/unavailable` fallback.
-- [ ] Tests prove malformed metadata never leaks policy values and valid
+- [x] Tests prove malformed metadata never leaks policy values and valid
   summaries still redact account IDs and suppress condition values.
-- [ ] All required CI checks pass on the final PR head.
+- [x] All eight required CI checks pass on implementation commit
+  `eaff98171699c5ed1e4724741c0a0817cbcf959b`.
 - [ ] A new protected plan is attempted only after merged-main CI and a
   same-commit canary pass.
 
 ## Acceptance status
 
 - [x] Diagnostic coverage and regression cases are present on the PR branch.
-- [ ] CI and hosted confirmation are pending.
+- [x] Full GitHub CI passed on implementation commit
+  `eaff98171699c5ed1e4724741c0a0817cbcf959b`; a documentation-only evidence
+  update followed and must pass CI before merge.
+- [ ] The exact component from protected run `51425100307` remains to be
+  confirmed by the next protected plan.
 - [ ] No plan was saved or applied in run `51425100307`.
 - [ ] No customer workload proposal, plan approval, apply, health check, or
   lifecycle run has passed.
@@ -83,8 +89,10 @@ without exposing policy values, then correct the specific safe-summary gap.
   protected plan failed closed during summary; no plan artifact was published
   and no apply occurred.
 - `git diff --check`: passed.
+- Full CI run `51426868403` passed all eight checks on implementation commit
+  `eaff98171699c5ed1e4724741c0a0817cbcf959b`.
 - The PR is marked ready for review; the next head update will run the full
-  standard CI suite. Candidate CI is not yet recorded as passing.
+  standard CI suite after this documentation-only evidence update.
 - No local test suite was run. Candidate tests will run in GitHub Actions.
 
 ## Evidence files produced
@@ -92,6 +100,7 @@ without exposing policy values, then correct the specific safe-summary gap.
 - [Merged-main CI run](https://github.com/Bepoadewale/davdeploy/actions/runs/51423217187)
 - [Hosted environment canary](https://github.com/Bepoadewale/davdeploy/actions/runs/51424607238)
 - [Protected plan failure](https://github.com/Bepoadewale/davdeploy/actions/runs/51425100307)
+- [All checks passed for the implementation candidate](https://github.com/Bepoadewale/davdeploy/actions/runs/51426868403)
 
 ## Boundaries
 
