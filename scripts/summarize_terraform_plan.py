@@ -30,6 +30,7 @@ SAFE_POLICY_KEY = re.compile(r"[A-Za-z0-9:_./-]{1,256}\Z")
 SAFE_POLICY_OPERATOR = re.compile(r"[A-Za-z0-9:_-]{1,128}\Z")
 SAFE_POLICY_VALUE_CHARACTER = re.compile(r"[A-Za-z0-9:_./*?+=,!@-]\Z")
 SAFE_POLICY_ACTION_CHARACTER = re.compile(r"[A-Za-z0-9*:-]\Z")
+SAFE_POLICY_INTERPOLATION_CHARACTER = re.compile(r"[A-Za-z0-9:_-]\Z")
 SAFE_POLICY_COMPONENTS = {
     "Action",
     "NotAction",
@@ -204,6 +205,20 @@ def _policy_value_error(component: str, value: Any) -> PlanSummaryError:
                     if interpolation:
                         index += interpolation.end()
                         continue
+                    if value.startswith("${", index):
+                        close = value.find("}", index + 2)
+                        end = close if close >= 0 else len(value)
+                        invalid = next(
+                            (
+                                candidate
+                                for candidate in value[index + 2 : end]
+                                if not SAFE_POLICY_INTERPOLATION_CHARACTER.fullmatch(candidate)
+                            ),
+                            None,
+                        )
+                        if invalid is not None:
+                            codepoint = f"U+{ord(invalid):04X}"
+                            break
                 if not allowed.fullmatch(character):
                     codepoint = f"U+{ord(character):04X}"
                     break
