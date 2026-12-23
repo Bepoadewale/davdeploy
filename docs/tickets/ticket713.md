@@ -78,8 +78,13 @@ to its own `concat` argument without changing the statement or permissions.
 - `gh run view 51431478010 --repo Bepoadewale/davdeploy --log-failed`:
   protected plan failed closed with the `Statement` component diagnostic; no
   plan artifact was published and no apply occurred.
+- Full CI run `51432605397` passed seven of eight checks. Cloud-contracts found
+  a Terraform formatting issue in `main.tf`; `terraform fmt` corrected it.
+  Final-head CI is pending.
+- `git diff --check`: passed.
 - The PR is marked ready for review. The next head update will trigger the
-  standard CI suite, which is intentionally skipped for draft PRs.
+  standard CI suite, which is intentionally skipped for draft PRs; the
+  formatting fix update has now triggered that suite.
 - No local test suite was run. Candidate validation will run in GitHub Actions.
 
 ## Evidence files produced
