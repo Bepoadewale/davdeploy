@@ -51,7 +51,8 @@ the policy itself.
   same test verifies account-ID redaction and suppresses condition values.
 - [x] Keep IAM permissions, cloud resources, and Terraform policy contents
   unchanged.
-- [ ] Record the completed required GitHub CI results.
+- [x] Record the completed required GitHub CI results for the implementation
+  candidate in run `51408373437` (all eight checks passed).
 
 ## Acceptance criteria
 
@@ -59,7 +60,8 @@ the policy itself.
   without failing the plan summary.
 - [x] Existing account-ID redaction and condition-value suppression remain
   covered by passing CI.
-- [ ] Required GitHub checks pass for the final PR head.
+- [ ] Required GitHub checks pass for the final PR head after this evidence
+  update.
 - [ ] A new protected plan is attempted only for a new merged commit and after
   a successful same-commit environment canary.
 
@@ -69,9 +71,9 @@ the policy itself.
   test; this test passed in CI run `51406535159`.
 - [x] The same regression test verifies account-ID redaction and condition
   value suppression; it passed in CI run `51406535159`.
-- [ ] All required PR checks pass. The first executed CI run failed because
-  this ticket was missing required convention headings; the test suite passed
-  2,561 tests with one documentation-convention test failure.
+- [x] All eight required PR checks passed for implementation/evidence commit
+  `349cc829747552038c613a2976a270711f98af61` in run `51408373437`.
+- [ ] Final PR-head checks after this post-run ticket update.
 - [ ] A new protected plan is attempted only on a new merged commit after its
   same-commit canary passes.
 
@@ -88,7 +90,11 @@ the policy itself.
   exact required section markers. The separate docs-conventions job and
   fresh-runner local-e2e job failed for that same missing-marker issue. The
   documentation has now been updated to include every required marker; CI
-  must rerun to verify it.
+  reran successfully in run `51408373437`.
+- Final implementation-head run `51408373437` passed all eight required
+  checks, including `make lint && make test && make audit`, fresh-runner
+  `local-e2e`, docs conventions, cloud contracts, policy, Terraform security,
+  secrets, and supply-chain checks.
 - No local test suite was run, following the active Nova hosted-acceptance
   preference.
 
@@ -100,6 +106,8 @@ the policy itself.
   https://github.com/Bepoadewale/davdeploy/actions/runs/51403792452
 - First executed candidate CI run, before the required-heading correction:
   https://github.com/Bepoadewale/davdeploy/actions/runs/51406535159
+- Successful all-checks run for the implementation head:
+  https://github.com/Bepoadewale/davdeploy/actions/runs/51408373437
 
 ## Boundaries
 
@@ -109,7 +117,7 @@ the policy itself.
 
 ## Follow-up work
 
-- Push the ticket-convention correction and obtain passing final-head CI.
+- Obtain passing CI on the final post-run evidence commit.
 - Merge through the PR after review and checks pass.
 - Wait for merged-main CI, then run the same-commit hosted canary and one new
   protected control-plane plan. Review the exact plan before using the protected
