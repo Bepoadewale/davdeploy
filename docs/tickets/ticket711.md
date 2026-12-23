@@ -1,6 +1,6 @@
 # ticket711 — Diagnose and summarize complete IAM identity ARNs
 
-PR: Draft pull request to be linked after creation.
+PR: https://github.com/Bepoadewale/davdeploy/pull/711
 
 Branch: `fix/iam-policy-summary-diagnostics-711`
 
