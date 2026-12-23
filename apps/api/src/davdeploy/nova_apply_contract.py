@@ -98,6 +98,23 @@ class NovaApplyContractError(ValueError):
     """An apply request is stale, incomplete, or not bound to exact artifacts."""
 
 
+def _validate_manifest_source_artifact(
+    manifest: dict[str, Any], revision_id: str, digests: dict[str, Any]
+) -> None:
+    source_artifact = manifest.get("source_artifact")
+    if manifest.get("manifest_version") == 23 and not isinstance(source_artifact, dict):
+        raise NovaApplyContractError("approved Lambda source provenance is missing")
+    if source_artifact is not None:
+        try:
+            source_artifact_code_hash(
+                source_artifact,
+                revision_id,
+                digests.get("customer_revision_sha256"),
+            )
+        except GeneratedPlanArtifactError:
+            raise NovaApplyContractError("approved Lambda source provenance is invalid") from None
+
+
 def validate_nova_apply_request(
     document: object,
     *,
@@ -202,18 +219,7 @@ def validate_nova_apply_request(
         or target.get("region") != request.region
     ):
         raise NovaApplyContractError("Nova apply target or tenant does not match its manifest")
-    source_artifact = manifest.get("source_artifact")
-    if manifest.get("manifest_version") == 23 and not isinstance(source_artifact, dict):
-        raise NovaApplyContractError("approved Lambda source provenance is missing")
-    if source_artifact is not None:
-        try:
-            source_artifact_code_hash(
-                source_artifact,
-                request.tenant.revision_id,
-                digests.get("customer_revision_sha256"),
-            )
-        except GeneratedPlanArtifactError:
-            raise NovaApplyContractError("approved Lambda source provenance is invalid") from None
+    _validate_manifest_source_artifact(manifest, request.tenant.revision_id, digests)
     remote_state = manifest.get("remote_state")
     if not isinstance(remote_state, dict) or set(remote_state) != {"state_id", "scope_sha256"}:
         raise NovaApplyContractError("Nova apply requires tenant-scoped remote Terraform state")

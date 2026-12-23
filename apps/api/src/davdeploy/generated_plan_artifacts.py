@@ -525,6 +525,31 @@ def generated_plan_manifest_version(
     return 18 if has_remote_state else 17
 
 
+def _validated_source_artifact_for_proposal(
+    proposal: GeneratedDeploymentProposal,
+    plan: GeneratedTerraformPlan,
+    revision_id: str,
+    revision_sha256: str,
+) -> dict[str, Any] | None:
+    lambda_resources = [
+        resource for resource in proposal.resources if resource.resource_type == "aws_lambda_function"
+    ]
+    source_artifact = plan.source_artifact
+    if bool(lambda_resources) != isinstance(source_artifact, dict):
+        raise GeneratedPlanArtifactError("Lambda source provenance is incomplete")
+    if source_artifact is not None:
+        expected_source_code_hash = source_artifact_code_hash(
+            source_artifact, revision_id, revision_sha256
+        )
+        if any(
+            resource.arguments.get("filename") != "customer-lambda.zip"
+            or resource.arguments.get("source_code_hash") != expected_source_code_hash
+            for resource in lambda_resources
+        ):
+            raise GeneratedPlanArtifactError("Lambda source provenance does not match the proposal")
+    return source_artifact
+
+
 def policy_evidence(policy: GeneratedPlanPolicyResult) -> tuple[dict[str, Any], str]:
     findings = [
         {
@@ -606,22 +631,9 @@ def generated_plan_manifest(
         raise GeneratedPlanArtifactError(
             "proposal verification evidence does not match the saved plan digest"
         )
-    lambda_resources = [
-        resource for resource in proposal.resources if resource.resource_type == "aws_lambda_function"
-    ]
-    source_artifact = plan.source_artifact
-    if bool(lambda_resources) != isinstance(source_artifact, dict):
-        raise GeneratedPlanArtifactError("Lambda source provenance is incomplete")
-    if source_artifact is not None:
-        expected_source_code_hash = source_artifact_code_hash(
-            source_artifact, revision_id, revision_sha256
-        )
-        if any(
-            resource.arguments.get("filename") != "customer-lambda.zip"
-            or resource.arguments.get("source_code_hash") != expected_source_code_hash
-            for resource in lambda_resources
-        ):
-            raise GeneratedPlanArtifactError("Lambda source provenance does not match the proposal")
+    source_artifact = _validated_source_artifact_for_proposal(
+        proposal, plan, revision_id, revision_sha256
+    )
     untagged_resources = plan.untagged_resource_ownership
     if untagged_resources and remote_state is None:
         raise GeneratedPlanArtifactError(
