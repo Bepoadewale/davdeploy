@@ -259,6 +259,7 @@ def test_iam_policy_summary_exposes_scope_shape_but_not_condition_values():
                     "arn:aws:s3:::davdeploy-artifacts/plans/*",
                     "arn:aws:execute-api:us-east-1:654654474502:api/*/POST/terraform-state",
                     "arn:aws:secretsmanager:us-east-1:654654474502:secret:rds!cluster-033d7456-2c96-450d-9d48-f5de3025e51c-xmJRDx",
+                    "arn:aws:ses:us-east-1:654654474502:identity/ops+alerts@example.com",
                 ],
                 "Principal": {
                     "Service": "codebuild.amazonaws.com",
@@ -305,6 +306,9 @@ def test_iam_policy_summary_exposes_scope_shape_but_not_condition_values():
     assert (
         "arn:aws:secretsmanager:us-east-1:ACCOUNT:secret:"
         "rds!cluster-033d7456-2c96-450d-9d48-f5de3025e51c-xmJRDx"
+    ) in summary
+    assert (
+        "arn:aws:ses:us-east-1:ACCOUNT:identity/ops+alerts@example.com"
     ) in summary
     assert "principals=ACCOUNT,codebuild.amazonaws.com" in summary
     assert "codebuild:BuildArn" in summary
@@ -430,6 +434,7 @@ def test_malformed_aws_policy_variable_fails_closed_without_echoing_value(
 
     assert result == 2
     assert "reason=invalid_policy_summary" in output.err
+    assert "policy_component=Resource policy_codepoint=U+0020" in output.err
     assert "private account id" not in output.err
 
 

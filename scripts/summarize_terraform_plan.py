@@ -22,11 +22,26 @@ SAFE_POLICY_NAME = re.compile(r"[A-Za-z0-9+=,.@_-]{1,128}\Z")
 SAFE_OUTPUT_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_-]{0,127}\Z")
 SAFE_POLICY_ACTION = re.compile(r"[A-Za-z0-9-]+:[A-Za-z0-9*]+\Z")
 # RDS-generated master-user secret ARNs use the `rds!cluster-...` name form.
+# SES email-identity ARNs can contain an `@` in their resource component.
 SAFE_POLICY_VALUE = re.compile(
-    r"(?:[A-Za-z0-9:_./*?+=,!-]|\$\{[A-Za-z0-9:_-]+\}){1,512}\Z"
+    r"(?:[A-Za-z0-9:_./*?+=,!@-]|\$\{[A-Za-z0-9:_-]+\}){1,512}\Z"
 )
 SAFE_POLICY_KEY = re.compile(r"[A-Za-z0-9:_./-]{1,256}\Z")
 SAFE_POLICY_OPERATOR = re.compile(r"[A-Za-z0-9:_-]{1,128}\Z")
+SAFE_POLICY_VALUE_CHARACTER = re.compile(r"[A-Za-z0-9:_./*?+=,!@-]\Z")
+SAFE_POLICY_ACTION_CHARACTER = re.compile(r"[A-Za-z0-9*:-]\Z")
+SAFE_POLICY_INTERPOLATION_CHARACTER = re.compile(r"[A-Za-z0-9:_-]\Z")
+SAFE_POLICY_COMPONENTS = {
+    "Action",
+    "NotAction",
+    "Resource",
+    "NotResource",
+    "Principal",
+    "NotPrincipal",
+    "Condition",
+    "Document",
+}
+SAFE_POLICY_CODEPOINT = re.compile(r"U\+[0-9A-F]{4,6}\Z")
 SAFE_TERRAFORM_VERSION = re.compile(r"\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?\Z")
 ALLOWED_ACTIONS = {"create", "read", "update", "delete", "no-op"}
 CODEBUILD_BOOLEAN_VARIABLES = {
@@ -92,12 +107,14 @@ class PlanSummaryError(ValueError):
         gate_shape: tuple[tuple[str, int], ...] = (),
         gate_names: tuple[tuple[str, tuple[str, ...]], ...] = (),
         policy_context: tuple[str, str, str] = (),
+        policy_issue: tuple[str, str] = (),
     ):
         super().__init__(message)
         self.missing_gates = missing_gates
         self.gate_shape = gate_shape
         self.gate_names = gate_names
         self.policy_context = policy_context
+        self.policy_issue = policy_issue
 
 
 def _safe_address(value: Any) -> str:
@@ -168,6 +185,50 @@ def _policy_entries(value: Any) -> list[tuple[str, Any]]:
     raise PlanSummaryError("plan policy summary metadata is invalid")
 
 
+def _policy_value_error(component: str, value: Any) -> PlanSummaryError:
+    """Describe an invalid policy value without including the value itself."""
+    codepoint = "unavailable"
+    if isinstance(value, str):
+        if len(value) > 512:
+            codepoint = "length"
+        else:
+            allowed = (
+                SAFE_POLICY_ACTION_CHARACTER
+                if component in {"Action", "NotAction"}
+                else SAFE_POLICY_VALUE_CHARACTER
+            )
+            index = 0
+            while index < len(value):
+                character = value[index]
+                if character == "$" and component not in {"Action", "NotAction"}:
+                    interpolation = re.match(r"\$\{[A-Za-z0-9:_-]+\}", value[index:])
+                    if interpolation:
+                        index += interpolation.end()
+                        continue
+                    if value.startswith("${", index):
+                        close = value.find("}", index + 2)
+                        end = close if close >= 0 else len(value)
+                        invalid = next(
+                            (
+                                candidate
+                                for candidate in value[index + 2 : end]
+                                if not SAFE_POLICY_INTERPOLATION_CHARACTER.fullmatch(candidate)
+                            ),
+                            None,
+                        )
+                        if invalid is not None:
+                            codepoint = f"U+{ord(invalid):04X}"
+                            break
+                if not allowed.fullmatch(character):
+                    codepoint = f"U+{ord(character):04X}"
+                    break
+                index += 1
+    return PlanSummaryError(
+        "plan policy summary metadata is invalid",
+        policy_issue=(component, codepoint),
+    )
+
+
 def _policy_values(value: Any, *, field: str) -> list[str]:
     if value is None:
         return []
@@ -178,7 +239,7 @@ def _policy_values(value: Any, *, field: str) -> list[str]:
     result = []
     for item in items:
         if not isinstance(item, str) or len(item) > 512 or not pattern.fullmatch(item):
-            raise PlanSummaryError("plan policy summary metadata is invalid")
+            raise _policy_value_error(field, item)
         if field.endswith("Resource"):
             item = _redact_account_ids(item)
         result.append(item)
@@ -212,7 +273,7 @@ def _principal_values(value: Any) -> list[str]:
     result = []
     for item in values:
         if not isinstance(item, str) or len(item) > 512 or not SAFE_POLICY_VALUE.fullmatch(item):
-            raise PlanSummaryError("plan policy summary metadata is invalid")
+            raise _policy_value_error("Principal", item)
         result.append(_redact_account_ids(item))
     return sorted(set(result))
 
@@ -230,7 +291,7 @@ def _condition_keys(value: Any) -> list[str]:
             raise PlanSummaryError("plan policy summary metadata is invalid")
         for key in conditions:
             if not isinstance(key, str) or not SAFE_POLICY_KEY.fullmatch(key):
-                raise PlanSummaryError("plan policy summary metadata is invalid")
+                raise _policy_value_error("Condition", key)
             result.append(f"{operator}:{key}")
     return sorted(set(result))
 
@@ -298,10 +359,12 @@ def _policy_lines(item: dict[str, Any], change: dict[str, Any]) -> list[str]:
             try:
                 for name, document in _policy_entries(values):
                     lines.append(_policy_line(address, side, name, document))
-            except PlanSummaryError:
+            except PlanSummaryError as error:
+                issue = error.policy_issue or ("Document", "unavailable")
                 raise PlanSummaryError(
                     "plan policy summary metadata is invalid",
                     policy_context=(address, side, field),
+                    policy_issue=issue,
                 ) from None
     return lines
 
@@ -641,6 +704,37 @@ def summarize_plan(plan: Any) -> list[str]:
     return lines
 
 
+def _policy_diagnostic_detail(error: PlanSummaryError) -> str:
+    """Format only allowlisted policy metadata for a failed summary."""
+    detail = ""
+    context = error.policy_context
+    if (
+        isinstance(context, tuple)
+        and len(context) == 3
+        and isinstance(context[0], str)
+        and SAFE_ADDRESS.fullmatch(context[0])
+        and context[1] in {"before", "after"}
+        and context[2] in {"policy", "assume_role_policy", "inline_policy"}
+    ):
+        address, side, field = context
+        detail += f" policy_resource={address} policy_side={side} policy_field={field}"
+    issue = error.policy_issue
+    if (
+        isinstance(issue, tuple)
+        and len(issue) == 2
+        and isinstance(issue[0], str)
+        and issue[0] in SAFE_POLICY_COMPONENTS
+        and isinstance(issue[1], str)
+        and (
+            issue[1] in {"unavailable", "length"}
+            or SAFE_POLICY_CODEPOINT.fullmatch(issue[1])
+        )
+    ):
+        component, codepoint = issue
+        detail += f" policy_component={component} policy_codepoint={codepoint}"
+    return detail
+
+
 def main() -> int:
     try:
         raw = sys.stdin.buffer.read(MAX_PLAN_JSON_BYTES + 1)
@@ -660,7 +754,6 @@ def main() -> int:
         missing_gates = ()
         gate_shape = ()
         gate_names = ()
-        policy_context = ()
         if isinstance(error, PlanSummaryError) and reason == "runtime_gates_missing":
             candidates = error.missing_gates
             if (
@@ -704,18 +797,9 @@ def main() -> int:
             ):
                 gate_names = name_candidates
         if isinstance(error, PlanSummaryError) and reason == "invalid_policy_summary":
-            candidates = error.policy_context
-            if (
-                isinstance(candidates, tuple)
-                and len(candidates) == 3
-                and isinstance(candidates[0], str)
-                and SAFE_ADDRESS.fullmatch(candidates[0])
-                and isinstance(candidates[1], str)
-                and candidates[1] in {"before", "after"}
-                and isinstance(candidates[2], str)
-                and candidates[2] in {"policy", "assume_role_policy", "inline_policy"}
-            ):
-                policy_context = candidates
+            policy_detail = _policy_diagnostic_detail(error)
+        else:
+            policy_detail = ""
         detail = f" missing_gates={','.join(missing_gates)}" if missing_gates else ""
         if gate_shape:
             detail += " gate_shape=" + ",".join(f"{name}:{count}" for name, count in gate_shape)
@@ -723,9 +807,7 @@ def main() -> int:
             detail += " gate_names=" + ";".join(
                 f"{source}:{','.join(names) if names else 'none'}" for source, names in gate_names
             )
-        if policy_context:
-            address, side, field = policy_context
-            detail += f" policy_resource={address} policy_side={side} policy_field={field}"
+        detail += policy_detail
         print(
             "Terraform plan summary failed closed; "
             f"reason={reason};{detail} raw plan output was suppressed.",
