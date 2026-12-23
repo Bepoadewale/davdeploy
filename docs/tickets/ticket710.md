@@ -31,10 +31,10 @@ the policy itself.
   `policy_field=policy`; no saved plan was published and no apply occurred.
 - Inspection of the remote state was read-only and emitted only the failing
   policy address and character category, not policy values. The existing
-  Secrets Manager policy resource is accepted by AWS but rejected by the local
-  summary character allowlist.
+  RDS-generated master secret ARN uses the AWS-documented `rds!cluster` form,
+  which the local summary character allowlist rejects.
 
-## Research / references
+## Research / references used
 
 - `scripts/summarize_terraform_plan.py`: `SAFE_POLICY_VALUE` and
   `_policy_values` constrain the resource strings shown in policy summaries.
@@ -43,49 +43,77 @@ the policy itself.
 - [RDS managed master-user secrets](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/rds-secrets-manager.html):
   AWS shows `rds!cluster-...` in an RDS-managed secret ARN example.
 
-## Implementation
+## Work planned for the PR
 
-- Extended the safe IAM policy-value allowlist to accept a literal `!`, with a
-  code comment explaining the RDS-generated ARN form.
-- Extended the IAM summary regression test with an `rds!cluster` ARN. The same
-  test verifies account-ID redaction and that condition values are not emitted.
-- No IAM permissions, cloud resources, or Terraform policy contents changed.
+- [x] Extend the safe IAM policy-value allowlist to accept a literal `!`, with
+  a code comment explaining the RDS-generated ARN form.
+- [x] Extend the IAM summary regression test with an `rds!cluster` ARN. The
+  same test verifies account-ID redaction and suppresses condition values.
+- [x] Keep IAM permissions, cloud resources, and Terraform policy contents
+  unchanged.
+- [ ] Record the completed required GitHub CI results.
 
 ## Acceptance criteria
 
-- [ ] An RDS-managed Secrets Manager resource ARN containing `!` is summarized
+- [x] An RDS-managed Secrets Manager resource ARN containing `!` is summarized
   without failing the plan summary.
-- [ ] Existing account-ID redaction and condition-value suppression remain
+- [x] Existing account-ID redaction and condition-value suppression remain
   covered by passing CI.
 - [ ] Required GitHub checks pass for the final PR head.
 - [ ] A new protected plan is attempted only for a new merged commit and after
   a successful same-commit environment canary.
 
-## Validation performed
+## Acceptance status
+
+- [x] The RDS-managed `rds!cluster` ARN is accepted by the summary regression
+  test; this test passed in CI run `51406535159`.
+- [x] The same regression test verifies account-ID redaction and condition
+  value suppression; it passed in CI run `51406535159`.
+- [ ] All required PR checks pass. The first executed CI run failed because
+  this ticket was missing required convention headings; the test suite passed
+  2,561 tests with one documentation-convention test failure.
+- [ ] A new protected plan is attempted only on a new merged commit after its
+  same-commit canary passes.
+
+## Tests / validation performed
 
 - Read-only hosted environment canary: passed, run `51403064872`.
 - Protected control-plane plan: failed closed before publishing a plan, run
   `51403792452`; this is the evidence motivating the fix.
-- Candidate implementation and regression coverage are committed; GitHub CI is
-  pending.
 - Initial PR event run `51406193859` skipped all eight jobs because the branch
   update was emitted while the PR was still a draft. No candidate validation
-  ran in that attempt. The PR is now ready; the next branch update will trigger
-  the required full check run.
+  ran in that attempt.
+- Full candidate run `51406535159`: Ruff, complexity, and 2,561 tests passed;
+  one existing convention-check test failed because this ticket lacked the
+  exact required section markers. The separate docs-conventions job and
+  fresh-runner local-e2e job failed for that same missing-marker issue. The
+  documentation has now been updated to include every required marker; CI
+  must rerun to verify it.
 - No local test suite was run, following the active Nova hosted-acceptance
   preference.
 
-## Evidence files
+## Evidence files produced
 
 - Hosted environment canary run:
   https://github.com/Bepoadewale/davdeploy/actions/runs/51403064872
 - Failed protected plan run:
   https://github.com/Bepoadewale/davdeploy/actions/runs/51403792452
+- First executed candidate CI run, before the required-heading correction:
+  https://github.com/Bepoadewale/davdeploy/actions/runs/51406535159
 
-## Boundaries and unverified behavior
+## Boundaries
 
 - No IAM policy, Terraform state, or AWS resource was changed.
 - No saved plan was published or applied.
-- The eventual control-plane plan, customer proposal, customer plan, approval,
-  apply, health check, and lifecycle behavior remain unverified.
 - No customer workload or customer data was created or changed.
+
+## Follow-up work
+
+- Push the ticket-convention correction and obtain passing final-head CI.
+- Merge through the PR after review and checks pass.
+- Wait for merged-main CI, then run the same-commit hosted canary and one new
+  protected control-plane plan. Review the exact plan before using the protected
+  apply workflow.
+- After the control-plane release, authenticate the CLI, onboard the disposable
+  customer, and continue from proposal generation. Customer plan, approval,
+  apply, health, and lifecycle behavior remain unverified.
