@@ -68,6 +68,10 @@ the policy itself.
   `51403792452`; this is the evidence motivating the fix.
 - Candidate implementation and regression coverage are committed; GitHub CI is
   pending.
+- Initial PR event run `51406193859` skipped all eight jobs because the branch
+  update was emitted while the PR was still a draft. No candidate validation
+  ran in that attempt. The PR is now ready; the next branch update will trigger
+  the required full check run.
 - No local test suite was run, following the active Nova hosted-acceptance
   preference.
 
