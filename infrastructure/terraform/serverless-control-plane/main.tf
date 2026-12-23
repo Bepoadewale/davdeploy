@@ -255,6 +255,9 @@ resource "aws_iam_role_policy" "api" {
         Action   = ["s3:GetObject"]
         Resource = ["arn:aws:s3:::${var.customer_execution_state_bucket}/davdeploy/customer/*"]
       },
+      ],
+      # Keep this gated list as a separate concat argument. Nesting it in the
+      # base list produces a nested Statement array rather than a statement.
       var.enable_nova_plan_only_runner ? [{
         # The Nova planner reads only immutable Lambda ZIP versions produced by
         # the customer artifact builder; ordinary execution results keep their
@@ -263,27 +266,28 @@ resource "aws_iam_role_policy" "api" {
         Action   = ["s3:GetObjectVersion"]
         Resource = "arn:${data.aws_partition.current.partition}:s3:::${var.customer_execution_state_bucket}/davdeploy/customer/*/projects/*/artifacts/*/*/lambda.zip"
       }] : [],
-      {
-        # Customer runner results are encrypted. The control-plane worker needs
-        # decrypt-only access to verify the immutable result artifact; it never
-        # writes customer execution artifacts.
-        Effect   = "Allow"
-        Action   = ["kms:Decrypt"]
-        Resource = var.customer_execution_kms_key_arns
-      },
-      {
-        Effect   = "Allow"
-        Action   = ["secretsmanager:CreateSecret", "secretsmanager:DescribeSecret", "secretsmanager:GetSecretValue", "secretsmanager:PutSecretValue"]
-        Resource = ["arn:aws:secretsmanager:${var.region}:${data.aws_caller_identity.current.account_id}:secret:davdeploy/customer-connections/*"]
-      },
-      {
-        Effect = "Allow"
-        Action = ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"]
-        Resource = [
-          "arn:aws:bedrock:*::foundation-model/amazon.nova-2-lite-v1:0",
-          "arn:aws:bedrock:${var.region}:${data.aws_caller_identity.current.account_id}:inference-profile/${var.nova_model_id}"
-        ]
-      }
+      [
+        {
+          # Customer runner results are encrypted. The control-plane worker needs
+          # decrypt-only access to verify the immutable result artifact; it never
+          # writes customer execution artifacts.
+          Effect   = "Allow"
+          Action   = ["kms:Decrypt"]
+          Resource = var.customer_execution_kms_key_arns
+        },
+        {
+          Effect   = "Allow"
+          Action   = ["secretsmanager:CreateSecret", "secretsmanager:DescribeSecret", "secretsmanager:GetSecretValue", "secretsmanager:PutSecretValue"]
+          Resource = ["arn:aws:secretsmanager:${var.region}:${data.aws_caller_identity.current.account_id}:secret:davdeploy/customer-connections/*"]
+        },
+        {
+          Effect = "Allow"
+          Action = ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"]
+          Resource = [
+            "arn:aws:bedrock:*::foundation-model/amazon.nova-2-lite-v1:0",
+            "arn:aws:bedrock:${var.region}:${data.aws_caller_identity.current.account_id}:inference-profile/${var.nova_model_id}"
+          ]
+        }
       ],
       var.enable_nova_plan_role_verification ? [{
         # The API may verify only customer roles with the plan-only name prefix.
