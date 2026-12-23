@@ -23,12 +23,12 @@ Increase the threshold to 50 while retaining the existing notification action.
 
 - [x] Raise only the unauthorized-response threshold from 10 to 50 in five minutes.
 - [x] Keep the existing notification action and other alarms unchanged in the configuration.
-- [ ] Validate the change locally and through required CI; record commands and results.
+- [x] Validate the change locally and through required CI; record commands and results.
 - [ ] Review a saved production plan before any deployment; do not apply destructive or unrelated changes.
 
 ## Acceptance status
 
-The configuration change and focused local validation are complete. CI and deployment are pending.
+The configuration change, focused local validation, and GitHub CI are complete. Production planning and deployment are pending.
 
 ## Tests / validation performed
 
@@ -36,7 +36,8 @@ The configuration change and focused local validation are complete. CI and deplo
 - `/Users/adewale/Projects/davdeploy/.venv/bin/python -m pytest -q tests/test_serverless_runtime.py -k 'serverless_stack_manages_logs_and_actionable_alarms or serverless_stack_limits_sensitive_routes_before_application_work'`: 2 passed.
 - `git diff --check`: passed.
 - CI run 51444134283: documentation check failed because the initial ticket omitted required headings; corrected here. Other jobs are not yet complete.
-- Required GitHub CI and production verification: pending. No customer workload test is planned.
+- CI run 51444544794: all eight required checks passed, including policy, Terraform security, and local end-to-end integration.
+- Production plan and verification: pending. No customer workload test is planned.
 
 ## Evidence files produced
 
