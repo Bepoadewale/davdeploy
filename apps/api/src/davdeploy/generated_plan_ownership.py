@@ -32,7 +32,15 @@ RESOURCE_TYPES_WITH_UNPROVEN_CHILD_OWNERSHIP = frozenset(
         "aws_spot_fleet_request",
     }
 )
-UNTAGGABLE_RESOURCE_TYPES_WITH_STATE_OWNERSHIP = frozenset({"aws_apigatewayv2_route"})
+_S3_STATE_OWNED_CHILDREN = frozenset({
+    "aws_s3_bucket_ownership_controls", "aws_s3_bucket_policy",
+    "aws_s3_bucket_public_access_block", "aws_s3_bucket_server_side_encryption_configuration",
+    "aws_s3_bucket_versioning",
+})
+UNTAGGABLE_RESOURCE_TYPES_WITH_STATE_OWNERSHIP = frozenset({
+    "aws_apigatewayv2_route", "aws_apigatewayv2_integration", "aws_iam_role_policy",
+    "aws_lambda_permission", *_S3_STATE_OWNED_CHILDREN,
+})
 
 
 @dataclass(frozen=True)
@@ -109,6 +117,103 @@ class UntaggedResourceOwnershipRecord:
     resource_type: str
 
 
+def _lambda_log_group_ownership_is_explicit(resources: dict[str, Any], instances: Any) -> bool:
+    """Allow only unpublished functions with one same-plan, explicitly owned log group."""
+    groups = resources.get("aws_cloudwatch_log_group")
+    if not isinstance(instances, dict) or not instances or not isinstance(groups, dict):
+        return False
+    for function in instances.values():
+        if not isinstance(function, dict):
+            return False
+        name = function.get("function_name")
+        if (not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", name)
+                or function.get("publish") is not False):
+            return False
+        if any(function.get(key) not in (None, [], {}) for key in (
+            "vpc_config", "layers", "file_system_config", "dead_letter_config", "tracing_config",
+            "snap_start", "code_signing_config_arn", "image_uri",
+        )):
+            return False
+        logging = function.get("logging_config")
+        expected_name = f"/aws/lambda/{name}"
+        if logging != [{"log_format": "Text", "log_group": expected_name}]:
+            return False
+        matches = [key for key, group in groups.items()
+                   if isinstance(key, str) and isinstance(group, dict) and group.get("name") == expected_name]
+        dependencies = function.get("depends_on")
+        if (len(matches) != 1 or not isinstance(dependencies, list)
+                or f"aws_cloudwatch_log_group.{matches[0]}" not in dependencies):
+            return False
+    return True
+
+
+def _same_plan_reference(resources: dict[str, Any], value: Any, resource_type: str, output: str,
+                         suffix: str = "") -> bool:
+    if not isinstance(value, str):
+        return False
+    pattern = r"\$\{" + re.escape(resource_type) + r"\.([a-z][a-z0-9_]{0,62})\." + re.escape(output) + r"\}" + re.escape(suffix)
+    match = re.fullmatch(pattern, value)
+    targets = resources.get(resource_type)
+    return bool(match and isinstance(targets, dict) and isinstance(targets.get(match.group(1)), dict))
+
+
+def _same_plan_named_parent(resources: dict[str, Any], arguments: dict[str, Any], kind: str,
+                            field: str, name_field: str) -> bool:
+    name, dependencies, targets = arguments.get(field), arguments.get("depends_on"), resources.get(kind)
+    if not isinstance(name, str) or not isinstance(dependencies, list) or not isinstance(targets, dict):
+        return False
+    matches = [
+        address
+        for address, target in targets.items()
+        if isinstance(address, str)
+        and isinstance(target, dict)
+        and (
+            target.get(name_field) == name
+            or name == f"${{{kind}.{address}.{name_field}}}"
+        )
+    ]
+    return len(matches) == 1 and f"{kind}.{matches[0]}" in dependencies
+
+
+def _untagged_relationship_is_bound(resources: dict[str, Any], kind: str, arguments: dict[str, Any]) -> bool:
+    if kind == "aws_apigatewayv2_route":
+        return True  # Existing state-owned route contract.
+    if kind in _S3_STATE_OWNED_CHILDREN:
+        return _same_plan_reference(resources, arguments.get("bucket"), "aws_s3_bucket", "id")
+    if kind == "aws_iam_role_policy":
+        return _same_plan_named_parent(resources, arguments, "aws_iam_role", "role", "name")
+    if kind == "aws_apigatewayv2_integration":
+        return (_same_plan_reference(resources, arguments.get("api_id"), "aws_apigatewayv2_api", "id")
+                and _same_plan_reference(resources, arguments.get("integration_uri"), "aws_lambda_function", "invoke_arn"))
+    if kind == "aws_lambda_permission":
+        return (arguments.get("principal") == "apigateway.amazonaws.com"
+                and arguments.get("action") == "lambda:InvokeFunction"
+                and _same_plan_named_parent(resources, arguments, "aws_lambda_function", "function_name", "function_name")
+                and _same_plan_reference(resources, arguments.get("source_arn"), "aws_apigatewayv2_api", "execution_arn", "/*/*"))
+    return False
+
+
+def _has_unproven_child_ownership(kind: str, resources: dict[str, Any], instances: Any) -> bool:
+    return (kind in RESOURCE_TYPES_WITH_UNPROVEN_CHILD_OWNERSHIP and not (
+        kind == "aws_lambda_function" and _lambda_log_group_ownership_is_explicit(resources, instances)
+    ))
+
+
+def _validate_untagged_state(resource_type: str, remote_state_id: str | None,
+                             state_scope: str | None, expected_scope: str | None) -> None:
+    if remote_state_id is None or state_scope is None or state_scope != expected_scope:
+        raise PlanOwnershipError(
+            f"AWS resource type {resource_type} has no safely writable ownership tags or verified remote state"
+        )
+    try:
+        if str(UUID(remote_state_id)) != remote_state_id.lower():
+            raise ValueError
+    except (AttributeError, TypeError, ValueError):
+        raise PlanOwnershipError("trusted remote-state identity is invalid") from None
+    if not re.fullmatch(r"[a-f0-9]{64}", state_scope):
+        raise PlanOwnershipError("trusted remote-state scope is invalid")
+
+
 def inject_trusted_ownership_tags(
     configuration: dict[str, Any],
     provider_schema_document: dict[str, Any],
@@ -142,7 +247,7 @@ def inject_trusted_ownership_tags(
     for resource_type, instances in resources.items():
         if not isinstance(resource_type, str) or not resource_type.startswith("aws_"):
             continue
-        if resource_type in RESOURCE_TYPES_WITH_UNPROVEN_CHILD_OWNERSHIP:
+        if _has_unproven_child_ownership(resource_type, resources, instances):
             raise PlanOwnershipError(
                 f"AWS resource type {resource_type} has child resources without verified ownership tags"
             )
@@ -165,26 +270,15 @@ def inject_trusted_ownership_tags(
                 raise PlanOwnershipError(
                     f"AWS resource type {resource_type} has no supported ownership mechanism"
                 )
-            if (
-                remote_state_id is None
-                or remote_state_scope_sha256 is None
-                or remote_state_scope_sha256 != expected_remote_state_scope_sha256
-            ):
-                raise PlanOwnershipError(
-                    f"AWS resource type {resource_type} has no safely writable ownership tags or verified remote state"
-                )
-            try:
-                if str(UUID(remote_state_id)) != remote_state_id.lower():
-                    raise ValueError
-            except (AttributeError, TypeError, ValueError):
-                raise PlanOwnershipError("trusted remote-state identity is invalid") from None
-            if not re.fullmatch(r"[a-f0-9]{64}", remote_state_scope_sha256):
-                raise PlanOwnershipError("trusted remote-state scope is invalid")
+            _validate_untagged_state(resource_type, remote_state_id, remote_state_scope_sha256,
+                                     expected_remote_state_scope_sha256)
             for instance_name, arguments in instances.items():
                 if not isinstance(instance_name, str) or not isinstance(arguments, dict):
                     raise PlanOwnershipError("generated AWS resource configuration is malformed")
                 if "tags" in arguments:
                     raise PlanOwnershipError("proposal supplied tags for an untaggable AWS resource")
+                if not _untagged_relationship_is_bound(resources, resource_type, arguments):
+                    raise PlanOwnershipError("untaggable resource is not bound to its exact planned parent")
                 untaggable.append(
                     UntaggedResourceOwnershipRecord(
                         address=f"{resource_type}.{instance_name}",

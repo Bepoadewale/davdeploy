@@ -48,6 +48,11 @@ from davdeploy.nova_plan_credentials import (
     NovaPlanCredentialError,
     request_nova_plan_credentials,
 )
+from davdeploy.nova_source_artifact import (
+    ArtifactBuildBinding,
+    read_staged_source_artifact,
+    source_artifact_document_parts,
+)
 from davdeploy.nova_terraform_state_client import (
     TerraformHTTPBackend,
     TerraformStateBootstrapError,
@@ -110,6 +115,11 @@ _SAFE_FAILURE_MESSAGE_CODES = {
     "the exact staged input failed its immutable digest check": "STAGED_INPUT_UNAVAILABLE",
     "CodeBuild artifact object name is invalid": "STAGED_INPUT_UNAVAILABLE",
     "bounded build-input polling configuration is invalid": "STAGED_INPUT_UNAVAILABLE",
+    "verified Lambda source artifact evidence is missing": "SOURCE_ARTIFACT_UNAVAILABLE",
+    "verified source artifact binding is invalid": "SOURCE_ARTIFACT_UNAVAILABLE",
+    "source artifact does not match the approved tenant revision": "SOURCE_ARTIFACT_UNAVAILABLE",
+    "source artifact was supplied without a Lambda resource": "SOURCE_ARTIFACT_UNAVAILABLE",
+    "the staged Lambda source artifact could not be verified": "SOURCE_ARTIFACT_UNAVAILABLE",
     "saved plan output is unavailable": "SAVED_PLAN_ARTIFACT_UNAVAILABLE",
     "saved plan output is outside its size limit": "SAVED_PLAN_ARTIFACT_UNAVAILABLE",
     "saved plan output failed integrity verification": "SAVED_PLAN_ARTIFACT_UNAVAILABLE",
@@ -137,6 +147,36 @@ def _safe_runner_failure_code(error: Exception) -> str:
     if isinstance(error, NovaPlanBuildError):
         return _SAFE_FAILURE_MESSAGE_CODES.get(str(error), "RUNNER_VALIDATION_FAILED")
     return "RUNNER_UNEXPECTED_FAILURE"
+
+
+def _read_staged_source_artifact_if_bound(
+    s3: Any,
+    binding: dict[str, Any],
+    *,
+    bucket: str,
+    bucket_owner: str,
+    kms_key_arn: str,
+    run_id: str,
+    build_arn: str,
+) -> Any | None:
+    if binding.get("source_artifact_binding") is None:
+        return None
+    try:
+        return read_staged_source_artifact(
+            s3,
+            binding["source_artifact_binding"],
+            binding["source_artifact_receipt"],
+            binding["staged_source_artifact"],
+            expected_bucket=bucket,
+            expected_bucket_owner=bucket_owner,
+            expected_kms_key_arn=kms_key_arn,
+            run_id=run_id,
+            build_arn=build_arn,
+        )
+    except (BotoCoreError, ClientError, OSError, TypeError, ValueError):
+        raise NovaPlanBuildError(
+            "the staged Lambda source artifact could not be verified"
+        ) from None
 
 
 def run_nova_plan_build(
@@ -184,7 +224,18 @@ def run_nova_plan_build(
         poll_interval_seconds=input_poll_interval_seconds,
         sleeper=sleeper,
     )
-    binding = _validate_input_document(input_document, run_id, project_name, build_arn)
+    binding = _validate_input_document(
+        input_document, run_id, project_name, build_arn, environment=env
+    )
+    source_artifact = _read_staged_source_artifact_if_bound(
+        s3,
+        binding,
+        bucket=bucket,
+        bucket_owner=bucket_owner,
+        kms_key_arn=kms_key_arn,
+        run_id=run_id,
+        build_arn=build_arn,
+    )
 
     try:
         access_policy = build_nova_plan_access_policy(
@@ -306,6 +357,7 @@ def run_nova_plan_build(
             remote_state=remote_state,
             plan_access_policy_version=access_policy.version,
             plan_access_policy_sha256=access_policy.sha256,
+            lambda_source_artifact=source_artifact,
         )
     except (TerraformPlanExecutionError, OSError, TypeError, ValueError):
         raise NovaPlanBuildError("the fixed Terraform plan pipeline rejected this request") from None
@@ -556,8 +608,65 @@ def _read_exact_input(
     return document, version_id, digest
 
 
+def _validate_source_artifact_input(
+    document: dict[str, Any],
+    proposal: GeneratedDeploymentProposal,
+    revision: dict[str, Any],
+    *,
+    organization_id: str,
+    project_id: str,
+    connection_id: str,
+    revision_id: str,
+    revision_sha256: str,
+    environment: dict[str, str] | None,
+) -> tuple[ArtifactBuildBinding | None, dict[str, Any] | None]:
+    source_document = document.get("source_artifact")
+    has_lambda = any(
+        resource.resource_type == "aws_lambda_function" for resource in proposal.resources
+    )
+    if not has_lambda:
+        if "source_artifact" in document or "staged_source_artifact" in document:
+            raise NovaPlanBuildError("source artifact was supplied without a Lambda resource")
+        return None, None
+    source_parts = source_artifact_document_parts(source_document)
+    staged_object = document.get("staged_source_artifact")
+    if source_parts is None or not isinstance(staged_object, dict):
+        raise NovaPlanBuildError("verified Lambda source artifact evidence is missing")
+    binding_document, _receipt = source_parts
+    try:
+        binding = ArtifactBuildBinding(**binding_document)
+    except (TypeError, ValueError):
+        raise NovaPlanBuildError("verified source artifact binding is invalid") from None
+    application = revision.get("application_analysis")
+    repository = application.get("repository") if isinstance(application, dict) else None
+    trusted_environment = os.environ if environment is None else environment
+    source_bucket = _required_bucket(
+        trusted_environment.get("DAVDEPLOY_CUSTOMER_EXECUTION_STATE_BUCKET")
+    )
+    source_bucket_owner = _required_account_id(
+        trusted_environment.get("DAVDEPLOY_NOVA_PLAN_BUCKET_OWNER")
+    )
+    if not all((
+        binding.organization_id == organization_id,
+        binding.project_id == project_id,
+        binding.connection_id == connection_id,
+        binding.revision_id == revision_id,
+        binding.revision_sha256 == revision_sha256,
+        binding.bucket == source_bucket,
+        binding.bucket_owner == source_bucket_owner,
+        binding.repository == repository,
+    )):
+        raise NovaPlanBuildError("source artifact does not match the approved tenant revision")
+    return binding, staged_object
+
+
 def _validate_input_document(
-    document: dict[str, Any], run_id: str, project_name: str, build_arn: str
+    document: dict[str, Any],
+    run_id: str,
+    project_name: str,
+    build_arn: str,
+    *,
+    environment: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     expected_fields = {
         "contract",
@@ -598,8 +707,12 @@ def _validate_input_document(
         canonical_control_plane_run_id = str(uuid.UUID(control_plane_run_id))
     except (AttributeError, TypeError, ValueError):
         raise NovaPlanBuildError("durable control-plane request ID is invalid") from None
+    has_source_artifact = "source_artifact" in document
+    expected_root_fields = expected_fields | expected_request_fields | (
+        {"source_artifact", "staged_source_artifact"} if has_source_artifact else set()
+    )
     if (
-        set(document) != expected_fields | expected_request_fields
+        set(document) != expected_root_fields
         or document.get("contract") != INPUT_CONTRACT
         or document.get("run_id") != run_id
         or canonical_control_plane_run_id != control_plane_run_id
@@ -662,6 +775,18 @@ def _validate_input_document(
         or revision.get("source_deployment_plan_id") != source_plan_id
     ):
         raise NovaPlanBuildError("customer account or region does not match the revision")
+    source_artifact_document = document.get("source_artifact")
+    source_artifact_binding, staged_source_artifact = _validate_source_artifact_input(
+        document,
+        proposal,
+        revision,
+        organization_id=organization_id,
+        project_id=project_id,
+        connection_id=connection_id,
+        revision_id=revision_id,
+        revision_sha256=revision_sha256,
+        environment=environment,
+    )
     try:
         pricing_context = TrustedPlanPricingContext.from_persisted_revision(
             revision, expected_sha256=revision_sha256
@@ -711,6 +836,9 @@ def _validate_input_document(
         "proposal_sha256": document["proposal_sha256"],
         "context_sha256": proposal.context_digest,
         "ownership_scope": ownership_scope,
+        "source_artifact_binding": source_artifact_binding,
+        "source_artifact_receipt": source_artifact_document["receipt"] if source_artifact_document else None,
+        "staged_source_artifact": staged_source_artifact,
     }
 
 

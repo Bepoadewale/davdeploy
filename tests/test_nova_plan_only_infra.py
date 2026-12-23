@@ -233,6 +233,10 @@ def test_nova_plan_only_service_role_is_scoped_to_plan_request_artifacts_and_log
     assert '"sts:AssumeRole"' not in policy
     assert 'role/davdeployPlan-*' not in policy
 
+    api_policy = resource_block(MAIN, "aws_iam_role_policy", "api")
+    assert 'Action   = ["s3:GetObjectVersion"]' in api_policy
+    assert "customer_execution_state_bucket}/davdeploy/customer/*/projects/*/artifacts/*/*/lambda.zip" in api_policy
+
     credential_policy = resource_block(
         MAIN, "aws_iam_role_policy", "nova_plan_credentials_bootstrap"
     )
@@ -346,6 +350,13 @@ def test_api_artifact_permissions_and_completion_events_are_exactly_scoped() -> 
     assert "nova_plan_only_input_key" in api_artifacts
     assert "nova_plan_only_build_result_key" in api_artifacts
     assert '"kms:EncryptionContext:aws:s3:arn"' in api_artifacts
+    assert "nova_plan_only_scoped_source_artifact_key" in api_artifacts
+    assert re.search(
+        r'Action\s*=\s*\["s3:PutObject"\]\s*Resource\s*=\s*'
+        r'"arn:\$\{data\.aws_partition\.current\.partition\}:s3:::\$\{var\.nova_plan_artifact_bucket\}/'
+        r'\$\{local\.nova_plan_only_scoped_source_artifact_key\}"',
+        api_artifacts,
+    )
     assert re.search(
         r'Action\s*=\s*\["s3:GetObject",\s*"s3:GetObjectVersion"\]\s*Resource\s*=\s*'
         r'"arn:\$\{data\.aws_partition\.current\.partition\}:s3:::'
@@ -396,7 +407,7 @@ def test_plan_only_object_keys_require_object_level_sse_kms_context() -> None:
     )
     dispatcher = (ROOT / "apps/api/src/davdeploy/nova_plan_dispatch.py").read_text()
     codebuild_runner = (ROOT / "apps/api/src/davdeploy/nova_plan_codebuild.py").read_text()
-    assert dispatcher.count("BucketKeyEnabled=True") == 1
+    assert dispatcher.count("BucketKeyEnabled=True") == 2
     assert codebuild_runner.count("BucketKeyEnabled=True") == 3
 
 

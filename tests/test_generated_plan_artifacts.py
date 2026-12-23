@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import hashlib
 import os
 import uuid
@@ -462,6 +463,7 @@ def test_canonical_manifest_digest_is_stable_and_binds_artifact_and_policy():
     assert manifest["toolchain"]["provider_schema_format_version"] == "1.0"
     assert manifest["toolchain"]["provider_schema_sha256"] == "8" * 64
     assert manifest["execution_workspace"]["sha256"] == "c" * 64
+    assert "source_artifact" not in manifest
     for invalid_schema_evidence in (
         {"provider_schema_format_version": "2.0", "provider_schema_sha256": "8" * 64},
         {"provider_schema_format_version": "1.0", "provider_schema_sha256": "invalid"},
@@ -588,6 +590,101 @@ def test_canonical_manifest_digest_is_stable_and_binds_artifact_and_policy():
             plan=route_plan,
             proposal=proposal,
             policy_digest=evidence_digest,
+            created_at="2026-11-04T00:00:00Z",
+        )
+
+
+def test_lambda_manifest_commits_verified_source_build_and_revision():
+    stored = StoredPlanObject(BUCKET, "plans/nova-generated/opaque.tfplan", "v42", 12, "a" * 64)
+    stored_workspace = StoredPlanObject(
+        BUCKET, "plans/nova-generated/workspace.tar.gz", "workspace-v42", 24, "c" * 64
+    )
+    base = verification_proposal()
+    source_sha256 = "d" * 64
+    base_document = base.model_dump(mode="json")
+    source_proposal = GeneratedDeploymentProposal.model_validate(
+        base_document
+        | {
+            "health_assertions": [],
+            "resources": [
+                *base_document["resources"],
+                {
+                    "resource_id": "function",
+                    "resource_type": "aws_lambda_function",
+                    "name": "function",
+                    "arguments": {
+                        "filename": "customer-lambda.zip",
+                        "source_code_hash": base64.b64encode(bytes.fromhex(source_sha256)).decode(),
+                    },
+                    "rationale": "Runs the source revision selected for this workload.",
+                }
+            ]
+        }
+    )
+    source_artifact = {
+        "build_run_id": "source-build-1",
+        "repository": "https://github.com/example/customer",
+        "source_commit": "a" * 40,
+        "revision_id": "revision-1",
+        "revision_sha256": "e" * 64,
+        "artifact_sha256": source_sha256,
+        "artifact_size_bytes": 512,
+    }
+    plan = GeneratedTerraformPlan(
+        summary=TerraformPlanSummary(
+            format_version="1.2", applyable=True, errored=False, resource_changes=(),
+            create_count=1, update_count=0, delete_count=0, replacement_count=0,
+            read_count=0, no_op_count=0, drift_count=0, contains_sensitive_changes=False,
+        ),
+        policy=GeneratedPlanPolicyResult(
+            PlanPolicyVerdict.ELIGIBLE_FOR_HUMAN_REVIEW, "policy-v1", ()
+        ),
+        target_account_id=OWNER,
+        region="us-east-1",
+        terraform_version="1.14.7",
+        aws_provider_version="5.100.0",
+        provider_lockfile_sha256="b" * 64,
+        provider_schema_format_version="1.0",
+        provider_schema_sha256="8" * 64,
+        proposal_sha256=canonical_json_digest(source_proposal.model_dump(mode="json")),
+        context_sha256=source_proposal.context_digest,
+        configuration_sha256="d" * 64,
+        ownership_scope_sha256="f" * 64,
+        ownership_plan_id_sha256="9" * 64,
+        saved_plan_sha256="a" * 64,
+        saved_plan_path="/private/path/not-in-manifest",
+        workspace_bundle_sha256="c" * 64,
+        workspace_bundle_path="/private/workspace.tar.gz",
+        source_artifact=source_artifact,
+    )
+    _policy_document, policy_digest = policy_evidence(plan.policy)
+    manifest = generated_plan_manifest(
+        organization_id="org-1",
+        project_id="project-1",
+        revision_id="revision-1",
+        revision_sha256="e" * 64,
+        stored_object=stored,
+        workspace_object=stored_workspace,
+        plan=plan,
+        proposal=source_proposal,
+        policy_digest=policy_digest,
+        created_at="2026-11-04T00:00:00Z",
+    )
+
+    assert manifest["manifest_version"] == 23
+    assert manifest["source_artifact"] == source_artifact
+
+    with pytest.raises(GeneratedPlanArtifactError, match="source provenance"):
+        generated_plan_manifest(
+            organization_id="org-1",
+            project_id="project-1",
+            revision_id="revision-1",
+            revision_sha256="f" * 64,
+            stored_object=stored,
+            workspace_object=stored_workspace,
+            plan=plan,
+            proposal=source_proposal,
+            policy_digest=policy_digest,
             created_at="2026-11-04T00:00:00Z",
         )
 

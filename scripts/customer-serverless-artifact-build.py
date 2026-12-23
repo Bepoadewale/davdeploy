@@ -179,6 +179,17 @@ def package_source(source: Path, output: Path) -> tuple[str, int, int, tuple[str
     )
 
 
+def immutable_artifact_version(metadata: dict[str, object], expected_sha256: str) -> str:
+    if metadata.get("encryption") not in {"AES256", "aws:kms", "aws:kms:dsse"}:
+        raise ValueError("Lambda source artifact is not encrypted at rest")
+    if metadata.get("sha256") != expected_sha256:
+        raise ValueError("Uploaded Lambda source artifact digest metadata does not match")
+    version_id = metadata.get("version_id")
+    if not isinstance(version_id, str) or not version_id or version_id == "null":
+        raise ValueError("Lambda source artifact must have an immutable S3 object version")
+    return version_id
+
+
 def run(environment: dict[str, str] | None = None) -> dict[str, object]:
     env = dict(os.environ if environment is None else environment)
     context = validate_environment(env)
@@ -277,7 +288,7 @@ def run(environment: dict[str, str] | None = None) -> dict[str, object]:
                 "--region",
                 context["region"],
                 "--query",
-                "{encryption:ServerSideEncryption,sha256:Metadata.sha256}",
+                "{encryption:ServerSideEncryption,sha256:Metadata.sha256,version_id:VersionId}",
                 "--output",
                 "json",
             ],
@@ -287,13 +298,11 @@ def run(environment: dict[str, str] | None = None) -> dict[str, object]:
             timeout=30,
         )
         verified_metadata = json.loads(object_metadata.stdout)
-        if verified_metadata.get("encryption") not in {"AES256", "aws:kms", "aws:kms:dsse"}:
-            raise ValueError("Lambda source artifact is not encrypted at rest")
-        if verified_metadata.get("sha256") != digest:
-            raise ValueError("Uploaded Lambda source artifact digest metadata does not match")
+        version_id = immutable_artifact_version(verified_metadata, digest)
         detail = {
             "artifact_s3_uri": context["artifact_uri"],
             "artifact_sha256": digest,
+            "artifact_version_id": version_id,
             "artifact_size_bytes": archive_size,
             "source_size_bytes": source_size,
             "source_repository": context["repository"],

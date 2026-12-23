@@ -14,6 +14,7 @@ from typing import Any
 
 from davdeploy.generated_deployment_contract import (
     GeneratedDeploymentProposal,
+    GeneratedResource,
     terraform_resource_blocks,
 )
 from davdeploy.generated_plan_inspection import (
@@ -594,7 +595,7 @@ def _evaluate(
     _check_resource_ownership(
         document, resources, ownership_scope, findings, untagged_resource_ownership
     )
-    _check_policy_critical_unknowns(document, findings, proposal)
+    _check_policy_critical_unknowns(document, findings, proposal, trusted_configuration)
     _check_s3(document, resources, expected_region, findings, expected_account_id)
     _check_cloudfront_viewer_tls(resources, findings)
     _check_cloudfront_origin_tls(resources, findings)
@@ -633,7 +634,7 @@ def _evaluate(
     _check_api_gateway_routes(document, resources, proposal, findings)
     _check_iam(resources, findings, expected_account_id, expected_region, proposal, document)
     _check_network(resources, findings)
-    _check_databases(resources, findings)
+    _check_databases(document, resources, findings)
     _check_dynamodb_table_safety(resources, findings)
     _check_dynamodb_recovery(resources, findings)
     _check_kinesis_streams(resources, findings)
@@ -899,6 +900,7 @@ def _check_policy_critical_unknowns(
     document: dict[str, Any],
     findings: list[PlanPolicyFinding],
     proposal: GeneratedDeploymentProposal,
+    trusted_configuration: dict[str, Any] | None = None,
 ) -> None:
     changes = document.get("resource_changes", [])
     if not isinstance(changes, list):
@@ -923,9 +925,9 @@ def _check_policy_critical_unknowns(
                 "DavDeploy could not verify safety-critical values in this plan.",
             )
             continue
-        allowed_lambda_unknowns = _rds_managed_secret_lambda_unknown_paths(
-            proposal, document
-        ).get(address, frozenset()) if kind == "aws_lambda_function" else frozenset()
+        allowed_lambda_unknowns = _allowed_policy_unknown_paths(
+            kind, address, change, proposal, document, trusted_configuration
+        )
         unknown_paths = _true_unknown_paths(after_unknown)
         if any(
             _path_contains_unknown(after_unknown, path)
@@ -949,6 +951,136 @@ def _check_policy_critical_unknowns(
                 address,
                 "A safety-critical infrastructure setting is unknown in this plan, so it cannot be approved yet.",
             )
+
+
+def _allowed_policy_unknown_paths(
+    kind: Any, address: Any, change: dict[str, Any], proposal: GeneratedDeploymentProposal,
+    document: dict[str, Any], trusted_configuration: dict[str, Any] | None,
+) -> frozenset[tuple[str | int, ...]]:
+    if kind == "aws_lambda_function":
+        return _rds_managed_secret_lambda_unknown_paths(proposal, document).get(address, frozenset())
+    if kind == "aws_lambda_permission" and _owned_api_permission_source_proven(
+        address, change, proposal, document, trusted_configuration
+    ):
+        return frozenset({("source_arn",)})
+    return frozenset()
+
+
+def _owned_api_permission_source_proven(
+    address: Any, change: dict[str, Any], proposal: GeneratedDeploymentProposal,
+    document: dict[str, Any], configuration: dict[str, Any] | None,
+) -> bool:
+    """Prove the sole unknown source is the exact owned API execution ARN."""
+    pair = _owned_api_permission_pair(address, proposal)
+    if pair is None or not isinstance(configuration, dict):
+        return False
+    permission, api = pair
+    function_binding = _owned_api_permission_function_binding(permission, proposal)
+    if function_binding is None:
+        return False
+    function_resource_name, function_name, function_reference = function_binding
+    api_address = f"aws_apigatewayv2_api.{api.name}"
+    resource_blocks = configuration.get("resource")
+    permissions_config = resource_blocks.get("aws_lambda_permission") if isinstance(resource_blocks, dict) else None
+    apis_config = resource_blocks.get("aws_apigatewayv2_api") if isinstance(resource_blocks, dict) else None
+    functions_config = resource_blocks.get("aws_lambda_function") if isinstance(resource_blocks, dict) else None
+    block = permissions_config.get(permission.name) if isinstance(permissions_config, dict) else None
+    function_block = functions_config.get(function_resource_name) if isinstance(functions_config, dict) else None
+    after = change.get("after")
+    expected = "${" + api_address + ".execution_arn}/*/*"
+    if (not isinstance(apis_config, dict) or api.name not in apis_config
+            or not _owned_api_permission_configuration_matches(
+                block, after, function_block, expected, function_reference, function_name
+            )):
+        return False
+    configured_resources = _configured_resources(document)
+    configured = configured_resources.get(address)
+    if api_address not in configured_resources:
+        return False
+    expressions = configured.get("expressions") if isinstance(configured, dict) else None
+    source_expression = expressions.get("source_arn") if isinstance(expressions, dict) else None
+    return set(_expression_references(source_expression)) == _expected_reference_traversal(
+        api_address, "execution_arn"
+    )
+
+
+def _owned_api_permission_configuration_matches(
+    block: Any, after: Any, function_block: Any, expected_source_arn: str,
+    expected_function_reference: str, expected_function_name: str,
+) -> bool:
+    return (
+        isinstance(block, dict) and isinstance(after, dict) and isinstance(function_block, dict)
+        and function_block.get("function_name") == expected_function_name
+        and block.get("source_arn") == expected_source_arn
+        and block.get("principal") == "apigateway.amazonaws.com"
+        and block.get("action") == "lambda:InvokeFunction"
+        and isinstance(block.get("function_name"), str) and bool(block["function_name"])
+        and block.get("function_name") == expected_function_reference
+        and after.get("function_name") == expected_function_name
+        and all(after.get(key) == block.get(key) for key in ("principal", "action"))
+    )
+
+
+def _owned_api_permission_function_binding(
+    permission: GeneratedResource, proposal: GeneratedDeploymentProposal,
+) -> tuple[str, str, str] | None:
+    reference = permission.arguments.get("function_name")
+    if (
+        not isinstance(reference, dict)
+        or set(reference) != {"kind", "resource_id", "output_name", "value_type"}
+        or reference.get("kind") != "resource_reference"
+        or reference.get("output_name") != "function_name"
+        or reference.get("value_type") != "resource_name"
+    ):
+        return None
+    functions = [
+        resource for resource in proposal.resources
+        if resource.resource_id == reference.get("resource_id")
+        and resource.resource_type == "aws_lambda_function"
+    ]
+    if len(functions) != 1:
+        return None
+    function = functions[0]
+    declared_outputs = {output.name: output.value_type for output in function.outputs}
+    literal_function_name = function.arguments.get("function_name")
+    if (
+        declared_outputs.get("function_name") != "resource_name"
+        or not isinstance(literal_function_name, str)
+        or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", literal_function_name)
+    ):
+        return None
+    return (
+        function.name,
+        literal_function_name,
+        f"${{aws_lambda_function.{function.name}.function_name}}",
+    )
+
+
+def _owned_api_permission_pair(
+    address: Any, proposal: GeneratedDeploymentProposal,
+) -> tuple[GeneratedResource, GeneratedResource] | None:
+    permissions = [
+        resource for resource in proposal.resources
+        if resource.resource_type == "aws_lambda_permission"
+        and address == f"aws_lambda_permission.{resource.name}"
+    ]
+    if len(permissions) != 1:
+        return None
+    permission = permissions[0]
+    source = permission.arguments.get("source_arn")
+    if (permission.arguments.get("principal") != "apigateway.amazonaws.com"
+            or permission.arguments.get("action") != "lambda:InvokeFunction"
+            or not isinstance(source, dict)
+            or source.get("kind") != "resource_reference"
+            or source.get("output_name") != "execution_arn"
+            or source.get("value_type") != "aws_arn"):
+        return None
+    targets = [resource for resource in proposal.resources
+               if resource.resource_id == source.get("resource_id")
+               and resource.resource_type == "aws_apigatewayv2_api"]
+    if len(targets) != 1:
+        return None
+    return permission, targets[0]
 
 
 def _valid_unknown_tree(tree: dict[str, Any]) -> bool:
@@ -2169,6 +2301,16 @@ def _check_vpc_topology(
     if not (planned_types | changed_types) & (supported_types | route_resource_types):
         return
 
+    if ("aws_rds_cluster" in planned_types
+            and not (planned_types | changed_types) & (route_resource_types | {
+                "aws_internet_gateway", "aws_route_table", "aws_route_table_association",
+                "aws_eip", "aws_nat_gateway", "aws_vpc_endpoint",
+                "aws_security_group_rule", "aws_vpc_security_group_ingress_rule",
+                "aws_vpc_security_group_egress_rule",
+            })):
+        _check_isolated_aurora_network(document, resources, findings, expected_region)
+        return
+
     by_type = {
         kind: [item for item in resources if item.get("type") == kind]
         for kind in supported_types | route_resource_types
@@ -2303,6 +2445,128 @@ def _check_vpc_topology(
         nat.get("address"),
         "This VPC includes a chargeable NAT gateway and outbound data transfer. Confirm the egress need and expected monthly cost.",
     )
+
+
+def _check_isolated_aurora_network(
+    document: dict[str, Any], resources: tuple[dict[str, Any], ...], findings: list[PlanPolicyFinding], region: str,
+) -> None:
+    """Permit only a new, isolated VPC dedicated to one private Aurora cluster."""
+    kinds = ("aws_vpc", "aws_subnet", "aws_security_group", "aws_db_subnet_group", "aws_rds_cluster")
+    grouped = {kind: [item for item in resources if item.get("type") == kind] for kind in kinds}
+    if any(len(grouped[kind]) != (2 if kind == "aws_subnet" else 1) for kind in kinds):
+        _deny(findings, "isolated_aurora_network_shape_invalid", None,
+              "An isolated Aurora network requires one VPC, two subnets, one security group, one subnet group and one cluster.")
+        return
+    vpc, subnets = grouped["aws_vpc"][0], grouped["aws_subnet"]
+    security, group, cluster = (grouped[kind][0] for kind in kinds[2:])
+    network_items = (vpc, *subnets, security, group, cluster)
+    if not all(_isolated_aurora_resource_is_new(document, item) for item in network_items):
+        _deny(findings, "isolated_aurora_network_not_new", None,
+              "The isolated Aurora network requires new, fully planned resources.")
+        return
+    if not _isolated_aurora_vpc_is_safe(document, vpc, subnets, security, region):
+        _deny(findings, "isolated_aurora_network_invalid", None,
+              "The Aurora VPC, private subnets or security group cannot be verified as isolated.")
+    if not _isolated_aurora_bindings_are_safe(document, subnets, security, group, cluster):
+        _deny(findings, "isolated_aurora_bindings_invalid", None,
+              "The database must use exactly the planned private subnets and isolated security group.")
+
+
+def _isolated_aurora_resource_is_new(document: dict[str, Any], resource: dict[str, Any]) -> bool:
+    changes = document.get("resource_changes")
+    if not isinstance(changes, list) or not isinstance(resource.get("address"), str):
+        return False
+    matches = [item for item in changes if isinstance(item, dict) and item.get("address") == resource["address"]]
+    change = matches[0].get("change") if len(matches) == 1 else None
+    return isinstance(change, dict) and change.get("actions") == ["create"]
+
+
+def _isolated_aurora_vpc_is_safe(
+    document: dict[str, Any], vpc: dict[str, Any], subnets: list[dict[str, Any]], security: dict[str, Any], region: str,
+) -> bool:
+    values, vpc_address = vpc.get("values"), vpc.get("address")
+    if not isinstance(values, dict) or not isinstance(vpc_address, str):
+        return False
+    try:
+        network = ipaddress.ip_network(values.get("cidr_block"), strict=True)
+    except (TypeError, ValueError):
+        return False
+    private_ranges = tuple(ipaddress.ip_network(cidr) for cidr in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
+    if not _isolated_vpc_settings_are_safe(values, network, private_ranges):
+        return False
+    security_values = security.get("values")
+    if (not isinstance(security_values, dict) or security_values.get("ingress") != []
+            or security_values.get("egress") != [] or not _isolated_security_rules_are_known(document, security)):
+        return False
+    if not all(_exact_config_reference(document, item, "vpc_id", {vpc_address}) for item in (*subnets, security)):
+        return False
+    return _isolated_aurora_subnets_are_safe(subnets, network, region)
+
+
+def _isolated_vpc_settings_are_safe(values: dict[str, Any], network: Any, private_ranges: tuple) -> bool:
+    return (isinstance(network, ipaddress.IPv4Network)
+            and any(network.subnet_of(cidr) for cidr in private_ranges)
+            and values.get("enable_dns_support") is True and values.get("enable_dns_hostnames") is True
+            and values.get("assign_generated_ipv6_cidr_block") is not True
+            and all(values.get(key) in (None, "") for key in ("ipv6_cidr_block", "ipv6_ipam_pool_id", "ipv6_netmask_length")))
+
+
+def _isolated_aurora_subnets_are_safe(subnets: list[dict[str, Any]], network: Any, region: str) -> bool:
+    networks = []
+    zones = []
+    for subnet in subnets:
+        values = subnet.get("values")
+        if not isinstance(values, dict):
+            return False
+        try:
+            cidr = ipaddress.ip_network(values.get("cidr_block"), strict=True)
+        except (TypeError, ValueError):
+            return False
+        zone = values.get("availability_zone")
+        if (not isinstance(cidr, ipaddress.IPv4Network) or not cidr.subnet_of(network)
+                or values.get("map_public_ip_on_launch") is not False
+                or values.get("assign_ipv6_address_on_creation") is True
+                or values.get("ipv6_cidr_block") not in (None, "")
+                or not isinstance(zone, str) or not re.fullmatch(re.escape(region) + r"[a-z]", zone)):
+            return False
+        networks.append(cidr)
+        zones.append(zone)
+    return len(set(zones)) == 2 and not networks[0].overlaps(networks[1])
+
+
+def _exact_config_reference(
+    document: dict[str, Any], item: dict[str, Any], field: str, target_addresses: set[str], output: str = "id",
+) -> bool:
+    configured = _configured_resources(document).get(item.get("address"))
+    expressions = configured.get("expressions") if isinstance(configured, dict) else None
+    expression = expressions.get(field) if isinstance(expressions, dict) else None
+    expected = set().union(*(_expected_reference_traversal(address, output) for address in target_addresses))
+    return set(_expression_references(expression)) == expected
+
+
+def _isolated_aurora_bindings_are_safe(
+    document: dict[str, Any], subnets: list[dict[str, Any]], security: dict[str, Any],
+    group: dict[str, Any], cluster: dict[str, Any],
+) -> bool:
+    addresses = {item.get("address") for item in subnets}
+    sg_address, group_address = security.get("address"), group.get("address")
+    if not all(isinstance(address, str) for address in (*addresses, sg_address, group_address)):
+        return False
+    return (_exact_config_reference(document, group, "subnet_ids", addresses)
+            and _exact_config_reference(document, cluster, "vpc_security_group_ids", {sg_address})
+            and _exact_config_reference(document, cluster, "db_subnet_group_name", {group_address}, "name"))
+
+
+def _isolated_security_rules_are_known(document: dict[str, Any], security: dict[str, Any]) -> bool:
+    changes = document.get("resource_changes")
+    matches = [item for item in changes if isinstance(item, dict) and item.get("address") == security.get("address")] if isinstance(changes, list) else []
+    change = matches[0].get("change") if len(matches) == 1 else None
+    after = change.get("after") if isinstance(change, dict) else None
+    unknown = change.get("after_unknown") if isinstance(change, dict) else None
+    return (isinstance(after, dict) and after.get("ingress") == [] and after.get("egress") == []
+            and isinstance(unknown, dict) and _valid_unknown_tree(unknown)
+            and not _path_contains_unknown(unknown, ("ingress",))
+            and not _path_contains_unknown(unknown, ("egress",)))
 
 
 def _vpc_resource_shape_is_invalid(
@@ -3069,7 +3333,9 @@ def _network_acl_ports(rule: dict[str, Any]) -> tuple[int | None, int | None]:
     return _integer(rule.get("from_port")), _integer(rule.get("to_port"))
 
 
-def _check_databases(resources: tuple[dict[str, Any], ...], findings: list[PlanPolicyFinding]) -> None:
+def _check_databases(
+    document: dict[str, Any], resources: tuple[dict[str, Any], ...], findings: list[PlanPolicyFinding],
+) -> None:
     public_database_types = {
         "aws_db_instance",
         "aws_rds_cluster",
@@ -3087,7 +3353,7 @@ def _check_databases(resources: tuple[dict[str, Any], ...], findings: list[PlanP
             _deny(findings, "database_settings_unknown", item.get("address"), "Database security settings are not known.")
             continue
         address = item.get("address")
-        if values.get("publicly_accessible") is not False:
+        if not _database_public_access_is_safe(document, resources, item, values):
             _deny(findings, "database_publicly_accessible", address, "The plan makes a database reachable from the public internet.")
         if kind in encrypted_database_types and values.get("storage_encrypted") is not True:
             _deny(findings, "database_encryption_required", address, "The plan does not confirm encryption at rest for this database.")
@@ -3118,6 +3384,57 @@ def _check_databases(resources: tuple[dict[str, Any], ...], findings: list[PlanP
                 )
         if kind == "aws_redshift_cluster" and values.get("encrypted") is not True:
             _deny(findings, "database_encryption_required", address, "The plan does not confirm encryption at rest for this database.")
+
+
+def _database_public_access_is_safe(
+    document: dict[str, Any], resources: tuple[dict[str, Any], ...],
+    item: dict[str, Any], values: dict[str, Any],
+) -> bool:
+    public = values.get("publicly_accessible")
+    if public is False:
+        return True
+    return (item.get("type") == "aws_rds_cluster" and public is None
+            and _new_aurora_cluster_instances_are_private(document, resources, item))
+
+
+def _new_aurora_cluster_instances_are_private(
+    document: dict[str, Any], resources: tuple[dict[str, Any], ...], cluster: dict[str, Any],
+) -> bool:
+    """A newly created Aurora cluster has no public flag; check each planned instance."""
+    address = cluster.get("address")
+    changes = document.get("resource_changes")
+    if not isinstance(address, str) or not isinstance(changes, list):
+        return False
+    matching = [item for item in changes if isinstance(item, dict) and item.get("address") == address]
+    if len(matching) != 1 or not isinstance(matching[0].get("change"), dict):
+        return False
+    if matching[0]["change"].get("actions") != ["create"]:
+        return False
+    configured = _configured_resources(document)
+    instances = []
+    for item in resources:
+        if item.get("type") != "aws_rds_cluster_instance":
+            continue
+        configured_instance = configured.get(item.get("address"))
+        expressions = configured_instance.get("expressions") if isinstance(configured_instance, dict) else None
+        expression = expressions.get("cluster_identifier") if isinstance(expressions, dict) else None
+        references = set(_expression_references(expression))
+        if references == _expected_reference_traversal(address, "id"):
+            instances.append(item)
+    return bool(instances) and all(_planned_private_aurora_instance(item, changes) for item in instances)
+
+
+def _planned_private_aurora_instance(instance: dict[str, Any], changes: list[Any]) -> bool:
+    values = instance.get("values")
+    matching = [item for item in changes if isinstance(item, dict) and item.get("address") == instance.get("address")]
+    change = matching[0].get("change") if len(matching) == 1 else None
+    after = change.get("after") if isinstance(change, dict) else None
+    unknown = change.get("after_unknown") if isinstance(change, dict) else None
+    return (isinstance(values, dict) and values.get("publicly_accessible") is False
+            and isinstance(change, dict) and change.get("actions") == ["create"]
+            and isinstance(after, dict) and after.get("publicly_accessible") is False
+            and isinstance(unknown, dict) and _valid_unknown_tree(unknown)
+            and not _path_contains_unknown(unknown, ("publicly_accessible",)))
 
 
 def _check_rds_final_snapshot_changes(
@@ -8084,15 +8401,10 @@ def _check_sqs_lambda_consumers(
                 "Queue visibility must be at least six times the known Lambda timeout plus its batch window.",
             )
 
-        role_references = configured.get(function_address, ())
-        role_candidates = [
-            item
-            for item in by_type.get("aws_iam_role", [])
-            if any(
-                _reference_targets_resource(reference, item["address"], "aws_iam_role")
-                for reference in role_references
-            )
-        ]
+        role_candidates = _sqs_role_candidates(
+            document, configured, function_address, function_values,
+            by_type.get("aws_iam_role", []), expected_account_id,
+        )
         if len(role_candidates) != 1:
             _deny(
                 findings,
@@ -8130,6 +8442,43 @@ def _check_sqs_lambda_consumers(
             )
 
 
+def _sqs_role_candidates(
+    document: dict[str, Any], configured: dict[str, tuple[str, ...]],
+    function_address: str, function_values: dict[str, Any],
+    roles: list[dict[str, Any]], account_id: str,
+) -> list[dict[str, Any]]:
+    references = configured.get(function_address, ())
+    candidates = [
+        item for item in roles if any(
+            _reference_targets_resource(reference, item["address"], "aws_iam_role")
+            for reference in references
+        )
+    ]
+    if candidates:
+        return candidates
+    return [
+        item for item in roles if _sqs_exact_literal_role_matches(
+            document, function_address, function_values, item, account_id
+        )
+    ]
+
+
+def _sqs_exact_literal_role_matches(
+    document: dict[str, Any], function_address: str, function_values: dict[str, Any],
+    role: dict[str, Any], account_id: str,
+) -> bool:
+    values = role.get("values")
+    if not isinstance(values, dict) or values.get("path") not in (None, "/"):
+        return False
+    name = values.get("name")
+    if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_+=,.@-]{1,64}", name):
+        return False
+    arn = f"arn:aws:iam::{account_id}:role/{name}"
+    return function_values.get("role") == arn and _configured_resource_literal_matches(
+        document, function_address, "role", arn
+    )
+
+
 def _sqs_lambda_role_grants_queue(
     resources: tuple[dict[str, Any], ...],
     configured_references: dict[str, tuple[str, ...]],
@@ -8144,7 +8493,7 @@ def _sqs_lambda_role_grants_queue(
         "sqs:deletemessage",
         "sqs:getqueueattributes",
     }
-    allowed_actions = required_actions | {"sqs:changemessagevisibility"}
+    allowed_actions = required_actions | {"sqs:changemessagevisibility", "sqs:sendmessage"}
     granted: set[str] = set()
     for item in resources:
         if item.get("type") != "aws_iam_role_policy":

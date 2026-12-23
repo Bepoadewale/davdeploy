@@ -135,6 +135,32 @@ def test_session_policy_is_read_only_proposal_scoped_and_bounded():
     assert "arn:aws:rds:us-east-1:123456789012:subgrp:app-db-subnets" in allow["Resource"]
 
 
+def test_plan_access_batches_independent_resource_scoping_findings():
+    with pytest.raises(NovaPlanAccessError) as error:
+        build_nova_plan_access_policy(
+            proposal(
+                resource("storage", "aws_s3_bucket", {}),
+                resource("database", "aws_dynamodb_table", {}),
+            ),
+            account_id=ACCOUNT_ID,
+            region=REGION,
+        )
+
+    assert len(error.value.findings) == 2
+    assert [finding.code for finding in error.value.findings] == [
+        "unsafe_resource_scope",
+        "unsafe_resource_scope",
+    ]
+    assert [finding.resource_type for finding in error.value.findings] == [
+        "aws_s3_bucket",
+        "aws_dynamodb_table",
+    ]
+    assert [finding.argument_field for finding in error.value.findings] == [
+        "bucket",
+        "name",
+    ]
+
+
 def test_fixed_role_action_patterns_cover_provider_reads_without_data_actions():
     assert all(action in PLAN_ROLE_READ_ACTIONS for action in PLAN_NETWORK_METADATA_ACTIONS)
     for actions in PLAN_SCOPED_READ_ACTIONS.values():
@@ -611,6 +637,27 @@ def test_name_prefix_without_exact_resource_name_fails_closed():
     assert error.value.resource_type == "aws_sqs_queue"
     assert error.value.argument_field == "name"
     assert "app-jobs-" not in str(error.value)
+
+
+def test_ordinary_role_policy_cannot_use_an_arn_as_its_role_name():
+    role = resource("role", "aws_iam_role", {"name": "app-role"},
+                    outputs=(GeneratedOutput(name="arn", value_type="aws_arn"),))
+    policy = resource("policy", "aws_iam_role_policy", {"role": {
+        "kind": "resource_reference", "resource_id": "role", "output_name": "arn", "value_type": "aws_arn",
+    }, "policy": "{}"})
+    with pytest.raises(NovaPlanAccessError):
+        build_nova_plan_access_policy(proposal(role, policy), account_id=ACCOUNT_ID, region=REGION)
+
+
+def test_new_lambda_log_group_adds_no_aws_log_read_permissions():
+    function = resource("function", "aws_lambda_function", {"function_name": "app-api"})
+    logs = resource("logs", "aws_cloudwatch_log_group", {"name": "/aws/lambda/app-api"})
+    policy = build_nova_plan_access_policy(proposal(function, logs), account_id=ACCOUNT_ID, region=REGION)
+    assert not any("logs:" in action for item in policy.document["Statement"]
+                   for action in item.get("Action", []) if isinstance(action, str))
+    other = resource("logs", "aws_cloudwatch_log_group", {"name": "/aws/lambda/other"})
+    with pytest.raises(NovaPlanAccessError):
+        build_nova_plan_access_policy(proposal(function, other), account_id=ACCOUNT_ID, region=REGION)
 
 
 def test_iam_role_path_feedback_targets_referenced_role_before_attachment_order():

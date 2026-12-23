@@ -95,9 +95,10 @@ def test_plan_access_feedback_identifies_only_safe_resource_type_and_field():
         proposal, account_id="654654474502", region="us-east-1"
     )
 
-    assert feedback.code == "unsafe_resource_scope"
-    assert feedback.plan_access_resource_type == "aws_s3_bucket"
-    assert feedback.plan_access_argument_field == "bucket"
+    assert len(feedback) == 1
+    assert feedback[0].code == "unsafe_resource_scope"
+    assert feedback[0].plan_access_resource_type == "aws_s3_bucket"
+    assert feedback[0].plan_access_argument_field == "bucket"
     assert "private-storage-id" not in repr(feedback)
     assert "resource-table" not in repr(feedback)
     assert "private-table" not in repr(feedback)
@@ -248,6 +249,16 @@ class FakeDispatcher:
 def service_with_dispatcher(status="IN_PROGRESS"):
     generator = StaticGenerator()
     service, db = make_service(terraform_generator=generator)
+
+    def fixture_blueprint_selector(*, approved_plan, tenant, context, **_kwargs):
+        return service.terraform_generator.generate(
+            approved_plan=approved_plan,
+            tenant=tenant,
+            source_revision=context.revision_id,
+        )
+
+    service.nova_blueprint_selector = fixture_blueprint_selector
+    service._verified_nova_source_artifact = lambda *_args, **_kwargs: (None, None)
     dispatcher = FakeDispatcher(status=status)
     service.nova_plan_dispatcher = dispatcher
     return service, db, generator, dispatcher
@@ -801,6 +812,11 @@ def test_schema_generation_failure_exposes_only_bounded_diagnostics():
             )
 
     service.terraform_generator = InvalidGenerator()
+
+    def invalid_selector(**_kwargs):
+        return InvalidGenerator().generate()
+
+    service.nova_blueprint_selector = invalid_selector
     run = service.request_generated_plan_run(
         founder(), revision.id, revision.content_digest, "nova-plan-diagnostics-fixture-0001"
     )
@@ -813,7 +829,7 @@ def test_schema_generation_failure_exposes_only_bounded_diagnostics():
         "failure_code": "proposal_invalid",
         "provider_error_category": "provider_service_error",
         "model": "fixture-nova-model",
-        "prompt_version": "terraform-nova2-contract-v114",
+        "prompt_version": "nova-blueprint-selection-v1",
         "attempt_count": 2,
         "retry_count": 1,
         "input_tokens": 40,
@@ -1954,6 +1970,7 @@ def test_plan_history_is_stable_paginated_and_uses_safe_status_projection():
         "error_code",
         "error_summary",
         "generation_diagnostics",
+        "source_artifact",
         "execution_boundary",
     }
     assert set(first["items"][0]) == expected_fields

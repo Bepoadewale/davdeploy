@@ -468,6 +468,88 @@ def canonical_json_digest(document: dict[str, Any]) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
+def _source_artifact_identity_is_valid(document: dict[str, Any]) -> bool:
+    return all((
+        isinstance(document.get("build_run_id"), str)
+        and re.fullmatch(r"[A-Za-z0-9_-]{1,80}", document["build_run_id"]),
+        isinstance(document.get("repository"), str)
+        and re.fullmatch(
+            r"https://github\.com/[A-Za-z0-9_-][A-Za-z0-9_.-]*/[A-Za-z0-9_-][A-Za-z0-9_.-]*",
+            document["repository"],
+        ),
+        isinstance(document.get("source_commit"), str)
+        and re.fullmatch(r"[a-f0-9]{40}", document["source_commit"]),
+    ))
+
+
+def source_artifact_code_hash(document: object, revision_id: str, revision_sha256: str) -> str:
+    """Validate immutable source provenance and return its Lambda-compatible digest."""
+    if not isinstance(document, dict) or set(document) != {
+        "build_run_id", "repository", "source_commit", "revision_id",
+        "revision_sha256", "artifact_sha256", "artifact_size_bytes",
+    }:
+        raise GeneratedPlanArtifactError("Lambda source provenance is malformed")
+    artifact_sha256 = document.get("artifact_sha256")
+    if not isinstance(artifact_sha256, str) or not re.fullmatch(r"[a-f0-9]{64}", artifact_sha256):
+        raise GeneratedPlanArtifactError("Lambda source provenance is malformed")
+    if (
+        not isinstance(revision_sha256, str)
+        or not re.fullmatch(r"[a-f0-9]{64}", revision_sha256)
+    ):
+        raise GeneratedPlanArtifactError("Lambda source revision digest is malformed")
+    if (
+        document.get("revision_id") != revision_id
+        or document.get("revision_sha256") != revision_sha256
+    ):
+        raise GeneratedPlanArtifactError("Lambda source provenance does not match its revision")
+    if not _source_artifact_identity_is_valid(document):
+        raise GeneratedPlanArtifactError("Lambda source provenance is malformed")
+    size_bytes = document.get("artifact_size_bytes")
+    if type(size_bytes) is not int or not 0 < size_bytes <= 50 * 1024 * 1024:
+        raise GeneratedPlanArtifactError("Lambda source provenance is malformed")
+    return base64.b64encode(bytes.fromhex(artifact_sha256)).decode("ascii")
+
+
+def generated_plan_manifest_version(
+    *, has_source_artifact: bool, has_untagged_resources: bool, has_remote_state: bool,
+    has_pricing: bool,
+) -> int:
+    if has_source_artifact:
+        return 23
+    if has_pricing:
+        if has_untagged_resources:
+            return 22
+        return 21 if has_remote_state else 20
+    if has_untagged_resources:
+        return 19
+    return 18 if has_remote_state else 17
+
+
+def _validated_source_artifact_for_proposal(
+    proposal: GeneratedDeploymentProposal,
+    plan: GeneratedTerraformPlan,
+    revision_id: str,
+    revision_sha256: str,
+) -> dict[str, Any] | None:
+    lambda_resources = [
+        resource for resource in proposal.resources if resource.resource_type == "aws_lambda_function"
+    ]
+    source_artifact = plan.source_artifact
+    if bool(lambda_resources) != isinstance(source_artifact, dict):
+        raise GeneratedPlanArtifactError("Lambda source provenance is incomplete")
+    if source_artifact is not None:
+        expected_source_code_hash = source_artifact_code_hash(
+            source_artifact, revision_id, revision_sha256
+        )
+        if any(
+            resource.arguments.get("filename") != "customer-lambda.zip"
+            or resource.arguments.get("source_code_hash") != expected_source_code_hash
+            for resource in lambda_resources
+        ):
+            raise GeneratedPlanArtifactError("Lambda source provenance does not match the proposal")
+    return source_artifact
+
+
 def policy_evidence(policy: GeneratedPlanPolicyResult) -> tuple[dict[str, Any], str]:
     findings = [
         {
@@ -549,6 +631,9 @@ def generated_plan_manifest(
         raise GeneratedPlanArtifactError(
             "proposal verification evidence does not match the saved plan digest"
         )
+    source_artifact = _validated_source_artifact_for_proposal(
+        proposal, plan, revision_id, revision_sha256
+    )
     untagged_resources = plan.untagged_resource_ownership
     if untagged_resources and remote_state is None:
         raise GeneratedPlanArtifactError(
@@ -568,10 +653,11 @@ def generated_plan_manifest(
     )
     pricing_summary = pricing_evidence_safe_summary(pricing_document)
     manifest = {
-        "manifest_version": (
-            (22 if untagged_resources else 21 if remote_state is not None else 20)
-            if pricing_document is not None
-            else (19 if untagged_resources else 18 if remote_state is not None else 17)
+        "manifest_version": generated_plan_manifest_version(
+            has_source_artifact=source_artifact is not None,
+            has_untagged_resources=bool(untagged_resources),
+            has_remote_state=remote_state is not None,
+            has_pricing=pricing_document is not None,
         ),
         "tenant": {
             "organization_id": organization_id,
@@ -624,6 +710,7 @@ def generated_plan_manifest(
             "assumptions": list(proposal.assumptions),
             "limitations": list(proposal.limitations),
         },
+        **({"source_artifact": source_artifact} if source_artifact is not None else {}),
         "summary": {
             "create_count": plan.summary.create_count,
             "update_count": plan.summary.update_count,

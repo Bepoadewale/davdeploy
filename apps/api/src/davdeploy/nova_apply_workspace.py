@@ -114,6 +114,7 @@ def prepare_nova_apply_workspace(
             root / "terraform",
             expected_sha256=request.execution_workspace.sha256,
         )
+        _verify_source_artifact_workspace(terraform_root, request.manifest)
         restored_plan = terraform_root / "saved.tfplan"
         if restored_plan.exists() or restored_plan.is_symlink():
             raise NovaApplyWorkspaceError("restored workspace contains an unexpected saved plan")
@@ -145,6 +146,25 @@ def prepare_nova_apply_workspace(
         raise
     except (GeneratedPlanArtifactError, TerraformPlanExecutionError, OSError, ValueError):
         raise NovaApplyWorkspaceError("approved Terraform artifacts could not be restored safely") from None
+
+
+def _verify_source_artifact_workspace(root: Path, manifest: dict[str, Any]) -> None:
+    """Confirm that the approved source identity matches the exact workspace ZIP."""
+    source_artifact = manifest.get("source_artifact")
+    if source_artifact is None:
+        return
+    artifact_path = root / "customer-lambda.zip"
+    try:
+        metadata = artifact_path.lstat()
+    except OSError:
+        raise NovaApplyWorkspaceError("approved Lambda source archive is unavailable") from None
+    if not stat.S_ISREG(metadata.st_mode) or artifact_path.is_symlink():
+        raise NovaApplyWorkspaceError("approved Lambda source archive is invalid")
+    if (
+        _sha256_file(artifact_path) != source_artifact.get("artifact_sha256")
+        or metadata.st_size != source_artifact.get("artifact_size_bytes")
+    ):
+        raise NovaApplyWorkspaceError("Lambda source archive differs from the approved identity")
 
 
 def _download_exact_artifact(

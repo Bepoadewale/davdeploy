@@ -1,0 +1,117 @@
+"""Bounded model selection for deterministic blueprints, not execution authority.
+
+Callers must establish artifact provenance and all context values before use.
+The hosted plan worker supplies those bindings and remains responsible for
+the exact saved-plan approval and apply boundaries.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from davdeploy.contracts import ModelPurpose, ModelRequest, ModelResponse, TenantScope
+from davdeploy.generated_deployment_contract import GeneratedDeploymentProposal
+from davdeploy.model_gateway import (
+    FallbackModelGateway,
+    ModelCallPolicy,
+    ModelGateway,
+    ModelGatewayUnavailable,
+    guarded_generate_structured,
+    model_input_digest,
+)
+from davdeploy.nova_blueprints import (
+    BlueprintContext,
+    BlueprintSelection,
+    compile_blueprint,
+    validate_blueprint_context,
+)
+from davdeploy.terraform_generation import _generation_failure, generation_context_digest
+
+NOVA_BLUEPRINT_SELECTION_PROMPT_VERSION = "nova-blueprint-selection-v1"
+
+
+class SelectionResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+    blueprint: Literal["serverless-api-data-async-v1", "serverless-api-postgres-async-v1", "unsupported"]
+    memory_mb: Literal[128, 256, 512, 1024]
+    timeout_seconds: int = Field(ge=1, le=120)
+    rationale: str = Field(min_length=1, max_length=500)
+
+
+@dataclass(frozen=True)
+class BlueprintGenerationResult:
+    proposal: GeneratedDeploymentProposal
+    response: ModelResponse
+
+
+def _validate_selection_binding(
+    approved_plan: dict[str, Any], tenant: TenantScope, context: BlueprintContext,
+) -> None:
+    validate_blueprint_context(context)
+    if tenant.project_id != context.project_id or tenant.organization_id != context.organization_id:
+        raise ValueError("blueprint project does not match the tenant scope")
+    target = approved_plan.get("target")
+    if not isinstance(target, dict):
+        raise TypeError("blueprint target does not match the source revision")
+    if context.context_sha256 != generation_context_digest(approved_plan, context.revision_id):
+        raise ValueError("blueprint context does not match the source revision")
+    architecture = approved_plan.get("architecture")
+    capabilities = architecture.get("required_capabilities") if isinstance(architecture, dict) else None
+    if (not isinstance(capabilities, list) or not all(isinstance(value, str) for value in capabilities)
+            or set(capabilities) != set(context.required_capabilities)):
+        raise ValueError("blueprint capabilities do not match the source revision")
+    if (target.get("account_id") != context.account_id or target.get("region") != context.region
+            or target.get("environment_id") != context.environment_id):
+        raise ValueError("blueprint target does not match the source revision")
+
+
+def select_blueprint(
+    *, gateway: ModelGateway, model_id: str, approved_plan: dict[str, Any],
+    tenant: TenantScope, context: BlueprintContext, timeout_seconds: int = 60,
+) -> BlueprintGenerationResult:
+    """Ask the model only for bounded parameters and compile using trusted context."""
+    _validate_selection_binding(approved_plan, tenant, context)
+    document = {
+        "task": "Select the supported serverless API, object storage, queue and the requested "
+                "database blueprint only if it meets the workload. The PostgreSQL option uses "
+                "Aurora Data API; the NoSQL option uses DynamoDB. Otherwise choose unsupported. "
+                "The application must support HTTP and SQS events with one Python handler.",
+        "approved_plan": approved_plan,
+    }
+    request = ModelRequest(
+        tenant=tenant, purpose=ModelPurpose.TERRAFORM_GENERATION, provider="bedrock",
+        model=model_id, prompt_version=NOVA_BLUEPRINT_SELECTION_PROMPT_VERSION,
+        input_digest=model_input_digest(document), timeout_seconds=timeout_seconds,
+        max_output_tokens=512, data_policy="bedrock-no-training",
+    )
+    schema = SelectionResponse.model_json_schema()
+    active_gateway = gateway.primary if isinstance(gateway, FallbackModelGateway) else gateway
+    try:
+        response = guarded_generate_structured(
+            active_gateway, request, document, schema,
+            ModelCallPolicy(max_output_tokens=512, max_timeout_seconds=timeout_seconds,
+                            allowed_providers=frozenset({"bedrock"}),
+                            allowed_data_policies=frozenset({"bedrock-no-training"})),
+        )
+    except ModelGatewayUnavailable as error:
+        raise _generation_failure(
+            "Blueprint selection could not reach its configured provider.", [],
+            additional_usage=error.usage, additional_evidence=error.evidence,
+            attempt_count=1, failure_code=error.failure_code or "model_gateway_unavailable",
+            outcome_uncertain=error.outcome_uncertain,
+            provider_error_category=error.provider_error_category,
+            structured_response_category=error.structured_response_category,
+        ) from None
+    if response.request != request:
+        raise _generation_failure("Blueprint response did not match its bound request.", [response],
+                                  failure_code="request_binding_mismatch") from None
+    try:
+        selected = SelectionResponse.model_validate(response.output)
+    except ValidationError:
+        raise _generation_failure("Blueprint selection did not match its bounded schema.", [response]) from None
+    if selected.blueprint == "unsupported":
+        raise _generation_failure("Workload is not supported by the available blueprint.", [response]) from None
+    proposal = compile_blueprint(BlueprintSelection.model_validate(selected.model_dump()), context)
+    return BlueprintGenerationResult(proposal=proposal, response=response)

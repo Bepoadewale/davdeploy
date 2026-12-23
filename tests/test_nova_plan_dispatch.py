@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import uuid
+import zipfile
 
 import pytest
 from botocore.exceptions import ClientError, ReadTimeoutError
@@ -115,6 +116,64 @@ def test_build_scoped_input_and_result_paths_are_distinct_per_build_arn():
     assert result_b == f"plans/nova-generated/builds/{build_b}/result.json"
     assert input_a != input_b
     assert result_a != result_b
+
+
+def test_build_source_artifact_is_encrypted_and_scoped_to_exact_build_arn():
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, "w") as archive:
+        archive.writestr("index.py", "def handler(event, context): return {}\n")
+    content = output.getvalue()
+    digest = hashlib.sha256(content).hexdigest()
+    build_arn = f"arn:aws:codebuild:us-east-1:{OWNER}:build/{PROJECT}:source-build-1"
+
+    class SourceS3(FakeS3):
+        def put_object(self, **kwargs):
+            self.calls.append(kwargs)
+            self.uploaded = kwargs["Body"]
+            self.metadata = kwargs["Metadata"]
+            return {"VersionId": "source-version-1"}
+
+        def head_object(self, **kwargs):
+            self.head_request = kwargs
+            return {
+                "Metadata": self.metadata,
+                "VersionId": "source-version-1",
+                "ContentLength": len(content),
+                "BucketKeyEnabled": True,
+                "ServerSideEncryption": "aws:kms",
+                "SSEKMSKeyId": KMS_KEY,
+            }
+
+    client = SourceS3()
+    configured = dispatcher(s3=client)
+    staged = configured.stage_build_source_artifact(RUN_ID, build_arn, content, digest)
+
+    assert staged == {
+        "bucket": BUCKET,
+        "key": f"plans/nova-generated/builds/{build_arn}/source-artifact.zip",
+        "version_id": "source-version-1",
+        "sha256": digest,
+        "size_bytes": len(content),
+    }
+    call = client.calls[0]
+    assert call["Body"] == content
+    assert call["IfNoneMatch"] == "*"
+    assert call["ExpectedBucketOwner"] == OWNER
+    assert call["ServerSideEncryption"] == "aws:kms"
+    assert call["SSEKMSKeyId"] == KMS_KEY
+    assert call["BucketKeyEnabled"] is True
+    assert client.head_request["VersionId"] == "source-version-1"
+
+
+def test_build_source_artifact_rejects_changed_bytes_before_s3_write():
+    configured = dispatcher()
+    with pytest.raises(NovaPlanDispatchError, match="invalid"):
+        configured.stage_build_source_artifact(
+            RUN_ID,
+            f"arn:aws:codebuild:us-east-1:{OWNER}:build/{PROJECT}:source-build-1",
+            b"changed source",
+            hashlib.sha256(b"different source").hexdigest(),
+        )
 
 
 def result_object_s3(result, *, version_id="result-version-1", stored_digest=None):

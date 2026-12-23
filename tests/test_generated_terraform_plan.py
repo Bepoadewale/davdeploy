@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import gzip
 import hashlib
 import io
@@ -7,6 +8,7 @@ import json
 import os
 import tarfile
 import textwrap
+import zipfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -17,7 +19,9 @@ from davdeploy.generated_plan_ownership import PlanOwnershipScope
 from davdeploy.generated_plan_pricing import TrustedPlanPricingContext
 from davdeploy.generated_terraform_plan import (
     GeneratedTerraformPlanRunner,
+    LambdaSourceArtifact,
     TerraformPlanExecutionError,
+    _stage_lambda_source_artifact,
     create_execution_workspace_bundle,
     extract_execution_workspace_bundle,
     verify_saved_plan_artifact,
@@ -207,6 +211,84 @@ def execution_workspace(root, *, provider_bytes=b"provider fixture"):
     plan.write_bytes(b"private plan bytes")
     plan.chmod(0o600)
     return plan
+
+
+def lambda_source_fixture():
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, "w") as archive:
+        archive.writestr("index.py", "def handler(event, context): return {}\n")
+    content = output.getvalue()
+    digest = hashlib.sha256(content).hexdigest()
+    artifact = LambdaSourceArtifact(
+        revision_id="test-revision",
+        source_commit="a" * 40,
+        sha256=digest,
+        content=content,
+        repository="https://github.com/example/customer",
+        build_run_id="fixture-build-run",
+        revision_sha256="c" * 64,
+    )
+    payload = proposal().model_dump(mode="json")
+    payload["resources"] = [{
+        "resource_id": "function", "resource_type": "aws_lambda_function", "name": "function",
+        "arguments": {
+            "filename": "customer-lambda.zip",
+            "source_code_hash": base64.b64encode(bytes.fromhex(digest)).decode("ascii"),
+        },
+        "rationale": "Runs the approved application artifact.",
+    }]
+    return GeneratedDeploymentProposal.model_validate(payload), artifact
+
+
+def test_lambda_source_artifact_is_verified_and_survives_approved_workspace_bundle(tmp_path):
+    source = tmp_path / "source-artifact-workspace"
+    execution_workspace(source)
+    generated, artifact = lambda_source_fixture()
+    digest = _stage_lambda_source_artifact(source, generated, artifact)
+    bundle, bundle_digest = create_execution_workspace_bundle(
+        source, lambda_artifact_sha256=digest
+    )
+    destination = tmp_path / "restored-artifact-workspace"
+    extract_execution_workspace_bundle(bundle, destination, expected_sha256=bundle_digest)
+    assert (destination / "customer-lambda.zip").read_bytes() == artifact.content
+
+
+@pytest.mark.parametrize("failure", ["missing", "revision", "commit", "digest", "proposal"])
+def test_lambda_source_artifact_rejects_unbound_inputs(tmp_path, failure):
+    generated, artifact = lambda_source_fixture()
+    if failure == "missing":
+        artifact = None
+    elif failure == "revision":
+        artifact = LambdaSourceArtifact(
+            "other", artifact.source_commit, artifact.sha256, artifact.content,
+            artifact.repository, artifact.build_run_id, artifact.revision_sha256,
+        )
+    elif failure == "commit":
+        artifact = LambdaSourceArtifact(
+            artifact.revision_id, "main", artifact.sha256, artifact.content,
+            artifact.repository, artifact.build_run_id, artifact.revision_sha256,
+        )
+    elif failure == "digest":
+        artifact = LambdaSourceArtifact(
+            artifact.revision_id, artifact.source_commit, "0" * 64, artifact.content,
+            artifact.repository, artifact.build_run_id, artifact.revision_sha256,
+        )
+    else:
+        payload = generated.model_dump(mode="json")
+        payload["resources"][0]["arguments"]["filename"] = "other.zip"
+        generated = GeneratedDeploymentProposal.model_validate(payload)
+    with pytest.raises(TerraformPlanExecutionError):
+        _stage_lambda_source_artifact(tmp_path, generated, artifact)
+
+
+def test_workspace_bundle_rejects_a_changed_lambda_artifact(tmp_path):
+    root = tmp_path / "changed-artifact-workspace"
+    execution_workspace(root)
+    generated, artifact = lambda_source_fixture()
+    digest = _stage_lambda_source_artifact(root, generated, artifact)
+    (root / "customer-lambda.zip").write_bytes(b"changed")
+    with pytest.raises(TerraformPlanExecutionError, match="changed before workspace bundling"):
+        create_execution_workspace_bundle(root, lambda_artifact_sha256=digest)
 
 
 def test_execution_workspace_bundle_is_deterministic_and_excludes_saved_plan(tmp_path):

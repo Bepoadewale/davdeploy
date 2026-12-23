@@ -27,6 +27,13 @@ def _source_tree(root: Path) -> None:
     (root / ".env").write_text("SHOULD_NOT_BE_PACKAGED=yes\n")
 
 
+@pytest.mark.parametrize("version_id", [None, "", "null"])
+def test_source_artifact_requires_immutable_object_version(version_id):
+    metadata = {"encryption": "aws:kms", "sha256": "a" * 64, "version_id": version_id}
+    with pytest.raises(ValueError, match="immutable S3 object version"):
+        artifact_builder.immutable_artifact_version(metadata, "a" * 64)
+
+
 def _environment() -> dict[str, str]:
     connection_id = "connection_123"
     project_id = "project_123"
@@ -212,7 +219,10 @@ def test_run_checks_out_exact_commit_and_uploads_digest_bound_artifact_and_resul
             return subprocess.CompletedProcess(
                 command,
                 0,
-                json.dumps({"encryption": "aws:kms", "sha256": artifact_digest}),
+                json.dumps({
+                    "encryption": "aws:kms", "sha256": artifact_digest,
+                    "version_id": "immutable-source-version",
+                }),
                 "",
             )
         raise AssertionError(f"unexpected subprocess call: {command}")
@@ -231,4 +241,5 @@ def test_run_checks_out_exact_commit_and_uploads_digest_bound_artifact_and_resul
     assert evidence["project_id"] == env["DAVDEPLOY_CUSTOMER_PROJECT_ID"]
     assert evidence["detail"]["source_commit"] == env["DAVDEPLOY_CUSTOMER_SOURCE_COMMIT"]
     assert evidence["detail"]["artifact_sha256"] == hashlib.sha256(uploaded[artifact_uri]).hexdigest()
+    assert evidence["detail"]["artifact_version_id"] == "immutable-source-version"
     assert result["artifact_key"].endswith("/lambda.zip")

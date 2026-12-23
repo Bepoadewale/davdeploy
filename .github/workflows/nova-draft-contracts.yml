@@ -1,0 +1,94 @@
+name: Nova draft contracts
+
+on:
+  pull_request:
+    paths:
+      - 'apps/api/src/davdeploy/generated_terraform_plan.py'
+      - 'apps/api/src/davdeploy/generated_deployment_contract.py'
+      - 'apps/api/src/davdeploy/generated_plan_policy.py'
+      - 'apps/api/src/davdeploy/generated_plan_ownership.py'
+      - 'apps/api/src/davdeploy/generated_plan_pricing.py'
+      - 'apps/api/src/davdeploy/domain.py'
+      - 'contracts/openapi-v1.json'
+      - 'apps/api/src/davdeploy/nova_blueprints.py'
+      - 'apps/api/src/davdeploy/nova_blueprint_selection.py'
+      - 'apps/api/src/davdeploy/nova_source_artifact.py'
+      - 'apps/api/src/davdeploy/nova_plan_dispatch.py'
+      - 'apps/api/src/davdeploy/nova_plan_codebuild.py'
+      - 'apps/api/src/davdeploy/generated_plan_artifacts.py'
+      - 'apps/api/src/davdeploy/nova_apply_contract.py'
+      - 'apps/api/src/davdeploy/nova_apply_workspace.py'
+      - 'apps/api/src/davdeploy/service.py'
+      - 'apps/api/src/davdeploy/nova_plan_access.py'
+      - 'apps/api/src/davdeploy/terraform_generation.py'
+      - 'apps/api/src/davdeploy/terraform-provider.lock.hcl'
+      - 'tests/test_generated_terraform_plan.py'
+      - 'tests/test_generated_plan_policy.py'
+      - 'tests/test_generated_plan_ownership.py'
+      - 'tests/test_generated_plan_pricing.py'
+      - 'tests/test_nova_plan_access.py'
+      - 'tests/test_terraform_generation.py'
+      - 'tests/test_terraform_workflows.py'
+      - 'tests/test_serverless_artifact_builder.py'
+      - 'tests/test_nova_blueprints.py'
+      - 'tests/test_nova_source_artifact.py'
+      - 'tests/test_nova_plan_dispatch.py'
+      - 'tests/test_nova_plan_codebuild.py'
+      - 'tests/test_nova_plan_runs.py'
+      - 'tests/test_generated_plan_artifacts.py'
+      - 'tests/test_generated_plan_review.py'
+      - 'tests/test_nova_apply_contract.py'
+      - 'tests/test_nova_apply_workspace.py'
+      - 'tests/test_nova_plan_only_infra.py'
+      - 'scripts/validate_nova_blueprints.py'
+      - 'scripts/customer-serverless-artifact-build.py'
+      - '.github/workflows/nova-draft-contracts.yml'
+      - '.github/workflows/hosted-environment-canary.yml'
+      - '.github/workflows/terraform-plan.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  nova-contracts:
+    if: github.event.pull_request.draft == true
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: { python-version: '3.12' }
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with: { version: '0.9.15', enable-cache: false }
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with: { terraform_version: '1.14.7', terraform_wrapper: false }
+      - run: make install
+      - name: Check Nova and artifact contracts
+        run: >-
+          .venv/bin/python -m pytest -q
+          tests/test_generated_terraform_plan.py
+          tests/test_generated_plan_policy.py
+          tests/test_generated_plan_ownership.py
+          tests/test_generated_plan_pricing.py
+          tests/test_nova_plan_access.py
+          tests/test_terraform_generation.py
+          tests/test_terraform_workflows.py
+          tests/test_serverless_artifact_builder.py
+          tests/test_nova_blueprints.py
+          tests/test_nova_source_artifact.py
+          tests/test_nova_plan_dispatch.py
+          tests/test_nova_plan_codebuild.py
+          tests/test_nova_plan_runs.py
+          tests/test_generated_plan_artifacts.py
+          tests/test_generated_plan_review.py
+          tests/test_nova_apply_contract.py
+          tests/test_nova_apply_workspace.py
+          tests/test_nova_plan_only_infra.py
+      - name: Validate representative blueprint fixtures with Terraform
+        if: ${{ !cancelled() }}
+        run: .venv/bin/python scripts/validate_nova_blueprints.py
+      - name: Check Python lint and complexity ratchet
+        if: ${{ !cancelled() }}
+        run: make lint
+      - name: Check API contract
+        if: ${{ !cancelled() }}
+        run: make openapi-check

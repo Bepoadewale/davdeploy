@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import ast
+import base64
 import hashlib
 import io
 import json
+from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -30,6 +32,7 @@ from davdeploy.generated_terraform_plan import (
     GeneratedTerraformPlan,
     create_execution_workspace_bundle,
 )
+from davdeploy.nova_source_artifact import ArtifactBuildBinding
 from davdeploy.nova_terraform_state_client import (
     TerraformHTTPBackend,
     TerraformStateBootstrapError,
@@ -146,6 +149,93 @@ def make_input_document(
         },
         "created_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
     }
+
+
+def make_lambda_input_document():
+    document = make_input_document()
+    revision = document["customer_revision"]
+    revision["application_analysis"] = {
+        "repository": "https://github.com/example/customer",
+        "workload_spec": {"monthly_budget_usd": 500},
+    }
+    revision_sha256 = canonical_json_digest(revision)
+    document["revision_sha256"] = revision_sha256
+    document["request_document"]["revision_sha256"] = revision_sha256
+    document["request_sha256"] = canonical_json_digest(document["request_document"])
+    proposal = GeneratedDeploymentProposal.model_validate(
+        document["proposal"]
+        | {
+            "context_digest": generation_context_digest(revision, document["revision_id"]),
+            "resources": [
+                {
+                    "resource_id": "function",
+                    "resource_type": "aws_lambda_function",
+                    "name": "function",
+                    "arguments": {
+                        "filename": "customer-lambda.zip",
+                        "source_code_hash": base64.b64encode(bytes.fromhex("a" * 64)).decode(),
+                    },
+                    "rationale": "Runs the exact source artifact for this revision.",
+                }
+            ],
+        }
+    )
+    proposal_document = proposal.model_dump(mode="json")
+    document["proposal"] = proposal_document
+    document["proposal_sha256"] = canonical_json_digest(proposal_document)
+    run_id = "source-run-1"
+    repository = "https://github.com/example/customer"
+    source_commit = "b" * 40
+    artifact_sha256 = "a" * 64
+    source_bucket = "customer-execution-state"
+    source_key = (
+        f"davdeploy/customer/{CONNECTION_A}/projects/{document['project_id']}/"
+        f"artifacts/{revision_sha256}/{run_id}/lambda.zip"
+    )
+    size_bytes = 512
+    binding = ArtifactBuildBinding(
+        organization_id=document["organization_id"],
+        project_id=document["project_id"],
+        connection_id=CONNECTION_A,
+        revision_id=document["revision_id"],
+        revision_sha256=revision_sha256,
+        run_id=run_id,
+        repository=repository,
+        source_commit=source_commit,
+        bucket=source_bucket,
+        bucket_owner=ACCOUNT_A,
+        version_id="source-version-1",
+        artifact_sha256=artifact_sha256,
+    )
+    receipt = {
+        "schema_version": "davdeploy.customer_execution_result.v1",
+        "run_id": run_id,
+        "phase": "artifact-build",
+        "status": "SUCCEEDED",
+        "connection_id": CONNECTION_A,
+        "project_id": document["project_id"],
+        "plan_digest": revision_sha256,
+        "detail": {
+            "artifact_s3_uri": f"s3://{source_bucket}/{source_key}",
+            "artifact_sha256": artifact_sha256,
+            "artifact_version_id": binding.version_id,
+            "source_repository": repository,
+            "source_commit": source_commit,
+            "handler": "index.handler",
+            "runtime": "python3.12",
+            "artifact_size_bytes": size_bytes,
+        },
+    }
+    build_arn = document["codebuild_build_arn"]
+    document["source_artifact"] = {"binding": asdict(binding), "receipt": receipt}
+    document["staged_source_artifact"] = {
+        "bucket": BUCKET,
+        "key": f"plans/nova-generated/builds/{build_arn}/source-artifact.zip",
+        "version_id": "staged-version-1",
+        "sha256": artifact_sha256,
+        "size_bytes": size_bytes,
+    }
+    return document
 
 
 def build_arn_for(run_id=RUN_ID, project=PROJECT):
@@ -300,6 +390,7 @@ class FakePlanRunner:
         remote_state=None,
         plan_access_policy_version="NOT_APPLICABLE",
         plan_access_policy_sha256="0" * 64,
+        lambda_source_artifact=None,
     ):
         self.calls.append(
             {
@@ -313,6 +404,7 @@ class FakePlanRunner:
                 "remote_state": remote_state,
                 "plan_access_policy_version": plan_access_policy_version,
                 "plan_access_policy_sha256": plan_access_policy_sha256,
+                "lambda_source_artifact": lambda_source_artifact,
             }
         )
         saved_plan = Path(workspace) / "saved.tfplan"
@@ -1005,6 +1097,28 @@ def test_staged_input_rejects_secret_or_unrecognized_fields_before_broker_call(
     assert broker.calls == []
     assert runner.calls == []
     assert s3.put_calls == []
+
+
+def test_lambda_source_binding_is_scoped_to_the_approved_revision_before_broker_call():
+    build_arn = build_arn_for()
+    document = make_lambda_input_document()
+    environment = {
+        **build_env(build_arn=build_arn),
+        "DAVDEPLOY_CUSTOMER_EXECUTION_STATE_BUCKET": "customer-execution-state",
+    }
+
+    binding = codebuild_runner._validate_input_document(
+        document, RUN_ID, PROJECT, build_arn, environment=environment
+    )
+
+    assert binding["source_artifact_binding"].artifact_sha256 == "a" * 64
+    assert binding["staged_source_artifact"]["version_id"] == "staged-version-1"
+
+    document["source_artifact"]["binding"]["repository"] = "https://github.com/other/customer"
+    with pytest.raises(codebuild_runner.NovaPlanBuildError, match="approved tenant revision"):
+        codebuild_runner._validate_input_document(
+            document, RUN_ID, PROJECT, build_arn, environment=environment
+        )
 
 
 def test_customer_plan_role_trust_requires_external_id_and_read_only_permission_guard():

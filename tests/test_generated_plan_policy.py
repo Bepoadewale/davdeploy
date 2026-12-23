@@ -9,6 +9,7 @@ from davdeploy.generated_plan_ownership import PlanOwnershipScope, UntaggedResou
 from davdeploy.generated_plan_policy import (
     GeneratedPlanPolicyError,
     PlanPolicyVerdict,
+    _allowed_policy_unknown_paths,
     _check_appconfig_bindings,
     _check_ecr_repositories,
     _check_ecs_express_pilot,
@@ -18,6 +19,7 @@ from davdeploy.generated_plan_policy import (
     _check_region,
     _check_vpc_topology,
     _configured_resources,
+    _database_public_access_is_safe,
     _path_contains_unknown,
     _reference_targets_resource,
     evaluate_generated_plan_policy,
@@ -3872,6 +3874,23 @@ def test_sqs_lambda_consumer_requires_bounded_queue_retry_and_exact_role_scope()
     assert not any(item.code.startswith("sqs_lambda_") for item in result.findings)
 
 
+def test_sqs_lambda_consumer_can_send_to_the_same_exact_queue():
+    document, proposal_value = sqs_lambda_consumer_case(permissions=[
+        "sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes", "sqs:SendMessage",
+    ])
+    assert "sqs_lambda_consumer_scope_invalid" not in codes(evaluate(document, proposal_value))
+
+
+def test_sqs_lambda_consumer_accepts_exact_planned_literal_role_only():
+    document, proposal_value = sqs_lambda_consumer_case()
+    function = document["configuration"]["root_module"]["resources"][0]
+    role_arn = f"arn:aws:iam::{ACCOUNT}:role/queue-consumer"
+    function["expressions"]["role"] = {"constant_value": role_arn}
+    assert "sqs_lambda_role_unbound" not in codes(evaluate(document, proposal_value))
+    function["expressions"]["role"] = {"constant_value": role_arn + "-other"}
+    assert "sqs_lambda_role_unbound" in codes(evaluate(document, proposal_value))
+
+
 def test_sqs_lambda_consumer_visibility_accounts_for_batch_window():
     document, proposal_value = sqs_lambda_consumer_case(
         visibility=360, timeout=60, batch_window=1
@@ -6290,6 +6309,125 @@ def test_unknown_api_gateway_route_authorization_is_denied():
     assert "policy_critical_value_unknown" in codes(result)
 
 
+def test_api_gateway_permission_matches_lambda_reference_and_known_plan_value():
+    proposal_value = proposal(
+        [
+            {
+                "resource_id": "api-function",
+                "resource_type": "aws_lambda_function",
+                "name": "api",
+                "arguments": {"function_name": "application-api"},
+                "outputs": [{"name": "function_name", "value_type": "resource_name"}],
+                "rationale": "Run the application API.",
+            },
+            {
+                "resource_id": "http-api",
+                "resource_type": "aws_apigatewayv2_api",
+                "name": "http",
+                "arguments": {"name": "application-api"},
+                "outputs": [{"name": "execution_arn", "value_type": "aws_arn"}],
+                "rationale": "Expose the application API.",
+            },
+            {
+                "resource_id": "api-permission",
+                "resource_type": "aws_lambda_permission",
+                "name": "api",
+                "arguments": {
+                    "action": "lambda:InvokeFunction",
+                    "function_name": {
+                        "kind": "resource_reference",
+                        "resource_id": "api-function",
+                        "output_name": "function_name",
+                        "value_type": "resource_name",
+                    },
+                    "principal": "apigateway.amazonaws.com",
+                    "source_arn": {
+                        "kind": "resource_reference",
+                        "resource_id": "http-api",
+                        "output_name": "execution_arn",
+                        "value_type": "aws_arn",
+                    },
+                },
+                "depends_on": ["api-function"],
+                "rationale": "Allow only the owned API to invoke its function.",
+            },
+        ]
+    )
+    permission_address = "aws_lambda_permission.api"
+    api_address = "aws_apigatewayv2_api.http"
+    function_reference = "${aws_lambda_function.api.function_name}"
+    source_reference = "${aws_apigatewayv2_api.http.execution_arn}/*/*"
+    document = {
+        "configuration": {
+            "root_module": {
+                "resources": [
+                    {
+                        "address": permission_address,
+                        "expressions": {
+                            "source_arn": {
+                                "references": [api_address, f"{api_address}.execution_arn"]
+                            }
+                        },
+                    },
+                    {"address": api_address, "expressions": {}},
+                ]
+            }
+        }
+    }
+    trusted_configuration = {
+        "resource": {
+            "aws_lambda_function": {"api": {"function_name": "application-api"}},
+            "aws_apigatewayv2_api": {"http": {"name": "application-api"}},
+            "aws_lambda_permission": {
+                "api": {
+                    "action": "lambda:InvokeFunction",
+                    "function_name": function_reference,
+                    "principal": "apigateway.amazonaws.com",
+                    "source_arn": source_reference,
+                }
+            },
+        }
+    }
+    change_value = {
+        "after": {
+            "action": "lambda:InvokeFunction",
+            "function_name": "application-api",
+            "principal": "apigateway.amazonaws.com",
+            "source_arn": None,
+        }
+    }
+
+    assert _allowed_policy_unknown_paths(
+        "aws_lambda_permission",
+        permission_address,
+        change_value,
+        proposal_value,
+        document,
+        trusted_configuration,
+    ) == frozenset({("source_arn",)})
+    change_value["after"]["function_name"] = "different-api"
+    assert not _allowed_policy_unknown_paths(
+        "aws_lambda_permission",
+        permission_address,
+        change_value,
+        proposal_value,
+        document,
+        trusted_configuration,
+    )
+    change_value["after"]["function_name"] = "application-api"
+    trusted_configuration["resource"]["aws_lambda_permission"]["api"][
+        "function_name"
+    ] = "${aws_lambda_function.other.function_name}"
+    assert not _allowed_policy_unknown_paths(
+        "aws_lambda_permission",
+        permission_address,
+        change_value,
+        proposal_value,
+        document,
+        trusted_configuration,
+    )
+
+
 @pytest.mark.parametrize(
     "unknown_field",
     ["principal", "source_arn", "source_account", "principal_org_id", "function_url_auth_type"],
@@ -7990,6 +8128,27 @@ def test_database_publicness_and_encryption_fail_closed(kind, values, expected):
     assert expected in codes(result)
 
 
+def test_new_aurora_cluster_requires_same_plan_private_instance():
+    cluster = resource("aws_rds_cluster.database", "aws_rds_cluster", {"storage_encrypted": True})
+    instance = resource("aws_rds_cluster_instance.writer", "aws_rds_cluster_instance", {"publicly_accessible": False})
+    cluster_change = change(cluster["address"], cluster["type"])
+    instance_change = change(instance["address"], instance["type"], after={"publicly_accessible": False})
+    document = {"resource_changes": [cluster_change, instance_change], "configuration": {"root_module": {
+        "resources": [{"address": instance["address"], "expressions": {"cluster_identifier": {
+            "references": ["aws_rds_cluster.database", "aws_rds_cluster.database.id"]}}}],
+    }}}
+    resources = (cluster, instance)
+    assert _database_public_access_is_safe(document, resources, cluster, cluster["values"])
+    instance["values"]["publicly_accessible"] = True
+    assert not _database_public_access_is_safe(document, resources, cluster, cluster["values"])
+    instance["values"]["publicly_accessible"] = False
+    instance_change["change"]["after_unknown"] = {"publicly_accessible": True}
+    assert not _database_public_access_is_safe(document, resources, cluster, cluster["values"])
+    instance_change["change"]["after_unknown"] = {}
+    cluster_change["change"]["actions"] = ["update"]
+    assert not _database_public_access_is_safe(document, resources, cluster, cluster["values"])
+
+
 @pytest.mark.parametrize(
     "kind,retention",
     [
@@ -9408,3 +9567,59 @@ def test_step_functions_denies_unverified_managed_policy_attachment():
 
     assert result.verdict == PlanPolicyVerdict.DENY
     assert "step_functions_managed_policy_unverified" in codes(result)
+
+
+def isolated_aurora_network_case():
+    vpc = resource("aws_vpc.database", "aws_vpc", {"cidr_block": "10.204.0.0/16",
+        "enable_dns_support": True, "enable_dns_hostnames": True})
+    first = resource("aws_subnet.a", "aws_subnet", {"cidr_block": "10.204.0.0/24",
+        "availability_zone": "us-east-1a", "map_public_ip_on_launch": False})
+    second = resource("aws_subnet.b", "aws_subnet", {"cidr_block": "10.204.1.0/24",
+        "availability_zone": "us-east-1b", "map_public_ip_on_launch": False})
+    security = resource("aws_security_group.db", "aws_security_group", {"ingress": [], "egress": []})
+    group = resource("aws_db_subnet_group.db", "aws_db_subnet_group", {})
+    cluster = resource("aws_rds_cluster.db", "aws_rds_cluster", {})
+    resources = (vpc, first, second, security, group, cluster)
+    changes = [change(item["address"], item["type"], after=item["values"]) for item in resources]
+    def ref(address, output="id"):
+        return {"references": [address, f"{address}.{output}"]}
+    configured = [
+        {"address": item["address"], "expressions": {"vpc_id": ref(vpc["address"])}}
+        for item in (first, second, security)
+    ]
+    configured.extend([
+        {"address": group["address"], "expressions": {"subnet_ids": {"references": [
+            first["address"], first["address"] + ".id", second["address"], second["address"] + ".id"]}}},
+        {"address": cluster["address"], "expressions": {
+            "vpc_security_group_ids": ref(security["address"]), "db_subnet_group_name": ref(group["address"], "name")}},
+    ])
+    document = {"resource_changes": changes, "configuration": {"root_module": {"resources": configured}}}
+    return document, resources
+
+
+def test_isolated_aurora_network_requires_new_private_resources_and_exact_bindings():
+    document, resources = isolated_aurora_network_case()
+    findings = []
+    _check_vpc_topology(document, resources, findings, REGION)
+    assert not findings
+    resources[1]["values"]["map_public_ip_on_launch"] = True
+    findings = []
+    _check_vpc_topology(document, resources, findings, REGION)
+    assert "isolated_aurora_network_invalid" in {finding.code for finding in findings}
+    resources[1]["values"]["map_public_ip_on_launch"] = False
+    document["configuration"]["root_module"]["resources"][-1]["expressions"]["vpc_security_group_ids"] = {"references": ["aws_security_group.other.id"]}
+    findings = []
+    _check_vpc_topology(document, resources, findings, REGION)
+    assert "isolated_aurora_bindings_invalid" in {finding.code for finding in findings}
+    document["resource_changes"][0]["change"]["actions"] = ["update"]
+    findings = []
+    _check_vpc_topology(document, resources, findings, REGION)
+    assert "isolated_aurora_network_not_new" in {finding.code for finding in findings}
+
+
+def test_isolated_aurora_network_rejects_unknown_security_rules():
+    document, resources = isolated_aurora_network_case()
+    document["resource_changes"][3]["change"]["after_unknown"] = {"egress": True}
+    findings = []
+    _check_vpc_topology(document, resources, findings, REGION)
+    assert "isolated_aurora_network_invalid" in {finding.code for finding in findings}

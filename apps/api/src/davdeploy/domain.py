@@ -8,6 +8,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, model_validator
 
 from davdeploy.contracts import EvidenceRef
+from davdeploy.generated_deployment_contract import RecoveryRequirement
 
 
 class EnvironmentName(StrEnum):
@@ -165,6 +166,10 @@ class RdsPricingUsageAssumptions(BaseModel):
     aurora_monthly_io_requests: MonthlyUsageRange | None = None
     aurora_monthly_backup_overage_gb_month: MonthlyUsageRange | None = None
     aurora_monthly_secret_api_requests: MonthlyUsageRange | None = None
+    aurora_monthly_data_api_units: MonthlyUsageRange | None = Field(
+        default=None,
+        description="Monthly billable Data API request units, including 32 KB payload increments.",
+    )
     aurora_monthly_inter_az_transfer_gb: MonthlyUsageRange | None = None
     aurora_monthly_cross_region_transfer_gb: MonthlyUsageRange | None = None
     aurora_monthly_internet_egress_gb: MonthlyUsageRange | None = None
@@ -188,33 +193,26 @@ class RdsPricingUsageAssumptions(BaseModel):
             value is not None for value in aurora_fields
         ):
             raise ValueError("RDS backup or complete Aurora usage assumptions are required")
+        if self.aurora_monthly_data_api_units is not None and not all(
+            value is not None for value in aurora_fields
+        ):
+            raise ValueError("Data API usage requires complete Aurora usage assumptions")
         if (
             self.monthly_backup_storage_gb_month is not None
             and self.monthly_backup_storage_gb_month.maximum > 1_000_000_000
         ):
             raise ValueError("monthly RDS backup storage usage exceeds the supported bound")
-        if (
-            self.aurora_monthly_storage_gb_month is not None
-            and self.aurora_monthly_storage_gb_month.maximum > 1_000_000_000
-        ) or (
-            self.aurora_monthly_backup_overage_gb_month is not None
-            and self.aurora_monthly_backup_overage_gb_month.maximum > 1_000_000_000
-        ) or (
-            self.aurora_monthly_io_requests is not None
-            and self.aurora_monthly_io_requests.maximum > 1_000_000_000_000_000
-        ) or (
-            self.aurora_monthly_secret_api_requests is not None
-            and self.aurora_monthly_secret_api_requests.maximum > 1_000_000_000_000
-        ) or (
-            self.aurora_monthly_inter_az_transfer_gb is not None
-            and self.aurora_monthly_inter_az_transfer_gb.maximum > 1_000_000_000
-        ) or (
-            self.aurora_monthly_cross_region_transfer_gb is not None
-            and self.aurora_monthly_cross_region_transfer_gb.maximum > 1_000_000_000
-        ) or (
-            self.aurora_monthly_internet_egress_gb is not None
-            and self.aurora_monthly_internet_egress_gb.maximum > 1_000_000_000
-        ):
+        limits = (
+            (self.aurora_monthly_storage_gb_month, 1_000_000_000),
+            (self.aurora_monthly_data_api_units, 1_000_000_000_000),
+            (self.aurora_monthly_backup_overage_gb_month, 1_000_000_000),
+            (self.aurora_monthly_io_requests, 1_000_000_000_000_000),
+            (self.aurora_monthly_secret_api_requests, 1_000_000_000_000),
+            (self.aurora_monthly_inter_az_transfer_gb, 1_000_000_000),
+            (self.aurora_monthly_cross_region_transfer_gb, 1_000_000_000),
+            (self.aurora_monthly_internet_egress_gb, 1_000_000_000),
+        )
+        if any(value is not None and value.maximum > maximum for value, maximum in limits):
             raise ValueError("monthly Aurora usage exceeds the supported bound")
         return self
 
@@ -622,6 +620,7 @@ class WorkloadSpec(BaseModel):
     multi_service: bool = False
     execution_duration_minutes: int | None = Field(default=None, ge=1)
     capability_requirements: list[str] = Field(default_factory=list, max_length=40)
+    recovery_requirements: RecoveryRequirement | None = None
     existing_approved_resources: list[str] = Field(default_factory=list)
     repository_analysis: dict[str, Any] = Field(default_factory=dict)
     field_status: dict[str, str] = Field(default_factory=dict)

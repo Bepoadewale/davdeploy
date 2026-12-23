@@ -675,6 +675,54 @@ def _is_supported_secret_output(resource: GeneratedResource, path: str) -> bool:
     )
 
 
+def _compile_api_route(resource: GeneratedResource, block: dict, by_id: dict) -> None:
+    if resource.resource_type != "aws_apigatewayv2_route":
+        return
+    target = resource.arguments.get("target")
+    if (
+        isinstance(target, dict)
+        and target.get("kind") == "resource_reference"
+        and target.get("value_type") == "resource_name"
+        and by_id[target["resource_id"]].resource_type == "aws_apigatewayv2_integration"
+        and target.get("output_name") == "id"
+    ):
+        block["target"] = "integrations/" + block["target"]
+
+
+def _compile_api_permission(resource: GeneratedResource, block: dict, by_id: dict) -> None:
+    if resource.resource_type != "aws_lambda_permission":
+        return
+    source = resource.arguments.get("source_arn")
+    if (
+        resource.arguments.get("principal") == "apigateway.amazonaws.com"
+        and isinstance(source, dict)
+        and source.get("kind") == "resource_reference"
+        and source.get("output_name") == "execution_arn"
+        and source.get("value_type") == "aws_arn"
+        and by_id[source["resource_id"]].resource_type == "aws_apigatewayv2_api"
+    ):
+        block["source_arn"] += "/*/*"
+
+
+def _known_inline_policy_role(
+    resource: GeneratedResource, by_id: dict[str, GeneratedResource],
+) -> tuple[str, str] | None:
+    role = resource.arguments.get("role")
+    if resource.resource_type != "aws_iam_role_policy" or not isinstance(role, dict):
+        return None
+    if (role.get("kind") != "resource_reference"
+            or role.get("output_name") not in {"name", "id"}
+            or role.get("value_type") != "resource_name"):
+        return None
+    target = by_id.get(role.get("resource_id"))
+    if target is None or target.resource_type != "aws_iam_role":
+        return None
+    name = target.arguments.get("name")
+    if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_+=,.@-]{1,64}", name):
+        return None
+    return target.resource_id, name
+
+
 def terraform_resource_blocks(
     proposal: GeneratedDeploymentProposal,
     *,
@@ -738,6 +786,10 @@ def terraform_resource_blocks(
     for resource in proposal.resources:
         block = encode(resource.arguments)
         generated_dependency_ids: tuple[str, ...] = ()
+        inline_role = _known_inline_policy_role(resource, by_id)
+        if inline_role is not None:
+            generated_dependency_ids = (inline_role[0],)
+            block["role"] = inline_role[1]
         compiled_grant = encode_secret_grant(resource)
         if compiled_grant is not None:
             block["policy"] = compiled_grant
@@ -750,17 +802,8 @@ def terraform_resource_blocks(
             database = by_id[policy_object.secret_reference.resource_id]
             block["role"] = role.arguments["name"]
             generated_dependency_ids = (role.resource_id, database.resource_id)
-        if resource.resource_type == "aws_apigatewayv2_route":
-            target_reference = resource.arguments.get("target")
-            if (
-                isinstance(target_reference, dict)
-                and target_reference.get("kind") == "resource_reference"
-                and target_reference.get("value_type") == "resource_name"
-                and by_id[target_reference["resource_id"]].resource_type
-                == "aws_apigatewayv2_integration"
-                and target_reference.get("output_name") == "id"
-            ):
-                block["target"] = "integrations/" + block["target"]
+        _compile_api_route(resource, block, by_id)
+        _compile_api_permission(resource, block, by_id)
         dependency_ids = tuple(dict.fromkeys((*resource.depends_on, *generated_dependency_ids)))
         if dependency_ids:
             block["depends_on"] = [

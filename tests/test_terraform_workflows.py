@@ -23,6 +23,19 @@ def test_serverless_plan_and_apply_are_manual_and_separate() -> None:
     assert "APPLY_SAVED_SERVERLESS_PLAN" in apply
 
 
+def test_protected_plan_requires_executed_same_commit_canary() -> None:
+    plan = workflow("terraform-plan.yml")
+    canary = workflow("hosted-environment-canary.yml")
+
+    assert "canary_run_id:" in plan
+    assert '.head_sha == $sha' in plan
+    assert '.event == "workflow_dispatch"' in plan
+    assert '.name == "canary" and .status == "completed" and .conclusion == "success"' in plan
+    assert 'actions/runs/${CANARY_RUN_ID}/jobs?per_page=100' in plan
+    assert 'get-foundation-model-availability' in canary
+    assert 'aws lambda get-function-configuration' in canary
+
+
 def test_serverless_workflows_use_one_production_state() -> None:
     plan = workflow("terraform-plan.yml")
     apply = workflow("terraform-apply.yml")
