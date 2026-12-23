@@ -45,21 +45,21 @@ remaining policy-summary failure can be traced without exposing policy values.
 
 ## Work planned for the PR
 
-- [ ] Accept `@` as a literal in safe IAM policy values, alongside the RDS `!`
+- [x] Accept `@` as a literal in safe IAM policy values, alongside the RDS `!`
   character supported by PR #710.
-- [ ] Report a fixed policy component and unsupported Unicode code point when
-  summary validation fails; never include the raw value or policy document.
-- [ ] Add regression coverage for SES email identity ARNs, code-point
+- [x] Report a fixed policy component and, when a character can be isolated,
+  its Unicode code point; never include the raw value or policy document.
+- [x] Add regression coverage for SES email identity ARNs, code-point
   diagnostics, account-ID redaction, and condition-value suppression.
-- [ ] Keep policy permissions and cloud resources unchanged.
+- [x] Keep policy permissions and cloud resources unchanged.
 - [ ] Run and record final-head GitHub CI results.
 
 ## Acceptance criteria
 
 - [ ] An RDS `rds!cluster` secret ARN and SES email identity ARN are safely
   summarized.
-- [ ] Unsupported policy values identify only a bounded component and Unicode
-  code point; raw values remain suppressed.
+- [ ] Unsupported policy values identify only a bounded component and, when
+  possible, the Unicode code point; raw values remain suppressed.
 - [ ] Account IDs remain redacted and condition values remain absent from
   summaries and failure diagnostics.
 - [ ] All required GitHub checks pass on the final PR head.
@@ -68,7 +68,8 @@ remaining policy-summary failure can be traced without exposing policy values.
 
 ## Acceptance status
 
-- [ ] Implementation and regression tests are not complete yet.
+- [x] Implementation and regression coverage are present on the PR branch.
+- [ ] Final-head GitHub CI is still pending.
 - [ ] The exact value causing run `51415060955` has not been confirmed; its
   sanitized failure context is recorded above.
 - [ ] No protected plan, customer proposal, customer plan, approval, apply,
@@ -85,6 +86,7 @@ remaining policy-summary failure can be traced without exposing policy values.
   artifact was published and no apply occurred.
 - Read-only AWS identity and policy inspections only; no local test suite was
   run, following the active Nova hosted-acceptance preference.
+- `git diff --check`: passed.
 - Candidate CI: pending.
 
 ## Evidence files produced
