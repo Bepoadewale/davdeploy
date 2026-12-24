@@ -29,7 +29,7 @@ from davdeploy.nova_blueprints import (
 )
 from davdeploy.terraform_generation import _generation_failure, generation_context_digest
 
-NOVA_BLUEPRINT_SELECTION_PROMPT_VERSION = "nova-blueprint-selection-v3"
+NOVA_BLUEPRINT_SELECTION_PROMPT_VERSION = "nova-blueprint-selection-v4"
 _RATIONALE_MAX = 500
 _NOSQL_BLUEPRINT = "serverless-api-data-async-v1"
 _POSTGRES_BLUEPRINT = "serverless-api-postgres-async-v1"
@@ -104,6 +104,9 @@ def select_blueprint(
                 + ". Choose it only if one Python handler serves HTTP and SQS events; "
                 "otherwise choose unsupported. The approved plan's module list names every "
                 "candidate the planner considered, not the modules to build. "
+                "Set memory_mb to one of 128, 256, 512 or 1024, and timeout_seconds to the "
+                "Lambda timeout for one request, a whole number from 1 to 120 (the plan's "
+                "usage durations are in milliseconds and are not timeouts). "
                 "Keep rationale to one or two sentences, under 300 characters.",
         "offered_blueprint": expected,
         "approved_plan": approved_plan,

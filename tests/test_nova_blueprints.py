@@ -351,6 +351,7 @@ def test_model_is_offered_only_the_blueprint_for_the_required_database(capabilit
             def generate_structured(self, request, document, output_schema):
                 offered["enum"] = output_schema["properties"]["blueprint"]["enum"]
                 offered["document"] = document["offered_blueprint"]
+                offered["task"] = document["task"]
                 return ModelResponse(request=request, output={
                     "blueprint": choice, "memory_mb": 256, "timeout_seconds": 30, "rationale": "x",
                 })
@@ -360,7 +361,10 @@ def test_model_is_offered_only_the_blueprint_for_the_required_database(capabilit
     with pytest.raises(NovaTerraformGenerationFailed, match="did not request"):
         select_blueprint(gateway=gateway(wrong), model_id="nova-test", approved_plan=plan,
                          tenant=tenant, context=bound)
+    task = offered.pop("task")
     assert offered == {"enum": [expected, "unsupported"], "document": expected}
+    # Hosted Nova chose a 300-second timeout when the plan carried 300 ms usage durations.
+    assert "a whole number from 1 to 120" in task and "128, 256, 512 or 1024" in task
 
 
 def test_long_rationale_is_shortened_but_other_fields_stay_strict():
