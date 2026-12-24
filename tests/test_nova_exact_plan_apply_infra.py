@@ -132,14 +132,25 @@ def test_apply_runner_is_separate_and_invokes_the_fixed_saved_plan_worker() -> N
     assert "/POST/api/v1/nova-apply/input" in policy
     assert "/POST/api/v1/terraform-state/credentials" in policy
 
-    api_artifacts = block(
-        MAIN,
-        'resource "aws_iam_role_policy" "api_nova_exact_plan_apply_artifacts"',
+    # The API artifacts policy is managed (bootstrap-owned): the API role's
+    # inline policies would otherwise exceed IAM's 10,240-byte aggregate.
+    assert 'resource "aws_iam_role_policy" "api_nova_exact_plan_apply_artifacts"' not in MAIN
+    attachment = block(
+        MAIN, 'resource "aws_iam_role_policy_attachment" "api_nova_exact_plan_apply_artifacts"'
     )
-    assert "local.nova_plan_only_build_saved_plan_key" in api_artifacts
-    assert "local.nova_plan_only_build_workspace_key" in api_artifacts
-    assert "local.nova_exact_plan_apply_staged_plan_key" in api_artifacts
-    assert "local.nova_exact_plan_apply_staged_workspace_key" in api_artifacts
+    assert "data.aws_iam_policy.api_nova_exact_plan_apply_artifacts[0].arn" in attachment
+    api_artifacts = block(OPERATIONS, 'resource "aws_iam_policy" "nova_exact_plan_apply_artifacts"')
+    for key in (
+        "plans/nova-generated/builds/*/org-",
+        "/*.tfplan",
+        "/*.workspace.tar.gz",
+        "apply-builds/*/artifacts/*/saved.tfplan",
+        "apply-builds/*/artifacts/*/execution-workspace.tar.gz",
+        "apply-requests/*/input.json",
+    ):
+        assert key in api_artifacts
+    assert '"s3:x-amz-server-side-encryption"                = "aws:kms"' in api_artifacts
+    assert "log-group:/aws/codebuild/davdeploy-nova-saved-plan-apply" in OPERATIONS
 
 
 def test_apply_dispatch_uses_only_durable_run_id_and_denies_build_overrides() -> None:

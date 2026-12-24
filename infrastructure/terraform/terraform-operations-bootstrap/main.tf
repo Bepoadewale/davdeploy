@@ -116,6 +116,77 @@ resource "aws_iam_policy" "nova_exact_plan_apply_start_build_overrides" {
   })
 }
 
+# A managed policy because the API role's inline policies would exceed IAM's
+# 10,240-byte per-role aggregate. The control-plane root only attaches it.
+resource "aws_iam_policy" "nova_exact_plan_apply_artifacts" {
+  name        = "nova-exact-plan-apply-artifacts"
+  description = "Let the DavDeploy API stage exact-plan apply inputs and read apply results"
+  tags        = merge(local.common_tags, { Purpose = "nova-exact-plan-apply-artifacts" })
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect   = "Allow"
+        Action   = ["s3:PutObject"]
+        Resource = "${aws_s3_bucket.plans.arn}/plans/nova-generated/apply-requests/*/input.json"
+        Condition = {
+          StringEquals = {
+            "s3:x-amz-server-side-encryption"                = "aws:kms"
+            "s3:x-amz-server-side-encryption-aws-kms-key-id" = aws_kms_key.plans.arn
+          }
+        }
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["s3:GetObjectVersion"]
+        Resource = "${aws_s3_bucket.plans.arn}/plans/nova-generated/apply-requests/*/input.json"
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["s3:GetObject"]
+        Resource = "${aws_s3_bucket.plans.arn}/plans/nova-generated/apply-builds/*/result.json"
+      },
+      {
+        Effect = "Allow"
+        Action = ["s3:GetObjectVersion"]
+        Resource = [
+          "${aws_s3_bucket.plans.arn}/plans/nova-generated/builds/*/org-????????????????????????????????/project-????????????????????????????????/revision-????????????????????????????????/*.tfplan",
+          "${aws_s3_bucket.plans.arn}/plans/nova-generated/builds/*/org-????????????????????????????????/project-????????????????????????????????/revision-????????????????????????????????/*.workspace.tar.gz",
+          "${aws_s3_bucket.plans.arn}/plans/nova-generated/apply-builds/*/artifacts/*/saved.tfplan",
+          "${aws_s3_bucket.plans.arn}/plans/nova-generated/apply-builds/*/artifacts/*/execution-workspace.tar.gz",
+        ]
+      },
+      {
+        Effect = "Allow"
+        Action = ["s3:PutObject"]
+        Resource = [
+          "${aws_s3_bucket.plans.arn}/plans/nova-generated/apply-builds/*/artifacts/*/saved.tfplan",
+          "${aws_s3_bucket.plans.arn}/plans/nova-generated/apply-builds/*/artifacts/*/execution-workspace.tar.gz",
+        ]
+        Condition = {
+          StringEquals = {
+            "s3:x-amz-server-side-encryption"                = "aws:kms"
+            "s3:x-amz-server-side-encryption-aws-kms-key-id" = aws_kms_key.plans.arn
+          }
+        }
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["kms:GenerateDataKey", "kms:Decrypt"]
+        Resource = aws_kms_key.plans.arn
+        Condition = {
+          StringEquals = {
+            "kms:ViaService" = "s3.${var.region}.${data.aws_partition.current.dns_suffix}"
+          }
+          StringLike = {
+            "kms:EncryptionContext:aws:s3:arn" = aws_s3_bucket.plans.arn
+          }
+        }
+      }
+    ]
+  })
+}
+
 resource "aws_iam_policy" "nova_exact_plan_apply_codebuild" {
   name        = "nova-exact-plan-apply-codebuild"
   description = "Allow only the DavDeploy API to start the fixed Nova exact-plan apply project with its durable run ID"
@@ -647,7 +718,8 @@ data "aws_iam_policy_document" "apply_control_plane" {
     ]
     resources = [
       "arn:${data.aws_partition.current.partition}:codebuild:${var.region}:${data.aws_caller_identity.current.account_id}:project/davdeploy-customer-executor",
-      "arn:${data.aws_partition.current.partition}:codebuild:${var.region}:${data.aws_caller_identity.current.account_id}:project/davdeploy-nova-plan-only"
+      "arn:${data.aws_partition.current.partition}:codebuild:${var.region}:${data.aws_caller_identity.current.account_id}:project/davdeploy-nova-plan-only",
+      "arn:${data.aws_partition.current.partition}:codebuild:${var.region}:${data.aws_caller_identity.current.account_id}:project/davdeploy-nova-saved-plan-apply"
     ]
   }
   statement {
@@ -782,7 +854,9 @@ data "aws_iam_policy_document" "apply_control_plane" {
     ]
     resources = [
       "arn:${data.aws_partition.current.partition}:logs:${var.region}:${data.aws_caller_identity.current.account_id}:log-group:/aws/codebuild/davdeploy-nova-plan-only",
-      "arn:${data.aws_partition.current.partition}:logs:${var.region}:${data.aws_caller_identity.current.account_id}:log-group:/aws/codebuild/davdeploy-nova-plan-only:*"
+      "arn:${data.aws_partition.current.partition}:logs:${var.region}:${data.aws_caller_identity.current.account_id}:log-group:/aws/codebuild/davdeploy-nova-plan-only:*",
+      "arn:${data.aws_partition.current.partition}:logs:${var.region}:${data.aws_caller_identity.current.account_id}:log-group:/aws/codebuild/davdeploy-nova-saved-plan-apply",
+      "arn:${data.aws_partition.current.partition}:logs:${var.region}:${data.aws_caller_identity.current.account_id}:log-group:/aws/codebuild/davdeploy-nova-saved-plan-apply:*"
     ]
   }
   # API Gateway creates a CloudWatch Logs delivery when stage access logging is enabled.
