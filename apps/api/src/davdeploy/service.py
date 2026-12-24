@@ -170,12 +170,17 @@ from davdeploy.module_ports import (
     validate_module_inputs,
     validate_module_outputs,
 )
+from davdeploy.nova_apply_access import (
+    BlueprintApplyScope,
+    NovaApplyAccessPolicyError,
+    blueprint_apply_access_policy,
+)
 from davdeploy.nova_apply_dispatch import NovaApplyDispatchError, NovaExactPlanApplyDispatcher
 from davdeploy.nova_blueprint_selection import (
     NOVA_BLUEPRINT_SELECTION_PROMPT_VERSION,
     select_blueprint,
 )
-from davdeploy.nova_blueprints import BlueprintContext
+from davdeploy.nova_blueprints import BlueprintContext, blueprint_name_suffix
 from davdeploy.nova_plan_access import (
     PLAN_ACCESS_ARGUMENT_FIELDS,
     NovaPlanAccessError,
@@ -522,6 +527,40 @@ def _valid_result_summary(summary_doc: Any) -> bool:
 
 _SAFE_RESULT_CHECK = re.compile(r"[A-Za-z0-9 ,.'()_-]{1,200}")
 
+
+
+def _trusted_apply_access_fields(
+    reported: object, *, account_id: str, region: str, ownership_scope: PlanOwnershipScope
+) -> dict[str, Any]:
+    """Apply access for the rebuilt manifest, recomputed from trusted inputs only.
+
+    A runner-reported READY scope is kept only when it equals the prefix-mode
+    policy for this tenant (ADR-015); anything else rebuilds as UNAVAILABLE, so
+    the manifest comparison rejects it.
+    """
+    if not isinstance(reported, dict) or reported.get("status") != "READY":
+        return {}
+    try:
+        trusted = blueprint_apply_access_policy(
+            account_id=account_id,
+            region=region,
+            scope=BlueprintApplyScope(
+                name_suffix=blueprint_name_suffix(
+                    account_id, region, ownership_scope.organization_id,
+                    ownership_scope.project_id, ownership_scope.environment_id,
+                ),
+                project_tag=ownership_scope.tags()["DavDeployProject"],
+            ),
+        )
+    except NovaApplyAccessPolicyError:
+        return {}
+    if reported.get("session_policy") != trusted.document:
+        return {}
+    return {
+        "apply_access_policy_version": trusted.version,
+        "apply_access_policy_sha256": trusted.sha256,
+        "apply_access_policy_document": trusted.document,
+    }
 
 
 def _safe_plan_result_check(error: Exception) -> str:
@@ -5966,6 +6005,12 @@ class ProductService:
             plan_access_policy_sha256=access_policy.sha256,
             pricing=pricing,
             source_artifact=source_artifact_manifest,
+            **_trusted_apply_access_fields(
+                manifest.get("customer_apply_access"),
+                account_id=account_id,
+                region=region,
+                ownership_scope=ownership_scope,
+            ),
         )
         expected_manifest = generated_plan_manifest(
             organization_id=run.organization_id,

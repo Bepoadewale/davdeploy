@@ -612,6 +612,18 @@ def _build_blueprint_apply_access_policy(
         mutating += 1
     if mutating == 0:
         raise NovaApplyAccessPolicyError("saved plan has no supported resource changes to apply")
+    return blueprint_apply_access_policy(account_id=account_id, region=region, scope=scope)
+
+
+def blueprint_apply_access_policy(
+    *, account_id: str, region: str, scope: BlueprintApplyScope
+) -> NovaApplyAccessPolicy:
+    """The prefix-mode session policy for a trusted tenant scope.
+
+    It depends only on trusted inputs, so the control plane can recompute it to
+    verify the policy a plan runner reports.
+    """
+    _validate_target(account_id, region)
     document = _blueprint_scope_policy(account_id=account_id, region=region, scope=scope)
     encoded = json.dumps(document, sort_keys=True, separators=(",", ":")).encode()
     if len(encoded) > MAX_SESSION_POLICY_BYTES:
