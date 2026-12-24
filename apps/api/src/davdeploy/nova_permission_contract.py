@@ -53,6 +53,26 @@ class ObservedCall:
     via: str
 
 
+# S3 CloudTrail event names that differ from the IAM action AWS authorizes.
+_S3_EVENT_ACTIONS = {
+    "DeleteBucketEncryption": "s3:PutEncryptionConfiguration",
+    "DeleteBucketLifecycle": "s3:PutLifecycleConfiguration",
+    "DeleteBucketReplication": "s3:PutReplicationConfiguration",
+    "GetBucketEncryption": "s3:GetEncryptionConfiguration",
+    "GetBucketLifecycle": "s3:GetLifecycleConfiguration",
+    "GetBucketLifecycleConfiguration": "s3:GetLifecycleConfiguration",
+    "GetBucketReplication": "s3:GetReplicationConfiguration",
+    "HeadBucket": "s3:ListBucket",
+    "ListObjectVersions": "s3:ListBucketVersions",
+    "ListObjects": "s3:ListBucket",
+    "ListObjectsV2": "s3:ListBucket",
+    "PutBucketEncryption": "s3:PutEncryptionConfiguration",
+    "PutBucketLifecycle": "s3:PutLifecycleConfiguration",
+    "PutBucketLifecycleConfiguration": "s3:PutLifecycleConfiguration",
+    "PutBucketReplication": "s3:PutReplicationConfiguration",
+}
+
+
 def cloudtrail_iam_action(event: dict[str, Any]) -> str | None:
     """The IAM action that authorized one CloudTrail management event, if known."""
     source = event.get("eventSource")
@@ -68,6 +88,8 @@ def cloudtrail_iam_action(event: dict[str, Any]) -> str | None:
         return verb
     if service == "lambda":
         return f"lambda:{_LAMBDA_VERSION_SUFFIX.sub('', name)}"
+    if service == "s3" and name in _S3_EVENT_ACTIONS:
+        return _S3_EVENT_ACTIONS[name]
     if service == "monitoring":
         service = "cloudwatch"
     return f"{service}:{name}"

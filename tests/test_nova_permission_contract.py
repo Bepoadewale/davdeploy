@@ -111,3 +111,17 @@ def test_contract_files_are_validated(tmp_path):
     (tmp_path / "shape-a.json").write_text(json.dumps({"contract_version": 1, "shape": "other", "calls": []}))
     with pytest.raises(ValueError, match="not a valid permission contract"):
         load_contracts(tmp_path)
+
+
+@pytest.mark.parametrize(("event_name", "action"), [
+    ("GetBucketEncryption", "s3:GetEncryptionConfiguration"),
+    ("PutBucketEncryption", "s3:PutEncryptionConfiguration"),
+    ("GetBucketLifecycle", "s3:GetLifecycleConfiguration"),
+    ("GetBucketReplication", "s3:GetReplicationConfiguration"),
+    ("ListObjectVersions", "s3:ListBucketVersions"),
+    ("GetBucketVersioning", "s3:GetBucketVersioning"),
+])
+def test_s3_event_names_map_to_the_authorized_iam_action(event_name, action):
+    from davdeploy.nova_permission_contract import cloudtrail_iam_action
+
+    assert cloudtrail_iam_action({"eventSource": "s3.amazonaws.com", "eventName": event_name}) == action
