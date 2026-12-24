@@ -459,6 +459,21 @@ def _verified_source_artifact_manifest_for_result(
     return None
 
 
+def _check_serverless_certification_connection(connection: CloudConnection, operation: str) -> None:
+    """Infrastructure phases need the customer execution role; packaging does not.
+
+    The artifact build only packages the pinned repository into the control
+    plane's own bucket. Nova connections are discovery plus plan role (and a
+    separate Nova apply role), so they never carry a broad execution role.
+    """
+    if connection.provider != "aws" or connection.setup_state != "VERIFIED" or not connection.account_id:
+        raise ValueError("cloud connection is not verified for bounded execution")
+    if operation != "build-artifact" and (
+        not connection.execution_role_arn or not connection.external_id_secret_ref
+    ):
+        raise ValueError("cloud connection is not verified for bounded execution")
+
+
 def _check_serverless_certification_modules(content: dict[str, Any], operation: str) -> None:
     """Building the source artifact only packages the pinned repository.
 
@@ -8822,14 +8837,7 @@ class ProductService:
         if not connection_id:
             raise ValueError("serverless certification requires a verified cloud connection")
         connection = self._cloud_connection(principal, connection_id)
-        if (
-            connection.provider != "aws"
-            or connection.setup_state != "VERIFIED"
-            or not connection.execution_role_arn
-            or not connection.external_id_secret_ref
-            or not connection.account_id
-        ):
-            raise ValueError("cloud connection is not verified for bounded execution")
+        _check_serverless_certification_connection(connection, operation)
         account_id = str(connection.account_id)
         region = str((content.get("target") or {}).get("region") or "")
         if expected_account_id and expected_account_id != account_id:
@@ -9083,8 +9091,10 @@ class ProductService:
             "TF_LOCK_TABLE": lock_table,
             "DAVDEPLOY_CUSTOMER_CONNECTION_ID": connection.id,
             "DAVDEPLOY_CUSTOMER_PROJECT_ID": project_id,
-            "DAVDEPLOY_CUSTOMER_EXECUTION_ROLE_ARN": connection.execution_role_arn,
-            "DAVDEPLOY_EXTERNAL_ID_SECRET_ARN": connection.external_id_secret_ref,
+            # Empty for an artifact build on a connection without an execution
+            # role: packaging never assumes a customer role.
+            "DAVDEPLOY_CUSTOMER_EXECUTION_ROLE_ARN": connection.execution_role_arn or "",
+            "DAVDEPLOY_EXTERNAL_ID_SECRET_ARN": connection.external_id_secret_ref or "",
             "DAVDEPLOY_EXECUTION_ARTIFACT_S3_URI": executor_artifact_uri,
             "DAVDEPLOY_EXECUTION_OPERATION": operation_script,
             "DAVDEPLOY_EXECUTION_RUN_ID": run.id,

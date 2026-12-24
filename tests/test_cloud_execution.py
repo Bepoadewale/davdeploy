@@ -2879,3 +2879,67 @@ def test_artifact_build_still_requires_a_lambda_api_module(monkeypatch):
             mode="AUTHENTICATED_SERVERLESS_CERTIFICATION", confirmation=None,
             serverless_operation="build-artifact", source_commit="d" * 40,
         )
+
+
+def test_plan_only_connection_builds_artifact_but_not_infrastructure_phases(monkeypatch):
+    """Nova connections have a plan role and no execution role; packaging must still work."""
+    service, db = make_service()
+    revision, connection = approved_serverless_customer_review(service, db)
+    connection.execution_role_arn = None
+    connection.external_id_secret_ref = None
+    connection.plan_role_arn = "arn:aws:iam::654654474502:role/davdeployPlan-test"
+    db.commit()
+    allow_serverless_certification(monkeypatch, founder().organization_id)
+    source_commit = "e" * 40
+
+    class GitHubResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"sha": source_commit}
+
+    monkeypatch.setattr("davdeploy.service.httpx.get", lambda *args, **kwargs: GitHubResponse())
+    request = {
+        "content_digest": revision.content_digest,
+        "terraform_render_id": None,
+        "preflight_id": None,
+        "terraform_plan_review_id": None,
+        "expected_account_id": connection.account_id,
+        "expected_region": "us-east-1",
+        "mode": "AUTHENTICATED_SERVERLESS_CERTIFICATION",
+        "confirmation": None,
+    }
+    artifact = service.create_cloud_execution_run_for_revision(
+        operator(), revision.id, serverless_operation="build-artifact",
+        source_commit=source_commit, **request,
+    )
+    environment = artifact["evidence"]["execution_environment"]
+    assert environment["DAVDEPLOY_CUSTOMER_EXECUTION_ROLE_ARN"] == ""
+    assert environment["DAVDEPLOY_EXTERNAL_ID_SECRET_ARN"] == ""
+    assert environment["DAVDEPLOY_EXECUTION_OPERATION"] == "build-artifact"
+    artifact_run = db.get(CloudExecutionRun, artifact["id"])
+    assert artifact_run is not None
+    artifact_run.state = "ARTIFACT_READY"
+    db.commit()
+    with pytest.raises(ValueError, match="not verified for bounded execution"):
+        service.create_cloud_execution_run_for_revision(
+            operator(), revision.id, serverless_operation="plan",
+            prior_run_id=artifact["id"], **request,
+        )
+
+
+def test_unverified_connection_still_cannot_build_an_artifact(monkeypatch):
+    service, db = make_service()
+    revision, connection = approved_serverless_customer_review(service, db)
+    connection.setup_state = "SETUP_LINK_GENERATED"
+    db.commit()
+    allow_serverless_certification(monkeypatch, founder().organization_id)
+    with pytest.raises(ValueError, match="not verified for bounded execution"):
+        service.create_cloud_execution_run_for_revision(
+            operator(), revision.id, content_digest=revision.content_digest,
+            terraform_render_id=None, preflight_id=None, terraform_plan_review_id=None,
+            expected_account_id=connection.account_id, expected_region="us-east-1",
+            mode="AUTHENTICATED_SERVERLESS_CERTIFICATION", confirmation=None,
+            serverless_operation="build-artifact", source_commit="f" * 40,
+        )
