@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 from contextlib import asynccontextmanager
@@ -289,6 +290,9 @@ def product_service(db: Session = Depends(session)) -> ProductService:
 app.include_router(runner_credentials_router)
 
 
+_STATE_LOG = logging.getLogger("davdeploy.terraform_state")
+
+
 def _terraform_state_storage(db: Session) -> TerraformStateStorage:
     try:
         return TerraformStateStorage(
@@ -401,6 +405,8 @@ async def write_terraform_state(
     except TerraformStateLocked as error:
         raise HTTPException(423, error.lock_document) from error
     except TerraformStateError as error:
+        # TerraformStateError messages are fixed strings (no state contents).
+        _STATE_LOG.warning("terraform state write refused for %s: %s", state_id, error)
         raise HTTPException(409, str(error)) from error
     return {"serial": metadata.serial, "lineage": metadata.lineage}
 
