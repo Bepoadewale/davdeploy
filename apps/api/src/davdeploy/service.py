@@ -9039,7 +9039,9 @@ class ProductService:
             "destroy-saved-plan": "destroy-saved-plan",
             "verify-cleanup": "verify-cleanup",
         }[operation]
-        bucket_base = f"davdeploy/customer/{connection.id}/runs/"
+        # Results live under the project scope the phase scripts verify
+        # (customer-serverless-artifact-build.py rejects any other key).
+        bucket_base = f"davdeploy/customer/{connection.id}/projects/{project_id}/runs/"
         run = CloudExecutionRun(
             organization_id=principal.organization_id,
             revision_id=revision.id,

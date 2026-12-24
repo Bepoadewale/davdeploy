@@ -2943,3 +2943,35 @@ def test_unverified_connection_still_cannot_build_an_artifact(monkeypatch):
             mode="AUTHENTICATED_SERVERLESS_CERTIFICATION", confirmation=None,
             serverless_operation="build-artifact", source_commit="f" * 40,
         )
+
+
+def test_serverless_certification_result_uri_matches_the_artifact_builder_scope(monkeypatch):
+    """customer-serverless-artifact-build.py only accepts a project-scoped result key."""
+    service, db = make_service()
+    revision, connection = approved_serverless_customer_review(service, db)
+    allow_serverless_certification(monkeypatch, founder().organization_id)
+    source_commit = "a" * 40
+
+    class GitHubResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"sha": source_commit}
+
+    monkeypatch.setattr("davdeploy.service.httpx.get", lambda *args, **kwargs: GitHubResponse())
+    run = service.create_cloud_execution_run_for_revision(
+        operator(), revision.id, content_digest=revision.content_digest,
+        terraform_render_id=None, preflight_id=None, terraform_plan_review_id=None,
+        expected_account_id=connection.account_id, expected_region="us-east-1",
+        mode="AUTHENTICATED_SERVERLESS_CERTIFICATION", confirmation=None,
+        serverless_operation="build-artifact", source_commit=source_commit,
+    )
+    environment = run["evidence"]["execution_environment"]
+    scope = (
+        f"davdeploy/customer/{connection.id}/projects/"
+        f"{environment['DAVDEPLOY_CUSTOMER_PROJECT_ID']}/"
+    )
+    assert environment["DAVDEPLOY_EXECUTION_RESULT_S3_URI"].split("/", 3)[3] == (
+        f"{scope}runs/{run['id']}/result.json"
+    )
