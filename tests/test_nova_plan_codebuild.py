@@ -1282,3 +1282,29 @@ def test_plan_runner_accepts_only_the_current_apply_scope_version():
         codebuild_runner._validate_input_document(
             with_version("nova-apply-plan-scope.v3"), RUN_ID, PROJECT, build_arn, environment=environment
         )
+
+
+
+def test_plan_runner_accepts_only_the_current_role_profile_version():
+    from davdeploy.nova_apply_access import NOVA_APPLY_ROLE_PROFILE_VERSION
+
+    build_arn = build_arn_for()
+    environment = {
+        **build_env(build_arn=build_arn),
+        "DAVDEPLOY_CUSTOMER_EXECUTION_STATE_BUCKET": "customer-execution-state",
+    }
+
+    def with_profile(version):
+        document = make_lambda_input_document()
+        request = dict(document["request_document"], apply_role_profile_version=version)
+        document.update(request_document=request, request_sha256=canonical_json_digest(request),
+                        apply_role_profile_version=version)
+        return document
+
+    codebuild_runner._validate_input_document(
+        with_profile(NOVA_APPLY_ROLE_PROFILE_VERSION), RUN_ID, PROJECT, build_arn, environment=environment
+    )
+    with pytest.raises(codebuild_runner.NovaPlanBuildError, match="different apply permission scope"):
+        codebuild_runner._validate_input_document(
+            with_profile("nova-apply-role-profile.v5"), RUN_ID, PROJECT, build_arn, environment=environment
+        )
