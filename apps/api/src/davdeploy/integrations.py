@@ -17,6 +17,7 @@ from urllib.parse import urlparse
 import boto3
 import httpx
 import jwt
+from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 
 from davdeploy.domain import CloudInventorySnapshot
@@ -1026,7 +1027,9 @@ class StsAwsDiscovery:
         ):
             raise PermissionError("assumed apply role has no valid AWS account identity")
         return verify_nova_apply_role_profile(
-            customer.client("iam"),
+            # The profile check issues one IAM simulation per resource in quick
+            # succession; adaptive retries absorb SimulatePrincipalPolicy throttling.
+            customer.client("iam", config=Config(retries={"mode": "adaptive", "max_attempts": 10})),
             account_id=expected_account_id,
             connection_id=connection_id,
             broker_role_arn=broker_role_arn,

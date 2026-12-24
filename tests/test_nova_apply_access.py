@@ -32,7 +32,7 @@ def policy(*changes: dict):
 def test_apply_scope_binds_supported_create_to_exact_bucket_and_operations():
     result = policy(change("aws_s3_bucket", ["create"], after={"bucket": "pilot-data"}))
 
-    assert result.version == "nova-apply-plan-scope.v3"
+    assert result.version == "nova-apply-plan-scope.v4"
     assert result.version == NOVA_APPLY_ACCESS_POLICY_VERSION
     allows = [
         statement
@@ -359,3 +359,21 @@ def test_blueprint_scope_rejects_resources_outside_the_tenant_prefix(mutate):
 def test_blueprint_plan_without_trusted_scope_is_not_scoped():
     with pytest.raises(NovaApplyAccessPolicyError):
         build_nova_apply_access_policy(_blueprint_plan(), account_id="123456789012", region="us-east-1")
+
+
+def test_star_only_actions_are_the_only_exemptions_from_the_regional_deny():
+    """CreateEventSourceMapping and DescribeLogGroups authorize only against "*"."""
+    from davdeploy.nova_apply_access import BlueprintApplyScope, blueprint_apply_access_policy
+
+    scope = BlueprintApplyScope(name_suffix="0123456789abcdef0123", project_tag="sha256:" + "a" * 64)
+    for region in ("us-east-1", "ap-southeast-2"):
+        document = blueprint_apply_access_policy(account_id="654654474502", region=region, scope=scope).document
+        assert len(json.dumps(document, sort_keys=True, separators=(",", ":")).encode()) <= 2048
+        deny = next(s for s in document["Statement"] if s["Effect"] == "Deny" and "NotAction" in s)
+        assert deny["NotAction"] == [
+            "lambda:CreateEventSourceMapping", "logs:DescribeLogGroups", "sts:GetCallerIdentity"
+        ]
+        mapping = next(s for s in document["Statement"] if s.get("Action") == "lambda:*" and "Condition" in s)
+        assert "*" in mapping["Resource"]
+        assert mapping["Condition"] == {"StringLikeIfExists": {"lambda:FunctionArn": (
+            f"arn:aws:lambda:{region}:654654474502:function:davdeploy-0123456789abcdef0123-*")}}

@@ -92,11 +92,14 @@ def _add_prefix_scope_targets(
 ) -> bool:
     """Record concrete probes for a prefix-mode (ADR-015) statement; False if it is not one."""
     expanded = blueprint_simulation_targets(statement, role_arn=role_arn)
-    if expanded is None and statement.get("Action") == "logs:DescribeLogGroups" and re.fullmatch(
-        r"arn:aws:logs:[a-z0-9-]+:\d{12}:log-group:\*", str(statement.get("Resource"))
+    if (
+        expanded is None
+        and statement.get("Action") == "logs:DescribeLogGroups"
+        and statement.get("Resource") == "*"
+        and not statement.get("Condition")
     ):
-        expanded = [(str(statement["Resource"]).replace("*", "probe"),
-                     frozenset({"logs:DescribeLogGroups"}), {})]
+        # DescribeLogGroups has no resource-level permissions: AWS evaluates it against "*".
+        expanded = [("*", frozenset({"logs:DescribeLogGroups"}), {})]
     if expanded is None:
         return False
     for resource, concrete, context in expanded:

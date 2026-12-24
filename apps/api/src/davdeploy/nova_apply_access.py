@@ -8,7 +8,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-NOVA_APPLY_ACCESS_POLICY_VERSION = "nova-apply-plan-scope.v3"
+NOVA_APPLY_ACCESS_POLICY_VERSION = "nova-apply-plan-scope.v4"
 NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v3"
 APPLY_ROLE_POLICY_NAME = "davdeployNovaApplyBoundedExecution"
 APPLY_ROLE_ACCESS_TAG = "nova-apply-bounded-v1"
@@ -193,9 +193,12 @@ _LAMBDA_FUNCTION_ACTIONS = frozenset(
         "lambda:UpdateFunctionConfiguration",
     }
 )
+# CreateEventSourceMapping has no resource-level permissions: AWS evaluates
+# it against "*", so it is granted (and simulated) separately, bound only by
+# its lambda:FunctionArn condition.
+EVENT_SOURCE_MAPPING_CREATE = "lambda:CreateEventSourceMapping"
 _LAMBDA_EVENT_SOURCE_ACTIONS = frozenset(
     {
-        "lambda:CreateEventSourceMapping",
         "lambda:DeleteEventSourceMapping",
         "lambda:GetEventSourceMapping",
         "lambda:ListTags",
@@ -226,7 +229,9 @@ _IAM_PASS_ROLE = "iam:PassRole"
 WORKLOAD_ROLE_PREFIX = "davdeploy-"
 WORKLOAD_BOUNDARY_POLICY_PREFIX = "davdeployNovaWorkloadBoundary-"
 _ROLE_ACTIONS_BY_SERVICE["logs"] = set(_LOGS_ACTIONS)
-_ROLE_ACTIONS_BY_SERVICE["lambda"] = set(_LAMBDA_FUNCTION_ACTIONS | _LAMBDA_EVENT_SOURCE_ACTIONS)
+_ROLE_ACTIONS_BY_SERVICE["lambda"] = set(
+    _LAMBDA_FUNCTION_ACTIONS | _LAMBDA_EVENT_SOURCE_ACTIONS | {EVENT_SOURCE_MAPPING_CREATE}
+)
 _ROLE_ACTIONS_BY_SERVICE["apigateway"] = set(_APIGATEWAY_ACTIONS)
 _IAM_ROLE_ACTIONS = _IAM_WORKLOAD_ACTIONS | _IAM_BOUNDED_ACTIONS | {_IAM_PASS_ROLE}
 _ROLE_ALLOWED_ACTIONS = frozenset(
@@ -523,7 +528,6 @@ def _blueprint_scope_policy(
     )
     bucket = f"arn:{partition}:s3:::davdeploy-{account_id}-{scope.name_suffix}"
     mappings = f"arn:{partition}:lambda:{region}:{account_id}:event-source-mapping:*"
-    log_groups = f"arn:{partition}:logs:{region}:{account_id}:log-group:*"
     apis = [
         f"arn:{partition}:apigateway:{region}::/apis",
         f"arn:{partition}:apigateway:{region}::/apis/*",
@@ -539,12 +543,16 @@ def _blueprint_scope_policy(
                 "Resource": named,
             },
             {
+                # "*" admits only the mapping create, which AWS evaluates
+                # against "*": the deny below blocks every other action on it,
+                # and a create always carries lambda:FunctionArn.
                 "Effect": "Allow",
                 "Action": "lambda:*",
-                "Resource": mappings,
+                "Resource": [mappings, "*"],
                 "Condition": {"StringLikeIfExists": {"lambda:FunctionArn": function}},
             },
-            {"Effect": "Allow", "Action": "logs:DescribeLogGroups", "Resource": log_groups},
+            # DescribeLogGroups authorizes only against "*" (read-only, this region).
+            {"Effect": "Allow", "Action": "logs:DescribeLogGroups", "Resource": "*"},
             {
                 "Effect": "Allow",
                 "Action": "apigateway:*",
@@ -565,7 +573,10 @@ def _blueprint_scope_policy(
             # here does not fit the 2,048-character STS limit.)
             {
                 "Effect": "Deny",
-                "NotAction": "sts:GetCallerIdentity",
+                # These act only on "*". The mapping create stays bound to this
+                # account, region and prefix by its lambda:FunctionArn condition;
+                # the other two are read-only identity and log-group listing.
+                "NotAction": [EVENT_SOURCE_MAPPING_CREATE, "logs:DescribeLogGroups", "sts:GetCallerIdentity"],
                 "NotResource": sorted(
                     [
                         f"arn:{partition}:*:{region}:{account_id}:*",
@@ -863,8 +874,9 @@ def blueprint_simulation_targets(
         ("lambda", r"arn:aws:lambda:[a-z0-9-]+:\d{12}:function:davdeploy-[a-f0-9]{20}-\*",
          _LAMBDA_FUNCTION_ACTIONS),
         ("lambda", r"arn:aws:lambda:[a-z0-9-]+:\d{12}:event-source-mapping:\*", _LAMBDA_EVENT_SOURCE_ACTIONS),
+        # DescribeLogGroups authorizes only against log-group:* (its own statement).
         ("logs", r"arn:aws:logs:[a-z0-9-]+:\d{12}:log-group:/aws/lambda/davdeploy-[a-f0-9]{20}-\*",
-         _LOGS_ACTIONS),
+         _LOGS_ACTIONS - {"logs:DescribeLogGroups"}),
         ("apigateway", r"arn:aws:apigateway:[a-z0-9-]+::/(?:apis|apis/\*|tags/\*)", _APIGATEWAY_ACTIONS),
     ]
     targets: list[tuple[str, frozenset[str], dict[str, str]]] = []
@@ -874,6 +886,11 @@ def blueprint_simulation_targets(
              and re.fullmatch(item[1], resource)),
             None,
         )
+        if kind is None and resource == "*" and services == {"lambda"} and isinstance(function_pattern, str):
+            # The "*" entry exists only for the mapping create (see the policy builder).
+            targets.append(("*", frozenset({EVENT_SOURCE_MAPPING_CREATE}),
+                            {"lambda:FunctionArn": function_pattern.replace("*", _PROBE)}))
+            continue
         if kind is None:
             return None
         service, _, concrete_actions = kind
