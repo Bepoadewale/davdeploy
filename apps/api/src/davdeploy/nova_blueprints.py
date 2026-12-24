@@ -21,6 +21,7 @@ from davdeploy.generated_deployment_contract import (
     RecoveryRequirement,
     WorkloadRequirements,
 )
+from davdeploy.nova_apply_access import workload_boundary_arn
 
 
 class BlueprintSelection(BaseModel):
@@ -47,6 +48,17 @@ class BlueprintContext:
     organization_id: str
     environment_id: str | None
     recovery: RecoveryRequirement = field(default_factory=RecoveryRequirement)
+    # The verified connection whose apply-role stack owns the workload boundary.
+    connection_id: str | None = None
+
+
+def blueprint_name_suffix(
+    account_id: str, region: str, organization_id: str, project_id: str, environment_id: str | None
+) -> str:
+    """Tenant name suffix shared by the compiler and the apply scope (ADR-015)."""
+    identity = json.dumps([account_id, region, organization_id, project_id, environment_id],
+                          separators=(",", ":"))
+    return hashlib.sha256(identity.encode()).hexdigest()[:20]
 
 
 def _ref(resource_id: str, output_name: str, value_type: str) -> dict[str, str]:
@@ -191,7 +203,11 @@ def _compute_resources(context: BlueprintContext, selection: BlueprintSelection,
         _resource("runtime-logs", "aws_cloudwatch_log_group", {
             "name": f"/aws/lambda/{name}-api", "retention_in_days": 30, "log_group_class": "STANDARD",
         }),
-        _resource("runtime-role", "aws_iam_role", {"name": role_name, "assume_role_policy": trust}, outputs=[_output("name", "resource_name"), _output("arn", "aws_arn")]),
+        _resource("runtime-role", "aws_iam_role", {
+            "name": role_name, "assume_role_policy": trust,
+            **({"permissions_boundary": workload_boundary_arn(context.account_id, context.connection_id)}
+               if context.connection_id else {}),
+        }, outputs=[_output("name", "resource_name"), _output("arn", "aws_arn")]),
         _resource("runtime-policy", "aws_iam_role_policy", {
             "name": f"{name}-runtime", "role": _ref("runtime-role", "name", "resource_name"),
             "policy": _runtime_policy(context, name, bucket, relational),
@@ -301,9 +317,8 @@ def compile_blueprint(selection: BlueprintSelection, context: BlueprintContext) 
     expected_database = "relational_data" if relational else "nosql_data"
     if expected_database not in context.required_capabilities:
         raise ValueError("selected blueprint does not match the required database")
-    identity = json.dumps([context.account_id, context.region, context.organization_id,
-                           context.project_id, context.environment_id], separators=(",", ":"))
-    suffix = hashlib.sha256(identity.encode()).hexdigest()[:20]
+    suffix = blueprint_name_suffix(context.account_id, context.region, context.organization_id,
+                                   context.project_id, context.environment_id)
     name = f"davdeploy-{suffix}"
     bucket = f"davdeploy-{context.account_id}-{suffix}"
     return GeneratedDeploymentProposal.model_validate({

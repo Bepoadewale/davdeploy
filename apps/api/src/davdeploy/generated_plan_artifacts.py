@@ -569,6 +569,31 @@ def policy_evidence(policy: GeneratedPlanPolicyResult) -> tuple[dict[str, Any], 
     return evidence, canonical_json_digest(evidence)
 
 
+def apply_access_is_ready(apply_access: object) -> bool:
+    """True when a manifest carries a current, self-consistent apply session policy."""
+    if not isinstance(apply_access, dict) or apply_access.get("status") != "READY":
+        return False
+    document = apply_access.get("session_policy")
+    if not isinstance(document, dict) or apply_access.get("version") != NOVA_APPLY_ACCESS_POLICY_VERSION:
+        return False
+    encoded = json.dumps(document, sort_keys=True, separators=(",", ":")).encode()
+    return (
+        len(encoded) <= MAX_SESSION_POLICY_BYTES
+        and hashlib.sha256(encoded).hexdigest() == apply_access.get("session_policy_sha256")
+    )
+
+
+def planning_boundary(*, remote_state_isolated: bool, apply_access: object = None) -> dict[str, Any]:
+    """A plan may be approved and applied only with tenant-isolated state and
+    apply credentials scoped to it (ADR-015)."""
+    allowed = remote_state_isolated and apply_access_is_ready(apply_access)
+    return {
+        "mode": "TENANT_ISOLATED_HTTP_STATE" if remote_state_isolated else "INITIAL_PLAN_NO_REMOTE_STATE",
+        "approval_allowed": allowed,
+        "execution_allowed": allowed,
+    }
+
+
 def generated_plan_manifest(
     *,
     organization_id: str,
@@ -721,15 +746,7 @@ def generated_plan_manifest(
             "drift_count": plan.summary.drift_count,
             "contains_sensitive_changes": plan.summary.contains_sensitive_changes,
         },
-        "planning_boundary": {
-            "mode": (
-                "TENANT_ISOLATED_HTTP_STATE"
-                if remote_state is not None
-                else "INITIAL_PLAN_NO_REMOTE_STATE"
-            ),
-            "approval_allowed": False,
-            "execution_allowed": False,
-        },
+        "planning_boundary": planning_boundary(remote_state_isolated=remote_state is not None),
         "pricing": {
             "status": "UNAVAILABLE",
             "region": plan.region,
@@ -790,6 +807,10 @@ def generated_plan_manifest(
             }
     if remote_state is not None:
         manifest["remote_state"] = remote_state
+    manifest["planning_boundary"] = planning_boundary(
+        remote_state_isolated=remote_state is not None,
+        apply_access=manifest["customer_apply_access"],
+    )
     if untagged_resources:
         manifest["ownership_inventory"] = {
             "version": 1,

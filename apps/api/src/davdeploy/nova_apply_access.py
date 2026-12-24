@@ -8,8 +8,8 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-NOVA_APPLY_ACCESS_POLICY_VERSION = "nova-apply-plan-scope.v2"
-NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v2"
+NOVA_APPLY_ACCESS_POLICY_VERSION = "nova-apply-plan-scope.v3"
+NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v3"
 APPLY_ROLE_POLICY_NAME = "davdeployNovaApplyBoundedExecution"
 APPLY_ROLE_ACCESS_TAG = "nova-apply-bounded-v1"
 MAX_SESSION_POLICY_BYTES = 2048
@@ -30,7 +30,9 @@ _SQS_QUEUE_READ_ACTIONS = frozenset(
 )
 _DYNAMODB_TABLE_READ_ACTIONS = frozenset(
     {
+        "dynamodb:DescribeContinuousBackups",
         "dynamodb:DescribeTable",
+        "dynamodb:DescribeTimeToLive",
         "dynamodb:ListTagsOfResource",
     }
 )
@@ -121,9 +123,12 @@ _RESOURCE_PROFILES: dict[
     ),
     "aws_dynamodb_table": _profile(
         "dynamodb", "name", _DYNAMODB_TABLE_READ_ACTIONS,
-        {"dynamodb:CreateTable", "dynamodb:TagResource"},
-        {"dynamodb:UpdateTable", "dynamodb:TagResource", "dynamodb:UntagResource"},
-        {"dynamodb:DeleteTable"},
+        {"dynamodb:CreateTable", "dynamodb:TagResource", "dynamodb:UpdateContinuousBackups"},
+        {
+            "dynamodb:UpdateTable", "dynamodb:TagResource", "dynamodb:UntagResource",
+            "dynamodb:UpdateContinuousBackups",
+        },
+        {"dynamodb:DeleteTable", "dynamodb:UpdateTable"},
     ),
 }
 _MUTATING_ACTIONS = frozenset({"create", "update", "delete"})
@@ -153,11 +158,94 @@ for _profile_value in _RESOURCE_PROFILES.values():
     _ROLE_ACTIONS_BY_SERVICE.setdefault(_service, set()).update(
         _read | _create | _update | _delete
     )
+# Blueprint (prefix-scoped) families. Their resources are bounded by the
+# session policy's tenant name prefix; IAM is additionally bounded here.
+_LOGS_ACTIONS = frozenset(
+    {
+        "logs:CreateLogGroup",
+        "logs:DeleteLogGroup",
+        "logs:DeleteRetentionPolicy",
+        "logs:DescribeLogGroups",
+        "logs:ListTagsForResource",
+        "logs:ListTagsLogGroup",
+        "logs:PutRetentionPolicy",
+        "logs:TagLogGroup",
+        "logs:TagResource",
+        "logs:UntagLogGroup",
+        "logs:UntagResource",
+    }
+)
+_LAMBDA_FUNCTION_ACTIONS = frozenset(
+    {
+        "lambda:AddPermission",
+        "lambda:CreateFunction",
+        "lambda:DeleteFunction",
+        "lambda:GetFunction",
+        "lambda:GetFunctionCodeSigningConfig",
+        "lambda:GetFunctionConfiguration",
+        "lambda:GetPolicy",
+        "lambda:ListTags",
+        "lambda:ListVersionsByFunction",
+        "lambda:RemovePermission",
+        "lambda:TagResource",
+        "lambda:UntagResource",
+        "lambda:UpdateFunctionCode",
+        "lambda:UpdateFunctionConfiguration",
+    }
+)
+_LAMBDA_EVENT_SOURCE_ACTIONS = frozenset(
+    {
+        "lambda:CreateEventSourceMapping",
+        "lambda:DeleteEventSourceMapping",
+        "lambda:GetEventSourceMapping",
+        "lambda:ListTags",
+        "lambda:TagResource",
+        "lambda:UntagResource",
+        "lambda:UpdateEventSourceMapping",
+    }
+)
+_APIGATEWAY_ACTIONS = frozenset(
+    {"apigateway:DELETE", "apigateway:GET", "apigateway:PATCH", "apigateway:POST", "apigateway:PUT"}
+)
+# Workload-role management; CreateRole/PutRolePolicy/PassRole carry conditions.
+_IAM_WORKLOAD_ACTIONS = frozenset(
+    {
+        "iam:DeleteRole",
+        "iam:DeleteRolePolicy",
+        "iam:GetRole",
+        "iam:GetRolePolicy",
+        "iam:ListAttachedRolePolicies",
+        "iam:ListInstanceProfilesForRole",
+        "iam:ListRolePolicies",
+        "iam:TagRole",
+        "iam:UntagRole",
+    }
+)
+_IAM_BOUNDED_ACTIONS = frozenset({"iam:CreateRole", "iam:PutRolePolicy"})
+_IAM_PASS_ROLE = "iam:PassRole"
+WORKLOAD_ROLE_PREFIX = "davdeploy-"
+WORKLOAD_BOUNDARY_POLICY_PREFIX = "davdeployNovaWorkloadBoundary-"
+_ROLE_ACTIONS_BY_SERVICE["logs"] = set(_LOGS_ACTIONS)
+_ROLE_ACTIONS_BY_SERVICE["lambda"] = set(_LAMBDA_FUNCTION_ACTIONS | _LAMBDA_EVENT_SOURCE_ACTIONS)
+_ROLE_ACTIONS_BY_SERVICE["apigateway"] = set(_APIGATEWAY_ACTIONS)
+_IAM_ROLE_ACTIONS = _IAM_WORKLOAD_ACTIONS | _IAM_BOUNDED_ACTIONS | {_IAM_PASS_ROLE}
 _ROLE_ALLOWED_ACTIONS = frozenset(
     action
     for service_actions in _ROLE_ACTIONS_BY_SERVICE.values()
     for action in service_actions
-) | frozenset(APPLY_ROLE_INSPECTION_ACTIONS) | {"sts:GetCallerIdentity"}
+) | frozenset(APPLY_ROLE_INSPECTION_ACTIONS) | _IAM_ROLE_ACTIONS | {"sts:GetCallerIdentity"}
+_APPLY_ROLE_ARN = re.compile(
+    r"arn:aws:iam::(?P<account>\d{12}):role/davdeployNovaApply-(?P<connection>[A-Za-z0-9-]{8,40})"
+)
+
+
+def workload_boundary_arn(account_id: str, connection_id: str) -> str:
+    """The per-connection permissions boundary every blueprint workload role must carry."""
+    if not re.fullmatch(r"\d{12}", account_id or "") or not re.fullmatch(
+        r"[A-Za-z0-9-]{8,40}", connection_id or ""
+    ):
+        raise NovaApplyAccessPolicyError("workload boundary identity is invalid")
+    return f"arn:aws:iam::{account_id}:policy/{WORKLOAD_BOUNDARY_POLICY_PREFIX}{connection_id}"
 
 
 class NovaApplyAccessPolicyError(ValueError):
@@ -172,11 +260,17 @@ class NovaApplyAccessPolicy:
 
 
 def build_nova_apply_role_policy(role_arn: str) -> dict[str, Any]:
-    """Build the fixed role ceiling; each apply session adds its plan scope."""
-    if not isinstance(role_arn, str) or re.fullmatch(
-        r"arn:aws:iam::\d{12}:role/davdeployNovaApply-[A-Za-z0-9-]{8,40}", role_arn
-    ) is None:
+    """Build the fixed role ceiling; each apply session adds its plan scope.
+
+    IAM is limited to ``davdeploy-*`` workload roles: roles can be created and
+    given inline policies only with this connection's workload boundary, and
+    passed only to Lambda, so an apply cannot mint access beyond that boundary.
+    """
+    match = _APPLY_ROLE_ARN.fullmatch(role_arn) if isinstance(role_arn, str) else None
+    if match is None:
         raise NovaApplyAccessPolicyError("dedicated Nova apply role ARN is invalid")
+    account_id = match.group("account")
+    workload_roles = f"arn:aws:iam::{account_id}:role/{WORKLOAD_ROLE_PREFIX}*"
     statements: list[dict[str, Any]] = [
         {
             "Effect": "Allow",
@@ -187,6 +281,29 @@ def build_nova_apply_role_policy(role_arn: str) -> dict[str, Any]:
     ]
     statements.extend(
         [
+            {
+                "Effect": "Allow",
+                "Action": sorted(_IAM_WORKLOAD_ACTIONS),
+                "Resource": workload_roles,
+            },
+            {
+                "Effect": "Allow",
+                "Action": sorted(_IAM_BOUNDED_ACTIONS),
+                "Resource": workload_roles,
+                "Condition": {
+                    "StringEquals": {
+                        "iam:PermissionsBoundary": workload_boundary_arn(
+                            account_id, match.group("connection")
+                        )
+                    }
+                },
+            },
+            {
+                "Effect": "Allow",
+                "Action": _IAM_PASS_ROLE,
+                "Resource": workload_roles,
+                "Condition": {"StringEquals": {"iam:PassedToService": "lambda.amazonaws.com"}},
+            },
             {
                 "Effect": "Allow",
                 "Action": list(APPLY_ROLE_INSPECTION_ACTIONS),
@@ -316,23 +433,262 @@ def _resource_arn(
     return service, arn, name_field
 
 
+@dataclass(frozen=True)
+class BlueprintApplyScope:
+    """Trusted tenant naming for a vetted blueprint plan (never read from the plan).
+
+    ``name_suffix`` is recomputed from the server-owned ownership scope the same
+    way the blueprint compiler derives resource names; ``project_tag`` is the
+    ownership tag value Terraform applies to every taggable resource.
+    """
+
+    name_suffix: str
+    project_tag: str
+
+    def __post_init__(self) -> None:
+        if not re.fullmatch(r"[a-f0-9]{20}", self.name_suffix or "") or not re.fullmatch(
+            r"sha256:[a-f0-9]{64}", self.project_tag or ""
+        ):
+            raise NovaApplyAccessPolicyError("blueprint apply scope is invalid")
+
+
+_BLUEPRINT_ONLY_TYPES = frozenset(
+    {
+        "aws_apigatewayv2_api",
+        "aws_apigatewayv2_integration",
+        "aws_apigatewayv2_route",
+        "aws_apigatewayv2_stage",
+        "aws_cloudwatch_log_group",
+        "aws_iam_role",
+        "aws_iam_role_policy",
+        "aws_lambda_event_source_mapping",
+        "aws_lambda_function",
+        "aws_lambda_permission",
+    }
+)
+# Planned identity field per type; a None prefix means the value is the exact bucket.
+_BLUEPRINT_NAME_FIELDS: dict[str, tuple[str, str | None]] = {
+    "aws_sqs_queue": ("name", ""),
+    "aws_dynamodb_table": ("name", ""),
+    "aws_iam_role": ("name", ""),
+    "aws_iam_role_policy": ("name", ""),
+    "aws_lambda_function": ("function_name", ""),
+    "aws_lambda_permission": ("function_name", ""),
+    "aws_cloudwatch_log_group": ("name", "/aws/lambda/"),
+    "aws_apigatewayv2_api": ("name", ""),
+}
+
+
+def _blueprint_change_in_scope(
+    resource_type: str, values: dict[str, Any], *, prefix: str, bucket: str
+) -> bool:
+    if resource_type == "terraform_data":
+        return True  # Terraform-internal; makes no AWS call.
+    if resource_type in _RESOURCE_PROFILES and _RESOURCE_PROFILES[resource_type][0] == "s3":
+        # A bucket setting references its bucket, which is unknown until apply;
+        # the session policy still confines every S3 call to the tenant bucket.
+        return values.get("bucket") == bucket or (
+            resource_type != "aws_s3_bucket" and values.get("bucket") is None
+        )
+    if resource_type in _BLUEPRINT_NAME_FIELDS:
+        field, path = _BLUEPRINT_NAME_FIELDS[resource_type]
+        name = values.get(field)
+        return isinstance(name, str) and name.startswith(f"{path}{prefix}-") and _exact_name(
+            name.removeprefix(path)
+        ) is not None
+    # Integrations, routes, stages and event-source mappings have only
+    # provider-assigned identities; the session policy binds them by parent.
+    return resource_type in {
+        "aws_apigatewayv2_integration",
+        "aws_apigatewayv2_route",
+        "aws_apigatewayv2_stage",
+        "aws_lambda_event_source_mapping",
+    }
+
+
+def _blueprint_scope_policy(
+    *, account_id: str, region: str, scope: BlueprintApplyScope
+) -> dict[str, Any]:
+    partition = _aws_partition(region)
+    prefix = f"davdeploy-{scope.name_suffix}"
+    function = f"arn:{partition}:lambda:{region}:{account_id}:function:{prefix}-*"
+    named = sorted(
+        [
+            f"arn:{partition}:dynamodb:{region}:{account_id}:table/{prefix}-*",
+            f"arn:{partition}:iam::{account_id}:role/{prefix}-*",
+            function,
+            f"arn:{partition}:logs:{region}:{account_id}:log-group:/aws/lambda/{prefix}-*",
+            f"arn:{partition}:sqs:{region}:{account_id}:{prefix}-*",
+        ]
+    )
+    bucket = f"arn:{partition}:s3:::davdeploy-{account_id}-{scope.name_suffix}"
+    mappings = f"arn:{partition}:lambda:{region}:{account_id}:event-source-mapping:*"
+    log_groups = f"arn:{partition}:logs:{region}:{account_id}:log-group:*"
+    apis = [
+        f"arn:{partition}:apigateway:{region}::/apis",
+        f"arn:{partition}:apigateway:{region}::/apis/*",
+        f"arn:{partition}:apigateway:{region}::/tags/*",
+    ]
+    return {
+        "Version": "2012-10-17",
+        "Statement": [
+            {"Effect": "Allow", "Action": "s3:*", "Resource": bucket},
+            {
+                "Effect": "Allow",
+                "Action": ["dynamodb:*", "iam:*", "lambda:*", "logs:*", "sqs:*"],
+                "Resource": named,
+            },
+            {
+                "Effect": "Allow",
+                "Action": "lambda:*",
+                "Resource": mappings,
+                "Condition": {"StringLikeIfExists": {"lambda:FunctionArn": function}},
+            },
+            {"Effect": "Allow", "Action": "logs:DescribeLogGroups", "Resource": log_groups},
+            {
+                "Effect": "Allow",
+                "Action": "apigateway:*",
+                "Resource": apis,
+                "Condition": {
+                    "StringEqualsIfExists": {
+                        "aws:RequestTag/DavDeployProject": scope.project_tag,
+                        "aws:ResourceTag/DavDeployProject": scope.project_tag,
+                    }
+                },
+            },
+            {"Effect": "Allow", "Action": "sts:GetCallerIdentity", "Resource": "*"},
+            # Resource policies can grant past a session policy's implicit deny.
+            # Deny everything outside this account and region (and outside the
+            # tenant's global IAM and S3 names); the allows above are the
+            # precise tenant scope. A same-account grant would have to name
+            # this run's unpredictable session ARN. (Listing every allowed ARN
+            # here does not fit the 2,048-character STS limit.)
+            {
+                "Effect": "Deny",
+                "NotAction": "sts:GetCallerIdentity",
+                "NotResource": sorted(
+                    [
+                        f"arn:{partition}:*:{region}:{account_id}:*",
+                        f"arn:{partition}:apigateway:{region}::/*",
+                        f"arn:{partition}:iam::{account_id}:role/{prefix}-*",
+                        bucket,
+                    ]
+                ),
+            },
+            {
+                "Effect": "Deny",
+                "Action": "s3:*",
+                "Resource": "*",
+                "Condition": {"StringNotEquals": {"aws:ResourceAccount": account_id}},
+            },
+        ],
+    }
+
+
+def _build_blueprint_apply_access_policy(
+    changes: list[Any], *, account_id: str, region: str, scope: BlueprintApplyScope
+) -> NovaApplyAccessPolicy:
+    """Bound a vetted blueprint plan to its tenant's name prefix (ADR-015 option 1)."""
+    prefix = f"davdeploy-{scope.name_suffix}"
+    bucket = f"davdeploy-{account_id}-{scope.name_suffix}"
+    supported = set(_RESOURCE_PROFILES) | _BLUEPRINT_ONLY_TYPES | {"terraform_data"}
+    mutating = 0
+    for item in changes:
+        resource_type, actions = item["type"], item["change"]["actions"]
+        if not _MUTATING_ACTIONS.intersection(actions):
+            continue
+        if resource_type not in supported:
+            raise NovaApplyAccessPolicyError("saved plan contains an unsupported apply resource type")
+        if resource_type == "aws_s3_bucket":
+            _validate_s3_bucket_configuration(item["change"], actions)
+        for field in ("before", "after"):
+            values = item["change"].get(field)
+            if values is None:
+                continue
+            if not isinstance(values, dict) or not _blueprint_change_in_scope(
+                resource_type, values, prefix=prefix, bucket=bucket
+            ):
+                raise NovaApplyAccessPolicyError("saved plan changes a resource outside its tenant prefix")
+        mutating += 1
+    if mutating == 0:
+        raise NovaApplyAccessPolicyError("saved plan has no supported resource changes to apply")
+    document = _blueprint_scope_policy(account_id=account_id, region=region, scope=scope)
+    encoded = json.dumps(document, sort_keys=True, separators=(",", ":")).encode()
+    if len(encoded) > MAX_SESSION_POLICY_BYTES:
+        raise NovaApplyAccessPolicyError(
+            f"apply session policy exceeds the AWS STS limit ({len(encoded)} bytes)"
+        )
+    return NovaApplyAccessPolicy(
+        version=NOVA_APPLY_ACCESS_POLICY_VERSION,
+        document=document,
+        sha256=hashlib.sha256(encoded).hexdigest(),
+    )
+
+
+def _validated_changes(plan_document: dict[str, Any]) -> list[dict[str, Any]]:
+    changes = plan_document.get("resource_changes")
+    if not isinstance(changes, list):
+        raise NovaApplyAccessPolicyError("saved plan resource changes are unavailable")
+    managed: list[dict[str, Any]] = []
+    for item in changes:
+        if not isinstance(item, dict):
+            raise NovaApplyAccessPolicyError("saved plan resource change is malformed")
+        if item.get("mode", "managed") == "data":
+            continue
+        if item.get("mode", "managed") != "managed":
+            raise NovaApplyAccessPolicyError("saved plan resource mode is unsupported")
+        change = item.get("change")
+        actions = change.get("actions") if isinstance(change, dict) else None
+        if not isinstance(item.get("type"), str) or not isinstance(actions, list):
+            raise NovaApplyAccessPolicyError("saved plan resource action is malformed")
+        if any(action not in _VALID_PLAN_ACTIONS for action in actions):
+            raise NovaApplyAccessPolicyError("saved plan contains an unknown Terraform action")
+        if _MUTATING_ACTIONS.intersection(actions) and (
+            len(actions) > 2
+            or len(set(actions)) != len(actions)
+            or set(actions) - _MUTATING_ACTIONS
+            or (len(actions) == 2 and set(actions) != {"create", "delete"})
+        ):
+            raise NovaApplyAccessPolicyError("saved plan has an unsupported replacement action")
+        managed.append(item)
+    return managed
+
+
+def _validate_target(account_id: object, region: object) -> None:
+    if not isinstance(account_id, str) or not re.fullmatch(r"\d{12}", account_id):
+        raise NovaApplyAccessPolicyError("trusted target account is invalid")
+    if not isinstance(region, str) or not re.fullmatch(r"[a-z]{2}(?:-[a-z0-9]+)+-\d", region):
+        raise NovaApplyAccessPolicyError("trusted target region is invalid")
+
+
+def _needs_blueprint_scope(changes: list[Any]) -> bool:
+    return any(
+        isinstance(item, dict) and item.get("type") in _BLUEPRINT_ONLY_TYPES
+        and _MUTATING_ACTIONS.intersection((item.get("change") or {}).get("actions") or ())
+        for item in changes
+    )
+
+
 def build_nova_apply_access_policy(
-    plan_document: dict[str, Any], *, account_id: str, region: str
+    plan_document: dict[str, Any], *, account_id: str, region: str,
+    blueprint_scope: BlueprintApplyScope | None = None,
 ) -> NovaApplyAccessPolicy:
     """Scope temporary credentials to exact changed resources in a saved plan.
 
     The policy deliberately rejects unknown resource/action mappings and plans
-    that exceed AWS STS's inline session-policy size limit.
+    that exceed AWS STS's inline session-policy size limit. A plan that needs
+    blueprint-only resource types is scoped by its trusted tenant name prefix
+    instead, and only when the caller supplies that trusted scope.
     """
-    if not isinstance(account_id, str) or not re.fullmatch(r"\d{12}", account_id):
-        raise NovaApplyAccessPolicyError("trusted target account is invalid")
-    if not isinstance(region, str) or not re.fullmatch(
-        r"[a-z]{2}(?:-[a-z0-9]+)+-\d", region
-    ):
-        raise NovaApplyAccessPolicyError("trusted target region is invalid")
+    _validate_target(account_id, region)
     changes = plan_document.get("resource_changes")
     if not isinstance(changes, list):
         raise NovaApplyAccessPolicyError("saved plan resource changes are unavailable")
+    if blueprint_scope is not None and _needs_blueprint_scope(changes):
+        return _build_blueprint_apply_access_policy(
+            _validated_changes(plan_document), account_id=account_id, region=region,
+            scope=blueprint_scope,
+        )
 
     scoped: dict[str, set[str]] = {}
     mutating_count = 0
@@ -447,3 +803,133 @@ def build_nova_apply_access_policy(
         document=document,
         sha256=hashlib.sha256(encoded).hexdigest(),
     )
+
+
+_PROBE = "probe"
+
+
+def blueprint_simulation_targets(
+    statement: dict[str, Any], *, role_arn: str
+) -> list[tuple[str, frozenset[str], dict[str, str]]] | None:
+    """Expand one prefix-mode allow into concrete (resource, actions, context) checks.
+
+    Returns ``None`` when the statement is not a recognised prefix-mode allow,
+    so the caller keeps its exact-scope rules. Each wildcard action expands to
+    the role ceiling's concrete actions for that resource kind, and each
+    tenant pattern to a probe ARN inside it.
+    """
+    match = _APPLY_ROLE_ARN.fullmatch(role_arn) if isinstance(role_arn, str) else None
+    actions = statement.get("Action")
+    resources = statement.get("Resource")
+    actions = [actions] if isinstance(actions, str) else actions
+    resources = [resources] if isinstance(resources, str) else resources
+    if (
+        match is None
+        or not isinstance(actions, list)
+        or not isinstance(resources, list)
+        or not any(isinstance(action, str) and action.endswith(":*") for action in actions)
+    ):
+        return None
+    if any(not isinstance(action, str) or not re.fullmatch(r"[a-z0-9-]+:\*", action) for action in actions):
+        return None
+    services = {action.split(":", 1)[0] for action in actions}
+    account = match.group("account")
+    boundary = workload_boundary_arn(account, match.group("connection"))
+    condition = statement.get("Condition") or {}
+    tag_values = condition.get("StringEqualsIfExists", {}) if isinstance(condition, dict) else {}
+    function_pattern = (
+        condition.get("StringLikeIfExists", {}).get("lambda:FunctionArn")
+        if isinstance(condition, dict) else None
+    )
+    kinds: list[tuple[str, str, frozenset[str]]] = [
+        ("s3", r"arn:aws:s3:::davdeploy-\d{12}-[a-f0-9]{20}", frozenset(_ROLE_ACTIONS_BY_SERVICE["s3"])),
+        ("dynamodb", r"arn:aws:dynamodb:[a-z0-9-]+:\d{12}:table/davdeploy-[a-f0-9]{20}-\*",
+         frozenset(_ROLE_ACTIONS_BY_SERVICE["dynamodb"])),
+        ("sqs", r"arn:aws:sqs:[a-z0-9-]+:\d{12}:davdeploy-[a-f0-9]{20}-\*",
+         frozenset(_ROLE_ACTIONS_BY_SERVICE["sqs"])),
+        ("iam", r"arn:aws:iam::\d{12}:role/davdeploy-[a-f0-9]{20}-\*", _IAM_ROLE_ACTIONS),
+        ("lambda", r"arn:aws:lambda:[a-z0-9-]+:\d{12}:function:davdeploy-[a-f0-9]{20}-\*",
+         _LAMBDA_FUNCTION_ACTIONS),
+        ("lambda", r"arn:aws:lambda:[a-z0-9-]+:\d{12}:event-source-mapping:\*", _LAMBDA_EVENT_SOURCE_ACTIONS),
+        ("logs", r"arn:aws:logs:[a-z0-9-]+:\d{12}:log-group:/aws/lambda/davdeploy-[a-f0-9]{20}-\*",
+         _LOGS_ACTIONS),
+        ("apigateway", r"arn:aws:apigateway:[a-z0-9-]+::/(?:apis|apis/\*|tags/\*)", _APIGATEWAY_ACTIONS),
+    ]
+    targets: list[tuple[str, frozenset[str], dict[str, str]]] = []
+    for resource in resources:
+        kind = next(
+            (item for item in kinds if item[0] in services and isinstance(resource, str)
+             and re.fullmatch(item[1], resource)),
+            None,
+        )
+        if kind is None:
+            return None
+        service, _, concrete_actions = kind
+        context: dict[str, str] = {}
+        if service == "iam":
+            context = {"iam:PermissionsBoundary": boundary, "iam:PassedToService": "lambda.amazonaws.com"}
+        elif service == "lambda" and resource.endswith("event-source-mapping:*"):
+            if not isinstance(function_pattern, str):
+                return None
+            context = {"lambda:FunctionArn": function_pattern.replace("*", _PROBE)}
+        elif service == "apigateway":
+            context = {key: value for key, value in tag_values.items() if isinstance(value, str)}
+        elif service == "s3":
+            context = {"aws:ResourceAccount": account}
+        targets.append((resource.replace("*", _PROBE), concrete_actions, context))
+    return targets
+
+
+def build_nova_workload_boundary_policy(account_id: str) -> dict[str, Any]:
+    """Maximum access for any blueprint workload role (the ADR-015 boundary).
+
+    Every role the apply creates must carry this boundary, so the inline
+    policies Terraform writes can never exceed these runtime data actions on
+    ``davdeploy-*`` resources in the customer's own account.
+    """
+    if not re.fullmatch(r"\d{12}", account_id or ""):
+        raise NovaApplyAccessPolicyError("workload boundary account is invalid")
+    return {
+        "Version": "2012-10-17",
+        "Statement": [
+            {
+                "Effect": "Allow",
+                "Action": ["logs:CreateLogStream", "logs:PutLogEvents"],
+                "Resource": f"arn:aws:logs:*:{account_id}:log-group:/aws/lambda/{WORKLOAD_ROLE_PREFIX}*",
+            },
+            {
+                "Effect": "Allow",
+                "Action": "s3:ListBucket",
+                "Resource": f"arn:aws:s3:::{WORKLOAD_ROLE_PREFIX}{account_id}-*",
+            },
+            {
+                "Effect": "Allow",
+                "Action": ["s3:DeleteObject", "s3:GetObject", "s3:PutObject"],
+                "Resource": f"arn:aws:s3:::{WORKLOAD_ROLE_PREFIX}{account_id}-*/*",
+            },
+            {
+                "Effect": "Allow",
+                "Action": [
+                    "dynamodb:DeleteItem", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem",
+                ],
+                "Resource": f"arn:aws:dynamodb:*:{account_id}:table/{WORKLOAD_ROLE_PREFIX}*",
+            },
+            {
+                "Effect": "Allow",
+                "Action": [
+                    "sqs:DeleteMessage", "sqs:GetQueueAttributes", "sqs:ReceiveMessage", "sqs:SendMessage",
+                ],
+                "Resource": f"arn:aws:sqs:*:{account_id}:{WORKLOAD_ROLE_PREFIX}*",
+            },
+            {
+                "Effect": "Allow",
+                "Action": ["rds-data:BatchExecuteStatement", "rds-data:ExecuteStatement"],
+                "Resource": f"arn:aws:rds:*:{account_id}:cluster:{WORKLOAD_ROLE_PREFIX}*",
+            },
+            {
+                "Effect": "Allow",
+                "Action": "secretsmanager:GetSecretValue",
+                "Resource": f"arn:aws:secretsmanager:*:{account_id}:secret:rds!cluster-*",
+            },
+        ],
+    }

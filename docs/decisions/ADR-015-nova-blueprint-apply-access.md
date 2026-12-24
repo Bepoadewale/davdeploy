@@ -1,6 +1,6 @@
 # ADR-015: Apply access for Nova blueprint plans
 
-- Status: Proposed
+- Status: Accepted (option 1, under the owner's blanket approval for the certification goal, 2026-12-24)
 - Date: 2026-12-24
 - Related: `apps/api/src/davdeploy/nova_apply_access.py`, `infrastructure/cloudformation/customer-nova-apply-role.yaml`
 
@@ -42,11 +42,25 @@ The apply role template should require a permissions boundary:
 
 ## Decision
 
-Pending the owner's choice between the options. Option 1 with the boundary is recommended: it keeps a per-apply session policy and needs no per-blueprint role change.
+Option 1 with the workload permissions boundary.
+
+- **Name scope.** The plan runner recomputes the tenant suffix from the trusted ownership scope (`blueprint_name_suffix`, shared with the compiler) and never reads it from the plan. Every changed resource must sit inside `davdeploy-<suffix>-*`, or inside the bucket `davdeploy-<account>-<suffix>`; otherwise no apply scope is issued. API Gateway is scoped by the `DavDeployProject` ownership tag, and event-source mappings by `lambda:FunctionArn`.
+- **Size.** Measured on the real compiled plan (20 changes): **1,878 bytes** (version `nova-apply-plan-scope.v3`).
+- **Explicit deny.** The deny that guards against resource-policy grants is broad: everything outside this account and region, plus the tenant's IAM role prefix and bucket. Listing each allowed ARN in the deny, as v2 does, would exceed the size limit.
+- **Workload boundary.** The role template now holds `davdeployNovaWorkloadBoundary-<ConnectionId>`, covering runtime data actions on `davdeploy-*` resources only.
+  - The apply role can create roles, or write inline policies, only on `role/davdeploy-*` and only with that boundary (`iam:PermissionsBoundary`).
+  - It can pass a role only to Lambda.
+  - It has no `iam:PutRolePermissionsBoundary` or `iam:DeleteRolePermissionsBoundary`.
+  - The compiler sets `permissions_boundary` on the runtime role.
+- **Template.** The template is rendered from the policy builders (`scripts/render_customer_nova_apply_role.py`), and a test fails if it drifts.
+- **Simulator.** Before brokering, the simulator expands each wildcard statement into the role ceiling's concrete actions against a probe ARN, with the condition context (boundary, function ARN, tag).
+- **Approval.** The planning boundary opens (`approval_allowed` and `execution_allowed`) only when state is tenant-isolated and the manifest carries a current, hash-consistent apply scope. Approval still also requires `DAVDEPLOY_NOVA_EXACT_PLAN_APPLY_RUNNER_READY`.
+
+Residual risk:
+- The scope allows actions on any `davdeploy-<suffix>-*` name, not only the planned ones. That suffix belongs to this tenant's project and environment in this account, so the reach is that tenant's own resources.
 
 ## Remaining work for gate 4
 
-- The policy builder for the chosen option, with a size test against the compiled blueprint.
-- The boundary in the role template and the compiler.
+- Done in this change: the policy builder with a size test, the boundary in the role template and the compiler, the simulator, and the approval boundary.
 - Wiring `enable_nova_exact_plan_apply_*` and `nova_apply_role_template_url` in `terraform-plan.yml`.
 - Upload the template, then create the `davdeploy-NovaApply-*` stack.

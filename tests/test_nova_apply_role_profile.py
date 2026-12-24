@@ -89,10 +89,12 @@ class FakeIam:
         assert PolicyName == APPLY_ROLE_POLICY_NAME
         return {"PolicyDocument": self.policy}
 
+    expected_session_policy = None
+
     def simulate_principal_policy(self, **request):
         assert request["PolicySourceArn"] == ROLE_ARN
         assert request["PermissionsBoundaryPolicyInputList"] == [
-            json.dumps(plan_scope(), sort_keys=True, separators=(",", ":"))
+            json.dumps(self.expected_session_policy or plan_scope(), sort_keys=True, separators=(",", ":"))
         ]
         resource = request["ResourceArns"][0]
         return {
@@ -124,9 +126,9 @@ def test_apply_role_profile_accepts_exact_trust_tags_and_fixed_permission_ceilin
 
     assert profile.account_id == ACCOUNT
     assert profile.role_arn == ROLE_ARN
-    assert profile.version == "nova-apply-role-profile.v2"
+    assert profile.version == "nova-apply-role-profile.v3"
     assert len(profile.sha256) == 64
-    assert profile.simulated_action_resource_pairs == 4
+    assert profile.simulated_action_resource_pairs == 7  # DynamoDB create reads PITR and TTL
     assert EXTERNAL_ID not in profile.sha256
 
 
@@ -237,3 +239,70 @@ def test_apply_role_profile_rejects_wildcard_plan_scope_before_simulation():
             external_id=EXTERNAL_ID,
             session_policy=unsafe_policy,
         )
+
+
+def test_customer_role_template_is_rendered_from_the_policy_builders():
+    """The broker verifies the deployed policy byte for byte, so the template is generated."""
+    import importlib.util
+
+    root = Path(__file__).resolve().parents[1]
+    spec = importlib.util.spec_from_file_location(
+        "render_customer_nova_apply_role", root / "scripts/render_customer_nova_apply_role.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    template = (root / "infrastructure/cloudformation/customer-nova-apply-role.yaml").read_text()
+    assert template == module.render()
+    assert "111122223333" not in template and "ConnectionIdToken" not in template
+
+
+def test_blueprint_prefix_scope_simulates_concrete_ceiling_actions_with_conditions():
+    from davdeploy.nova_apply_access import BlueprintApplyScope, _blueprint_scope_policy
+
+    scope = BlueprintApplyScope("a" * 20, "sha256:" + "b" * 64)
+    policy = _blueprint_scope_policy(account_id=ACCOUNT, region="us-east-1", scope=scope)
+    iam = FakeIam()
+    iam.expected_session_policy = policy
+    requests = []
+    original = iam.simulate_principal_policy
+
+    def recording(**request):
+        requests.append(request)
+        return original(**request)
+
+    iam.simulate_principal_policy = recording
+    profile = verify_nova_apply_role_profile(
+        iam, account_id=ACCOUNT, connection_id=CONNECTION, broker_role_arn=BROKER_ARN,
+        external_id=EXTERNAL_ID, session_policy=policy,
+    )
+    by_resource = {request["ResourceArns"][0]: request for request in requests}
+    role_probe = f"arn:aws:iam::{ACCOUNT}:role/davdeploy-{'a' * 20}-probe"
+    assert "iam:CreateRole" in by_resource[role_probe]["ActionNames"]
+    contexts = {
+        entry["ContextKeyName"]: entry["ContextKeyValues"][0]
+        for entry in by_resource[role_probe]["ContextEntries"]
+    }
+    assert contexts["iam:PermissionsBoundary"] == (
+        f"arn:aws:iam::{ACCOUNT}:policy/davdeployNovaWorkloadBoundary-{CONNECTION}"
+    )
+    mapping = next(arn for arn in by_resource if "event-source-mapping" in arn)
+    assert by_resource[mapping]["ContextEntries"][0]["ContextKeyName"] == "lambda:FunctionArn"
+    assert all("*" not in action for request in requests for action in request["ActionNames"])
+    assert all("*" not in request["ResourceArns"][0] for request in requests)
+    assert profile.simulated_action_resource_pairs > 50
+
+
+def test_role_ceiling_bounds_workload_iam_by_prefix_boundary_and_lambda():
+    policy = build_nova_apply_role_policy(ROLE_ARN)
+    iam_statements = [s for s in policy["Statement"] if any(
+        str(action).startswith("iam:") for action in ([s.get("Action")] if isinstance(s.get("Action"), str) else s.get("Action") or [])
+    ) and s["Effect"] == "Allow"]
+    create = next(s for s in iam_statements if "iam:CreateRole" in s["Action"])
+    assert create["Resource"] == f"arn:aws:iam::{ACCOUNT}:role/davdeploy-*"
+    assert create["Condition"] == {"StringEquals": {
+        "iam:PermissionsBoundary": f"arn:aws:iam::{ACCOUNT}:policy/davdeployNovaWorkloadBoundary-{CONNECTION}"}}
+    passing = next(s for s in iam_statements if s["Action"] == "iam:PassRole")
+    assert passing["Condition"] == {"StringEquals": {"iam:PassedToService": "lambda.amazonaws.com"}}
+    assert not any("iam:PutRolePermissionsBoundary" in str(s) or "iam:DeleteRolePermissionsBoundary" in str(s)
+                   for s in policy["Statement"] if s["Effect"] == "Allow")

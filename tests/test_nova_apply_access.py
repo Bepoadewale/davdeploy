@@ -32,7 +32,7 @@ def policy(*changes: dict):
 def test_apply_scope_binds_supported_create_to_exact_bucket_and_operations():
     result = policy(change("aws_s3_bucket", ["create"], after={"bucket": "pilot-data"}))
 
-    assert result.version == "nova-apply-plan-scope.v2"
+    assert result.version == "nova-apply-plan-scope.v3"
     assert result.version == NOVA_APPLY_ACCESS_POLICY_VERSION
     allows = [
         statement
@@ -294,3 +294,68 @@ def test_apply_scope_rejects_forced_bucket_deletion():
                 before={"bucket": "pilot-data", "force_destroy": True},
             )
         )
+
+
+def _blueprint_plan(suffix="a" * 20, account="123456789012"):
+    prefix = f"davdeploy-{suffix}"
+    created = [
+        ("aws_s3_bucket", {"bucket": f"davdeploy-{account}-{suffix}", "force_destroy": False}),
+        ("aws_s3_bucket_versioning", {"bucket": None}),
+        ("aws_dynamodb_table", {"name": f"{prefix}-table"}),
+        ("aws_sqs_queue", {"name": f"{prefix}-queue"}),
+        ("aws_iam_role", {"name": f"{prefix}-role"}),
+        ("aws_iam_role_policy", {"name": f"{prefix}-runtime"}),
+        ("aws_cloudwatch_log_group", {"name": f"/aws/lambda/{prefix}-api"}),
+        ("aws_lambda_function", {"function_name": f"{prefix}-api"}),
+        ("aws_lambda_permission", {"function_name": f"{prefix}-api"}),
+        ("aws_lambda_event_source_mapping", {"function_name": None}),
+        ("aws_apigatewayv2_api", {"name": f"{prefix}-http"}),
+        ("aws_apigatewayv2_route", {"api_id": None}),
+        ("terraform_data", {}),
+    ]
+    return {"resource_changes": [
+        {"address": f"{kind}.r{index}", "mode": "managed", "type": kind,
+         "change": {"actions": ["create"], "before": None, "after": values}}
+        for index, (kind, values) in enumerate(created)
+    ]}
+
+
+def test_blueprint_plan_is_scoped_to_its_trusted_tenant_prefix_under_the_sts_limit():
+    from davdeploy.nova_apply_access import BlueprintApplyScope
+
+    scope = BlueprintApplyScope("a" * 20, "sha256:" + "b" * 64)
+    policy = build_nova_apply_access_policy(
+        _blueprint_plan(), account_id="123456789012", region="us-east-1", blueprint_scope=scope
+    )
+    encoded = json.dumps(policy.document, sort_keys=True, separators=(",", ":"))
+    assert len(encoded) <= 2048
+    assert f"davdeploy-{'a' * 20}-*" in encoded and "davdeploy-123456789012-" + "a" * 20 in encoded
+    deny = next(s for s in policy.document["Statement"] if s["Effect"] == "Deny" and "NotResource" in s)
+    assert "arn:aws:*:us-east-1:123456789012:*" in deny["NotResource"]
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda plan: plan["resource_changes"][2]["change"]["after"].update(name="davdeploy-" + "c" * 20 + "-table"),
+        lambda plan: plan["resource_changes"][0]["change"]["after"].update(bucket="someone-elses-bucket"),
+        lambda plan: plan["resource_changes"][7]["change"]["after"].update(function_name="unrelated-api"),
+        lambda plan: plan["resource_changes"].append({"address": "aws_iam_user.x", "mode": "managed", "type": "aws_iam_user",
+                                                      "change": {"actions": ["create"], "before": None, "after": {"name": "x"}}}),
+    ],
+)
+def test_blueprint_scope_rejects_resources_outside_the_tenant_prefix(mutate):
+    from davdeploy.nova_apply_access import BlueprintApplyScope
+
+    plan = _blueprint_plan()
+    mutate(plan)
+    with pytest.raises(NovaApplyAccessPolicyError):
+        build_nova_apply_access_policy(
+            plan, account_id="123456789012", region="us-east-1",
+            blueprint_scope=BlueprintApplyScope("a" * 20, "sha256:" + "b" * 64),
+        )
+
+
+def test_blueprint_plan_without_trusted_scope_is_not_scoped():
+    with pytest.raises(NovaApplyAccessPolicyError):
+        build_nova_apply_access_policy(_blueprint_plan(), account_id="123456789012", region="us-east-1")
