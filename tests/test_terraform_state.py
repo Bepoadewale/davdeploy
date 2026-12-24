@@ -2103,3 +2103,13 @@ def test_state_storage_accepts_a_first_apply_state_at_serial_one():
     assert storage.read(state.id) == _state_bytes(serial=2)
     db.close()
     engine.dispose()
+
+
+def test_state_parser_accepts_terraform_lineages_without_rfc4122_bits():
+    # Recorded from Terraform 1.14.7's first http-backend write of a saved-plan apply.
+    raw = json.dumps({"version": 4, "lineage": "0741e8a9-73ba-c584-26e0-60e27430a085",
+                      "serial": 1, "resources": []}).encode()
+    assert parse_terraform_state(raw).lineage == "0741e8a9-73ba-c584-26e0-60e27430a085"
+    for bad in ("0741E8A9-73BA-C584-26E0-60E27430A085", "0741e8a9-73ba-c584-26e0", "x" * 36):
+        with pytest.raises(TerraformStateError, match="malformed"):
+            parse_terraform_state(json.dumps({"version": 4, "lineage": bad, "serial": 1, "resources": []}).encode())

@@ -31,6 +31,9 @@ _REGION = re.compile(r"^[a-z]{2}(?:-[a-z0-9]+)+-\d$")
 _UUID = re.compile(
     r"^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", re.IGNORECASE
 )
+# Terraform lineages are random hex in UUID layout, without RFC 4122 version or
+# variant bits (Terraform 1.14.7 wrote 0741e8a9-73ba-c584-26e0-60e27430a085).
+_TERRAFORM_LINEAGE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 _IAM_ROLE_ARN = re.compile(
     r"^arn:(?P<partition>aws(?:-[a-z0-9-]+)?):iam::(?P<account>[0-9]{12}):role/(?P<role>.+)$"
 )
@@ -150,7 +153,7 @@ def parse_terraform_state(raw: bytes) -> TerraformStateMetadata:
     state_version = document.get("version")
     if (
         not isinstance(lineage, str)
-        or not _UUID.fullmatch(lineage)
+        or not _TERRAFORM_LINEAGE.fullmatch(lineage)
         or isinstance(serial, bool)
         or not isinstance(serial, int)
         or serial < 0
