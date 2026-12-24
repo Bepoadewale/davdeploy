@@ -55,7 +55,7 @@ def test_execution_module_instance_migration_is_safe_for_existing_database():
     with engine.connect() as connection:
         assert (
             connection.execute(text("SELECT MAX(version) FROM schema_migrations")).scalar_one()
-            == 36
+            == 37
         )
     columns = {
         column["name"] for column in inspect(engine).get_columns("cloud_execution_module_instances")
@@ -94,7 +94,7 @@ def test_terraform_state_migration_adds_only_state_tables_to_v32_database():
         version = connection.execute(
             text("SELECT MAX(version) FROM schema_migrations")
         ).scalar_one()
-    assert version == 36
+    assert version == 37
     engine.dispose()
 
 
@@ -122,7 +122,7 @@ def test_exact_plan_apply_state_migration_adds_apply_run_binding_to_existing_cre
     assert "apply_run_id" in columns
     assert inspect(engine).has_table("generated_plan_apply_runs")
     with engine.connect() as connection:
-        assert connection.execute(text("SELECT MAX(version) FROM schema_migrations")).scalar_one() == 36
+        assert connection.execute(text("SELECT MAX(version) FROM schema_migrations")).scalar_one() == 37
     engine.dispose()
 
 
@@ -147,7 +147,7 @@ def test_cloud_execution_worker_lease_migration_upgrades_version_23_idempotently
     with engine.connect() as connection:
         assert (
             connection.execute(text("SELECT MAX(version) FROM schema_migrations")).scalar_one()
-            == 36
+            == 37
         )
     engine.dispose()
 
@@ -193,7 +193,7 @@ def test_module_runner_build_identity_migration_upgrades_version_24_idempotently
     with engine.connect() as connection:
         assert (
             connection.execute(text("SELECT MAX(version) FROM schema_migrations")).scalar_one()
-            == 36
+            == 37
         )
         connection.execute(
             text(
@@ -325,7 +325,7 @@ def test_nova_plan_queue_migration_adds_persisted_request_and_lease_fields():
     with engine.connect() as connection:
         assert (
             connection.execute(text("SELECT MAX(version) FROM schema_migrations")).scalar_one()
-            == 36
+            == 37
         )
     engine.dispose()
 
@@ -372,7 +372,7 @@ def test_plan_role_migration_upgrades_version_31_with_only_plan_role_columns():
                 "plan_role_arn, plan_role_setup_state FROM cloud_connections WHERE id = 'connection-1'"
             )
         ).one()
-    assert version == 36
+    assert version == 37
     assert existing == (
         "123456789012",
         "arn:discovery",
@@ -432,7 +432,7 @@ def test_generated_plan_apply_worker_lease_migration_upgrades_v35_idempotently()
     with engine.connect() as connection:
         assert connection.execute(
             text("SELECT MAX(version) FROM schema_migrations")
-        ).scalar_one() == 36
+        ).scalar_one() == 37
         row = connection.execute(
             text(
                 "SELECT worker_claim_version, worker_lease_token, worker_lease_expires_at "
@@ -440,4 +440,22 @@ def test_generated_plan_apply_worker_lease_migration_upgrades_v35_idempotently()
             )
         ).one()
     assert row == (0, None, None)
+    engine.dispose()
+
+
+def test_migration_37_creates_the_permission_preflight_table_on_a_version_36_database(tmp_path):
+    engine = db.make_engine(f"sqlite+pysqlite:///{tmp_path / 'v36.db'}")
+    existing = [table for name, table in Base.metadata.tables.items()
+                if name != "generated_plan_permission_preflights"]
+    with engine.begin() as connection:
+        Base.metadata.create_all(bind=connection, tables=existing)
+        connection.execute(text("CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY)"))
+        connection.execute(text("INSERT INTO schema_migrations(version) VALUES (36)"))
+    assert "generated_plan_permission_preflights" not in inspect(engine).get_table_names()
+
+    db.run_migrations(engine)
+
+    assert "generated_plan_permission_preflights" in inspect(engine).get_table_names()
+    with engine.connect() as connection:
+        assert connection.execute(text("SELECT MAX(version) FROM schema_migrations")).scalar_one() == 37
     engine.dispose()
