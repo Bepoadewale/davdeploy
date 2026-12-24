@@ -2027,6 +2027,10 @@ resource "aws_apigatewayv2_stage" "default" {
       routeKey         = "$context.routeKey"
       status           = "$context.status"
       integrationError = "$context.integrationErrorMessage"
+      sourceIp         = "$context.identity.sourceIp"
+      httpMethod       = "$context.httpMethod"
+      path             = "$context.path"
+      userAgent        = "$context.identity.userAgent"
     })
   }
   tags = local.common_tags
