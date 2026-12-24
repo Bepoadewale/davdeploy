@@ -5042,6 +5042,53 @@
         "summary": "Approve Generated Plan Artifact"
       }
     },
+    "/api/v1/generated-plan-artifacts/{artifact_id}/permission-preflight": {
+      "post": {
+        "description": "Check the customer apply role against this plan's whole apply scope before approval.\n\nRead-only: it simulates every permission the plan needs and reports all gaps,\nor the one role-stack update that closes them. Nothing is applied.",
+        "operationId": "run_generated_plan_permission_preflight_api_v1_generated_plan_artifacts__artifact_id__permission_preflight_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": true,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run Generated Plan Permission Preflight"
+      }
+    },
     "/api/v1/generated-plan-runs/{run_id}": {
       "get": {
         "description": "Return safe status for one organization-owned Nova plan request.",
