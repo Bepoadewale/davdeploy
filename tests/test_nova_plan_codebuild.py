@@ -1203,3 +1203,57 @@ def test_every_fixed_runner_error_has_an_allowlisted_diagnostic_code():
     }
 
     assert fixed_messages <= set(codebuild_runner._SAFE_FAILURE_MESSAGE_CODES)
+
+
+def _plan_pipeline_failure(message, cause=None):
+    def fail(_run_id):
+        try:
+            try:
+                if cause is not None:
+                    raise cause
+                raise codebuild_runner.TerraformPlanExecutionError(message)
+            except codebuild_runner.TerraformPlanExecutionError:
+                raise
+            except Exception as error:
+                raise codebuild_runner.TerraformPlanExecutionError(message) from error
+        except (codebuild_runner.TerraformPlanExecutionError, OSError, TypeError, ValueError):
+            raise codebuild_runner.NovaPlanBuildError(
+                "the fixed Terraform plan pipeline rejected this request"
+            ) from None
+
+    return fail
+
+
+def test_main_names_the_failed_plan_pipeline_step_and_cause_class_only(monkeypatch, capsys):
+    """Hosted runs failed as TERRAFORM_PLAN_REJECTED with no way to tell which fixed step failed."""
+    proposal_detail = "aws_lambda_function.customer_named_function.function_name"
+    monkeypatch.setattr(
+        codebuild_runner,
+        "run_nova_plan_build",
+        _plan_pipeline_failure(
+            "proposal failed pinned AWS provider schema validation or ownership validation",
+            ValueError(f"{proposal_detail} is not a provider output"),
+        ),
+    )
+
+    assert codebuild_runner.main() == 1
+    output = capsys.readouterr().out
+    assert output == (
+        "Nova plan runner failed closed; failure_code=TERRAFORM_PLAN_REJECTED. "
+        "failure_detail=proposal failed pinned AWS provider schema validation or "
+        "ownership validation [ValueError]\n"
+    )
+    assert proposal_detail not in output
+
+
+def test_main_does_not_print_unexpected_plan_pipeline_text(monkeypatch, capsys):
+    monkeypatch.setattr(
+        codebuild_runner,
+        "run_nova_plan_build",
+        _plan_pipeline_failure("token=abc123/secret+value"),
+    )
+
+    assert codebuild_runner.main() == 1
+    output = capsys.readouterr().out
+    assert "abc123" not in output
+    assert output.endswith("failure_detail=unclassified\n")
