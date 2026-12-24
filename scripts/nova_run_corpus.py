@@ -1,8 +1,9 @@
 """Hosted Nova generation runs recorded in docs/test and docs/tickets, as structured data.
 
 Evidence files describe each hosted run in prose. This script extracts the runs
-that name a run ID, a full Terraform prompt version (terraform-nova2-contract-vN)
-and an explicit failure, and writes them to tests/fixtures/nova_hosted_runs.json.
+that name a run ID, one full prompt version (terraform-nova2-contract-vN or
+nova-blueprint-selection-vN) and an explicit outcome: a failure, or "validated
+proposal" with no failure stated, and writes them to tests/fixtures/nova_hosted_runs.json.
 Fields the prose does not state unambiguously are left null; nothing is inferred.
 
     python scripts/nova_run_corpus.py            # check the fixture is current
@@ -80,7 +81,8 @@ def _mentions() -> dict[str, list[dict]]:
             mentions.setdefault(run_ids.pop(), []).append(
                 {
                     "source": path.relative_to(ROOT).as_posix(),
-                    "prompts": re.findall(r"terraform-nova2-contract-v(\d+)", text),
+                    "prompts": re.findall(r"(?:terraform-nova2-contract|nova-blueprint-selection)-v\d+", text),
+                    "validated": "validated proposal" in text.lower(),
                     "input": [
                         _number(a or b)
                         for a, b in re.findall(r"([\d,]+)\s+input\b|input tokens:\s+([\d,]+)", text)
@@ -123,14 +125,15 @@ def extract_runs() -> list[dict]:
         prompts = {p for mention in mentions for p in mention["prompts"]}
         if len(prompts) != 1:
             continue
-        if not any(mention["failed"] or mention["terminal"] for mention in mentions):
+        failed = any(mention["failed"] or mention["terminal"] for mention in mentions)
+        if not failed and not any(mention["validated"] for mention in mentions):
             continue
 
         runs.append(
             {
                 "run_id": run_id,
-                "prompt_version": f"terraform-nova2-contract-v{prompts.pop()}",
-                "outcome": "failed",
+                "prompt_version": prompts.pop(),
+                "outcome": "failed" if failed else "succeeded",
                 "terminal_codes": sorted({c for m in mentions for c in m["terminal"]}),
                 "attempts": _single(mentions, "attempts"),
                 "input_tokens": _single(mentions, "input"),

@@ -86,6 +86,43 @@ def test_service_report_uses_recorded_usage_for_successes_and_failures() -> None
     assert row["cost_per_successful_plan_usd"] == pytest.approx(0.07)
 
 
+def test_blueprint_selection_runs_are_reported_after_terraform_versions() -> None:
+    rows = summarize_generation_runs(
+        [
+            GenerationRun("nova-blueprint-selection-v2", True, estimated_cost_usd=0.002),
+            GenerationRun("nova-blueprint-selection-v1", False, estimated_cost_usd=0.001),
+            GenerationRun("nova-blueprint-selection-v1", True, estimated_cost_usd=0.001),
+            GenerationRun(f"{V}114", False, estimated_cost_usd=0.05),
+        ]
+    )
+    assert [row["prompt_version"] for row in rows] == [
+        f"{V}114",
+        "nova-blueprint-selection-v1",
+        "nova-blueprint-selection-v2",
+    ]
+    assert rows[1]["cost_per_successful_plan_usd"] == pytest.approx(0.002)
+
+
+def test_service_report_counts_hosted_blueprint_selection() -> None:
+    from davdeploy.nova_blueprint_selection import NOVA_BLUEPRINT_SELECTION_PROMPT_VERSION
+
+    service, db = make_service()
+    principal = founder()
+    service._record_model_usage(
+        principal,
+        {
+            "provider": "bedrock",
+            "prompt_version": NOVA_BLUEPRINT_SELECTION_PROMPT_VERSION,
+            "usage": {"input_tokens": 3_000, "output_tokens": 200},
+            "attempt_count": 1,
+        },
+    )
+    db.commit()
+    [row] = service.model_generation_report(principal)
+    assert row["prompt_version"] == NOVA_BLUEPRINT_SELECTION_PROMPT_VERSION
+    assert (row["runs"], row["succeeded"]) == (1, 1)
+
+
 def test_hosted_control_plane_prices_nova_tokens_from_a_named_catalog() -> None:
     variables = (ROOT / "infrastructure/terraform/serverless-control-plane/variables.tf").read_text()
     main = (ROOT / "infrastructure/terraform/serverless-control-plane/main.tf").read_text()
