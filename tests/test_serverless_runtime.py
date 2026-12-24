@@ -294,6 +294,20 @@ def test_serverless_stack_has_no_nat_gateway_or_lambda_vpc_attachment():
     assert "enable_http_endpoint            = true" in terraform
 
 
+def test_cognito_cli_refresh_tokens_last_thirty_days():
+    terraform = (
+        ROOT / "infrastructure/terraform/serverless-control-plane/main.tf"
+    ).read_text()
+    client = terraform.split(
+        'resource "aws_cognito_user_pool_client" "frontend"', 1
+    )[1].split('\n}', 1)[0]
+
+    assert "access_token_validity                = 15" in client
+    assert "id_token_validity                    = 15" in client
+    assert "refresh_token_validity               = 30" in client
+    assert 'refresh_token = "days"' in client
+
+
 def test_serverless_stack_keeps_google_secret_out_of_terraform_state():
     terraform_root = ROOT / "infrastructure/terraform/serverless-control-plane"
     contract = "\n".join(path.read_text() for path in terraform_root.glob("*.tf"))

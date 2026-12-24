@@ -26,8 +26,9 @@ After sign-in, normal governed CLI commands use the Keychain session
 automatically when they target the same API URL used at sign-in. The CLI refuses
 to send the saved token to a different API. It refreshes the short-lived
 identity token before a request when needed. Cognito refresh tokens expire; run
-`davdeploy auth login` again after the configured refresh period. The existing `--token` and
-`DAVDEPLOY_TOKEN` overrides remain available for automation. Do not put tokens
+`davdeploy auth login` again after the configured refresh period, currently 30 days.
+The existing `--token` and `DAVDEPLOY_TOKEN` overrides remain available for
+automation. Do not put tokens
 in shell history, repository files, issue text or logs.
 
 ## Review and approve an exact generated plan
