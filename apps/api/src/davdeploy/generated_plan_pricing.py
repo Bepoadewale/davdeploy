@@ -5632,9 +5632,10 @@ def _validate_s3_bucket(
         )
     if _path_contains_unknown(unknown, ("object_lock_enabled",)):
         return "s3_configuration_unknown", "The planned S3 Object Lock setting is unknown."
-    if values.get("object_lock_configuration") not in (None, {}) or after.get(
+    # A planned bucket has no block (None); a refreshed one records it as [].
+    if values.get("object_lock_configuration") not in (None, {}, []) or after.get(
         "object_lock_configuration"
-    ) not in (None, {}):
+    ) not in (None, {}, []):
         return (
             "s3_object_lock_unpriced",
             "S3 Object Lock retention and object versions are not included in this estimate.",

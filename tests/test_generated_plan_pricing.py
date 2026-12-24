@@ -3919,3 +3919,28 @@ def test_cloudwatch_log_group_without_priced_lambda_blocks_approval():
     )
     assert result.status == PlanPricingStatus.INCOMPLETE
     assert "cloudwatch_log_group_unpriced" in {finding.code for finding in result.findings}
+
+
+def test_refreshed_bucket_records_an_absent_object_lock_block_as_an_empty_list():
+    # A no-op refresh of an existing bucket (as recorded in a real hosted plan)
+    # carries object_lock_configuration = [] where a planned bucket has None.
+    assumptions = {
+        "monthly_storage_gb": {"minimum": 1, "maximum": 1},
+        "monthly_put_copy_post_list_requests": {"minimum": 0, "maximum": 0},
+        "monthly_get_requests": {"minimum": 0, "maximum": 0},
+        "monthly_internet_egress_gb": {"minimum": 0, "maximum": 0},
+    }
+    refreshed, _ = evaluate(
+        s3_bucket_plan(values={"object_lock_configuration": []}),
+        usage_assumptions=assumptions,
+        catalog_client=FakeS3PriceList(),
+    )
+    locked, _ = evaluate(
+        s3_bucket_plan(values={"object_lock_configuration": [{"object_lock_enabled": "Enabled", "rule": []}]}),
+        usage_assumptions=assumptions,
+        catalog_client=FakeS3PriceList(),
+    )
+
+    assert refreshed.status == PlanPricingStatus.COMPLETE
+    assert locked.status == PlanPricingStatus.INCOMPLETE
+    assert "s3_object_lock_unpriced" in {item.code for item in locked.findings}
