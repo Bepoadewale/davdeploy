@@ -55,7 +55,7 @@ def test_apply_boundary_is_disabled_and_requires_plan_and_remote_state_gates() -
     assert "DAVDEPLOY_NOVA_APPLY_ROLE_TEMPLATE_URL" in runtime_env
     assert "DAVDEPLOY_NOVA_EXACT_PLAN_APPLY_RUNNER_READY" in runtime_env
     assert "DAVDEPLOY_JWKS_URL" not in runtime_env
-    assert "runtime_environment_size_bytes = sum([" in runtime_env
+    assert "runtime_environment_size_bytes = length(jsonencode(local.runtime_environment))" in runtime_env
     assert MAIN.count("condition     = local.runtime_environment_size_bytes <= 4000") == 2
     assert 'variables = local.migration_environment' in MAIN
     api_policy = block(MAIN, 'resource "aws_iam_role_policy" "api"')
