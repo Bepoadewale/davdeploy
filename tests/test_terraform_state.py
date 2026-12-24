@@ -1205,7 +1205,9 @@ def test_state_bootstrap_binds_exact_plan_apply_to_active_approved_build(monkeyp
             return f"plans/nova-generated/apply-builds/{requested_build_arn}/result.json"
 
     reconciler = main.ProductService(db, nova_apply_dispatcher=SuccessfulApplyResultReader())
-    assert reconciler.reconcile_generated_plan_apply_build(build_id) is True
+    # CodeBuild state-change events carry the full build ARN.
+    event_build_id = f"arn:aws:codebuild:us-east-1:111111111111:build/{build_id}"
+    assert reconciler.reconcile_generated_plan_apply_build(event_build_id) is True
     db.expire_all()
     reconciled_run = db.get(GeneratedPlanApplyRun, apply_run_id)
     assert reconciled_run.state == "APPLIED_UNVERIFIED"
