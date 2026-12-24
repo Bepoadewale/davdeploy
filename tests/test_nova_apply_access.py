@@ -32,7 +32,7 @@ def policy(*changes: dict):
 def test_apply_scope_binds_supported_create_to_exact_bucket_and_operations():
     result = policy(change("aws_s3_bucket", ["create"], after={"bucket": "pilot-data"}))
 
-    assert result.version == "nova-apply-plan-scope.v5"
+    assert result.version == "nova-apply-plan-scope.v6"
     assert result.version == NOVA_APPLY_ACCESS_POLICY_VERSION
     allows = [
         statement
@@ -399,3 +399,24 @@ def test_role_ceiling_allows_only_the_api_gateway_service_linked_role_create():
         "Resource": "arn:aws:iam::654654474502:role/aws-service-role/ops.apigateway.amazonaws.com/AWSServiceRoleForAPIGateway",
         "Condition": {"StringEquals": {"iam:AWSServiceName": "ops.apigateway.amazonaws.com"}},
     }]
+
+
+def test_role_ceiling_bounds_stage_tagging_and_the_dynamodb_managed_key():
+    from davdeploy.nova_apply_access import build_nova_apply_role_policy
+
+    role = "arn:aws:iam::654654474502:role/davdeployNovaApply-3964addb-9f00-4c87-b829-2c3cd3b0b48c"
+    statements = build_nova_apply_role_policy(role)["Statement"]
+    apigateway = next(s for s in statements if "apigateway:POST" in s["Action"])
+    assert {"apigateway:TagResource", "apigateway:UntagResource"} <= set(apigateway["Action"])
+    kms = [s for s in statements if any(str(a).startswith("kms:") for a in (
+        [s["Action"]] if isinstance(s.get("Action"), str) else s.get("Action") or []))]
+    assert kms == [{
+        "Effect": "Allow",
+        "Action": ["kms:CreateGrant", "kms:DescribeKey"],
+        "Resource": "*",
+        "Condition": {"StringLike": {"kms:ViaService": "dynamodb.*.amazonaws.com"}},
+    }]
+    deny = statements[-1]
+    assert deny["Effect"] == "Deny"
+    assert {"kms:CreateGrant", "kms:DescribeKey"} <= set(deny["NotAction"])
+    assert not {"kms:Decrypt", "kms:ScheduleKeyDeletion", "kms:PutKeyPolicy"} & set(deny["NotAction"])

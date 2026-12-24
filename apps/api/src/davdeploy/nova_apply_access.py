@@ -8,8 +8,8 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-NOVA_APPLY_ACCESS_POLICY_VERSION = "nova-apply-plan-scope.v5"
-NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v4"
+NOVA_APPLY_ACCESS_POLICY_VERSION = "nova-apply-plan-scope.v6"
+NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v5"
 APPLY_ROLE_POLICY_NAME = "davdeployNovaApplyBoundedExecution"
 APPLY_ROLE_ACCESS_TAG = "nova-apply-bounded-v1"
 MAX_SESSION_POLICY_BYTES = 2048
@@ -232,12 +232,22 @@ _ROLE_ACTIONS_BY_SERVICE["logs"] = set(_LOGS_ACTIONS)
 _ROLE_ACTIONS_BY_SERVICE["lambda"] = set(
     _LAMBDA_FUNCTION_ACTIONS | _LAMBDA_EVENT_SOURCE_ACTIONS | {EVENT_SOURCE_MAPPING_CREATE}
 )
-_ROLE_ACTIONS_BY_SERVICE["apigateway"] = set(_APIGATEWAY_ACTIONS)
+# Tagging on create (HTTP API stages) authorizes these separately from the
+# HTTP verbs; the IAM simulator also needs them probed apart.
+_APIGATEWAY_TAG_ACTIONS = frozenset({"apigateway:TagResource", "apigateway:UntagResource"})
+_ROLE_ACTIONS_BY_SERVICE["apigateway"] = set(_APIGATEWAY_ACTIONS | _APIGATEWAY_TAG_ACTIONS)
+# DynamoDB server-side encryption uses the AWS managed aws/dynamodb key, so
+# CreateTable calls these through DynamoDB as the caller.
+DYNAMODB_KEY_ACTIONS = frozenset({"kms:CreateGrant", "kms:DescribeKey"})
+DYNAMODB_VIA_SERVICE = "dynamodb.*.amazonaws.com"
 _IAM_ROLE_ACTIONS = _IAM_WORKLOAD_ACTIONS | _IAM_BOUNDED_ACTIONS | {_IAM_PASS_ROLE}
 # Creating an HTTP API stage makes API Gateway call iam:CreateServiceLinkedRole
 # as the caller (even when the role already exists).
 APIGATEWAY_SERVICE_NAME = "ops.apigateway.amazonaws.com"
 CREATE_SERVICE_LINKED_ROLE = "iam:CreateServiceLinkedRole"
+
+
+STAR_SCOPE_ACTIONS = sorted(DYNAMODB_KEY_ACTIONS | {"logs:DescribeLogGroups", "sts:GetCallerIdentity"})
 
 
 def apigateway_service_linked_role_arn(account_id: str) -> str:
@@ -250,7 +260,7 @@ _ROLE_ALLOWED_ACTIONS = frozenset(
     for action in service_actions
 ) | frozenset(APPLY_ROLE_INSPECTION_ACTIONS) | _IAM_ROLE_ACTIONS | {
     "sts:GetCallerIdentity", CREATE_SERVICE_LINKED_ROLE
-}
+} | DYNAMODB_KEY_ACTIONS
 _APPLY_ROLE_ARN = re.compile(
     r"arn:aws:iam::(?P<account>\d{12}):role/davdeployNovaApply-(?P<connection>[A-Za-z0-9-]{8,40})"
 )
@@ -331,6 +341,12 @@ def build_nova_apply_role_policy(role_arn: str) -> dict[str, Any]:
                 "Action": CREATE_SERVICE_LINKED_ROLE,
                 "Resource": apigateway_service_linked_role_arn(account_id),
                 "Condition": {"StringEquals": {"iam:AWSServiceName": APIGATEWAY_SERVICE_NAME}},
+            },
+            {
+                "Effect": "Allow",
+                "Action": sorted(DYNAMODB_KEY_ACTIONS),
+                "Resource": "*",
+                "Condition": {"StringLike": {"kms:ViaService": DYNAMODB_VIA_SERVICE}},
             },
             {"Effect": "Allow", "Action": "sts:GetCallerIdentity", "Resource": "*"},
             {
@@ -558,11 +574,12 @@ def _blueprint_scope_policy(
     return {
         "Version": "2012-10-17",
         "Statement": [
-            {"Effect": "Allow", "Action": "s3:*", "Resource": bucket},
             {
+                # Each service's actions match only its own ARNs, so one list
+                # (the tenant bucket included) grants exactly the per-service scopes.
                 "Effect": "Allow",
-                "Action": ["dynamodb:*", "iam:*", "lambda:*", "logs:*", "sqs:*"],
-                "Resource": named,
+                "Action": ["dynamodb:*", "iam:*", "lambda:*", "logs:*", "s3:*", "sqs:*"],
+                "Resource": sorted([*named, bucket]),
             },
             {
                 # "*" admits only the mapping create, which AWS evaluates
@@ -573,8 +590,9 @@ def _blueprint_scope_policy(
                 "Resource": [mappings, "*"],
                 "Condition": {"StringLikeIfExists": {"lambda:FunctionArn": function}},
             },
-            # Both authorize only against "*" (read-only; credentials are regional).
-            {"Effect": "Allow", "Action": ["logs:DescribeLogGroups", "sts:GetCallerIdentity"], "Resource": "*"},
+            # DescribeLogGroups and GetCallerIdentity authorize only against "*";
+            # the role ceiling limits the key actions to calls made via DynamoDB.
+            {"Effect": "Allow", "Action": STAR_SCOPE_ACTIONS, "Resource": "*"},
             {
                 "Effect": "Allow",
                 "Action": "apigateway:*",
@@ -935,6 +953,8 @@ def blueprint_simulation_targets(
         elif service == "s3":
             context = {"aws:ResourceAccount": account}
         targets.append((resource.replace("*", _PROBE), concrete_actions, context))
+        if service == "apigateway" and resource.endswith("/apis/*"):
+            targets.append((resource.replace("*", f"{_PROBE}/stages"), _APIGATEWAY_TAG_ACTIONS, context))
     return targets
 
 

@@ -126,7 +126,7 @@ def test_apply_role_profile_accepts_exact_trust_tags_and_fixed_permission_ceilin
 
     assert profile.account_id == ACCOUNT
     assert profile.role_arn == ROLE_ARN
-    assert profile.version == "nova-apply-role-profile.v4"
+    assert profile.version == "nova-apply-role-profile.v5"
     assert len(profile.sha256) == 64
     assert profile.simulated_action_resource_pairs == 7  # DynamoDB create reads PITR and TTL
     assert EXTERNAL_ID not in profile.sha256
@@ -289,24 +289,28 @@ def test_blueprint_prefix_scope_simulates_concrete_ceiling_actions_with_conditio
     mapping = next(arn for arn in by_resource if "event-source-mapping" in arn)
     assert by_resource[mapping]["ContextEntries"][0]["ContextKeyName"] == "lambda:FunctionArn"
     assert all("*" not in action for request in requests for action in request["ActionNames"])
-    # Only the two actions without resource-level permissions are simulated
-    # against "*": the mapping create, under the tenant's function-prefix
-    # condition, and the read-only log-group listing.
+    # Only actions without resource-level permissions are simulated against
+    # "*": the mapping create (under the tenant's function-prefix condition),
+    # the read-only listings, and the managed-key calls made via DynamoDB.
     star = [request for request in requests if request["ResourceArns"] == ["*"]]
-    assert [request["ActionNames"] for request in star] == [
-        ["lambda:CreateEventSourceMapping", "logs:DescribeLogGroups", "sts:GetCallerIdentity"]
-    ]
+    assert [request["ActionNames"] for request in star] == [[
+        "kms:CreateGrant", "kms:DescribeKey", "lambda:CreateEventSourceMapping",
+        "logs:DescribeLogGroups", "sts:GetCallerIdentity",
+    ]]
+    stages = next(arn for arn in by_resource if arn.endswith("/stages"))
+    assert by_resource[stages]["ActionNames"] == ["apigateway:TagResource", "apigateway:UntagResource"]
     slr = f"arn:aws:iam::{ACCOUNT}:role/aws-service-role/ops.apigateway.amazonaws.com/AWSServiceRoleForAPIGateway"
     assert by_resource[slr]["ActionNames"] == ["iam:CreateServiceLinkedRole"]
     assert by_resource[slr]["ContextEntries"] == [{
         "ContextKeyName": "iam:AWSServiceName", "ContextKeyValues": ["ops.apigateway.amazonaws.com"],
         "ContextKeyType": "string",
     }]
-    (star_context,) = star[0]["ContextEntries"]
-    assert star_context["ContextKeyName"] == "lambda:FunctionArn"
+    star_context = {entry["ContextKeyName"]: entry["ContextKeyValues"][0] for entry in star[0]["ContextEntries"]}
+    assert set(star_context) == {"kms:ViaService", "lambda:FunctionArn"}
+    assert re.fullmatch(r"dynamodb\.[a-z0-9-]+\.amazonaws\.com", star_context["kms:ViaService"])
     assert re.fullmatch(
         r"arn:aws:lambda:[a-z0-9-]+:\d{12}:function:davdeploy-[a-f0-9]{20}-probe",
-        star_context["ContextKeyValues"][0],
+        star_context["lambda:FunctionArn"],
     )
     assert all("*" not in request["ResourceArns"][0] for request in requests if request not in star)
     assert profile.simulated_action_resource_pairs > 50

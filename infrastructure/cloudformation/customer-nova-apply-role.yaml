@@ -92,6 +92,8 @@ Resources:
             - apigateway:PATCH
             - apigateway:POST
             - apigateway:PUT
+            - apigateway:TagResource
+            - apigateway:UntagResource
             Resource: '*'
           - Effect: Allow
             Action:
@@ -226,6 +228,14 @@ Resources:
               StringEquals:
                 iam:AWSServiceName: ops.apigateway.amazonaws.com
           - Effect: Allow
+            Action:
+            - kms:CreateGrant
+            - kms:DescribeKey
+            Resource: '*'
+            Condition:
+              StringLike:
+                kms:ViaService: dynamodb.*.amazonaws.com
+          - Effect: Allow
             Action: sts:GetCallerIdentity
             Resource: '*'
           - Effect: Deny
@@ -235,6 +245,8 @@ Resources:
             - apigateway:PATCH
             - apigateway:POST
             - apigateway:PUT
+            - apigateway:TagResource
+            - apigateway:UntagResource
             - dynamodb:CreateTable
             - dynamodb:DeleteTable
             - dynamodb:DescribeContinuousBackups
@@ -259,6 +271,8 @@ Resources:
             - iam:SimulatePrincipalPolicy
             - iam:TagRole
             - iam:UntagRole
+            - kms:CreateGrant
+            - kms:DescribeKey
             - lambda:AddPermission
             - lambda:CreateEventSourceMapping
             - lambda:CreateFunction
