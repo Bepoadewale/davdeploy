@@ -242,6 +242,7 @@ def generated_runner_result(
         project_id=project.id,
         plan_id=revision.infrastructure_plan_id,
         revision_id=revision.id,
+        environment_id=(revision.content.get("target") or {}).get("environment_id"),
     )
     generated = GeneratedTerraformPlan(
         summary=summary,

@@ -11629,6 +11629,63 @@ class ProductService:
     def get_plan(self, principal: Principal, plan_id: str) -> DeploymentPlan:
         return self._plan(principal, plan_id)
 
+    def _customer_target_environment(
+        self,
+        principal: Principal,
+        project_id: str,
+        connection_id: str,
+        region: str,
+        requested_environments: list[Any],
+    ) -> Environment:
+        """Bind a stable project environment for remote Terraform state.
+
+        The state service scopes state by organization, project, environment,
+        account and region, so every revision for the same project, connection,
+        region and environment type reuses one environment. It is a binding, not
+        fixture work: no execution job is queued and no worker selects by it.
+        """
+        environment_type = (
+            EnvironmentName.PRODUCTION
+            if EnvironmentName.PRODUCTION in requested_environments
+            and EnvironmentName.STAGING not in requested_environments
+            else EnvironmentName.STAGING
+        )
+        binding = {
+            "kind": "customer-plan-target",
+            "connection_id": connection_id,
+            "region": region,
+        }
+        for environment in self.db.scalars(
+            select(Environment)
+            .where(
+                Environment.organization_id == principal.organization_id,
+                Environment.project_id == project_id,
+                Environment.environment_type == environment_type,
+            )
+            .order_by(Environment.created_at)
+        ):
+            if environment.desired_state.get("state_binding") == binding:
+                return environment
+        environment = Environment(
+            organization_id=principal.organization_id,
+            project_id=project_id,
+            name=f"{project_id[:8]}-{environment_type}-{region}",
+            environment_type=environment_type,
+            state=LifecycleState.PLANNED,
+            desired_state={"state_binding": binding},
+            observed_state={},
+        )
+        self.db.add(environment)
+        self.db.flush()
+        self.audit(
+            principal,
+            "environment.bound_for_customer_plan",
+            "environment",
+            environment.id,
+            binding,
+        )
+        return environment
+
     def create_customer_plan_review(
         self, principal: Principal, deployment_plan_id: str
     ) -> InfrastructurePlanRevision:
@@ -11666,6 +11723,13 @@ class ProductService:
                     "account_id": connection.account_id,
                     "connection_status": connection.setup_state,
                     "discovery_role": connection.discovery_role_arn,
+                    "environment_id": self._customer_target_environment(
+                        principal,
+                        project.id,
+                        connection.id,
+                        str(architecture["region"]),
+                        deployment.payload["spec"].get("environments") or [],
+                    ).id,
                 }
             )
             snapshot = self.db.scalar(
