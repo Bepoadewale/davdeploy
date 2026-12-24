@@ -1599,10 +1599,8 @@ locals {
   runtime_environment = merge(
     {
       DAVDEPLOY_HOSTED_MODE                                = "true"
-      DAVDEPLOY_AUTO_MIGRATE                               = "false"
       DAVDEPLOY_AURORA_CLUSTER_ARN                         = aws_rds_cluster.control_plane.arn
       DAVDEPLOY_DATABASE_SECRET_ARN                        = aws_rds_cluster.control_plane.master_user_secret[0].secret_arn
-      DAVDEPLOY_DATABASE_NAME                              = var.database_name
       DAVDEPLOY_ALLOWED_FRONTEND_ORIGINS                   = var.frontend_origin
       DAVDEPLOY_RATE_LIMIT_PER_MINUTE                      = tostring(var.application_rate_limit_per_minute)
       DAVDEPLOY_OIDC_ISSUER                                = "https://cognito-idp.${var.region}.amazonaws.com/${aws_cognito_user_pool.identity.id}"
@@ -1610,7 +1608,6 @@ locals {
       DAVDEPLOY_POLICY_FUNCTION_ARN                        = aws_lambda_function.policy.arn
       DAVDEPLOY_MODEL_PROVIDER                             = "bedrock"
       DAVDEPLOY_BEDROCK_MODEL_ID                           = var.nova_model_id
-      DAVDEPLOY_INTENT_SCHEMA_REPAIR_ATTEMPTS              = tostring(var.nova_intent_schema_repair_attempts)
       DAVDEPLOY_NOVA_INPUT_PRICE_PER_MILLION_USD           = tostring(var.nova_input_price_per_million_usd)
       DAVDEPLOY_NOVA_OUTPUT_PRICE_PER_MILLION_USD          = tostring(var.nova_output_price_per_million_usd)
       DAVDEPLOY_NOVA_PRICING_CATALOG_VERSION               = var.nova_pricing_catalog_version
@@ -1678,10 +1675,16 @@ locals {
     var.enable_serverless_api_hosted_certification ? {
       DAVDEPLOY_SERVERLESS_CERTIFICATION_WORKSPACE_IDS = join(",", var.serverless_certification_workspace_ids)
     } : {},
+    # Set only when they differ from the application's defaults, to stay under
+    # Lambda's 4 KB environment limit.
+    var.database_name != "davdeploy" ? { DAVDEPLOY_DATABASE_NAME = var.database_name } : {},
+    var.nova_intent_schema_repair_attempts != 1 ? {
+      DAVDEPLOY_INTENT_SCHEMA_REPAIR_ATTEMPTS = tostring(var.nova_intent_schema_repair_attempts)
+    } : {},
   )
-  runtime_environment_size_bytes = sum([
-    for key, value in local.runtime_environment : length(key) + length(value)
-  ])
+  # AWS measures the JSON form of the variables (quotes, colons and commas
+  # included). jsonencode also escapes < and >, so this slightly overstates it.
+  runtime_environment_size_bytes = length(jsonencode(local.runtime_environment))
   migration_environment = {
     DAVDEPLOY_HOSTED_MODE         = "true"
     DAVDEPLOY_AURORA_CLUSTER_ARN  = aws_rds_cluster.control_plane.arn

@@ -504,6 +504,13 @@ def test_lambda_environments_leave_room_for_aws_size_limit():
     assert 'condition     = local.runtime_environment_size_bytes <= 4000' in terraform
     assert 'DAVDEPLOY_SES_FROM_ADDRESS = var.ses_from_address' in runtime_environment
     assert 'variables = local.migration_environment' in terraform
+    # AWS counts the JSON form; a key+value sum understated it by ~300 bytes and
+    # let a 4,098-byte environment through (protected apply run 51528463243).
+    assert "runtime_environment_size_bytes = length(jsonencode(local.runtime_environment))" in terraform
+    for default_valued in ("DAVDEPLOY_AUTO_MIGRATE", "DAVDEPLOY_INTENT_SCHEMA_REPAIR_ATTEMPTS ", "DAVDEPLOY_DATABASE_NAME "):
+        assert f"      {default_valued}" not in runtime_environment.split("    var.", 1)[0]
+    assert 'var.database_name != "davdeploy" ? { DAVDEPLOY_DATABASE_NAME = var.database_name } : {}' in runtime_environment
+    assert "var.nova_intent_schema_repair_attempts != 1 ? {" in runtime_environment
 
 
 def test_terraform_plan_workflow_passes_disabled_certification_defaults():
