@@ -612,8 +612,12 @@ def main() -> int:
     run_id = os.getenv(RUN_ID_ENV, "")
     try:
         run_nova_apply_build(run_id)
-    except NovaApplyBuildError:
-        sys.stderr.write("DavDeploy exact-plan apply did not complete; inspect the durable run.\n")
+    except NovaApplyBuildError as error:
+        # Every NovaApplyBuildError message is a fixed string (no paths,
+        # credentials or customer data), so the stage is safe to log.
+        sys.stderr.write(
+            f"DavDeploy exact-plan apply did not complete ({error}); inspect the durable run.\n"
+        )
         return 1
     return 0
 

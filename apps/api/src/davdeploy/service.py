@@ -10172,6 +10172,9 @@ class ProductService:
         project = os.getenv("DAVDEPLOY_NOVA_EXACT_PLAN_APPLY_PROJECT", "").strip()
         if not project:
             return False
+        # CodeBuild state-change events carry the build ARN
+        # (arn:...:build/<project>:<uuid>); the dispatcher takes <project>:<uuid>.
+        build_id = build_id.rsplit("/", 1)[-1]
         try:
             dispatcher = self.nova_apply_dispatcher or NovaExactPlanApplyDispatcher.from_environment()
             if dispatcher is None:
