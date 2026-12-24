@@ -343,6 +343,11 @@ resource "aws_iam_role_policy" "api" {
         Action   = ["ssm:GetParameter"]
         Resource = "arn:aws:ssm:${var.region}:${data.aws_caller_identity.current.account_id}:parameter${var.resend_invitation_parameter_name}"
       }],
+      [{
+        Effect   = "Allow"
+        Action   = ["ssm:GetParameter"]
+        Resource = "arn:aws:ssm:${var.region}:${data.aws_caller_identity.current.account_id}:parameter/${local.name}/runtime-config"
+      }],
       var.edge_origin_token_parameter_name == "" ? [] : [{
         Effect   = "Allow"
         Action   = ["ssm:GetParameter"]
@@ -1565,7 +1570,7 @@ locals {
       DAVDEPLOY_NOVA_PLAN_RUNNER_READY                     = tostring(var.enable_nova_plan_only_runner)
       DAVDEPLOY_NOVA_PLAN_ROLE_VERIFY_ENABLED              = tostring(var.enable_nova_plan_role_verification)
       DAVDEPLOY_NOVA_PLAN_CREDENTIAL_BROKER_ENABLED        = tostring(var.enable_nova_plan_credential_broker)
-      DAVDEPLOY_AWS_CONNECTION_TEMPLATE_URL                = var.aws_connection_template_url
+      DAVDEPLOY_RUNTIME_CONFIG_PARAMETER                   = aws_ssm_parameter.runtime_config.name
       DAVDEPLOY_CUSTOMER_EXECUTOR_PROJECT                  = aws_codebuild_project.customer_executor.name
       DAVDEPLOY_CLOUD_EXECUTION_BACKEND                    = "codebuild"
       DAVDEPLOY_CLOUD_EXECUTION_COMMAND_ENABLED            = tostring(var.enable_customer_cloud_execution)
@@ -1585,19 +1590,6 @@ locals {
       DAVDEPLOY_GITHUB_APP_INSTALLATION_ID                 = var.github_app_installation_id
       DAVDEPLOY_GITHUB_APP_CREDENTIAL_SECRET_ARN           = var.github_app_credential_secret_arn
     },
-    var.enable_nova_exact_plan_apply_runner ? {
-      DAVDEPLOY_NOVA_EXACT_PLAN_APPLY_PROJECT                   = aws_codebuild_project.nova_exact_plan_apply[0].name
-      DAVDEPLOY_NOVA_EXACT_PLAN_APPLY_ROLE_ARN                  = aws_iam_role.nova_exact_plan_apply[0].arn
-      DAVDEPLOY_NOVA_EXACT_PLAN_APPLY_RUNNER_READY              = tostring(var.enable_nova_exact_plan_apply_runner && var.enable_nova_exact_plan_apply_credential_broker)
-      DAVDEPLOY_NOVA_EXACT_PLAN_APPLY_CREDENTIAL_BROKER_ENABLED = tostring(var.enable_nova_exact_plan_apply_credential_broker)
-      DAVDEPLOY_NOVA_APPLY_BUCKET_OWNER                         = data.aws_caller_identity.current.account_id
-      DAVDEPLOY_NOVA_APPLY_KMS_KEY_ARN                          = var.nova_plan_kms_key_arn
-    } : {},
-    var.enable_nova_apply_role_onboarding ? {
-      DAVDEPLOY_NOVA_APPLY_ROLE_SETUP_ENABLED = tostring(var.enable_nova_apply_role_onboarding)
-      DAVDEPLOY_NOVA_APPLY_ROLE_TEMPLATE_URL  = var.nova_apply_role_template_url
-      DAVDEPLOY_NOVA_APPLY_BROKER_ROLE_ARN    = aws_iam_role.api.arn
-    } : {},
     var.resend_invitation_parameter_name != "" ? {
       DAVDEPLOY_RESEND_API_KEY_SSM_PARAMETER = var.resend_invitation_parameter_name
       DAVDEPLOY_RESEND_FROM_ADDRESS          = "DavDeploy <notify@davdeploy.tech>"
@@ -1616,6 +1608,27 @@ locals {
       DAVDEPLOY_INTENT_SCHEMA_REPAIR_ATTEMPTS = tostring(var.nova_intent_schema_repair_attempts)
     } : {},
   )
+  # Static, non-secret settings that no longer fit Lambda's 4 KB environment.
+  # davdeploy.runtime_config loads them once at cold start (fail closed);
+  # a real environment variable always wins over the parameter.
+  runtime_config = merge(
+    {
+      DAVDEPLOY_AWS_CONNECTION_TEMPLATE_URL = var.aws_connection_template_url
+    },
+    var.enable_nova_exact_plan_apply_runner ? {
+      DAVDEPLOY_NOVA_EXACT_PLAN_APPLY_PROJECT                   = aws_codebuild_project.nova_exact_plan_apply[0].name
+      DAVDEPLOY_NOVA_EXACT_PLAN_APPLY_ROLE_ARN                  = aws_iam_role.nova_exact_plan_apply[0].arn
+      DAVDEPLOY_NOVA_EXACT_PLAN_APPLY_RUNNER_READY              = tostring(var.enable_nova_exact_plan_apply_runner && var.enable_nova_exact_plan_apply_credential_broker)
+      DAVDEPLOY_NOVA_EXACT_PLAN_APPLY_CREDENTIAL_BROKER_ENABLED = tostring(var.enable_nova_exact_plan_apply_credential_broker)
+      DAVDEPLOY_NOVA_APPLY_BUCKET_OWNER                         = data.aws_caller_identity.current.account_id
+      DAVDEPLOY_NOVA_APPLY_KMS_KEY_ARN                          = var.nova_plan_kms_key_arn
+    } : {},
+    var.enable_nova_apply_role_onboarding ? {
+      DAVDEPLOY_NOVA_APPLY_ROLE_SETUP_ENABLED = tostring(var.enable_nova_apply_role_onboarding)
+      DAVDEPLOY_NOVA_APPLY_ROLE_TEMPLATE_URL  = var.nova_apply_role_template_url
+      DAVDEPLOY_NOVA_APPLY_BROKER_ROLE_ARN    = aws_iam_role.api.arn
+    } : {},
+  )
   # AWS measures the JSON form of the variables (quotes, colons and commas
   # included). jsonencode also escapes < and >, so this slightly overstates it.
   runtime_environment_size_bytes = length(jsonencode(local.runtime_environment))
@@ -1624,6 +1637,22 @@ locals {
     DAVDEPLOY_AURORA_CLUSTER_ARN  = aws_rds_cluster.control_plane.arn
     DAVDEPLOY_DATABASE_SECRET_ARN = aws_rds_cluster.control_plane.master_user_secret[0].secret_arn
     DAVDEPLOY_DATABASE_NAME       = var.database_name
+  }
+}
+
+resource "aws_ssm_parameter" "runtime_config" {
+  name        = "/${local.name}/runtime-config"
+  description = "Static, non-secret DavDeploy control-plane settings loaded at Lambda cold start."
+  type        = "String"
+  tier        = "Standard"
+  value       = jsonencode(local.runtime_config)
+  tags        = local.common_tags
+
+  lifecycle {
+    precondition {
+      condition     = length(jsonencode(local.runtime_config)) <= 4096
+      error_message = "The runtime config parameter must fit the SSM Standard tier (4 KB)."
+    }
   }
 }
 

@@ -526,6 +526,30 @@ data "aws_iam_policy_document" "plan_operations" {
   }
 }
 
+# New deploy-role grants go in managed policies: the role's inline policies
+# are near IAM's 10,240-byte per-role cap.
+resource "aws_iam_policy" "apply_runtime_config" {
+  name        = "davdeploy-terraform-apply-runtime-config"
+  description = "Let the DavDeploy apply role manage the control plane's runtime config parameter"
+  tags        = local.common_tags
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect = "Allow"
+      Action = [
+        "ssm:AddTagsToResource", "ssm:DeleteParameter", "ssm:GetParameter", "ssm:GetParameters",
+        "ssm:ListTagsForResource", "ssm:PutParameter", "ssm:RemoveTagsFromResource"
+      ]
+      Resource = "arn:${data.aws_partition.current.partition}:ssm:${var.region}:${data.aws_caller_identity.current.account_id}:parameter/davdeploy/runtime-config"
+    }]
+  })
+}
+
+resource "aws_iam_role_policy_attachment" "apply_runtime_config" {
+  role       = aws_iam_role.apply.name
+  policy_arn = aws_iam_policy.apply_runtime_config.arn
+}
+
 resource "aws_iam_role" "apply" {
   name                 = "davdeploy-terraform-apply-github"
   description          = "GitHub OIDC role for applying only reviewed davdeploy saved plans"
