@@ -1,0 +1,67 @@
+{
+  "contract_version": 1,
+  "name": "serverless-control-plane-apply",
+  "sources": [
+    "github-run:51664862001",
+    "github-run:51667366850"
+  ],
+  "calls": [
+    {
+      "action": "codebuild:BatchGetProjects",
+      "via": "caller"
+    },
+    {
+      "action": "codebuild:UpdateProject",
+      "via": "caller"
+    },
+    {
+      "action": "iam:GetRolePolicy",
+      "via": "caller"
+    },
+    {
+      "action": "iam:PutRolePolicy",
+      "via": "caller"
+    },
+    {
+      "action": "kms:Decrypt",
+      "via": "fas.s3.amazonaws.com"
+    },
+    {
+      "action": "kms:Decrypt",
+      "via": "lambda.amazonaws.com"
+    },
+    {
+      "action": "kms:DescribeKey",
+      "via": "lambda.amazonaws.com"
+    },
+    {
+      "action": "kms:Encrypt",
+      "via": "lambda.amazonaws.com",
+      "granted_by": "aws/lambda AWS managed key policy (Lambda encrypts environment variables as the caller)"
+    },
+    {
+      "action": "lambda:GetFunction",
+      "via": "caller"
+    },
+    {
+      "action": "lambda:GetFunctionCodeSigningConfig",
+      "via": "caller"
+    },
+    {
+      "action": "lambda:ListVersionsByFunction",
+      "via": "caller"
+    },
+    {
+      "action": "lambda:UpdateFunctionCode",
+      "via": "caller"
+    },
+    {
+      "action": "lambda:UpdateFunctionConfiguration",
+      "via": "caller"
+    },
+    {
+      "action": "sts:GetCallerIdentity",
+      "via": "caller"
+    }
+  ]
+}
