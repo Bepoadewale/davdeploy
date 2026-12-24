@@ -6,6 +6,10 @@ remain in the control-plane database.
 
 from __future__ import annotations
 
+from davdeploy.runtime_config import load_runtime_config
+
+load_runtime_config()  # before the application reads its settings
+
 import json
 import os
 from typing import Any
