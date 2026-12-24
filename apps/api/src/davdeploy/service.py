@@ -563,6 +563,11 @@ def _trusted_apply_access_fields(
     }
 
 
+def as_aware_utc(value: datetime) -> datetime:
+    """Database timestamps come back naive (stored as UTC); compare them as aware UTC."""
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+
+
 def _safe_plan_result_check(error: Exception) -> str:
     """Name the fixed verification check that rejected a plan result.
 
@@ -4947,7 +4952,7 @@ class ProductService:
             or not has_complete_pricing_evidence(manifest)
         ):
             raise ValueError("current exact-plan approval and execution bindings are required")
-        if artifact.expires_at <= datetime.now(UTC):
+        if as_aware_utc(artifact.expires_at) <= datetime.now(UTC):
             raise ValueError("generated plan artifact has expired")
         if not all(
             (
