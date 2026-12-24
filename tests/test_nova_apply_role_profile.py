@@ -293,10 +293,17 @@ def test_blueprint_prefix_scope_simulates_concrete_ceiling_actions_with_conditio
     # "*": the mapping create (under the tenant's function-prefix condition),
     # the read-only listings, and the managed-key calls made via DynamoDB.
     star = [request for request in requests if request["ResourceArns"] == ["*"]]
-    assert [request["ActionNames"] for request in star] == [[
-        "kms:CreateGrant", "kms:DescribeKey", "lambda:CreateEventSourceMapping",
-        "logs:DescribeLogGroups", "sts:GetCallerIdentity",
-    ]]
+    assert [request["ActionNames"] for request in star] == [
+        ["lambda:CreateEventSourceMapping", "logs:DescribeLogGroups", "sts:GetCallerIdentity"]
+    ]
+    # The managed-key calls are probed on an in-region key (the regional deny
+    # would refuse them on "*"), with DynamoDB as the calling service.
+    (key,) = [arn for arn in by_resource if arn.startswith("arn:aws:kms:")]
+    assert re.fullmatch(rf"arn:aws:kms:[a-z0-9-]+:{ACCOUNT}:key/[0-9a-f-]{{36}}", key)
+    assert by_resource[key]["ActionNames"] == ["kms:CreateGrant", "kms:DescribeKey"]
+    (via,) = by_resource[key]["ContextEntries"]
+    assert via["ContextKeyName"] == "kms:ViaService"
+    assert re.fullmatch(r"dynamodb\.[a-z0-9-]+\.amazonaws\.com", via["ContextKeyValues"][0])
     stages = next(arn for arn in by_resource if arn.endswith("/stages"))
     assert by_resource[stages]["ActionNames"] == ["apigateway:TagResource", "apigateway:UntagResource"]
     slr = f"arn:aws:iam::{ACCOUNT}:role/aws-service-role/ops.apigateway.amazonaws.com/AWSServiceRoleForAPIGateway"
@@ -306,8 +313,7 @@ def test_blueprint_prefix_scope_simulates_concrete_ceiling_actions_with_conditio
         "ContextKeyType": "string",
     }]
     star_context = {entry["ContextKeyName"]: entry["ContextKeyValues"][0] for entry in star[0]["ContextEntries"]}
-    assert set(star_context) == {"kms:ViaService", "lambda:FunctionArn"}
-    assert re.fullmatch(r"dynamodb\.[a-z0-9-]+\.amazonaws\.com", star_context["kms:ViaService"])
+    assert set(star_context) == {"lambda:FunctionArn"}
     assert re.fullmatch(
         r"arn:aws:lambda:[a-z0-9-]+:\d{12}:function:davdeploy-[a-f0-9]{20}-probe",
         star_context["lambda:FunctionArn"],

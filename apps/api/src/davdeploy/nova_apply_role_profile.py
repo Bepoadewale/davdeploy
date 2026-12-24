@@ -102,15 +102,25 @@ def _add_prefix_scope_targets(
         and not statement.get("Condition")
         and region is not None
     ):
-        # Read-only calls AWS evaluates against "*", plus the managed-key calls
-        # DynamoDB makes as the caller (the ceiling requires kms:ViaService).
-        expanded = [("*", frozenset(STAR_SCOPE_ACTIONS), {"kms:ViaService": f"dynamodb.{region}.amazonaws.com"})]
+        # Read-only calls AWS evaluates against "*". The managed-key calls
+        # DynamoDB makes as the caller name an in-region key, so probe one (the
+        # regional deny exempts no "*" key call); the ceiling needs kms:ViaService.
+        account = role_arn.split(":")[4]
+        key_actions = frozenset(action for action in STAR_SCOPE_ACTIONS if action.startswith("kms:"))
+        expanded = [
+            ("*", frozenset(STAR_SCOPE_ACTIONS) - key_actions, {}),
+            (f"arn:aws:kms:{region}:{account}:key/{_KEY_PROBE}", key_actions,
+             {"kms:ViaService": f"dynamodb.{region}.amazonaws.com"}),
+        ]
     if expanded is None:
         return False
     for resource, concrete, context in expanded:
         actions_by_resource.setdefault(resource, set()).update(concrete)
         context_by_resource.setdefault(resource, {}).update(context)
     return True
+
+
+_KEY_PROBE = "00000000-0000-4000-8000-000000000000"
 
 
 def _session_region(statements: list[Any]) -> str | None:
