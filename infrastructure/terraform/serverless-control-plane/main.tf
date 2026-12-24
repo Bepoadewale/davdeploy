@@ -25,10 +25,7 @@ locals {
   nova_exact_plan_apply_input_key            = "plans/nova-generated/apply-requests/*/input.json"
   nova_exact_plan_apply_build_prefix         = "plans/nova-generated/apply-builds/*"
   nova_exact_plan_apply_build_scoped_prefix  = "plans/nova-generated/apply-builds/$${codebuild:buildArn}"
-  nova_exact_plan_apply_build_result_key     = "${local.nova_exact_plan_apply_build_prefix}/result.json"
   nova_exact_plan_apply_scoped_result_key    = "${local.nova_exact_plan_apply_build_scoped_prefix}/result.json"
-  nova_exact_plan_apply_staged_plan_key      = "${local.nova_exact_plan_apply_build_prefix}/artifacts/*/saved.tfplan"
-  nova_exact_plan_apply_staged_workspace_key = "${local.nova_exact_plan_apply_build_prefix}/artifacts/*/execution-workspace.tar.gz"
   nova_exact_plan_apply_scoped_plan_key      = "${local.nova_exact_plan_apply_build_scoped_prefix}/artifacts/*/saved.tfplan"
   nova_exact_plan_apply_scoped_workspace_key = "${local.nova_exact_plan_apply_build_scoped_prefix}/artifacts/*/execution-workspace.tar.gz"
 }
