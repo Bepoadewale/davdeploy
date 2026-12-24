@@ -45,6 +45,7 @@ from davdeploy.nova_apply_access import (
     NOVA_APPLY_ROLE_PROFILE_VERSION,
 )
 from davdeploy.nova_plan_access import (
+    PLAN_ROLE_ACCESS_POLICY_VERSION,
     NovaPlanAccessError,
     build_nova_plan_access_policy,
 )
@@ -52,6 +53,7 @@ from davdeploy.nova_plan_credentials import (
     NovaPlanCredentialError,
     request_nova_plan_credentials,
 )
+from davdeploy.nova_plan_role_profile import NOVA_PLAN_ROLE_PROFILE_VERSION
 from davdeploy.nova_source_artifact import (
     ArtifactBuildBinding,
     read_staged_source_artifact,
@@ -692,6 +694,8 @@ def _validate_source_artifact_input(
 _PERMISSION_VERSION_FIELDS = {
     "apply_access_policy_version": NOVA_APPLY_ACCESS_POLICY_VERSION,
     "apply_role_profile_version": NOVA_APPLY_ROLE_PROFILE_VERSION,
+    "plan_access_policy_version": PLAN_ROLE_ACCESS_POLICY_VERSION,
+    "plan_role_profile_version": NOVA_PLAN_ROLE_PROFILE_VERSION,
 }
 
 
