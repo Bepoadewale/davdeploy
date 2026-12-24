@@ -4825,6 +4825,53 @@
         "summary": "Get Generated Plan Apply Run"
       }
     },
+    "/api/v1/generated-plan-apply-runs/{apply_run_id}/retry-dispatch": {
+      "post": {
+        "description": "Re-queue an exact-plan apply whose dispatch recorded no CodeBuild build.",
+        "operationId": "retry_generated_plan_apply_dispatch_api_v1_generated_plan_apply_runs__apply_run_id__retry_dispatch_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "apply_run_id",
+            "required": true,
+            "schema": {
+              "title": "Apply Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": true,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Retry Generated Plan Apply Dispatch"
+      }
+    },
     "/api/v1/generated-plan-artifacts/{artifact_id}": {
       "get": {
         "description": "Return safe review evidence only; never return saved-plan bytes or object references.",
