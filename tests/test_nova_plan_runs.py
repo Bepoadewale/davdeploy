@@ -2713,3 +2713,32 @@ def test_plan_request_binds_the_apply_scope_version_so_a_bump_needs_a_fresh_plan
     assert stored.request_document["plan_role_profile_version"] == NOVA_PLAN_ROLE_PROFILE_VERSION
     again = service.request_generated_plan_run(founder(), revision.id, revision.content_digest, "scope-version-key-0002")
     assert again["id"] == first["id"]
+
+
+def test_destroy_plan_needs_an_earlier_completed_apply_and_is_a_distinct_request():
+    service, db, _, _ = service_with_dispatcher()
+    project, _, revision = make_submitted_revision(service)
+    with pytest.raises(ValueError, match="earlier completed apply"):
+        service.request_generated_plan_run(
+            founder(), revision.id, revision.content_digest, "destroy-plan-key-0001", mode="destroy"
+        )
+    with pytest.raises(ValueError, match="apply or destroy"):
+        service.request_generated_plan_run(
+            founder(), revision.id, revision.content_digest, "destroy-plan-key-0002", mode="import"
+        )
+    applied = _apply_history_run(
+        project_id=project.id, revision_id=revision.id, organization_id=founder().organization_id,
+        requester_subject=founder().subject, created_at=datetime.now(UTC), index=1,
+    )
+    applied.state = "APPLIED_HEALTHY"
+    db.add(applied)
+    db.commit()
+    apply_plan = service.request_generated_plan_run(
+        founder(), revision.id, revision.content_digest, "destroy-plan-key-0003"
+    )
+    destroy_plan = service.request_generated_plan_run(
+        founder(), revision.id, revision.content_digest, "destroy-plan-key-0004", mode="destroy"
+    )
+    assert destroy_plan["id"] != apply_plan["id"]
+    assert db.get(GeneratedPlanRun, destroy_plan["id"]).request_document["plan_mode"] == "destroy"
+    assert "plan_mode" not in db.get(GeneratedPlanRun, apply_plan["id"]).request_document

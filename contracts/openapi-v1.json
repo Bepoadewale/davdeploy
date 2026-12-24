@@ -803,11 +803,20 @@
         "type": "object"
       },
       "GeneratedPlanRunRequest": {
-        "description": "Request a generated plan for one exact immutable customer revision.",
+        "description": "Request a generated plan for one exact immutable customer revision.\n\n``mode=\"destroy\"`` plans the removal of what an earlier apply of this\nrevision created, through the same review, preflight and approval.",
         "properties": {
           "content_digest": {
             "pattern": "^[a-f0-9]{64}$",
             "title": "Content Digest",
+            "type": "string"
+          },
+          "mode": {
+            "default": "apply",
+            "enum": [
+              "apply",
+              "destroy"
+            ],
+            "title": "Mode",
             "type": "string"
           }
         },

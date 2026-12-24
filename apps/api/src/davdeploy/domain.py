@@ -892,9 +892,14 @@ class GeneratedPlanArtifactApprovalRequest(BaseModel):
 
 
 class GeneratedPlanRunRequest(BaseModel):
-    """Request a generated plan for one exact immutable customer revision."""
+    """Request a generated plan for one exact immutable customer revision.
+
+    ``mode="destroy"`` plans the removal of what an earlier apply of this
+    revision created, through the same review, preflight and approval.
+    """
 
     content_digest: str = Field(pattern=r"^[a-f0-9]{64}$")
+    mode: Literal["apply", "destroy"] = "apply"
 
 
 class TerraformStateCredentialRequest(BaseModel):
