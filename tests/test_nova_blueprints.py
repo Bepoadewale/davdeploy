@@ -50,10 +50,13 @@ def test_blueprint_compiles_complete_graph_with_scoped_access(memory, timeout):
         "kind": "resource_reference", "resource_id": "runtime-role",
         "output_name": "arn", "value_type": "aws_arn",
     }
-    assert resources["api-permission"].arguments["function_name"] == {
-        "kind": "resource_reference", "resource_id": "api-function",
-        "output_name": "function_name", "value_type": "resource_name",
-    }
+    # A literal name plus depends_on: function_name is a provider input, and the
+    # ownership check binds the untaggable permission to its planned function.
+    assert resources["api-permission"].arguments["function_name"] == (
+        resources["api-function"].arguments["function_name"]
+    )
+    assert "api-function" in resources["api-permission"].depends_on
+    assert "function_name" not in {item.name for item in resources["api-function"].outputs}
     assert resources["route"].arguments["authorization_type"] == "AWS_IAM"
     assert resources["queue"].arguments["visibility_timeout_seconds"] == timeout * 6
     policy = json.loads(resources["runtime-policy"].arguments["policy"])
@@ -71,7 +74,7 @@ def test_blueprint_compiles_complete_graph_with_scoped_access(memory, timeout):
         "${aws_iam_role.runtime_role.arn}"
     )
     assert rendered["aws_lambda_permission"]["api_permission"]["function_name"] == (
-        "${aws_lambda_function.api_function.function_name}"
+        rendered["aws_lambda_function"]["api_function"]["function_name"]
     )
     assert rendered["aws_iam_role_policy"]["runtime_policy"]["role"] == (
         resources["runtime-role"].arguments["name"]
@@ -395,3 +398,21 @@ def test_long_rationale_is_shortened_but_other_fields_stay_strict():
                              "timeout_seconds": 30, "rationale": long_note}),
             model_id="nova-test", approved_plan=plan, tenant=tenant, context=bound,
         )
+
+
+def test_literal_permission_function_binding_requires_exact_planned_dependency():
+    from davdeploy.generated_plan_policy import _owned_api_permission_function_binding
+
+    proposal = compile_blueprint(
+        BlueprintSelection(blueprint="serverless-api-data-async-v1", rationale="x"), context()
+    )
+    permission = next(r for r in proposal.resources if r.resource_id == "api-permission")
+    function = next(r for r in proposal.resources if r.resource_id == "api-function")
+    name = function.arguments["function_name"]
+    assert _owned_api_permission_function_binding(permission, proposal) == (function.name, name, name)
+    other_name = permission.model_copy(
+        update={"arguments": {**permission.arguments, "function_name": "someone-elses-function"}}
+    )
+    assert _owned_api_permission_function_binding(other_name, proposal) is None
+    no_dependency = permission.model_copy(update={"depends_on": ()})
+    assert _owned_api_permission_function_binding(no_dependency, proposal) is None

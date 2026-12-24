@@ -205,7 +205,6 @@ def _compute_resources(context: BlueprintContext, selection: BlueprintSelection,
         }, depends_on=("runtime-logs", "runtime-role", "runtime-policy", "uploads", "records", "queue",
                        *(("database-secret-access", "database-writer") if relational else ())),
             outputs=(
-                _output("function_name", "resource_name"),
                 _output("arn", "aws_arn"),
                 _output("invoke_arn", "aws_arn"),
             )),
@@ -234,7 +233,10 @@ def _api_resources(name: str) -> list[dict]:
         }),
         _resource("api-permission", "aws_lambda_permission", {
             "statement_id": "AllowOwnedHttpApi", "action": "lambda:InvokeFunction",
-            "function_name": _ref("api-function", "function_name", "resource_name"),
+            # function_name is a provider input, not a computed output, so it
+            # cannot be referenced. The ownership check binds an untaggable
+            # permission to its planned function by exact name plus depends_on.
+            "function_name": f"{name}-api",
             "principal": "apigateway.amazonaws.com",
             "source_arn": _ref("http-api", "execution_arn", "aws_arn"),
         }, depends_on=("api-function",)),

@@ -1021,10 +1021,34 @@ def _owned_api_permission_configuration_matches(
     )
 
 
+def _owned_api_permission_literal_function_binding(
+    permission: GeneratedResource, proposal: GeneratedDeploymentProposal,
+) -> tuple[str, str, str] | None:
+    """Bind a literal function name to exactly one planned function it depends on.
+
+    ``function_name`` is a provider input, not a computed output, so the pinned
+    schema validator refuses a reference to it. This form matches the ownership
+    check's rule for untaggable permissions: exact planned name plus depends_on.
+    """
+    literal = permission.arguments.get("function_name")
+    if not isinstance(literal, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", literal):
+        return None
+    functions = [
+        resource for resource in proposal.resources
+        if resource.resource_type == "aws_lambda_function"
+        and resource.arguments.get("function_name") == literal
+    ]
+    if len(functions) != 1 or functions[0].resource_id not in permission.depends_on:
+        return None
+    return functions[0].name, literal, literal
+
+
 def _owned_api_permission_function_binding(
     permission: GeneratedResource, proposal: GeneratedDeploymentProposal,
 ) -> tuple[str, str, str] | None:
     reference = permission.arguments.get("function_name")
+    if isinstance(reference, str):
+        return _owned_api_permission_literal_function_binding(permission, proposal)
     if (
         not isinstance(reference, dict)
         or set(reference) != {"kind", "resource_id", "output_name", "value_type"}
