@@ -242,6 +242,16 @@ Resources:
               ForAnyValue:StringEquals:
                 kms:ResourceAliases: alias/aws/dynamodb
           - Effect: Allow
+            Action:
+            - kms:Decrypt
+            - kms:Encrypt
+            Resource: '*'
+            Condition:
+              StringLike:
+                kms:ViaService: lambda.*.amazonaws.com
+              ForAnyValue:StringEquals:
+                kms:ResourceAliases: alias/aws/lambda
+          - Effect: Allow
             Action: sts:GetCallerIdentity
             Resource: '*'
           - Effect: Deny
@@ -278,7 +288,9 @@ Resources:
             - iam:TagRole
             - iam:UntagRole
             - kms:CreateGrant
+            - kms:Decrypt
             - kms:DescribeKey
+            - kms:Encrypt
             - lambda:AddPermission
             - lambda:CreateEventSourceMapping
             - lambda:CreateFunction

@@ -82,6 +82,8 @@ def test_the_calls_found_during_hosted_applies_are_now_allowed():
             ObservedCall("kms:DescribeKey", "caller"),
             ObservedCall("lambda:CreateEventSourceMapping", "caller"),
             ObservedCall("logs:DescribeLogGroups", "caller"),
+            ObservedCall("kms:Encrypt", "lambda.amazonaws.com"),
+            ObservedCall("kms:Decrypt", "lambda.amazonaws.com"),
         ],
         source="fixture",
     )
@@ -91,11 +93,11 @@ def test_the_calls_found_during_hosted_applies_are_now_allowed():
 def test_a_call_outside_the_ceiling_is_reported_for_both_layers():
     contract = contract_document(
         "regression-outside",
-        [ObservedCall("kms:Decrypt", "caller"), ObservedCall("ec2:RunInstances", "caller")],
+        [ObservedCall("kms:ScheduleKeyDeletion", "caller"), ObservedCall("ec2:RunInstances", "caller")],
         source="fixture",
     )
     gaps = contract_gaps(contract)
-    assert "regression-outside: role ceiling does not allow kms:Decrypt (via caller)" in gaps
+    assert "regression-outside: role ceiling does not allow kms:ScheduleKeyDeletion (via caller)" in gaps
     assert "regression-outside: role ceiling does not allow ec2:RunInstances (via caller)" in gaps
     assert "regression-outside: session scope does not allow ec2:RunInstances (via caller)" in gaps
 

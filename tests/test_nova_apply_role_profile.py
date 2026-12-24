@@ -127,7 +127,7 @@ def test_apply_role_profile_accepts_exact_trust_tags_and_fixed_permission_ceilin
 
     assert profile.account_id == ACCOUNT
     assert profile.role_arn == ROLE_ARN
-    assert profile.version == "nova-apply-role-profile.v6"
+    assert profile.version == "nova-apply-role-profile.v7"
     assert len(profile.sha256) == 64
     assert profile.simulated_action_resource_pairs == 7  # DynamoDB create reads PITR and TTL
     assert EXTERNAL_ID not in profile.sha256
@@ -353,9 +353,13 @@ def test_blueprint_prefix_scope_simulates_concrete_ceiling_actions_with_conditio
     # The managed-key calls are probed on an in-region key (the regional deny
     # would refuse them on "*"), with DynamoDB as the calling service.
     keys = sorted(arn for arn in by_resource if arn.startswith("arn:aws:kms:"))
-    assert len(keys) == 2
+    assert len(keys) == 3
     assert all(re.fullmatch(rf"arn:aws:kms:[a-z0-9-]+:{ACCOUNT}:key/[0-9a-f-]{{36}}", key) for key in keys)
-    via_key, direct_key = keys
+    via_key, direct_key, lambda_key = keys
+    assert by_resource[lambda_key]["ActionNames"] == ["kms:Decrypt", "kms:Encrypt"]
+    lambda_context = {e["ContextKeyName"]: e for e in by_resource[lambda_key]["ContextEntries"]}
+    assert lambda_context["kms:ResourceAliases"]["ContextKeyValues"] == ["alias/aws/lambda"]
+    assert re.fullmatch(r"lambda\.[a-z0-9-]+\.amazonaws\.com", lambda_context["kms:ViaService"]["ContextKeyValues"][0])
     assert by_resource[via_key]["ActionNames"] == ["kms:CreateGrant", "kms:DescribeKey"]
     (via,) = by_resource[via_key]["ContextEntries"]
     assert via["ContextKeyName"] == "kms:ViaService"
