@@ -489,80 +489,19 @@ resource "aws_iam_role_policy_attachment" "api_nova_exact_plan_apply_start_build
   policy_arn = data.aws_iam_policy.api_nova_exact_plan_apply_start_build_overrides[0].arn
 }
 
-resource "aws_iam_role_policy" "api_nova_exact_plan_apply_artifacts" {
+# Managed (owned by terraform-operations-bootstrap): the API role's inline
+# policies would otherwise exceed IAM's 10,240-byte per-role aggregate.
+data "aws_iam_policy" "api_nova_exact_plan_apply_artifacts" {
   count = var.enable_nova_exact_plan_apply_runner ? 1 : 0
 
-  name = "nova-exact-plan-apply-artifacts"
-  role = aws_iam_role.api.id
-  policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [
-      {
-        Effect   = "Allow"
-        Action   = ["s3:PutObject"]
-        Resource = "arn:${data.aws_partition.current.partition}:s3:::${var.nova_plan_artifact_bucket}/${local.nova_exact_plan_apply_input_key}"
-        Condition = {
-          StringEquals = {
-            "s3:x-amz-server-side-encryption"                = "aws:kms"
-            "s3:x-amz-server-side-encryption-aws-kms-key-id" = var.nova_plan_kms_key_arn
-          }
-        }
-      },
-      {
-        Effect   = "Allow"
-        Action   = ["s3:GetObjectVersion"]
-        Resource = "arn:${data.aws_partition.current.partition}:s3:::${var.nova_plan_artifact_bucket}/${local.nova_exact_plan_apply_input_key}"
-      },
-      {
-        Effect   = "Allow"
-        Action   = ["s3:GetObject"]
-        Resource = "arn:${data.aws_partition.current.partition}:s3:::${var.nova_plan_artifact_bucket}/${local.nova_exact_plan_apply_build_result_key}"
-      },
-      {
-        Effect = "Allow"
-        Action = ["s3:GetObjectVersion"]
-        Resource = [
-          "arn:${data.aws_partition.current.partition}:s3:::${var.nova_plan_artifact_bucket}/${local.nova_plan_only_build_saved_plan_key}",
-          "arn:${data.aws_partition.current.partition}:s3:::${var.nova_plan_artifact_bucket}/${local.nova_plan_only_build_workspace_key}",
-        ]
-      },
-      {
-        Effect = "Allow"
-        Action = ["s3:PutObject"]
-        Resource = [
-          "arn:${data.aws_partition.current.partition}:s3:::${var.nova_plan_artifact_bucket}/${local.nova_exact_plan_apply_staged_plan_key}",
-          "arn:${data.aws_partition.current.partition}:s3:::${var.nova_plan_artifact_bucket}/${local.nova_exact_plan_apply_staged_workspace_key}",
-        ]
-        Condition = {
-          StringEquals = {
-            "s3:x-amz-server-side-encryption"                = "aws:kms"
-            "s3:x-amz-server-side-encryption-aws-kms-key-id" = var.nova_plan_kms_key_arn
-          }
-        }
-      },
-      {
-        Effect = "Allow"
-        Action = ["s3:GetObjectVersion"]
-        Resource = [
-          "arn:${data.aws_partition.current.partition}:s3:::${var.nova_plan_artifact_bucket}/${local.nova_exact_plan_apply_staged_plan_key}",
-          "arn:${data.aws_partition.current.partition}:s3:::${var.nova_plan_artifact_bucket}/${local.nova_exact_plan_apply_staged_workspace_key}",
-        ]
-      },
-      {
-        Effect   = "Allow"
-        Action   = ["kms:GenerateDataKey", "kms:Decrypt"]
-        Resource = var.nova_plan_kms_key_arn
-        Condition = {
-          StringEquals = {
-            "kms:ViaService" = "s3.${var.region}.${data.aws_partition.current.dns_suffix}"
-          }
-          StringLike = {
-            "kms:EncryptionContext:aws:s3:arn" = "arn:${data.aws_partition.current.partition}:s3:::${var.nova_plan_artifact_bucket}"
-          }
-        }
-      }
-    ]
-  })
+  arn = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:policy/nova-exact-plan-apply-artifacts"
+}
+
+resource "aws_iam_role_policy_attachment" "api_nova_exact_plan_apply_artifacts" {
+  count = var.enable_nova_exact_plan_apply_runner ? 1 : 0
+
+  role       = aws_iam_role.api.name
+  policy_arn = data.aws_iam_policy.api_nova_exact_plan_apply_artifacts[0].arn
 }
 
 resource "aws_iam_role_policy" "api_nova_plan_only_artifacts" {
