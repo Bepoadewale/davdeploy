@@ -26,6 +26,11 @@ from davdeploy.generated_terraform_plan import (
     PINNED_AWS_PROVIDER_VERSION,
     PINNED_TERRAFORM_VERSION,
 )
+from davdeploy.nova_apply_access import (
+    NOVA_APPLY_HEALTH_POLICY_VERSION,
+    NovaApplyAccessPolicyError,
+    blueprint_health_session_policy,
+)
 from davdeploy.nova_apply_clients import (
     NovaApplyApiError,
     NovaApplyRoleCredentials,
@@ -44,6 +49,7 @@ from davdeploy.nova_apply_workspace import (
 from davdeploy.nova_health_probes import (
     NovaHealthProbeError,
     ProbeResult,
+    blueprint_api_id,
     blueprint_endpoint,
     health_document,
     run_blueprint_health,
@@ -318,8 +324,27 @@ def run_nova_apply_build(
 
     # Gate 5 (apply) or gate 6 (destroy): a failed check is a recorded outcome,
     # never a reason to hide what was applied.
+    def health_credentials(api_id: str) -> NovaApplyRoleCredentials:
+        # Gate 5 probes sign with a separate broker session bound to this one API.
+        _, policy_sha256 = blueprint_health_session_policy(
+            apply_access.get("session_policy"), account_id=request.target_account_id, api_id=api_id
+        )
+        issued = credential_fetch(
+            broker_url=credential_url,
+            run_id=run_id,
+            expected_account_id=request.target_account_id,
+            expected_region=request.region,
+            expected_policy_version=NOVA_APPLY_HEALTH_POLICY_VERSION,
+            expected_policy_sha256=policy_sha256,
+            credentials=base_credentials,
+            health_api_id=api_id,
+        )
+        _verify_customer_identity(issued, request, run_id, session_prefix="davdeploy-nova-health")
+        return issued
+
     outcome_name, outcome, execution_status = _post_apply_outcome(
-        request, teardown_scope, verify_teardown, health_checker or _blueprint_health_gate, gate_kwargs
+        request, teardown_scope, verify_teardown, health_checker or _blueprint_health_gate, gate_kwargs,
+        health_credentials,
     )
     result_document = _result_document(
         request,
@@ -369,9 +394,11 @@ def _verify_customer_identity(
     credentials: NovaApplyRoleCredentials,
     request: NovaApplyRequest,
     run_id: str,
+    *,
+    session_prefix: str = "davdeploy-nova-apply",
 ) -> None:
     role_name = credentials.role_arn.rsplit("/", 1)[-1]
-    expected_session = f"davdeploy-nova-apply-{run_id}"
+    expected_session = f"{session_prefix}-{run_id}"
     session = boto3.Session(
         aws_access_key_id=credentials.access_key_id,
         aws_secret_access_key=credentials.secret_access_key,
@@ -518,11 +545,12 @@ def _post_apply_outcome(
     verify_teardown: Callable[..., dict[str, Any]],
     health_checker: Callable[..., dict[str, Any]],
     gate_kwargs: dict[str, Any],
+    health_credentials: Callable[[str], NovaApplyRoleCredentials],
 ) -> tuple[str, dict[str, Any], str]:
     if teardown_scope is not None:
         outcome = verify_teardown(request, teardown_scope, credentials=gate_kwargs["credentials"])
         return "teardown", outcome, outcome["status"]
-    outcome = health_checker(request, **gate_kwargs)
+    outcome = health_checker(request, **gate_kwargs, health_credentials=health_credentials)
     return "health", outcome, "APPLIED_HEALTHY" if outcome["status"] == "HEALTHY" else "APPLIED_UNHEALTHY"
 
 
@@ -541,10 +569,17 @@ def _teardown_suffix(request: NovaApplyRequest) -> str:
     """The tenant suffix bound into the approved session policy (never read from state)."""
     policy = (request.manifest.get("customer_apply_access") or {}).get("session_policy") or {}
     pattern = re.compile(rf"arn:aws:s3:::davdeploy-{request.target_account_id}-([a-f0-9]{{20}})\*")
+    found = set()
     for statement in policy.get("Statement") or ():
-        match = pattern.fullmatch(str(statement.get("Resource"))) if isinstance(statement, dict) else None
-        if match and statement.get("Effect") == "Allow":
-            return match.group(1)
+        if not isinstance(statement, dict) or statement.get("Effect") != "Allow":
+            continue
+        resources = statement.get("Resource")
+        for resource in resources if isinstance(resources, list) else [resources]:
+            match = pattern.fullmatch(resource) if isinstance(resource, str) else None
+            if match:
+                found.add(match.group(1))
+    if len(found) == 1:
+        return found.pop()
     raise NovaApplyBuildError("approved destroy plan has no tenant-scoped apply session")
 
 
@@ -613,8 +648,13 @@ def _blueprint_health_gate(
     env: dict[str, str],
     credentials: NovaApplyRoleCredentials,
     timeout: int,
+    health_credentials: Callable[[str], NovaApplyRoleCredentials],
 ) -> dict[str, Any]:
-    """Read the applied stage URL from state and run the plan's health assertions."""
+    """Read the applied stage URL from state and run the plan's health assertions.
+
+    ``credentials`` (the apply session) read state; the probes sign with
+    ``health_credentials(api_id)``, a session that can invoke only that API.
+    """
     requirements = request.manifest.get("proposal_requirements") or {}
     assertions = requirements.get("health_assertions") if isinstance(requirements, dict) else None
     if not isinstance(assertions, list) or not assertions:
@@ -626,7 +666,13 @@ def _blueprint_health_gate(
         endpoint = blueprint_endpoint(json.loads(shown.stdout), region=request.region)
     except (OSError, subprocess.TimeoutExpired, TypeError, ValueError, NovaHealthProbeError):
         return health_document([ProbeResult("endpoint", "stage", False, "ENDPOINT_UNAVAILABLE")])
-    session = credentials.boto3_credentials()
+    del credentials
+    try:
+        probe_credentials = health_credentials(blueprint_api_id(endpoint))
+    except (NovaApplyApiError, NovaApplyBuildError, NovaApplyAccessPolicyError, NovaHealthProbeError,
+            BotoCoreError, ClientError, OSError, TypeError, ValueError):
+        return health_document([ProbeResult("credentials", "stage", False, "HEALTH_CREDENTIALS_UNAVAILABLE")])
+    session = probe_credentials.boto3_credentials()
     signer_credentials = Credentials(
         session["AccessKeyId"], session["SecretAccessKey"], session["SessionToken"]
     )

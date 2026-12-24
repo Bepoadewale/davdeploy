@@ -21,7 +21,10 @@ from davdeploy.credential_contracts import (
     NOVA_APPLY_CREDENTIALS_CONTRACT,
     TEMPORARY_AWS_CREDENTIAL_FIELDS,
 )
-from davdeploy.nova_apply_access import NOVA_APPLY_ACCESS_POLICY_VERSION
+from davdeploy.nova_apply_access import (
+    NOVA_APPLY_ACCESS_POLICY_VERSION,
+    NOVA_APPLY_HEALTH_POLICY_VERSION,
+)
 from davdeploy.nova_apply_contract import (
     NovaApplyContractError,
     NovaApplyRequest,
@@ -118,18 +121,26 @@ def request_nova_apply_credentials(
     expected_policy_sha256: str,
     credentials,
     opener: Callable[..., Any] = _open_without_redirects,
+    health_api_id: str | None = None,
 ) -> NovaApplyRoleCredentials:
-    """Request customer credentials only for the exact active apply run."""
+    """Request customer credentials only for the exact active apply run.
+
+    With ``health_api_id``, request gate 5 probe credentials for that one API.
+    """
     _validate_identity(run_id, broker_url, CREDENTIAL_PATH)
+    expected_version = (
+        NOVA_APPLY_ACCESS_POLICY_VERSION if health_api_id is None else NOVA_APPLY_HEALTH_POLICY_VERSION
+    )
     if not re.fullmatch(r"\d{12}", expected_account_id) or not re.fullmatch(
         r"[a-z]{2}(?:-[a-z0-9]+)+-\d", expected_region
-    ) or expected_policy_version != NOVA_APPLY_ACCESS_POLICY_VERSION or re.fullmatch(
+    ) or expected_policy_version != expected_version or re.fullmatch(
         r"[a-f0-9]{64}", expected_policy_sha256
-    ) is None:
+    ) is None or (health_api_id is not None and re.fullmatch(r"[a-z0-9]{10}", health_api_id) is None):
         raise NovaApplyApiError("trusted Nova apply target is invalid")
     raw = _signed_post(
         url=broker_url,
-        document={"run_id": run_id},
+        document={"run_id": run_id} if health_api_id is None
+        else {"run_id": run_id, "purpose": "health", "api_id": health_api_id},
         credentials=credentials,
         maximum_bytes=MAX_CREDENTIAL_RESPONSE_BYTES,
         opener=opener,

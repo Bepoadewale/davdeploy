@@ -1051,3 +1051,60 @@ def build_nova_workload_boundary_policy(account_id: str) -> dict[str, Any]:
             },
         ],
     }
+
+
+NOVA_APPLY_HEALTH_POLICY_VERSION = "nova-apply-health-scope.v1"
+_API_ID = re.compile(r"[a-z0-9]{10}")
+
+
+def blueprint_health_session_policy(
+    apply_session_policy: Any, *, account_id: str, api_id: str
+) -> tuple[dict[str, Any], str]:
+    """The gate 5 session: invoke one applied API, and read it only if it is the tenant's.
+
+    Derived from the approved apply session policy (its API Gateway statement
+    names the region and the tenant's DavDeployProject tag), so the broker and
+    the runner compute the same document and digest independently.
+    """
+    statements = apply_session_policy.get("Statement") if isinstance(apply_session_policy, dict) else None
+    apigateway = [
+        item for item in statements or []
+        if isinstance(item, dict) and item.get("Effect") == "Allow" and item.get("Action") == "apigateway:*"
+    ]
+    if len(apigateway) != 1 or not isinstance(api_id, str) or not _API_ID.fullmatch(api_id):
+        raise NovaApplyAccessPolicyError("health probe scope cannot be derived from the approved apply scope")
+    condition = apigateway[0].get("Condition", {}).get("StringEqualsIfExists", {})
+    project_tag = condition.get("aws:ResourceTag/DavDeployProject")
+    resources = apigateway[0].get("Resource")
+    regions = {
+        match.group(2)
+        for resource in (resources if isinstance(resources, list) else [])
+        if isinstance(resource, str)
+        for match in [re.fullmatch(r"arn:(aws(?:-[a-z]+)*):apigateway:([a-z0-9-]+)::/apis", resource)]
+        if match
+    }
+    if not isinstance(project_tag, str) or not project_tag or len(regions) != 1 or not re.fullmatch(r"\d{12}", account_id):
+        raise NovaApplyAccessPolicyError("health probe scope cannot be derived from the approved apply scope")
+    region = regions.pop()
+    partition = _aws_partition(region)
+    document = {
+        "Version": "2012-10-17",
+        "Statement": [
+            {
+                "Effect": "Allow",
+                "Action": "execute-api:Invoke",
+                "Resource": f"arn:{partition}:execute-api:{region}:{account_id}:{api_id}/*",
+            },
+            {
+                # The broker reads the API with these credentials before issuing
+                # them: only the tenant's tagged API is readable.
+                "Effect": "Allow",
+                "Action": "apigateway:GET",
+                "Resource": f"arn:{partition}:apigateway:{region}::/apis/{api_id}",
+                "Condition": {"StringEquals": {"aws:ResourceTag/DavDeployProject": project_tag}},
+            },
+            {"Effect": "Allow", "Action": "sts:GetCallerIdentity", "Resource": "*"},
+        ],
+    }
+    encoded = json.dumps(document, sort_keys=True, separators=(",", ":")).encode()
+    return document, hashlib.sha256(encoded).hexdigest()

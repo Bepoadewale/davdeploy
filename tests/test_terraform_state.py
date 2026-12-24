@@ -1024,6 +1024,23 @@ def test_state_bootstrap_binds_exact_plan_apply_to_active_approved_build(monkeyp
             == f"arn:aws:iam::{account_id}:role/davdeployNovaApply-{connection_id}"
         )
 
+        # Health credentials need a blueprint (tenant-tagged) scope; this exact-plan
+        # scope has none, so the broker refuses before assuming any role.
+        calls_before_health = len(fake_sts.calls)
+        no_health_scope = client.post(
+            "/api/v1/nova-apply/credentials",
+            headers={"x-davdeploy-bootstrap-principal": assumed_apply_role},
+            json={"run_id": apply_run_id, "purpose": "health", "api_id": "abcde12345"},
+        )
+        assert no_health_scope.status_code == 403
+        assert len(fake_sts.calls) == calls_before_health
+        unnamed_api = client.post(
+            "/api/v1/nova-apply/credentials",
+            headers={"x-davdeploy-bootstrap-principal": assumed_apply_role},
+            json={"run_id": apply_run_id, "purpose": "health"},
+        )
+        assert unnamed_api.status_code == 422
+
         FakeSession.identity_account = "000000000000"
         wrong_account = client.post(
             "/api/v1/nova-apply/credentials",

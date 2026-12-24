@@ -369,6 +369,7 @@ def test_health_gate_reads_applied_state_with_the_apply_session(tmp_path):
     health = worker._blueprint_health_gate(
         request, root=tmp_path, runner=runner, terraform_binary="/tmp/terraform",
         env={"AWS_ACCESS_KEY_ID": credentials.access_key_id}, credentials=credentials, timeout=60,
+        health_credentials=lambda _api: pytest.fail("no probe credentials without an endpoint"),
     )
     assert calls[0][0] == ["show", "-json", "-no-color"]
     assert health["status"] == "UNHEALTHY"
@@ -382,9 +383,13 @@ def test_destroy_only_plan_prepares_teardown_before_apply_and_verifies_after():
     assert not _destroy_only({"summary": {"create_count": 1, "delete_count": 1}})
     assert _destroy_only({"summary": {"create_count": 0, "update_count": 0, "replacement_count": 0, "delete_count": 20}})
 
-    request.manifest["customer_apply_access"] = {"session_policy": {"Statement": [
-        {"Effect": "Allow", "Action": "s3:*", "Resource": f"arn:aws:s3:::davdeploy-{request.target_account_id}-{'b' * 20}*"},
-    ]}}
+    from davdeploy.nova_apply_access import BlueprintApplyScope, blueprint_apply_access_policy
+
+    approved = blueprint_apply_access_policy(
+        account_id=request.target_account_id, region=request.region,
+        scope=BlueprintApplyScope(name_suffix="b" * 20, project_tag="sha256:" + "c" * 64),
+    ).document
+    request.manifest["customer_apply_access"] = {"session_policy": approved}
     assert _teardown_suffix(request) == "b" * 20
     request.manifest["customer_apply_access"] = {"session_policy": {"Statement": []}}
     with pytest.raises(worker.NovaApplyBuildError):
@@ -393,7 +398,7 @@ def test_destroy_only_plan_prepares_teardown_before_apply_and_verifies_after():
     verified = {"status": "DESTROYED_VERIFIED", "checked": 5, "survivors": []}
     name, outcome, status = _post_apply_outcome(
         request, object(), lambda *_a, **_k: verified, lambda *_a, **_k: pytest.fail("no health on destroy"),
-        {"credentials": None},
+        {"credentials": None}, lambda _api: pytest.fail("no health credentials on destroy"),
     )
     assert (name, outcome, status) == ("teardown", verified, "DESTROYED_VERIFIED")
 

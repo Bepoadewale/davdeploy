@@ -57,6 +57,14 @@ class ProbeResult:
         }
 
 
+def blueprint_api_id(endpoint: str) -> str:
+    """The API ID in a validated execute-api invoke URL."""
+    match = re.fullmatch(r"https://([a-z0-9]{10})\.execute-api\.[a-z0-9-]+\.amazonaws\.com(?:/.*)?", endpoint)
+    if match is None:
+        raise NovaHealthProbeError("API stage invoke URL is not an execute-api URL")
+    return match.group(1)
+
+
 def blueprint_endpoint(state: dict[str, Any], *, region: str) -> str:
     """Return the single API stage invoke URL recorded in ``terraform show -json`` state."""
     module = (state.get("values") or {}).get("root_module") or {}

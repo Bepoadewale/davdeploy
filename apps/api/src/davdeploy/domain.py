@@ -914,11 +914,23 @@ class NovaPlanCredentialRequest(BaseModel):
 
 
 class NovaApplyCredentialRequest(BaseModel):
-    """Only a durable apply run ID is caller-provided; build identity comes from SigV4."""
+    """Only a durable apply run ID is caller-provided; build identity comes from SigV4.
+
+    ``purpose="health"`` asks for gate 5 probe credentials bound to the one
+    applied API, which the broker confirms carries the tenant's project tag.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
     run_id: str = Field(pattern=r"^[0-9a-f-]{36}$")
+    purpose: Literal["apply", "health"] = "apply"
+    api_id: str | None = Field(default=None, pattern=r"^[a-z0-9]{10}$")
+
+    @model_validator(mode="after")
+    def _health_names_one_api(self) -> NovaApplyCredentialRequest:
+        if (self.purpose == "health") != (self.api_id is not None):
+            raise ValueError("health credentials name exactly one applied API")
+        return self
 
 
 class NovaApplyInputRequest(BaseModel):
