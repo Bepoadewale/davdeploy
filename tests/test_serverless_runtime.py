@@ -645,3 +645,40 @@ def test_edge_guard_admits_only_authenticated_terraform_state_backend_requests(m
     monkeypatch.setenv("DAVDEPLOY_TERRAFORM_STATE_ENABLED", "false")
     assert edge_blocked(client.get(state, headers=basic))
     edge_origin.configured_origin_token.cache_clear()
+
+
+def test_edge_guard_admits_the_trusted_apply_role_only_on_its_runner_routes(monkeypatch):
+    """The exact-plan apply build calls its input and credential routes directly via IAM auth."""
+    edge_origin.configured_origin_token.cache_clear()
+    monkeypatch.setenv("DAVDEPLOY_EDGE_ORIGIN_TOKEN_SSM_PARAMETER", "/davdeploy/edge")
+    role = "arn:aws:iam::654654474502:role/davdeploy-nova-saved-plan-apply"
+    monkeypatch.setenv("DAVDEPLOY_NOVA_EXACT_PLAN_APPLY_ROLE_ARN", role)
+    monkeypatch.setenv("DAVDEPLOY_NOVA_EXACT_PLAN_APPLY_RUNNER_READY", "true")
+
+    class Ssm:
+        def get_parameter(self, **kwargs):
+            return {"Parameter": {"Value": "edge-secret"}}
+
+    monkeypatch.setattr(edge_origin.boto3, "client", lambda service: Ssm())
+    client = TestClient(main.app)
+    apply_build = {
+        "x-davdeploy-bootstrap-principal": "arn:aws:sts::654654474502:assumed-role/"
+        "davdeploy-nova-saved-plan-apply/AWSCodeBuild-6f0e0b1e-2c4f-4c55-9d1a-0c4c7a3f2b11"
+    }
+    other_role = {
+        "x-davdeploy-bootstrap-principal": "arn:aws:sts::654654474502:assumed-role/"
+        "davdeploy-nova-plan-only/AWSCodeBuild-6f0e0b1e-2c4f-4c55-9d1a-0c4c7a3f2b11"
+    }
+
+    def edge_blocked(response):
+        return response.status_code == 403 and "edge endpoint" in response.json().get("detail", "")
+
+    for path in ("/api/v1/nova-apply/input", "/api/v1/nova-apply/credentials"):
+        assert not edge_blocked(client.post(path, headers=apply_build, json={}))
+        assert edge_blocked(client.post(path, headers=other_role, json={}))
+        assert edge_blocked(client.post(path, json={}))
+        assert edge_blocked(client.get(path, headers=apply_build))
+    assert edge_blocked(client.get("/api/v1/me", headers=apply_build))
+    monkeypatch.setenv("DAVDEPLOY_NOVA_EXACT_PLAN_APPLY_RUNNER_READY", "false")
+    assert edge_blocked(client.post("/api/v1/nova-apply/input", headers=apply_build, json={}))
+    edge_origin.configured_origin_token.cache_clear()
