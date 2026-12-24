@@ -13,6 +13,7 @@ from davdeploy.nova_apply_access import (
     APPLY_ROLE_ACCESS_TAG,
     APPLY_ROLE_POLICY_NAME,
     NOVA_APPLY_ROLE_PROFILE_VERSION,
+    STAR_SCOPE_ACTIONS,
     NovaApplyAccessPolicyError,
     blueprint_simulation_targets,
     build_nova_apply_role_policy,
@@ -89,23 +90,41 @@ def _add_prefix_scope_targets(
     role_arn: str,
     actions_by_resource: dict[str, set[str]],
     context_by_resource: dict[str, dict[str, str]],
+    *,
+    region: str | None,
 ) -> bool:
     """Record concrete probes for a prefix-mode (ADR-015) statement; False if it is not one."""
     expanded = blueprint_simulation_targets(statement, role_arn=role_arn)
     if (
         expanded is None
-        and statement.get("Action") == ["logs:DescribeLogGroups", "sts:GetCallerIdentity"]
+        and statement.get("Action") == STAR_SCOPE_ACTIONS
         and statement.get("Resource") == "*"
         and not statement.get("Condition")
+        and region is not None
     ):
-        # Neither has resource-level permissions: AWS evaluates both against "*".
-        expanded = [("*", frozenset({"logs:DescribeLogGroups", "sts:GetCallerIdentity"}), {})]
+        # Read-only calls AWS evaluates against "*", plus the managed-key calls
+        # DynamoDB makes as the caller (the ceiling requires kms:ViaService).
+        expanded = [("*", frozenset(STAR_SCOPE_ACTIONS), {"kms:ViaService": f"dynamodb.{region}.amazonaws.com"})]
     if expanded is None:
         return False
     for resource, concrete, context in expanded:
         actions_by_resource.setdefault(resource, set()).update(concrete)
         context_by_resource.setdefault(resource, {}).update(context)
     return True
+
+
+def _session_region(statements: list[Any]) -> str | None:
+    """The one region every regional ARN in a prefix-mode scope names, if any."""
+    regions = {
+        match.group(1)
+        for statement in statements if isinstance(statement, dict)
+        for resource in ([statement.get("Resource")] if isinstance(statement.get("Resource"), str)
+                         else statement.get("Resource") or [])
+        if isinstance(resource, str)
+        for match in [re.match(r"arn:aws:(?:dynamodb|lambda|logs|sqs):([a-z0-9-]+):\d{12}:", resource)]
+        if match
+    }
+    return regions.pop() if len(regions) == 1 else None
 
 
 def _session_statements(session_policy: object) -> list[Any]:
@@ -135,6 +154,7 @@ def _simulate_plan_permissions(
 ) -> list[tuple[str, str]]:
     """Fail closed unless IAM simulates every plan-scoped allow as effective."""
     statements = _session_statements(session_policy)
+    region = _session_region(statements)
 
     actions_by_resource: dict[str, set[str]] = {}
     context_by_resource: dict[str, dict[str, str]] = {}
@@ -143,7 +163,9 @@ def _simulate_plan_permissions(
             raise NovaApplyRoleProfileError("approved apply permission scope is invalid")
         if statement.get("Effect") != "Allow":
             continue
-        if _add_prefix_scope_targets(statement, role_arn, actions_by_resource, context_by_resource):
+        if _add_prefix_scope_targets(
+            statement, role_arn, actions_by_resource, context_by_resource, region=region
+        ):
             continue
         action_value = statement.get("Action")
         resource_value = statement.get("Resource")
