@@ -148,6 +148,19 @@ def request_nova_apply_credentials(
     )
 
 
+def _rejection_detail(error: HTTPError) -> str:
+    """The DavDeploy API's refusal reason: a fixed FastAPI detail string, clipped."""
+    try:
+        body = json.loads(error.read(2048).decode("utf-8"))
+    except (AttributeError, OSError, UnicodeDecodeError, ValueError):
+        return ""
+    detail = body.get("detail") if isinstance(body, dict) else None
+    if not isinstance(detail, str):
+        return ""
+    printable = "".join(character for character in detail if character.isprintable())
+    return f": {printable[:160]}"
+
+
 def _signed_post(
     *,
     url: str,
@@ -186,12 +199,16 @@ def _signed_post(
     try:
         with opener(request, timeout=20) as response:
             if response.status != 200:
-                raise NovaApplyApiError("Nova apply API request was rejected")
+                raise NovaApplyApiError(
+                    f"Nova apply API request was rejected (HTTP {int(response.status)})"
+                )
             raw = response.read(maximum_bytes + 1)
     except NovaApplyApiError:
         raise
-    except HTTPError:
-        raise NovaApplyApiError("Nova apply API request was rejected") from None
+    except HTTPError as error:
+        raise NovaApplyApiError(
+            f"Nova apply API request was rejected (HTTP {int(error.code)}{_rejection_detail(error)})"
+        ) from None
     except (URLError, OSError, TimeoutError, TypeError, ValueError):
         raise NovaApplyApiError("Nova apply API request failed") from None
     if not isinstance(raw, bytes) or not raw or len(raw) > maximum_bytes:

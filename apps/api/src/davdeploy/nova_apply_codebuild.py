@@ -114,22 +114,15 @@ def run_nova_apply_build(
     if base_credentials is None:
         raise NovaApplyBuildError("CodeBuild service-role credentials are unavailable")
     s3 = s3_client or boto3.client("s3", region_name=region)
-    input_fetch = input_requester or request_nova_apply_input
-    try:
-        request = input_fetch(
-            input_url=input_url,
-            run_id=run_id,
-            codebuild_project=project_name,
-            codebuild_build_arn=build_arn,
-            artifact_bucket=bucket,
-            credentials=base_credentials,
-        )
-        if not isinstance(request, NovaApplyRequest):
-            raise NovaApplyBuildError("apply input did not produce a validated contract")
-    except NovaApplyBuildError:
-        raise
-    except (NovaApplyApiError, BotoCoreError, ClientError, OSError, TypeError, ValueError):
-        raise NovaApplyBuildError("exact approved apply input could not be retrieved") from None
+    request = _fetch_apply_input(
+        input_requester or request_nova_apply_input,
+        input_url=input_url,
+        run_id=run_id,
+        codebuild_project=project_name,
+        codebuild_build_arn=build_arn,
+        artifact_bucket=bucket,
+        credentials=base_credentials,
+    )
     _revalidate_request(request, run_id, project_name, build_arn, bucket, clock())
 
     root = Path(workspace_root) if workspace_root else Path(tempfile.gettempdir())
@@ -606,6 +599,21 @@ def _trusted_terraform_binary() -> str:
     if binary is None:
         raise NovaApplyBuildError("pinned Terraform binary is unavailable")
     return binary
+
+
+def _fetch_apply_input(input_fetch: Callable[..., Any], **arguments: Any) -> NovaApplyRequest:
+    try:
+        request = input_fetch(**arguments)
+    except NovaApplyApiError as error:
+        # NovaApplyApiError carries only fixed text plus the API's status and refusal reason.
+        raise NovaApplyBuildError(
+            f"exact approved apply input could not be retrieved ({error})"
+        ) from None
+    except (BotoCoreError, ClientError, OSError, TypeError, ValueError):
+        raise NovaApplyBuildError("exact approved apply input could not be retrieved") from None
+    if not isinstance(request, NovaApplyRequest):
+        raise NovaApplyBuildError("apply input did not produce a validated contract")
+    return request
 
 
 def main() -> int:

@@ -170,3 +170,30 @@ def test_credential_client_rejects_wrong_account():
             credentials=Credentials(),
             opener=lambda *_args, **_kwargs: Response(document),
         )
+
+
+def test_input_client_reports_the_api_status_and_refusal_reason():
+    import io
+    from urllib.error import HTTPError
+
+    from davdeploy.nova_apply_clients import NovaApplyApiError
+
+    document = _staged_request_document()
+
+    def opener(request, *, timeout):
+        body = io.BytesIO(json.dumps({"detail": "Durable apply request failed integrity validation\n"}).encode())
+        raise HTTPError(request.full_url, 409, "Conflict", {}, body)
+
+    with pytest.raises(NovaApplyApiError) as caught:
+        request_nova_apply_input(
+            input_url=API + "/api/v1/nova-apply/input",
+            run_id=RUN_ID,
+            codebuild_project=document["codebuild_project"],
+            codebuild_build_arn=BUILD_ARN,
+            artifact_bucket=document["saved_plan"]["bucket"],
+            credentials=Credentials(),
+            opener=opener,
+        )
+    assert str(caught.value) == (
+        "Nova apply API request was rejected (HTTP 409: Durable apply request failed integrity validation)"
+    )
