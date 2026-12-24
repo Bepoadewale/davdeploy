@@ -220,6 +220,12 @@ Resources:
             - iam:SimulatePrincipalPolicy
             Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/davdeployNovaApply-${ConnectionId}"
           - Effect: Allow
+            Action: iam:CreateServiceLinkedRole
+            Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/aws-service-role/ops.apigateway.amazonaws.com/AWSServiceRoleForAPIGateway"
+            Condition:
+              StringEquals:
+                iam:AWSServiceName: ops.apigateway.amazonaws.com
+          - Effect: Allow
             Action: sts:GetCallerIdentity
             Resource: '*'
           - Effect: Deny
@@ -240,6 +246,7 @@ Resources:
             - dynamodb:UpdateContinuousBackups
             - dynamodb:UpdateTable
             - iam:CreateRole
+            - iam:CreateServiceLinkedRole
             - iam:DeleteRole
             - iam:DeleteRolePolicy
             - iam:GetRole

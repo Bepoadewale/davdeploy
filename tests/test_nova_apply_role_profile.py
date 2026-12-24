@@ -126,7 +126,7 @@ def test_apply_role_profile_accepts_exact_trust_tags_and_fixed_permission_ceilin
 
     assert profile.account_id == ACCOUNT
     assert profile.role_arn == ROLE_ARN
-    assert profile.version == "nova-apply-role-profile.v3"
+    assert profile.version == "nova-apply-role-profile.v4"
     assert len(profile.sha256) == 64
     assert profile.simulated_action_resource_pairs == 7  # DynamoDB create reads PITR and TTL
     assert EXTERNAL_ID not in profile.sha256
@@ -294,8 +294,14 @@ def test_blueprint_prefix_scope_simulates_concrete_ceiling_actions_with_conditio
     # condition, and the read-only log-group listing.
     star = [request for request in requests if request["ResourceArns"] == ["*"]]
     assert [request["ActionNames"] for request in star] == [
-        ["lambda:CreateEventSourceMapping", "logs:DescribeLogGroups"]
+        ["lambda:CreateEventSourceMapping", "logs:DescribeLogGroups", "sts:GetCallerIdentity"]
     ]
+    slr = f"arn:aws:iam::{ACCOUNT}:role/aws-service-role/ops.apigateway.amazonaws.com/AWSServiceRoleForAPIGateway"
+    assert by_resource[slr]["ActionNames"] == ["iam:CreateServiceLinkedRole"]
+    assert by_resource[slr]["ContextEntries"] == [{
+        "ContextKeyName": "iam:AWSServiceName", "ContextKeyValues": ["ops.apigateway.amazonaws.com"],
+        "ContextKeyType": "string",
+    }]
     (star_context,) = star[0]["ContextEntries"]
     assert star_context["ContextKeyName"] == "lambda:FunctionArn"
     assert re.fullmatch(

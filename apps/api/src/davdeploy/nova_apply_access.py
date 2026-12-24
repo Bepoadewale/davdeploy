@@ -8,8 +8,8 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-NOVA_APPLY_ACCESS_POLICY_VERSION = "nova-apply-plan-scope.v4"
-NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v3"
+NOVA_APPLY_ACCESS_POLICY_VERSION = "nova-apply-plan-scope.v5"
+NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v4"
 APPLY_ROLE_POLICY_NAME = "davdeployNovaApplyBoundedExecution"
 APPLY_ROLE_ACCESS_TAG = "nova-apply-bounded-v1"
 MAX_SESSION_POLICY_BYTES = 2048
@@ -234,11 +234,23 @@ _ROLE_ACTIONS_BY_SERVICE["lambda"] = set(
 )
 _ROLE_ACTIONS_BY_SERVICE["apigateway"] = set(_APIGATEWAY_ACTIONS)
 _IAM_ROLE_ACTIONS = _IAM_WORKLOAD_ACTIONS | _IAM_BOUNDED_ACTIONS | {_IAM_PASS_ROLE}
+# Creating an HTTP API stage makes API Gateway call iam:CreateServiceLinkedRole
+# as the caller (even when the role already exists).
+APIGATEWAY_SERVICE_NAME = "ops.apigateway.amazonaws.com"
+CREATE_SERVICE_LINKED_ROLE = "iam:CreateServiceLinkedRole"
+
+
+def apigateway_service_linked_role_arn(account_id: str) -> str:
+    return f"arn:aws:iam::{account_id}:role/aws-service-role/{APIGATEWAY_SERVICE_NAME}/AWSServiceRoleForAPIGateway"
+
+
 _ROLE_ALLOWED_ACTIONS = frozenset(
     action
     for service_actions in _ROLE_ACTIONS_BY_SERVICE.values()
     for action in service_actions
-) | frozenset(APPLY_ROLE_INSPECTION_ACTIONS) | _IAM_ROLE_ACTIONS | {"sts:GetCallerIdentity"}
+) | frozenset(APPLY_ROLE_INSPECTION_ACTIONS) | _IAM_ROLE_ACTIONS | {
+    "sts:GetCallerIdentity", CREATE_SERVICE_LINKED_ROLE
+}
 _APPLY_ROLE_ARN = re.compile(
     r"arn:aws:iam::(?P<account>\d{12}):role/davdeployNovaApply-(?P<connection>[A-Za-z0-9-]{8,40})"
 )
@@ -313,6 +325,12 @@ def build_nova_apply_role_policy(role_arn: str) -> dict[str, Any]:
                 "Effect": "Allow",
                 "Action": list(APPLY_ROLE_INSPECTION_ACTIONS),
                 "Resource": role_arn,
+            },
+            {
+                "Effect": "Allow",
+                "Action": CREATE_SERVICE_LINKED_ROLE,
+                "Resource": apigateway_service_linked_role_arn(account_id),
+                "Condition": {"StringEquals": {"iam:AWSServiceName": APIGATEWAY_SERVICE_NAME}},
             },
             {"Effect": "Allow", "Action": "sts:GetCallerIdentity", "Resource": "*"},
             {
@@ -517,10 +535,14 @@ def _blueprint_scope_policy(
     partition = _aws_partition(region)
     prefix = f"davdeploy-{scope.name_suffix}"
     function = f"arn:{partition}:lambda:{region}:{account_id}:function:{prefix}-*"
+    # The role ceiling narrows this to iam:CreateServiceLinkedRole on the exact
+    # API Gateway service-linked role; the short pattern fits the STS limit.
+    service_linked_roles = f"arn:{partition}:iam::{account_id}:role/aws-service-role/ops.apigateway*"
     named = sorted(
         [
             f"arn:{partition}:dynamodb:{region}:{account_id}:table/{prefix}-*",
             f"arn:{partition}:iam::{account_id}:role/{prefix}-*",
+            service_linked_roles,
             function,
             f"arn:{partition}:logs:{region}:{account_id}:log-group:/aws/lambda/{prefix}-*",
             f"arn:{partition}:sqs:{region}:{account_id}:{prefix}-*",
@@ -551,8 +573,8 @@ def _blueprint_scope_policy(
                 "Resource": [mappings, "*"],
                 "Condition": {"StringLikeIfExists": {"lambda:FunctionArn": function}},
             },
-            # DescribeLogGroups authorizes only against "*" (read-only, this region).
-            {"Effect": "Allow", "Action": "logs:DescribeLogGroups", "Resource": "*"},
+            # Both authorize only against "*" (read-only; credentials are regional).
+            {"Effect": "Allow", "Action": ["logs:DescribeLogGroups", "sts:GetCallerIdentity"], "Resource": "*"},
             {
                 "Effect": "Allow",
                 "Action": "apigateway:*",
@@ -564,7 +586,6 @@ def _blueprint_scope_policy(
                     }
                 },
             },
-            {"Effect": "Allow", "Action": "sts:GetCallerIdentity", "Resource": "*"},
             # Resource policies can grant past a session policy's implicit deny.
             # Deny everything outside this account and region (and outside the
             # tenant's global IAM and S3 names); the allows above are the
@@ -582,6 +603,7 @@ def _blueprint_scope_policy(
                         f"arn:{partition}:*:{region}:{account_id}:*",
                         f"arn:{partition}:apigateway:{region}::/*",
                         f"arn:{partition}:iam::{account_id}:role/{prefix}-*",
+                        service_linked_roles,
                         bucket,
                     ]
                 ),
@@ -886,6 +908,13 @@ def blueprint_simulation_targets(
              and re.fullmatch(item[1], resource)),
             None,
         )
+        if kind is None and "iam" in services and isinstance(resource, str) and re.fullmatch(
+            r"arn:aws:iam::\d{12}:role/aws-service-role/ops\.apigateway\*", resource
+        ):
+            # Probe the exact service-linked role the ceiling allows.
+            targets.append((apigateway_service_linked_role_arn(account), frozenset({CREATE_SERVICE_LINKED_ROLE}),
+                            {"iam:AWSServiceName": APIGATEWAY_SERVICE_NAME}))
+            continue
         if kind is None and resource == "*" and services == {"lambda"} and isinstance(function_pattern, str):
             # The "*" entry exists only for the mapping create (see the policy builder).
             targets.append(("*", frozenset({EVENT_SOURCE_MAPPING_CREATE}),
