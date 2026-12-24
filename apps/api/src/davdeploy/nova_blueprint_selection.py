@@ -29,7 +29,14 @@ from davdeploy.nova_blueprints import (
 )
 from davdeploy.terraform_generation import _generation_failure, generation_context_digest
 
-NOVA_BLUEPRINT_SELECTION_PROMPT_VERSION = "nova-blueprint-selection-v1"
+NOVA_BLUEPRINT_SELECTION_PROMPT_VERSION = "nova-blueprint-selection-v2"
+_NOSQL_BLUEPRINT = "serverless-api-data-async-v1"
+_POSTGRES_BLUEPRINT = "serverless-api-postgres-async-v1"
+
+
+def required_blueprint(context: BlueprintContext) -> str:
+    """The database is fixed by trusted capabilities, never chosen by the model."""
+    return _POSTGRES_BLUEPRINT if "relational_data" in context.required_capabilities else _NOSQL_BLUEPRINT
 
 
 class SelectionResponse(BaseModel):
@@ -73,11 +80,16 @@ def select_blueprint(
 ) -> BlueprintGenerationResult:
     """Ask the model only for bounded parameters and compile using trusted context."""
     _validate_selection_binding(approved_plan, tenant, context)
+    expected = required_blueprint(context)
     document = {
-        "task": "Select the supported serverless API, object storage, queue and the requested "
-                "database blueprint only if it meets the workload. The PostgreSQL option uses "
-                "Aurora Data API; the NoSQL option uses DynamoDB. Otherwise choose unsupported. "
-                "The application must support HTTP and SQS events with one Python handler.",
+        "task": "Decide whether the one blueprint offered fits the workload, and size it. "
+                "It provides a serverless HTTP API, object storage, an SQS queue and "
+                + ("PostgreSQL through the Aurora Data API" if expected == _POSTGRES_BLUEPRINT
+                   else "a DynamoDB table")
+                + ". Choose it only if one Python handler serves HTTP and SQS events; "
+                "otherwise choose unsupported. The approved plan's module list names every "
+                "candidate the planner considered, not the modules to build.",
+        "offered_blueprint": expected,
         "approved_plan": approved_plan,
     }
     request = ModelRequest(
@@ -87,6 +99,9 @@ def select_blueprint(
         max_output_tokens=512, data_policy="bedrock-no-training",
     )
     schema = SelectionResponse.model_json_schema()
+    schema["properties"]["blueprint"] = {
+        **schema["properties"]["blueprint"], "enum": [expected, "unsupported"],
+    }
     active_gateway = gateway.primary if isinstance(gateway, FallbackModelGateway) else gateway
     try:
         response = guarded_generate_structured(
@@ -113,5 +128,9 @@ def select_blueprint(
         raise _generation_failure("Blueprint selection did not match its bounded schema.", [response]) from None
     if selected.blueprint == "unsupported":
         raise _generation_failure("Workload is not supported by the available blueprint.", [response]) from None
+    if selected.blueprint != expected:
+        raise _generation_failure(
+            "Blueprint selection chose a database the workload did not request.", [response],
+        ) from None
     proposal = compile_blueprint(BlueprintSelection.model_validate(selected.model_dump()), context)
     return BlueprintGenerationResult(proposal=proposal, response=response)
