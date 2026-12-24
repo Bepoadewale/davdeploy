@@ -563,6 +563,8 @@ def _trusted_apply_access_fields(
     }
 
 
+_RETRYABLE_APPLY_DISPATCH_ERRORS = frozenset({"APPLY_BUILD_OUTCOME_UNCERTAIN", "APPLY_DISPATCH_LEASE_EXPIRED"})
+
 def as_aware_utc(value: datetime) -> datetime:
     """Database timestamps come back naive (stored as UTC); compare them as aware UTC."""
     return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
@@ -5076,6 +5078,67 @@ class ProductService:
         """Wake the durable worker for queued runs, including safe idempotent retries."""
         if run.state == "QUEUED":
             self._wake_worker("generated_plan_apply_run", run.id)
+
+    def retry_generated_plan_apply_dispatch(
+        self, principal: Principal, apply_run_id: str
+    ) -> dict[str, Any]:
+        """Re-queue an apply whose dispatch never recorded a CodeBuild build.
+
+        Safe because the worker looks up any build carrying this run's durable
+        ID before it starts one, so a build that did start is adopted, never
+        duplicated. Runs with a recorded build must be reconciled instead.
+        """
+        if principal.role != "administrator":
+            raise PermissionError("workspace administrator role required for exact-plan apply")
+        if os.getenv("DAVDEPLOY_NOVA_EXACT_PLAN_APPLY_RUNNER_READY", "false").lower() != "true":
+            raise ValueError("Nova exact-plan apply runner is not ready")
+        try:
+            canonical_id = str(uuid.UUID(apply_run_id))
+        except (AttributeError, TypeError, ValueError):
+            raise ValueError("apply run identifier is invalid") from None
+        run = self.db.get(GeneratedPlanApplyRun, canonical_id)
+        if run is None or run.organization_id != principal.organization_id:
+            raise KeyError("apply run not found")
+        artifact = self.db.get(GeneratedPlanArtifact, run.artifact_id)
+        if (
+            run.state != "RECONCILIATION_REQUIRED"
+            or run.error_code not in _RETRYABLE_APPLY_DISPATCH_ERRORS
+            or run.codebuild_build_id is not None
+        ):
+            raise ValueError("only an apply whose dispatch recorded no build can be retried")
+        if artifact is None or as_aware_utc(artifact.expires_at) <= datetime.now(UTC):
+            raise ValueError("generated plan artifact has expired")
+        now = datetime.now(UTC)
+        changed = self.db.execute(
+            update(GeneratedPlanApplyRun)
+            .where(
+                GeneratedPlanApplyRun.id == run.id,
+                GeneratedPlanApplyRun.state == "RECONCILIATION_REQUIRED",
+                GeneratedPlanApplyRun.codebuild_build_id.is_(None),
+            )
+            .values(
+                state="QUEUED",
+                error_code=None,
+                error_summary=None,
+                finished_at=None,
+                updated_at=now,
+            )
+            .execution_options(synchronize_session=False)
+        )
+        if changed.rowcount != 1:
+            self.db.rollback()
+            raise ValueError("apply run changed while it was being retried")
+        self.audit(
+            principal,
+            "generated_plan_apply.dispatch_retried",
+            "generated_plan_apply_run",
+            run.id,
+            {"previous_error_code": run.error_code},
+        )
+        self.db.commit()
+        self.db.refresh(run)
+        self._wake_generated_plan_apply_run(run)
+        return self.generated_plan_apply_run_detail(principal, run.id)
 
     def generated_plan_apply_run_detail(
         self, principal: Principal, apply_run_id: str

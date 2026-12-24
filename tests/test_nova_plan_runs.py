@@ -2600,3 +2600,47 @@ def test_plan_credential_broker_marks_exact_build_input_publication_as_retryable
     finally:
         app.dependency_overrides.pop(api_main.session, None)
         db.close()
+
+
+def test_apply_dispatch_retry_requeues_only_runs_without_a_recorded_build(monkeypatch):
+    import dataclasses
+
+    from davdeploy.models import GeneratedPlanArtifact
+
+    service, db, _, _ = service_with_dispatcher()
+    project, _, revision = make_submitted_revision(service)
+    admin = founder()
+    if admin.role != "administrator":
+        admin = dataclasses.replace(admin, role="administrator")
+    run = _apply_history_run(
+        project_id=project.id, revision_id=revision.id, organization_id=admin.organization_id,
+        requester_subject=admin.subject, created_at=datetime(2026, 1, 1, tzinfo=UTC), index=7,
+    )
+    run.state, run.error_code, run.finished_at = "RECONCILIATION_REQUIRED", "APPLY_BUILD_OUTCOME_UNCERTAIN", datetime.now(UTC)
+    db.add(run)
+    db.commit()
+    real_get = db.get
+    artifact = SimpleNamespace(expires_at=(datetime.now(UTC) + timedelta(hours=1)).replace(tzinfo=None))
+    monkeypatch.setattr(db, "get", lambda model, key: artifact if model is GeneratedPlanArtifact else real_get(model, key))
+    monkeypatch.setenv("DAVDEPLOY_NOVA_EXACT_PLAN_APPLY_RUNNER_READY", "true")
+    woken = []
+    monkeypatch.setattr(service, "_wake_worker", lambda kind, run_id: woken.append((kind, run_id)))
+    monkeypatch.setattr(service, "generated_plan_apply_run_detail", lambda _p, run_id: {"id": run_id})
+
+    with pytest.raises(PermissionError):
+        service.retry_generated_plan_apply_dispatch(dataclasses.replace(admin, role="operator"), run.id)
+
+    assert service.retry_generated_plan_apply_dispatch(admin, run.id) == {"id": run.id}
+    db.expire_all()
+    stored = real_get(GeneratedPlanApplyRun, run.id)
+    assert (stored.state, stored.error_code, stored.finished_at) == ("QUEUED", None, None)
+    assert woken == [("generated_plan_apply_run", run.id)]
+
+    # A second retry, or a run with a recorded build, is refused.
+    with pytest.raises(ValueError):
+        service.retry_generated_plan_apply_dispatch(admin, run.id)
+    stored.state, stored.error_code, stored.codebuild_build_id = (
+        "RECONCILIATION_REQUIRED", "APPLY_BUILD_OUTCOME_UNCERTAIN", "private-apply-project:build-1")
+    db.commit()
+    with pytest.raises(ValueError, match="recorded no build"):
+        service.retry_generated_plan_apply_dispatch(admin, run.id)
