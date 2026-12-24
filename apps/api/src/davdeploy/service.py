@@ -491,6 +491,33 @@ def _check_serverless_certification_modules(content: dict[str, Any], operation: 
 
 
 
+_RESULT_SUMMARY_COUNTS = frozenset(
+    {
+        "create_count",
+        "update_count",
+        "delete_count",
+        "replacement_count",
+        "read_count",
+        "no_op_count",
+        "drift_count",
+    }
+)
+
+
+def _valid_result_summary(summary_doc: Any) -> bool:
+    """Non-negative integer counts, a boolean sensitivity flag and a pricing object."""
+    return (
+        isinstance(summary_doc, dict)
+        and set(summary_doc) == _RESULT_SUMMARY_COUNTS | {"contains_sensitive_changes", "pricing"}
+        and all(
+            type(summary_doc[key]) is int and summary_doc[key] >= 0
+            for key in _RESULT_SUMMARY_COUNTS
+        )
+        and type(summary_doc["contains_sensitive_changes"]) is bool
+        and isinstance(summary_doc["pricing"], dict)
+    )
+
+
 _SAFE_RESULT_CHECK = re.compile(r"[A-Za-z0-9 ,.'()_-]{1,200}")
 
 
@@ -5764,27 +5791,7 @@ class ProductService:
             raise ValueError("strict Nova plan policy denied human review")
 
         summary_doc = manifest.get("summary")
-        summary_keys = {
-            "create_count",
-            "update_count",
-            "delete_count",
-            "replacement_count",
-            "read_count",
-            "no_op_count",
-            "drift_count",
-            "contains_sensitive_changes",
-            "pricing",
-        }
-        if (
-            not isinstance(summary_doc, dict)
-            or set(summary_doc) != summary_keys
-            or any(
-                type(summary_doc.get(key)) is not int or summary_doc[key] < 0
-                for key in summary_keys - {"contains_sensitive_changes"}
-            )
-            or type(summary_doc.get("contains_sensitive_changes")) is not bool
-            or not isinstance(summary_doc.get("pricing"), dict)
-        ):
+        if not _valid_result_summary(summary_doc):
             raise ValueError("Nova result safe summary is invalid")
         summary = TerraformPlanSummary(
             format_version="1.0",
