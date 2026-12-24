@@ -731,6 +731,29 @@ class GeneratedPlanArtifact(Base):
     )
 
 
+class GeneratedPlanPermissionPreflight(Base):
+    """One check of the customer apply role against an artifact's exact apply scope.
+
+    Recorded before approval so a customer sees every missing permission (or
+    the one role update that fixes them) before anything is applied.
+    """
+
+    __tablename__ = "generated_plan_permission_preflights"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), index=True)
+    artifact_id: Mapped[str] = mapped_column(ForeignKey("generated_plan_artifacts.id"), index=True)
+    session_policy_sha256: Mapped[str] = mapped_column(String(64))
+    access_policy_version: Mapped[str] = mapped_column(String(100))
+    role_profile_version: Mapped[str] = mapped_column(String(100))
+    # PASSED, ROLE_UPDATE_REQUIRED, PERMISSION_GAP or UNVERIFIABLE.
+    status: Mapped[str] = mapped_column(String(40))
+    missing_permissions: Mapped[list] = mapped_column(JSON, default=list)
+    missing_role_actions: Mapped[list] = mapped_column(JSON, default=list)
+    detail: Mapped[str | None] = mapped_column(Text, nullable=True)
+    checked_by_subject: Mapped[str] = mapped_column(String(160))
+    checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+
+
 class GeneratedPlanApproval(Base):
     """Immutable workspace-admin decision bound to one exact generated plan manifest."""
 

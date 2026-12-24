@@ -1715,6 +1715,24 @@ def approve_generated_plan_artifact(
         translate(error)
 
 
+@app.post("/api/v1/generated-plan-artifacts/{artifact_id}/permission-preflight")
+def run_generated_plan_permission_preflight(
+    artifact_id: str,
+    principal: Principal = Depends(verify_token),
+    service: ProductService = Depends(product_service),
+):
+    """Check the customer apply role against this plan's whole apply scope before approval.
+
+    Read-only: it simulates every permission the plan needs and reports all gaps,
+    or the one role-stack update that closes them. Nothing is applied.
+    """
+    REQUESTS.labels("generated_plan_artifacts.permission_preflight").inc()
+    try:
+        return service.run_generated_plan_permission_preflight(principal, artifact_id)
+    except (PermissionError, ValueError, KeyError) as error:
+        translate(error)
+
+
 @app.post("/api/v1/generated-plan-artifacts/{artifact_id}/apply", status_code=202)
 def create_generated_plan_apply_run(
     artifact_id: str,

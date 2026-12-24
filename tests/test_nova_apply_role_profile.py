@@ -4,6 +4,7 @@ import json
 import re
 from copy import deepcopy
 from pathlib import Path
+from urllib.parse import unquote
 
 import pytest
 from davdeploy.nova_apply_access import (
@@ -180,20 +181,73 @@ def test_customer_role_template_matches_the_broker_policy_ceiling():
 
 
 def test_apply_role_profile_fails_closed_when_plan_permission_is_denied():
+    from davdeploy.nova_apply_role_profile import NovaApplyPermissionGapError
+
+    iam = FakeIam()
+    denied: set[str] = set()
+
+    def simulate(**request):
+        if not denied:
+            denied.add(request["ActionNames"][0])
+        return {
+            "EvaluationResults": [
+                {
+                    "EvalActionName": action,
+                    "EvalResourceName": request["ResourceArns"][0],
+                    "EvalDecision": "implicitDeny" if action in denied else "allowed",
+                }
+                for action in request["ActionNames"]
+            ],
+            "IsTruncated": False,
+        }
+
+    iam.simulate_principal_policy = simulate
+
+    with pytest.raises(NovaApplyPermissionGapError, match="exact approved plan scope") as caught:
+        verify(iam)
+    assert caught.value.missing
+    assert {gap["action"] for gap in caught.value.missing} == denied
+    assert all(gap["decision"] == "implicitDeny" and gap["resource"] for gap in caught.value.missing)
+
+
+def test_apply_role_profile_reports_every_denied_action_in_one_pass():
+    from davdeploy.nova_apply_role_profile import NovaApplyPermissionGapError
+
     iam = FakeIam()
     iam.simulate_principal_policy = lambda **request: {
         "EvaluationResults": [
-            {
-                "EvalActionName": request["ActionNames"][0],
-                "EvalResourceName": request["ResourceArns"][0],
-                "EvalDecision": "implicitDeny",
-            }
+            {"EvalActionName": action, "EvalResourceName": request["ResourceArns"][0],
+             "EvalDecision": "explicitDeny"}
+            for action in request["ActionNames"]
         ],
         "IsTruncated": False,
     }
-
-    with pytest.raises(NovaApplyRoleProfileError, match="exact approved plan scope"):
+    with pytest.raises(NovaApplyPermissionGapError) as caught:
         verify(iam)
+    assert len(caught.value.missing) > 1
+    assert caught.value.missing == sorted(caught.value.missing, key=lambda g: (g["action"], g["resource"]))
+
+
+def test_outdated_role_policy_names_the_actions_one_stack_update_adds():
+    from davdeploy.nova_apply_role_profile import NovaApplyRoleOutdatedError
+
+    iam = FakeIam()
+    original = iam.get_role_policy
+
+    def older(**request):
+        response = original(**request)
+        document = json.loads(json.dumps(response["PolicyDocument"])) if isinstance(
+            response["PolicyDocument"], dict) else json.loads(unquote(response["PolicyDocument"]))
+        document["Statement"] = [
+            statement for statement in document["Statement"]
+            if not str(statement.get("Action", "")).startswith("iam:CreateServiceLinkedRole")
+        ]
+        return {**response, "PolicyDocument": document}
+
+    iam.get_role_policy = older
+    with pytest.raises(NovaApplyRoleOutdatedError) as caught:
+        verify(iam)
+    assert caught.value.missing_actions == ["iam:CreateServiceLinkedRole"]
 
 
 def test_apply_role_profile_fails_closed_when_simulation_is_unavailable():

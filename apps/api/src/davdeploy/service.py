@@ -138,6 +138,7 @@ from davdeploy.models import (
     GeneratedPlanApplyRun,
     GeneratedPlanApproval,
     GeneratedPlanArtifact,
+    GeneratedPlanPermissionPreflight,
     GeneratedPlanRun,
     GeneratedPlanRunIdempotencyKey,
     Incident,
@@ -172,11 +173,17 @@ from davdeploy.module_ports import (
 )
 from davdeploy.nova_apply_access import (
     NOVA_APPLY_ACCESS_POLICY_VERSION,
+    NOVA_APPLY_ROLE_PROFILE_VERSION,
     BlueprintApplyScope,
     NovaApplyAccessPolicyError,
     blueprint_apply_access_policy,
 )
 from davdeploy.nova_apply_dispatch import NovaApplyDispatchError, NovaExactPlanApplyDispatcher
+from davdeploy.nova_apply_role_profile import (
+    NovaApplyPermissionGapError,
+    NovaApplyRoleOutdatedError,
+    NovaApplyRoleProfileError,
+)
 from davdeploy.nova_blueprint_selection import (
     NOVA_BLUEPRINT_SELECTION_PROMPT_VERSION,
     select_blueprint,
@@ -215,6 +222,9 @@ from davdeploy.universal_execution import (
     resolve_lifecycle_work_inputs,
 )
 from davdeploy.workspace_invitations import WorkspaceInvitationService
+
+# A passing preflight is trusted for approval this long; the broker re-verifies at apply.
+NOVA_PERMISSION_PREFLIGHT_TTL = timedelta(hours=24)
 
 CLOUD_EXECUTION_WORKER_LEASE_SECONDS = 900
 CLOUD_EXECUTION_WORKER_HEARTBEAT_SECONDS = 60
@@ -5619,7 +5629,24 @@ class ProductService:
         )
         self.db.commit()
         self.db.expire(run)
+        if state == "PLAN_READY_REVIEW_ONLY" and artifact_id:
+            self._auto_permission_preflight(run.organization_id, artifact_id)
         return True
+
+    def _auto_permission_preflight(self, organization_id: str, artifact_id: str) -> None:
+        """Check the customer role as soon as a plan is ready, so the result is waiting at review.
+
+        Best effort: a failure here records nothing and approval still requires
+        a passing preflight, which the customer can run again.
+        """
+        if os.getenv("DAVDEPLOY_NOVA_EXACT_PLAN_APPLY_RUNNER_READY", "false").lower() != "true":
+            return
+        try:
+            self.run_generated_plan_permission_preflight(
+                Principal("system-nova-plan-worker", organization_id, "operator"), artifact_id
+            )
+        except Exception:  # noqa: BLE001 - never fail plan reconciliation on preflight
+            self.db.rollback()
 
     def _mark_nova_plan_build_status_unconfirmed(
         self, run: GeneratedPlanRun, build_id: str, summary: str
@@ -6503,6 +6530,9 @@ class ProductService:
             approval_blockers.append("PLAN_EXPIRED")
         if approval:
             approval_blockers.append("ALREADY_APPROVED")
+        preflight = self._permission_preflight_view(artifact)
+        if preflight is not None and preflight["blocker"] and not approval:
+            approval_blockers.append(preflight["blocker"])
         approval_allowed = not approval_blockers
         pricing_document = artifact.manifest.get("pricing_evidence")
         pricing_document_valid = pricing_evidence_document_is_valid(pricing_document)
@@ -6629,6 +6659,7 @@ class ProductService:
             "execution_workspace": {"available": workspace_complete},
             "approval_allowed": approval_allowed,
             "approval_blockers": approval_blockers,
+            "permission_preflight": preflight,
             "state": state,
             "approval": None
             if not approval
@@ -6642,6 +6673,153 @@ class ProductService:
             "expires_at": expires_at.isoformat(),
             "execution": "NOT_APPLIED_REVIEW_ONLY",
         }
+
+    @staticmethod
+    def _artifact_apply_scope(artifact: GeneratedPlanArtifact) -> tuple[dict[str, Any], str] | None:
+        """The artifact's per-run session policy and its digest, if it can be applied."""
+        access = artifact.manifest.get("customer_apply_access") if isinstance(artifact.manifest, dict) else None
+        policy = access.get("session_policy") if isinstance(access, dict) else None
+        if not isinstance(access, dict) or access.get("status") != "READY" or not isinstance(policy, dict):
+            return None
+        digest = hashlib.sha256(
+            json.dumps(policy, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+        return policy, digest
+
+    def _permission_preflight_view(self, artifact: GeneratedPlanArtifact) -> dict[str, Any] | None:
+        """Latest preflight for this exact scope and current profile; None if not gated."""
+        scope = self._artifact_apply_scope(artifact)
+        if scope is None:
+            return None
+        _, digest = scope
+        record = self.db.scalar(
+            select(GeneratedPlanPermissionPreflight)
+            .where(
+                GeneratedPlanPermissionPreflight.artifact_id == artifact.id,
+                GeneratedPlanPermissionPreflight.session_policy_sha256 == digest,
+                GeneratedPlanPermissionPreflight.access_policy_version == NOVA_APPLY_ACCESS_POLICY_VERSION,
+                GeneratedPlanPermissionPreflight.role_profile_version == NOVA_APPLY_ROLE_PROFILE_VERSION,
+            )
+            .order_by(GeneratedPlanPermissionPreflight.checked_at.desc())
+            .limit(1)
+        )
+        checked_at = record.checked_at if record is not None else None
+        if checked_at is not None and checked_at.tzinfo is None:
+            checked_at = checked_at.replace(tzinfo=UTC)
+        fresh = checked_at is not None and checked_at > datetime.now(UTC) - NOVA_PERMISSION_PREFLIGHT_TTL
+        if record is None or not fresh:
+            status, blocker = "REQUIRED", "PERMISSION_PREFLIGHT_REQUIRED"
+        elif record.status == "PASSED":
+            status, blocker = "PASSED", None
+        else:
+            status = record.status
+            blocker = "ROLE_UPDATE_REQUIRED" if record.status == "ROLE_UPDATE_REQUIRED" else "PERMISSION_PREFLIGHT_FAILED"
+        template_url = os.getenv("DAVDEPLOY_NOVA_APPLY_ROLE_TEMPLATE_URL", "").strip() or None
+        return {
+            "status": status,
+            "blocker": blocker,
+            "role_profile_version": NOVA_APPLY_ROLE_PROFILE_VERSION,
+            "access_policy_version": NOVA_APPLY_ACCESS_POLICY_VERSION,
+            "checked_at": checked_at.isoformat() if checked_at and record is not None else None,
+            "missing_permissions": list(record.missing_permissions or []) if record is not None and fresh else [],
+            "missing_role_actions": list(record.missing_role_actions or []) if record is not None and fresh else [],
+            "role_update": (
+                {"template_url": template_url, "stack_name": f"davdeploy-NovaApply-{self._artifact_connection_id(artifact)}"}
+                if status == "ROLE_UPDATE_REQUIRED" and template_url
+                else None
+            ),
+        }
+
+    def _require_passing_permission_preflight(self, artifact: GeneratedPlanArtifact) -> None:
+        preflight = self._permission_preflight_view(artifact)
+        if preflight is not None and preflight["blocker"]:
+            raise ValueError(
+                "the customer apply role has not passed a current permission preflight for this "
+                "exact plan; run the preflight (and any role update it names) before approval"
+            )
+
+    def _artifact_connection_id(self, artifact: GeneratedPlanArtifact) -> str | None:
+        revision = self.db.get(InfrastructurePlanRevision, artifact.revision_id)
+        content = revision.content if revision is not None and isinstance(revision.content, dict) else {}
+        target = content.get("target") if isinstance(content.get("target"), dict) else {}
+        connection_id = target.get("connection_id")
+        return connection_id if isinstance(connection_id, str) else None
+
+    def run_generated_plan_permission_preflight(
+        self, principal: Principal, artifact_id: str, *, verifier: Any | None = None
+    ) -> dict[str, Any]:
+        """Check the customer apply role against this plan's whole scope, before approval.
+
+        Every missing permission is reported in one pass; an outdated role
+        profile is reported as the single stack update that fixes it.
+        """
+        artifact = self.db.scalar(
+            select(GeneratedPlanArtifact).where(
+                GeneratedPlanArtifact.id == artifact_id,
+                GeneratedPlanArtifact.organization_id == principal.organization_id,
+            )
+        )
+        if artifact is None:
+            raise PermissionError("generated plan artifact not found in this organization")
+        scope = self._artifact_apply_scope(artifact)
+        if scope is None:
+            raise ValueError("this generated plan has no customer apply scope to preflight")
+        session_policy, digest = scope
+        connection_id = self._artifact_connection_id(artifact)
+        connection = self.db.get(CloudConnection, connection_id) if connection_id else None
+        if (
+            connection is None
+            or connection.organization_id != artifact.organization_id
+            or connection.provider != "aws"
+            or connection.setup_state != "VERIFIED"
+            or connection.account_id != artifact.target_account_id
+            or not connection.external_id_secret_ref
+        ):
+            raise ValueError("the plan's verified AWS connection is unavailable")
+        role_arn = f"arn:aws:iam::{artifact.target_account_id}:role/davdeployNovaApply-{connection.id}"
+        status, missing, missing_role_actions, detail = "PASSED", [], [], None
+        try:
+            external_id = self.connection_secrets.get_external_id(connection.external_id_secret_ref)
+            profile = (verifier or StsAwsDiscovery()).verify_apply_role(
+                connection.id, role_arn, external_id, artifact.region, session_policy
+            )
+            if profile.account_id != artifact.target_account_id or profile.role_arn != role_arn:
+                status, detail = "UNVERIFIABLE", "customer apply role identity changed"
+        except NovaApplyRoleOutdatedError as error:
+            status, missing_role_actions, detail = "ROLE_UPDATE_REQUIRED", error.missing_actions, str(error)
+        except NovaApplyPermissionGapError as error:
+            status, missing, detail = "PERMISSION_GAP", error.missing, str(error)
+        except NovaApplyRoleProfileError as error:
+            status, detail = "UNVERIFIABLE", str(error)
+        except Exception:  # noqa: BLE001 - AWS/STS failures are reported, never raised
+            status, detail = "UNVERIFIABLE", "the customer apply role could not be assumed or inspected"
+        record = GeneratedPlanPermissionPreflight(
+            organization_id=artifact.organization_id,
+            artifact_id=artifact.id,
+            session_policy_sha256=digest,
+            access_policy_version=NOVA_APPLY_ACCESS_POLICY_VERSION,
+            role_profile_version=NOVA_APPLY_ROLE_PROFILE_VERSION,
+            status=status,
+            missing_permissions=missing,
+            missing_role_actions=missing_role_actions,
+            detail=detail,
+            checked_by_subject=principal.subject,
+            checked_at=datetime.now(UTC),
+        )
+        self.db.add(record)
+        self.audit(
+            principal,
+            "generated_plan_artifact.permission_preflight",
+            "generated_plan_artifact",
+            artifact.id,
+            {"status": status, "missing_permissions": len(missing), "missing_role_actions": len(missing_role_actions),
+             "role_profile_version": NOVA_APPLY_ROLE_PROFILE_VERSION,
+             "access_policy_version": NOVA_APPLY_ACCESS_POLICY_VERSION},
+        )
+        self.db.commit()
+        view = self._permission_preflight_view(artifact)
+        assert view is not None
+        return {**view, "detail": detail}
 
     def approve_generated_plan_artifact(
         self, principal: Principal, artifact_id: str, provided_manifest_sha256: str
@@ -6693,6 +6871,7 @@ class ProductService:
             raise ValueError(
                 "complete regional cost evidence is unavailable; generated plan cannot be approved"
             )
+        self._require_passing_permission_preflight(artifact)
         tenant = manifest.get("tenant") or {}
         target = manifest.get("target") or {}
         digests = manifest.get("digests") or {}

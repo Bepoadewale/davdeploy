@@ -25,6 +25,33 @@ class NovaApplyRoleProfileError(ValueError):
     """The assumed customer role does not match the reviewed apply profile."""
 
 
+class NovaApplyRoleOutdatedError(NovaApplyRoleProfileError):
+    """The role's maximum policy is not the current profile: one stack update fixes it."""
+
+    def __init__(self, message: str, *, missing_actions: list[str]):
+        super().__init__(message)
+        self.missing_actions = missing_actions
+
+
+class NovaApplyPermissionGapError(NovaApplyRoleProfileError):
+    """IAM simulation denied part of the approved scope; ``missing`` lists every gap."""
+
+    def __init__(self, message: str, *, missing: list[dict[str, str]]):
+        super().__init__(message)
+        self.missing = missing
+
+
+def _policy_actions(document: dict[str, Any]) -> set[str]:
+    statements = document.get("Statement") if isinstance(document, dict) else None
+    statements = [statements] if isinstance(statements, dict) else statements or []
+    found: set[str] = set()
+    for statement in statements:
+        if isinstance(statement, dict) and statement.get("Effect") == "Allow":
+            actions = statement.get("Action")
+            found.update([actions] if isinstance(actions, str) else [a for a in actions or [] if isinstance(a, str)])
+    return found
+
+
 @dataclass(frozen=True)
 class NovaApplyRoleProfile:
     account_id: str
@@ -168,6 +195,29 @@ def _context_entries(
     ]
 
 
+def _record_simulation_result(
+    result: dict[str, Any],
+    resource: str,
+    remaining: set[str],
+    verified: list[tuple[str, str]],
+    missing: list[dict[str, str]],
+) -> None:
+    """File one simulation result as verified or missing; keep going so every gap is reported."""
+    action = result.get("EvalActionName")
+    if not isinstance(action, str) or action not in remaining or result.get("EvalResourceName") != resource:
+        raise NovaApplyRoleProfileError("IAM permission simulation response is invalid")
+    remaining.remove(action)
+    decision = result.get("EvalDecision")
+    if decision != "allowed" or result.get("MissingContextValues") not in (None, []):
+        missing.append({
+            "action": action,
+            "resource": resource,
+            "decision": decision if isinstance(decision, str) else "unknown",
+        })
+        return
+    verified.append((resource, action))
+
+
 def _simulate_plan_permissions(
     iam: Any, *, role_arn: str, account_id: str, session_policy: dict[str, Any]
 ) -> list[tuple[str, str]]:
@@ -213,6 +263,7 @@ def _simulate_plan_permissions(
         raise NovaApplyRoleProfileError("IAM permission simulation is unavailable")
     boundary = json.dumps(session_policy, sort_keys=True, separators=(",", ":"))
     verified: list[tuple[str, str]] = []
+    missing: list[dict[str, str]] = []
     for resource, actions in sorted(actions_by_resource.items()):
         marker: str | None = None
         seen_markers: set[str] = set()
@@ -240,19 +291,7 @@ def _simulate_plan_permissions(
             for result in results:
                 if not isinstance(result, dict):
                     raise NovaApplyRoleProfileError("IAM permission simulation response is invalid")
-                action = result.get("EvalActionName")
-                if (
-                    not isinstance(action, str)
-                    or action not in remaining
-                    or result.get("EvalResourceName") != resource
-                    or result.get("EvalDecision") != "allowed"
-                    or result.get("MissingContextValues") not in (None, [])
-                ):
-                    raise NovaApplyRoleProfileError(
-                        "customer apply role does not allow the exact approved plan scope"
-                    )
-                remaining.remove(action)
-                verified.append((resource, action))
+                _record_simulation_result(result, resource, remaining, verified, missing)
             if response.get("IsTruncated") is not True:
                 break
             marker = response.get("Marker")
@@ -263,6 +302,11 @@ def _simulate_plan_permissions(
             raise NovaApplyRoleProfileError("IAM permission simulation exceeded its page limit")
         if remaining:
             raise NovaApplyRoleProfileError("IAM permission simulation omitted plan actions")
+    if missing:
+        raise NovaApplyPermissionGapError(
+            "customer apply role does not allow the exact approved plan scope",
+            missing=sorted(missing, key=lambda item: (item["action"], item["resource"])),
+        )
     return sorted(verified)
 
 
@@ -352,7 +396,10 @@ def verify_nova_apply_role_profile(
     except NovaApplyAccessPolicyError as error:
         raise NovaApplyRoleProfileError("dedicated apply policy profile is invalid") from error
     if _canonical(policy_document) != _canonical(expected_policy):
-        raise NovaApplyRoleProfileError("dedicated customer apply role policy differs from profile")
+        raise NovaApplyRoleOutdatedError(
+            "dedicated customer apply role policy differs from profile",
+            missing_actions=sorted(_policy_actions(expected_policy) - _policy_actions(policy_document)),
+        )
 
     simulated_pairs = _simulate_plan_permissions(
         iam,
