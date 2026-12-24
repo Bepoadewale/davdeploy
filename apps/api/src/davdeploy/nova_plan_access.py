@@ -15,7 +15,7 @@ from dataclasses import dataclass
 
 from davdeploy.generated_deployment_contract import GeneratedDeploymentProposal, GeneratedResource
 
-PLAN_ROLE_ACCESS_POLICY_VERSION = "nova-plan-read-v1.4"
+PLAN_ROLE_ACCESS_POLICY_VERSION = "nova-plan-read-v1.5"
 
 # EC2's Describe APIs in this set do not support resource-level authorization.
 # Keep them separate from the ordinary ARN-scoped profile and allow them only
@@ -45,8 +45,12 @@ PLAN_ROLE_READ_ACTIONS = (
     *PLAN_NETWORK_METADATA_ACTIONS,
     "iam:Get*",
     "iam:List*",
+    # Refreshing existing resources: DynamoDB SSE key metadata and log groups.
+    "kms:DescribeKey",
     "lambda:Get*",
     "lambda:List*",
+    "logs:DescribeLogGroups",
+    "logs:ListTagsForResource",
     "rds:DescribeDBClusters",
     "rds:DescribeDBInstances",
     "rds:DescribeDBSubnetGroups",
@@ -59,6 +63,36 @@ PLAN_ROLE_READ_ACTIONS = (
     "sqs:ListQueueTags",
     "sts:GetCallerIdentity",
 )
+# Reading a function's environment makes Lambda decrypt it as the caller; when
+# that is denied the variables are silently dropped and every plan shows drift.
+# The role allows it only through Lambda on Lambda's managed key, and denies any
+# decrypt not made through Lambda (so a key-policy grant cannot widen it).
+PLAN_LAMBDA_DECRYPT = "kms:Decrypt"
+PLAN_LAMBDA_VIA_SERVICE = "lambda.*.amazonaws.com"
+PLAN_LAMBDA_MANAGED_KEY_ALIAS = "alias/aws/lambda"
+
+
+def plan_role_decrypt_statements() -> list[dict[str, object]]:
+    """The plan role's two Lambda-environment decrypt statements."""
+    return [
+        {
+            "Effect": "Allow",
+            "Action": PLAN_LAMBDA_DECRYPT,
+            "Resource": "*",
+            "Condition": {
+                "StringLike": {"kms:ViaService": PLAN_LAMBDA_VIA_SERVICE},
+                "ForAnyValue:StringEquals": {"kms:ResourceAliases": PLAN_LAMBDA_MANAGED_KEY_ALIAS},
+            },
+        },
+        {
+            "Effect": "Deny",
+            "Action": PLAN_LAMBDA_DECRYPT,
+            "Resource": "*",
+            "Condition": {"StringNotLike": {"kms:ViaService": PLAN_LAMBDA_VIA_SERVICE}},
+        },
+    ]
+
+
 PLAN_SCOPED_READ_ACTIONS: dict[str, tuple[str, ...]] = {
     "s3": (
         "s3:GetAccelerateConfiguration",
@@ -302,6 +336,75 @@ def _validate_plan_log_group(resource: GeneratedResource, proposal: GeneratedDep
     if not isinstance(log_name, str) or log_name not in allowed_names:
         raise NovaPlanAccessError("resource name cannot be safely scoped",
                                   resource_type=resource.resource_type, argument_field="name")
+
+
+def _refresh_metadata_access(
+    proposal: GeneratedDeploymentProposal, partition: str, region: str, account_id: str
+) -> tuple[set[str], list[str]]:
+    """Reads the provider makes when refreshing resources that already exist.
+
+    Bound to this account and region: KMS key metadata (and Lambda's decrypt of
+    function environments, via Lambda only) and log group metadata.
+    """
+    kinds = {resource.resource_type for resource in proposal.resources}
+    actions: set[str] = set()
+    resources: set[str] = set()
+    if kinds & {"aws_dynamodb_table", "aws_lambda_function"}:
+        resources.add(f"arn:{partition}:kms:{region}:{account_id}:key/*")
+        if "aws_dynamodb_table" in kinds:
+            actions.add("kms:DescribeKey")
+        if "aws_lambda_function" in kinds:
+            actions.add(PLAN_LAMBDA_DECRYPT)
+    if "aws_cloudwatch_log_group" in kinds:
+        actions.update({"logs:DescribeLogGroups", "logs:ListTagsForResource"})
+        resources.add(f"arn:{partition}:logs:{region}:{account_id}:log-group:*")
+    return actions, sorted(resources)
+
+
+def _policy_bytes(statements: list[dict[str, object]]) -> int:
+    document = {"Version": "2012-10-17", "Statement": statements}
+    return len(json.dumps(document, sort_keys=True, separators=(",", ":")).encode())
+
+
+def _fit_session_policy(
+    statements: list[dict[str, object]],
+    scoped_resources: list[str],
+    *,
+    has_network_resources: bool,
+    region: str,
+) -> list[dict[str, object]]:
+    """Shrink an over-limit session policy without changing its effect."""
+    if _policy_bytes(statements) > 2048 and has_network_resources and scoped_resources:
+        # Keep the same explicit resource deny while avoiding a second copy of
+        # every resource ARN. Network metadata has its own region-bound deny.
+        scoped_allow = next(item for item in statements if item.get("Effect") == "Allow"
+                            and item.get("Resource") == scoped_resources)
+        scope_deny = next(item for item in statements if "NotResource" in item)
+        scoped_allow["Resource"] = "*"
+        # The global action deny above still admits only the four EC2 reads
+        # and GetCallerIdentity; these short patterns only avoid denying their
+        # "*" resource while keeping every other action explicitly denied.
+        scope_deny["NotAction"] = ["ec2:*", "sts:*"]
+        scope_deny.pop("Condition", None)
+        statements.append({
+            "Effect": "Deny", "Action": "ec2:*", "Resource": "*",
+            "Condition": {"StringNotEquals": {"ec2:Region": region}},
+        })
+    if _policy_bytes(statements) > 2048 and scoped_resources:
+        # The NotResource deny already confines every action to the scoped
+        # ARNs, so the allow need not repeat them.
+        for item in statements:
+            if item.get("Effect") == "Allow" and item.get("Resource") == scoped_resources:
+                item["Resource"] = "*"
+    if _policy_bytes(statements) > 2048 and scoped_resources:
+        # Same effect, fewer bytes: the session's NotAction deny enumerates
+        # exactly the allowed reads, and its resource and region denies still
+        # apply, so one allow-all statement replaces the enumerated allows.
+        statements = [
+            {"Effect": "Allow", "Action": "*", "Resource": "*"},
+            *(item for item in statements if item.get("Effect") == "Deny"),
+        ]
+    return statements
 
 
 def build_nova_plan_access_policy(
@@ -714,6 +817,11 @@ def build_nova_plan_access_policy(
     }
     if not scoped_resources:
         proposal_scoped_actions.clear()
+    if scoped_resources:
+        # The role ceiling confines kms:Decrypt to Lambda on its managed key.
+        refresh_actions, refresh_resources = _refresh_metadata_access(proposal, partition, region, account_id)
+        proposal_scoped_actions |= refresh_actions
+        scoped_resources = sorted(set(scoped_resources) | set(refresh_resources))
     session_read_actions = set(proposal_scoped_actions)
     if has_network_resources:
         session_read_actions.update(PLAN_NETWORK_METADATA_ACTIONS)
@@ -789,24 +897,10 @@ def build_nova_plan_access_policy(
         "Version": "2012-10-17",
         "Statement": statements,
     }
+    document["Statement"] = statements = _fit_session_policy(
+        statements, scoped_resources, has_network_resources=has_network_resources, region=region
+    )
     encoded = json.dumps(document, sort_keys=True, separators=(",", ":")).encode()
-    if len(encoded) > 2048 and has_network_resources and scoped_resources:
-        # Keep the same explicit resource deny while avoiding a second copy of
-        # every resource ARN. Network metadata has its own region-bound deny.
-        scoped_allow = next(item for item in statements if item.get("Effect") == "Allow"
-                            and item.get("Resource") == scoped_resources)
-        scope_deny = next(item for item in statements if "NotResource" in item)
-        scoped_allow["Resource"] = "*"
-        # The global action deny above still admits only the four EC2 reads
-        # and GetCallerIdentity; these short patterns only avoid denying their
-        # "*" resource while keeping every other action explicitly denied.
-        scope_deny["NotAction"] = ["ec2:*", "sts:*"]
-        scope_deny.pop("Condition", None)
-        statements.append({
-            "Effect": "Deny", "Action": "ec2:*", "Resource": "*",
-            "Condition": {"StringNotEquals": {"ec2:Region": region}},
-        })
-        encoded = json.dumps(document, sort_keys=True, separators=(",", ":")).encode()
     if len(encoded) > 2048:
         raise NovaPlanAccessError(
             f"fixed plan role session policy exceeds the AWS limit ({len(encoded)} bytes)"

@@ -649,12 +649,20 @@ def test_ordinary_role_policy_cannot_use_an_arn_as_its_role_name():
         build_nova_plan_access_policy(proposal(role, policy), account_id=ACCOUNT_ID, region=REGION)
 
 
-def test_new_lambda_log_group_adds_no_aws_log_read_permissions():
+def test_function_log_group_refresh_reads_stay_in_account_and_region():
     function = resource("function", "aws_lambda_function", {"function_name": "app-api"})
     logs = resource("logs", "aws_cloudwatch_log_group", {"name": "/aws/lambda/app-api"})
     policy = build_nova_plan_access_policy(proposal(function, logs), account_id=ACCOUNT_ID, region=REGION)
-    assert not any("logs:" in action for item in policy.document["Statement"]
-                   for action in item.get("Action", []) if isinstance(action, str))
+    statements = policy.document["Statement"]
+    allowed = {action for item in statements if item["Effect"] == "Allow" for action in item["Action"]}
+    # Refreshing an existing function and log group: log metadata and Lambda's
+    # environment decrypt (confined to Lambda by the role ceiling).
+    assert {"logs:DescribeLogGroups", "logs:ListTagsForResource", "kms:Decrypt"} <= allowed
+    assert "kms:DescribeKey" not in allowed
+    scope = next(item for item in statements if "NotResource" in item)["NotResource"]
+    assert f"arn:aws:logs:{REGION}:{ACCOUNT_ID}:log-group:*" in scope
+    assert f"arn:aws:kms:{REGION}:{ACCOUNT_ID}:key/*" in scope
+    assert not any(arn.startswith(("arn:aws:logs:*", "arn:aws:kms:*")) for arn in scope)
     other = resource("logs", "aws_cloudwatch_log_group", {"name": "/aws/lambda/other"})
     with pytest.raises(NovaPlanAccessError):
         build_nova_plan_access_policy(proposal(function, other), account_id=ACCOUNT_ID, region=REGION)
