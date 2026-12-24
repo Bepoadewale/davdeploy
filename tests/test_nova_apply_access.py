@@ -32,7 +32,7 @@ def policy(*changes: dict):
 def test_apply_scope_binds_supported_create_to_exact_bucket_and_operations():
     result = policy(change("aws_s3_bucket", ["create"], after={"bucket": "pilot-data"}))
 
-    assert result.version == "nova-apply-plan-scope.v4"
+    assert result.version == "nova-apply-plan-scope.v5"
     assert result.version == NOVA_APPLY_ACCESS_POLICY_VERSION
     allows = [
         statement
@@ -368,8 +368,15 @@ def test_star_only_actions_are_the_only_exemptions_from_the_regional_deny():
     scope = BlueprintApplyScope(name_suffix="0123456789abcdef0123", project_tag="sha256:" + "a" * 64)
     for region in ("us-east-1", "ap-southeast-2"):
         document = blueprint_apply_access_policy(account_id="654654474502", region=region, scope=scope).document
+        # Every input is fixed-length, so this is deterministic; ap-southeast-2
+        # (the longest region name) is the tightest case.
         assert len(json.dumps(document, sort_keys=True, separators=(",", ":")).encode()) <= 2048
+        slr = "arn:aws:iam::654654474502:role/aws-service-role/ops.apigateway*"
+        named = next(s for s in document["Statement"] if isinstance(s.get("Action"), list) and "iam:*" in s["Action"])
+        assert slr in named["Resource"]
         deny = next(s for s in document["Statement"] if s["Effect"] == "Deny" and "NotAction" in s)
+        assert slr in deny["NotResource"]
+        assert not any(r.endswith(":role/*") for r in deny["NotResource"])
         assert deny["NotAction"] == [
             "lambda:CreateEventSourceMapping", "logs:DescribeLogGroups", "sts:GetCallerIdentity"
         ]
@@ -377,3 +384,18 @@ def test_star_only_actions_are_the_only_exemptions_from_the_regional_deny():
         assert "*" in mapping["Resource"]
         assert mapping["Condition"] == {"StringLikeIfExists": {"lambda:FunctionArn": (
             f"arn:aws:lambda:{region}:654654474502:function:davdeploy-0123456789abcdef0123-*")}}
+
+
+def test_role_ceiling_allows_only_the_api_gateway_service_linked_role_create():
+    from davdeploy.nova_apply_access import build_nova_apply_role_policy
+
+    role = "arn:aws:iam::654654474502:role/davdeployNovaApply-3964addb-9f00-4c87-b829-2c3cd3b0b48c"
+    statements = build_nova_apply_role_policy(role)["Statement"]
+    grants = [s for s in statements if s["Effect"] == "Allow" and "iam:CreateServiceLinkedRole" in (
+        [s["Action"]] if isinstance(s["Action"], str) else s["Action"])]
+    assert grants == [{
+        "Effect": "Allow",
+        "Action": "iam:CreateServiceLinkedRole",
+        "Resource": "arn:aws:iam::654654474502:role/aws-service-role/ops.apigateway.amazonaws.com/AWSServiceRoleForAPIGateway",
+        "Condition": {"StringEquals": {"iam:AWSServiceName": "ops.apigateway.amazonaws.com"}},
+    }]

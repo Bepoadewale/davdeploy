@@ -94,12 +94,12 @@ def _add_prefix_scope_targets(
     expanded = blueprint_simulation_targets(statement, role_arn=role_arn)
     if (
         expanded is None
-        and statement.get("Action") == "logs:DescribeLogGroups"
+        and statement.get("Action") == ["logs:DescribeLogGroups", "sts:GetCallerIdentity"]
         and statement.get("Resource") == "*"
         and not statement.get("Condition")
     ):
-        # DescribeLogGroups has no resource-level permissions: AWS evaluates it against "*".
-        expanded = [("*", frozenset({"logs:DescribeLogGroups"}), {})]
+        # Neither has resource-level permissions: AWS evaluates both against "*".
+        expanded = [("*", frozenset({"logs:DescribeLogGroups", "sts:GetCallerIdentity"}), {})]
     if expanded is None:
         return False
     for resource, concrete, context in expanded:
