@@ -28,7 +28,7 @@ the saved refresh token; no CLI authentication-flow change is needed.
   identity tokens automatically; `docs/CLI_AUTHENTICATION.md` describes when a
   user must sign in again.
 
-## Work planned
+## Work planned for the PR
 
 - Set the Cognito app client's refresh-token validity to 30 days.
 - Preserve the existing 15-minute access-token and ID-token lifetimes and the
@@ -48,11 +48,19 @@ the saved refresh token; no CLI authentication-flow change is needed.
 - [ ] Protected Terraform apply updates the production Cognito app client.
 - [ ] A read-only Cognito API check confirms 30 days in the deployed app client.
 
+## Acceptance status
+
+Implementation is complete. The first hosted run found that the ticket headings
+did not meet the required format; they are corrected. Hosted validation must
+pass before the protected deployment and live Cognito verification.
+
 ## Tests / validation performed
 
 - No local test suite run; validation will use the required GitHub Actions checks.
 - `git diff --check` — pending final review.
-- Hosted CI — pending.
+- Hosted CI run `51512857038` caught the ticket heading mismatch in documentation
+  checks and the same convention check in the Python and local-e2e jobs. The
+  ticket now has the required headings; rerun pending.
 - No customer workload was run; this PR changes authentication-session
   configuration only.
 
