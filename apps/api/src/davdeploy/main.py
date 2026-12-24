@@ -285,7 +285,9 @@ def _terraform_state_storage(db: Session) -> TerraformStateStorage:
             s3_client=boto3.client("s3"),
             bucket=os.getenv("DAVDEPLOY_TERRAFORM_STATE_BUCKET", ""),
             kms_key_arn=os.getenv("DAVDEPLOY_TERRAFORM_STATE_KMS_KEY_ARN", ""),
-            expected_bucket_owner=os.getenv("DAVDEPLOY_TERRAFORM_STATE_BUCKET_OWNER", ""),
+            # State and plan buckets both belong to the control-plane account; one
+            # variable keeps the Lambda environment under its 4 KiB limit.
+            expected_bucket_owner=os.getenv("DAVDEPLOY_NOVA_PLAN_BUCKET_OWNER", ""),
         )
     except TerraformStateError as error:
         raise HTTPException(503, str(error)) from error
