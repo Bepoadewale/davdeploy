@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -89,7 +90,9 @@ def test_composed_nova_runner_configuration_enables_recovery_and_scoped_start_on
         '\nresource "aws_iam_role_policy" "api_nova_plan_only_codebuild"', 1
     )[0]
     assert "var.enable_nova_plan_reviews ? [{" in review_policy
-    assert 'Action   = ["codebuild:ListBuildsForProject", "codebuild:BatchGetBuilds"]' in review_policy
+    assert re.search(
+        r'Action\s+= \["codebuild:ListBuildsForProject", "codebuild:BatchGetBuilds"\]', review_policy
+    )
     assert 'Action   = ["s3:GetObject"]' in review_policy
     assert "codebuild:StartBuild" not in review_policy.split(
         "# Recovery can inspect only", 1

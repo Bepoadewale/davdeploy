@@ -194,3 +194,9 @@ def test_apply_dispatch_uses_only_durable_run_id_and_denies_build_overrides() ->
     assert '"codebuild:environment.environmentVariables.name"' in allow
     assert '"codebuild:environment.environmentVariables/DAVDEPLOY_NOVA_APPLY_RUN_ID.value"' in allow
     assert '"codebuild:source.buildspec"' not in allow
+
+
+def test_api_can_look_up_existing_apply_builds_before_starting_one() -> None:
+    """The apply dispatcher lists builds by run ID first; without it every dispatch is uncertain."""
+    assert "codebuild:ListBuildsForProject" in MAIN
+    assert "project/${local.nova_exact_plan_apply_project_name}" in MAIN

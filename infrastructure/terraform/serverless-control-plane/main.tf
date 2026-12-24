@@ -375,10 +375,15 @@ resource "aws_iam_role_policy" "api" {
         }
       }] : [],
       var.enable_nova_plan_reviews ? [{
-        # Recovery can inspect only the dedicated Nova plan project. It cannot start builds.
-        Effect   = "Allow"
-        Action   = ["codebuild:ListBuildsForProject", "codebuild:BatchGetBuilds"]
-        Resource = "arn:aws:codebuild:${var.region}:${data.aws_caller_identity.current.account_id}:project/${local.name}-nova-plan-only"
+        # Recovery can inspect only the dedicated Nova plan and apply projects
+        # (the dispatchers look up an existing build before starting one).
+        # Starting builds is granted separately, with run-ID conditions.
+        Effect = "Allow"
+        Action = ["codebuild:ListBuildsForProject", "codebuild:BatchGetBuilds"]
+        Resource = concat(
+          ["arn:aws:codebuild:${var.region}:${data.aws_caller_identity.current.account_id}:project/${local.name}-nova-plan-only"],
+          var.enable_nova_exact_plan_apply_runner ? ["arn:aws:codebuild:${var.region}:${data.aws_caller_identity.current.account_id}:project/${local.nova_exact_plan_apply_project_name}"] : [],
+        )
       }] : [],
       var.enable_nova_plan_reviews ? [{
         # HeadObject on the exact staged request uses s3:GetObject. Keep it
