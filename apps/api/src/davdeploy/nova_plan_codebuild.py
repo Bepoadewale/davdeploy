@@ -40,7 +40,10 @@ from davdeploy.generated_terraform_plan import (
     GeneratedTerraformPlanRunner,
     TerraformPlanExecutionError,
 )
-from davdeploy.nova_apply_access import NOVA_APPLY_ACCESS_POLICY_VERSION
+from davdeploy.nova_apply_access import (
+    NOVA_APPLY_ACCESS_POLICY_VERSION,
+    NOVA_APPLY_ROLE_PROFILE_VERSION,
+)
 from davdeploy.nova_plan_access import (
     NovaPlanAccessError,
     build_nova_plan_access_policy,
@@ -683,6 +686,26 @@ def _validate_source_artifact_input(
     return binding, staged_object
 
 
+# Newer plan requests bind the permission versions they were planned under, so a
+# bump yields a new request (and a fresh plan) for an approved revision. Older
+# requests without them still validate.
+_PERMISSION_VERSION_FIELDS = {
+    "apply_access_policy_version": NOVA_APPLY_ACCESS_POLICY_VERSION,
+    "apply_role_profile_version": NOVA_APPLY_ROLE_PROFILE_VERSION,
+}
+
+
+def _bound_permission_versions(request_document: object) -> set[str]:
+    """The version fields the request binds; refuse any that is not current."""
+    if not isinstance(request_document, dict):
+        return set()
+    bound = {field for field in _PERMISSION_VERSION_FIELDS if field in request_document}
+    for field in bound:
+        if request_document[field] != _PERMISSION_VERSION_FIELDS[field]:
+            raise NovaPlanBuildError("plan request targets a different apply permission scope")
+    return bound
+
+
 def _validate_input_document(
     document: dict[str, Any],
     run_id: str,
@@ -723,13 +746,9 @@ def _validate_input_document(
         "generator_model",
         "runner_project",
     }
-    # Plans requested since the v4 apply scope bind the scope version, so a
-    # scope bump yields a new request (and a fresh plan) for an approved revision.
-    request_document_value = document.get("request_document")
-    if isinstance(request_document_value, dict) and "apply_access_policy_version" in request_document_value:
-        expected_request_fields = expected_request_fields | {"apply_access_policy_version"}
-        if request_document_value["apply_access_policy_version"] != NOVA_APPLY_ACCESS_POLICY_VERSION:
-            raise NovaPlanBuildError("plan request targets a different apply permission scope")
+    expected_request_fields = expected_request_fields | _bound_permission_versions(
+        document.get("request_document")
+    )
     request_document = document.get("request_document")
     request_sha256 = document.get("request_sha256")
     control_plane_run_id = document.get("control_plane_run_id")

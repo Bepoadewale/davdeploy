@@ -2377,9 +2377,11 @@ class ProductService:
             "region": region,
             "generator_model": self.terraform_generator.model_id,
             "runner_project": dispatcher.project_name,
-            # A new apply scope version needs a fresh plan; binding it here keeps
-            # an approved revision from returning a plan the broker cannot apply.
+            # A new apply scope or role profile version needs a fresh plan (and
+            # a fresh preflight and approval); binding both keeps an approved
+            # revision from returning a plan reviewed against older permissions.
             "apply_access_policy_version": NOVA_APPLY_ACCESS_POLICY_VERSION,
+            "apply_role_profile_version": NOVA_APPLY_ROLE_PROFILE_VERSION,
         }
         request_sha256 = canonical_json_digest(request_document)
         idempotency_sha256 = hashlib.sha256(idempotency_key.encode("utf-8")).hexdigest()
