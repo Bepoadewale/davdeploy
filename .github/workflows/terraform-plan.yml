@@ -47,6 +47,10 @@ jobs:
       TF_VAR_enable_nova_plan_role_verification: ${{ vars.NOVA_PLAN_ROLE_VERIFICATION_ENABLED || 'false' }}
       TF_VAR_enable_nova_plan_credential_broker: ${{ vars.NOVA_PLAN_CREDENTIAL_BROKER_ENABLED || 'false' }}
       TF_VAR_enable_nova_plan_only_runner: ${{ vars.NOVA_PLAN_ONLY_RUNNER_ENABLED || 'false' }}
+      TF_VAR_enable_nova_exact_plan_apply_runner: ${{ vars.NOVA_EXACT_PLAN_APPLY_RUNNER_ENABLED || 'false' }}
+      TF_VAR_enable_nova_exact_plan_apply_credential_broker: ${{ vars.NOVA_EXACT_PLAN_APPLY_CREDENTIAL_BROKER_ENABLED || 'false' }}
+      TF_VAR_enable_nova_apply_role_onboarding: ${{ vars.NOVA_APPLY_ROLE_ONBOARDING_ENABLED || 'false' }}
+      TF_VAR_nova_apply_role_template_url: ${{ vars.NOVA_APPLY_ROLE_TEMPLATE_URL || '' }}
       TF_VAR_enable_nova_terraform_state_storage: ${{ vars.NOVA_TERRAFORM_STATE_STORAGE_ENABLED || 'false' }}
       TF_VAR_enable_nova_terraform_state_api: ${{ vars.NOVA_TERRAFORM_STATE_API_ENABLED || 'false' }}
       TF_VAR_nova_terraform_state_api_url: ${{ vars.NOVA_TERRAFORM_STATE_API_URL || '' }}
