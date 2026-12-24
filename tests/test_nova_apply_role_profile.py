@@ -289,7 +289,20 @@ def test_blueprint_prefix_scope_simulates_concrete_ceiling_actions_with_conditio
     mapping = next(arn for arn in by_resource if "event-source-mapping" in arn)
     assert by_resource[mapping]["ContextEntries"][0]["ContextKeyName"] == "lambda:FunctionArn"
     assert all("*" not in action for request in requests for action in request["ActionNames"])
-    assert all("*" not in request["ResourceArns"][0] for request in requests)
+    # Only the two actions without resource-level permissions are simulated
+    # against "*": the mapping create, under the tenant's function-prefix
+    # condition, and the read-only log-group listing.
+    star = [request for request in requests if request["ResourceArns"] == ["*"]]
+    assert [request["ActionNames"] for request in star] == [
+        ["lambda:CreateEventSourceMapping", "logs:DescribeLogGroups"]
+    ]
+    (star_context,) = star[0]["ContextEntries"]
+    assert star_context["ContextKeyName"] == "lambda:FunctionArn"
+    assert re.fullmatch(
+        r"arn:aws:lambda:[a-z0-9-]+:\d{12}:function:davdeploy-[a-f0-9]{20}-probe",
+        star_context["ContextKeyValues"][0],
+    )
+    assert all("*" not in request["ResourceArns"][0] for request in requests if request not in star)
     assert profile.simulated_action_resource_pairs > 50
 
 

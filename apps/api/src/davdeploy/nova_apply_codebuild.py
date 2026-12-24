@@ -227,7 +227,12 @@ def run_nova_apply_build(
         )
     except NovaApplyBuildError:
         raise
-    except (NovaApplyApiError, BotoCoreError, ClientError, OSError, TypeError, ValueError, AttributeError):
+    except NovaApplyApiError as error:
+        # NovaApplyApiError carries only fixed text plus the API's status and refusal reason.
+        raise NovaApplyBuildError(
+            f"approved customer execution role could not be verified ({error})"
+        ) from None
+    except (BotoCoreError, ClientError, OSError, TypeError, ValueError, AttributeError):
         raise NovaApplyBuildError("approved customer execution role could not be verified") from None
 
     apply_environment = _terraform_environment(
