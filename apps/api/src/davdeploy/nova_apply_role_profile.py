@@ -14,6 +14,7 @@ from davdeploy.nova_apply_access import (
     APPLY_ROLE_POLICY_NAME,
     NOVA_APPLY_ROLE_PROFILE_VERSION,
     NovaApplyAccessPolicyError,
+    blueprint_simulation_targets,
     build_nova_apply_role_policy,
 )
 
@@ -83,21 +84,63 @@ def _policy_names(iam: Any, operation: str, role_name: str) -> list[str]:
     raise NovaApplyRoleProfileError("role policy listing exceeded its page limit")
 
 
+def _add_prefix_scope_targets(
+    statement: dict[str, Any],
+    role_arn: str,
+    actions_by_resource: dict[str, set[str]],
+    context_by_resource: dict[str, dict[str, str]],
+) -> bool:
+    """Record concrete probes for a prefix-mode (ADR-015) statement; False if it is not one."""
+    expanded = blueprint_simulation_targets(statement, role_arn=role_arn)
+    if expanded is None and statement.get("Action") == "logs:DescribeLogGroups" and re.fullmatch(
+        r"arn:aws:logs:[a-z0-9-]+:\d{12}:log-group:\*", str(statement.get("Resource"))
+    ):
+        expanded = [(str(statement["Resource"]).replace("*", "probe"),
+                     frozenset({"logs:DescribeLogGroups"}), {})]
+    if expanded is None:
+        return False
+    for resource, concrete, context in expanded:
+        actions_by_resource.setdefault(resource, set()).update(concrete)
+        context_by_resource.setdefault(resource, {}).update(context)
+    return True
+
+
+def _session_statements(session_policy: object) -> list[Any]:
+    statements = session_policy.get("Statement") if isinstance(session_policy, dict) else None
+    if (
+        not isinstance(session_policy, dict)
+        or session_policy.get("Version") != "2012-10-17"
+        or not isinstance(statements, list)
+        or not statements
+    ):
+        raise NovaApplyRoleProfileError("approved apply permission scope is invalid")
+    return statements
+
+
+def _context_entries(resource: str, context: dict[str, str], account_id: str) -> list[dict[str, Any]]:
+    values = dict(context)
+    if resource.startswith("arn:aws:s3:::"):
+        values["aws:ResourceAccount"] = account_id
+    return [
+        {"ContextKeyName": key, "ContextKeyValues": [value], "ContextKeyType": "string"}
+        for key, value in sorted(values.items())
+    ]
+
+
 def _simulate_plan_permissions(
     iam: Any, *, role_arn: str, account_id: str, session_policy: dict[str, Any]
 ) -> list[tuple[str, str]]:
     """Fail closed unless IAM simulates every plan-scoped allow as effective."""
-    if not isinstance(session_policy, dict) or session_policy.get("Version") != "2012-10-17":
-        raise NovaApplyRoleProfileError("approved apply permission scope is invalid")
-    statements = session_policy.get("Statement")
-    if not isinstance(statements, list) or not statements:
-        raise NovaApplyRoleProfileError("approved apply permission scope is invalid")
+    statements = _session_statements(session_policy)
 
     actions_by_resource: dict[str, set[str]] = {}
+    context_by_resource: dict[str, dict[str, str]] = {}
     for statement in statements:
         if not isinstance(statement, dict):
             raise NovaApplyRoleProfileError("approved apply permission scope is invalid")
         if statement.get("Effect") != "Allow":
+            continue
+        if _add_prefix_scope_targets(statement, role_arn, actions_by_resource, context_by_resource):
             continue
         action_value = statement.get("Action")
         resource_value = statement.get("Resource")
@@ -138,14 +181,9 @@ def _simulate_plan_permissions(
                 "PermissionsBoundaryPolicyInputList": [boundary],
                 "MaxItems": 1000,
             }
-            if resource.startswith("arn:aws:s3:::"):
-                request["ContextEntries"] = [
-                    {
-                        "ContextKeyName": "aws:ResourceAccount",
-                        "ContextKeyValues": [account_id],
-                        "ContextKeyType": "string",
-                    }
-                ]
+            entries = _context_entries(resource, context_by_resource.get(resource, {}), account_id)
+            if entries:
+                request["ContextEntries"] = entries
             if marker:
                 request["Marker"] = marker
             try:

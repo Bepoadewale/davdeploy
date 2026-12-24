@@ -65,6 +65,7 @@ from davdeploy.generated_plan_artifacts import (
     generated_plan_manifest,
     generated_plan_manifest_version,
     has_complete_pricing_evidence,
+    planning_boundary,
     policy_allows_human_review,
     policy_evidence,
 )
@@ -331,6 +332,7 @@ def _nova_blueprint_context(
     if "backup_recovery" in capabilities and not recovery.backup_required:
         raise ValueError("backup_recovery requires backup_required=true in the approved revision")
     return BlueprintContext(
+        connection_id=str(target.get("connection_id") or "") or None,
         account_id=str(target.get("account_id") or ""),
         region=str(target.get("region") or ""),
         project_id=customer_plan.project_id,
@@ -519,6 +521,7 @@ def _valid_result_summary(summary_doc: Any) -> bool:
 
 
 _SAFE_RESULT_CHECK = re.compile(r"[A-Za-z0-9 ,.'()_-]{1,200}")
+
 
 
 def _safe_plan_result_check(error: Exception) -> str:
@@ -5840,11 +5843,10 @@ class ProductService:
             or pricing.proposal_declared_currency not in (None, trusted_pricing_context.currency)
         ):
             raise ValueError("Nova result pricing context does not match the persisted revision")
-        expected_boundary = {
-            "mode": boundary_mode,
-            "approval_allowed": False,
-            "execution_allowed": False,
-        }
+        expected_boundary = planning_boundary(
+            remote_state_isolated=boundary_mode == "TENANT_ISOLATED_HTTP_STATE",
+            apply_access=manifest.get("customer_apply_access"),
+        )
         remote_state = None
         if boundary_mode == "TENANT_ISOLATED_HTTP_STATE":
             remote_state = result.get("remote_state")

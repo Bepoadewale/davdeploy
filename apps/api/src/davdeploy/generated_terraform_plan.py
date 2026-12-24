@@ -53,9 +53,11 @@ from davdeploy.generated_provider_validation import (
     validate_generated_proposal,
 )
 from davdeploy.nova_apply_access import (
+    BlueprintApplyScope,
     NovaApplyAccessPolicyError,
     build_nova_apply_access_policy,
 )
+from davdeploy.nova_blueprints import blueprint_name_suffix
 from davdeploy.nova_terraform_state_client import TerraformHTTPBackend
 from davdeploy.terraform_state import TerraformStateError, terraform_state_scope_digest
 
@@ -377,7 +379,14 @@ class GeneratedTerraformPlanRunner:
         )
         try:
             apply_access = build_nova_apply_access_policy(
-                document, account_id=expected_account_id, region=region
+                document, account_id=expected_account_id, region=region,
+                blueprint_scope=BlueprintApplyScope(
+                    name_suffix=blueprint_name_suffix(
+                        expected_account_id, region, ownership_scope.organization_id,
+                        ownership_scope.project_id, ownership_scope.environment_id,
+                    ),
+                    project_tag=ownership_scope.tags()["DavDeployProject"],
+                ),
             )
         except NovaApplyAccessPolicyError:
             apply_access = None
