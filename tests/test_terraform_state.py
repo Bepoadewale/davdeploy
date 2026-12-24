@@ -575,10 +575,10 @@ def test_state_bootstrap_binds_exact_plan_apply_to_active_approved_build(monkeyp
     }
     manifest = {
         "tenant": {
+            # Production manifests carry no environment; remote_state.scope_sha256 binds it.
             "organization_id": ORG,
             "project_id": PROJECT,
             "revision_id": revision_id,
-            "environment_id": ENVIRONMENT,
         },
         "target": {"account_id": account_id, "region": region},
         "remote_state": {"state_id": state_id, "scope_sha256": state_scope},
