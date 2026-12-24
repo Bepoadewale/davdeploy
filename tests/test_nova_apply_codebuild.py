@@ -307,3 +307,25 @@ def test_runner_refuses_to_apply_when_credentials_cannot_cover_full_timeout(monk
             workspace_root=tmp_path,
         )
     assert commands == ["version", "init"]
+
+
+def test_terraform_failure_diagnostics_keep_only_fixed_vocabulary_facts():
+    from davdeploy.nova_apply_codebuild import terraform_failure_diagnostics
+
+    output = (
+        "Error: creating API Gateway v2 Stage ($default): operation error ApiGatewayV2: CreateStage, "
+        "https response error StatusCode: 403, RequestID: 1f0e, api error AccessDeniedException: "
+        "User: arn:aws:sts::654654474502:assumed-role/x/y is not authorized to perform: apigateway:TagResource\n"
+        "Error: creating DynamoDB Table (davdeploy-abc-table): operation error DynamoDB: CreateTable, "
+        "https response error StatusCode: 400, RequestID: 2a, api error AccessDeniedException: secret-ish\n"
+        "Error: Failed to save state\n"
+    )
+    diagnostics = terraform_failure_diagnostics(output)
+    assert diagnostics == (
+        "ApiGatewayV2 CreateStage 403 AccessDeniedException",
+        "DynamoDB CreateTable 400 AccessDeniedException",
+        "Failed to save state",
+    )
+    joined = " ".join(diagnostics)
+    assert "arn:" not in joined and "654654474502" not in joined and "davdeploy-abc" not in joined
+    assert terraform_failure_diagnostics("") == ()
