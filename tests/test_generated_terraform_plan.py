@@ -18,6 +18,7 @@ from davdeploy.generated_plan_artifacts import canonical_json_digest
 from davdeploy.generated_plan_ownership import PlanOwnershipScope
 from davdeploy.generated_plan_pricing import TrustedPlanPricingContext
 from davdeploy.generated_terraform_plan import (
+    MAX_EXECUTION_WORKSPACE_BYTES,
     GeneratedTerraformPlanRunner,
     LambdaSourceArtifact,
     TerraformPlanExecutionError,
@@ -200,13 +201,14 @@ def runner(tmp_path, *, identity="654654474502", fake=None):
     )
 
 
-def execution_workspace(root, *, provider_bytes=b"provider fixture"):
+def execution_workspace(root, *, provider_bytes=b"provider fixture", backend_bytes=b"{}"):
     root.mkdir(mode=0o700)
     (root / "main.tf.json").write_text('{"resource":{}}', encoding="utf-8")
     (root / ".terraform.lock.hcl").write_text(LOCKFILE, encoding="utf-8")
     provider = root / ".terraform" / "providers" / "fixture-provider"
     provider.parent.mkdir(mode=0o700, parents=True)
     provider.write_bytes(provider_bytes)
+    (root / ".terraform" / "terraform.tfstate").write_bytes(backend_bytes)
     plan = root / "saved.tfplan"
     plan.write_bytes(b"private plan bytes")
     plan.chmod(0o600)
@@ -306,21 +308,23 @@ def test_execution_workspace_bundle_is_deterministic_and_excludes_saved_plan(tmp
         names = set(archive.getnames())
     assert "main.tf.json" in names
     assert ".terraform.lock.hcl" in names
-    assert ".terraform/providers/fixture-provider" in names
+    assert ".terraform/terraform.tfstate" in names
+    # Providers are reinstalled and hash-verified by the apply runner's init.
+    assert not any(name.startswith(".terraform/providers") for name in names)
     assert all("saved.tfplan" not in name for name in names)
 
 
 def test_execution_workspace_bundle_rejects_credential_bytes_and_links(tmp_path):
     credential = "sensitive-session-token-value-123456"
     root = tmp_path / "credential-workspace"
-    execution_workspace(root, provider_bytes=credential.encode("ascii"))
+    execution_workspace(root, backend_bytes=credential.encode("ascii"))
     with pytest.raises(TerraformPlanExecutionError, match="contains credential data"):
         create_execution_workspace_bundle(root, credential_values=(credential,))
 
     linked = tmp_path / "linked-workspace"
     execution_workspace(linked)
     (linked / ".terraform" / "provider-link").symlink_to(
-        linked / ".terraform" / "providers" / "fixture-provider"
+        linked / ".terraform" / "terraform.tfstate"
     )
     with pytest.raises(TerraformPlanExecutionError, match="symbolic link"):
         create_execution_workspace_bundle(linked)
@@ -335,9 +339,8 @@ def test_execution_workspace_bundle_extracts_only_verified_files(tmp_path):
     extract_execution_workspace_bundle(bundle, destination, expected_sha256=digest)
 
     assert (destination / "main.tf.json").read_bytes() == (source / "main.tf.json").read_bytes()
-    assert (
-        destination / ".terraform" / "providers" / "fixture-provider"
-    ).read_bytes() == b"provider fixture"
+    assert (destination / ".terraform" / "terraform.tfstate").read_bytes() == b"{}"
+    assert not (destination / ".terraform" / "providers").exists()
     assert not (destination / "saved.tfplan").exists()
 
 
@@ -649,3 +652,15 @@ def test_saved_plan_artifact_digest_detects_tampering(tmp_path):
     artifact.write_bytes(b"changed-plan")
     with pytest.raises(TerraformPlanExecutionError, match="digest does not match"):
         verify_saved_plan_artifact(artifact, original_digest)
+
+
+def test_execution_workspace_bundle_omits_oversized_provider_binaries(tmp_path):
+    """The pinned linux_amd64 AWS provider (~707 MB) exceeds the bundle cap."""
+    root = tmp_path / "large-provider"
+    execution_workspace(root)
+    big = root / ".terraform" / "providers" / "fixture-provider"
+    with big.open("r+b") as handle:
+        handle.truncate(MAX_EXECUTION_WORKSPACE_BYTES + 1)
+    bundle, _ = create_execution_workspace_bundle(root)
+    with tarfile.open(bundle, "r:gz") as archive:
+        assert not any(name.startswith(".terraform/providers") for name in archive.getnames())

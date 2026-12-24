@@ -63,6 +63,7 @@ PINNED_TERRAFORM_VERSION = "1.14.7"
 PINNED_AWS_PROVIDER_VERSION = "5.100.0"
 MAX_EXECUTION_WORKSPACE_BYTES = 512 * 1024 * 1024
 MAX_EXECUTION_WORKSPACE_ENTRIES = 10_000
+_BUNDLE_EXCLUDED_PROVIDER_DIRECTORY = ".terraform/providers"
 LAMBDA_ARTIFACT_FILENAME = "customer-lambda.zip"
 MAX_LAMBDA_ARTIFACT_BYTES = 50 * 1024 * 1024
 
@@ -683,6 +684,23 @@ def _validate_lambda_archive_entry(name: str, member: tarfile.TarInfo) -> None:
         raise TerraformPlanExecutionError("Lambda artifact archive entry is invalid")
 
 
+def _bundle_children(directory: Path, archive_directory: str) -> list[Path]:
+    """List one workspace directory for bundling, leaving out provider binaries.
+
+    The pinned AWS provider unpacks to ~707 MB on linux_amd64, over the bundle
+    cap. The apply runner reinstalls it with ``init -lockfile=readonly``, which
+    verifies the lockfile hashes.
+    """
+    try:
+        children = sorted(directory.iterdir(), key=lambda item: item.name)
+    except OSError:
+        raise TerraformPlanExecutionError("Terraform initialized workspace is unavailable") from None
+    return [
+        child for child in children
+        if f"{archive_directory}/{child.name}" != _BUNDLE_EXCLUDED_PROVIDER_DIRECTORY
+    ]
+
+
 def create_execution_workspace_bundle(
     workspace: str | Path, *, credential_values: tuple[str, ...] = (),
     lambda_artifact_sha256: str | None = None,
@@ -731,11 +749,7 @@ def create_execution_workspace_bundle(
     pending = [(terraform_dir, ".terraform")]
     while pending:
         directory, archive_directory = pending.pop()
-        try:
-            children = sorted(directory.iterdir(), key=lambda item: item.name)
-        except OSError:
-            raise TerraformPlanExecutionError("Terraform initialized workspace is unavailable") from None
-        for child in children:
+        for child in _bundle_children(directory, archive_directory):
             if child.name in {".", ".."} or "/" in child.name or "\\" in child.name:
                 raise TerraformPlanExecutionError("Terraform workspace path is invalid")
             relative = f"{archive_directory}/{child.name}"
