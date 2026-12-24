@@ -194,15 +194,21 @@ class NovaExactPlanApplyDispatcher:
             "state_scope_sha256": expected_state_scope_sha256,
             "account_id": expected_account_id,
             "region": expected_region,
-            "execution_status": "APPLIED_UNVERIFIED",
         }
-        if any(result.get(name) != expected for name, expected in expected_fields.items()):
+        outcome_field = "teardown" if "teardown" in result else "health"
+        if any(result.get(name) != expected for name, expected in expected_fields.items()) or not (
+            _valid_health_outcome(result.get("execution_status"), result.get("health"))
+            if outcome_field == "health"
+            else _valid_teardown_outcome(result.get("execution_status"), result.get("teardown"))
+        ):
             raise NovaApplyDispatchError(
                 "Nova apply result did not match its approved run and saved plan",
                 outcome_uncertain=True,
                 phase="result_read",
             )
         if set(result) != set(expected_fields) | {
+            "execution_status",
+            outcome_field,
             "started_at",
             "finished_at",
             "terraform_version",
@@ -460,3 +466,59 @@ def _canonical_json(document: dict[str, Any]) -> bytes:
     return json.dumps(
         document, sort_keys=True, separators=(",", ":"), ensure_ascii=False
     ).encode("utf-8")
+
+
+_HEALTH_PROBE_FIELDS = {"kind", "target_resource_id", "passed", "code"}
+
+
+def _valid_health_outcome(status: object, health: object) -> bool:
+    """The gate 5 record must be well formed and agree with the execution status."""
+    if not isinstance(health, dict) or set(health) != {"contract", "status", "probes"}:
+        return False
+    probes = health.get("probes")
+    if (
+        health.get("contract") != "davdeploy.nova-blueprint-health.v1"
+        or not isinstance(probes, list)
+        or len(probes) > 32
+        or any(
+            not isinstance(probe, dict)
+            or set(probe) != _HEALTH_PROBE_FIELDS
+            or not isinstance(probe.get("passed"), bool)
+            or not re.fullmatch(r"[A-Z0-9_]{1,40}", str(probe.get("code")))
+            or not re.fullmatch(r"[a-z_]{1,40}", str(probe.get("kind")))
+            or not re.fullmatch(r"[a-z][a-z0-9-]{0,23}", str(probe.get("target_resource_id")))
+            for probe in probes
+        )
+    ):
+        return False
+    healthy = bool(probes) and all(probe["passed"] for probe in probes)
+    return (health.get("status"), status) in {
+        ("HEALTHY", "APPLIED_HEALTHY"),
+        ("UNHEALTHY", "APPLIED_UNHEALTHY"),
+    } and (health.get("status") == "HEALTHY") == healthy
+
+
+def _valid_teardown_outcome(status: object, teardown: object) -> bool:
+    """The gate 6 record must be well formed and agree with the execution status."""
+    if not isinstance(teardown, dict) or set(teardown) != {"status", "checked", "survivors"}:
+        return False
+    survivors = teardown.get("survivors")
+    checked = teardown.get("checked")
+    if (
+        not isinstance(survivors, list)
+        or not isinstance(checked, int)
+        or isinstance(checked, bool)
+        or not 0 < checked <= 64
+        or len(survivors) > checked
+        or any(
+            not isinstance(item, dict)
+            or set(item) != {"kind", "name", "code"}
+            or item.get("kind") not in {"table", "bucket", "queue", "function", "role"}
+            or item.get("code") not in {"STILL_PRESENT", "UNVERIFIED"}
+            or not re.fullmatch(r"davdeploy-[a-z0-9-]{1,80}", str(item.get("name")))
+            for item in survivors
+        )
+    ):
+        return False
+    expected = "DESTROYED_VERIFIED" if not survivors else "TEARDOWN_INCOMPLETE"
+    return teardown.get("status") == expected == status

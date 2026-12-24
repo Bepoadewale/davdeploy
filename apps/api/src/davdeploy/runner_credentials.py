@@ -56,7 +56,13 @@ from davdeploy.models import (
     TerraformRemoteState,
     TerraformStateCredential,
 )
-from davdeploy.nova_apply_access import MAX_SESSION_POLICY_BYTES, NOVA_APPLY_ACCESS_POLICY_VERSION
+from davdeploy.nova_apply_access import (
+    MAX_SESSION_POLICY_BYTES,
+    NOVA_APPLY_ACCESS_POLICY_VERSION,
+    NOVA_APPLY_HEALTH_POLICY_VERSION,
+    NovaApplyAccessPolicyError,
+    blueprint_health_session_policy,
+)
 from davdeploy.nova_apply_artifacts import NovaApplyArtifactError, stage_nova_apply_artifacts
 from davdeploy.nova_apply_contract import NovaApplyContractError, validate_nova_apply_request
 from davdeploy.nova_plan_access import NovaPlanAccessError, build_nova_plan_access_policy
@@ -717,6 +723,52 @@ def issue_nova_plan_role_credentials(
     )
 
 
+def _credential_session(
+    body: NovaApplyCredentialRequest,
+    runner_run_id: str,
+    session_policy: dict,
+    encoded_session_policy: bytes,
+    account_id: str,
+    policy_version: str,
+    policy_sha256: str,
+) -> tuple[str, str, str, str]:
+    """Session name, policy, version and digest: the approved apply scope, or gate 5's."""
+    if body.purpose != "health":
+        return (f"davdeploy-nova-apply-{runner_run_id}", encoded_session_policy.decode("utf-8"),
+                policy_version, policy_sha256)
+    # Gate 5: a separate session that can invoke only the one applied API.
+    try:
+        health_policy, health_sha256 = blueprint_health_session_policy(
+            session_policy, account_id=account_id, api_id=body.api_id or ""
+        )
+    except NovaApplyAccessPolicyError:
+        raise HTTPException(403, "Health probe scope is unavailable for this apply") from None
+    return (f"davdeploy-nova-health-{runner_run_id}",
+            json.dumps(health_policy, sort_keys=True, separators=(",", ":")),
+            NOVA_APPLY_HEALTH_POLICY_VERSION, health_sha256)
+
+
+def _require_tenant_api(
+    body: NovaApplyCredentialRequest, session: boto3.Session, region: str, apply_session_policy: dict
+) -> None:
+    """For gate 5, read the API with the health session itself: only the tenant's tagged API is readable."""
+    if body.purpose != "health":
+        return
+    api_id = body.api_id or ""
+    statement = next(
+        item for item in apply_session_policy["Statement"]
+        if isinstance(item, dict) and item.get("Action") == "apigateway:*"
+    )
+    project_tag = statement["Condition"]["StringEqualsIfExists"]["aws:ResourceTag/DavDeployProject"]
+    try:
+        api = session.client("apigatewayv2", region_name=region).get_api(ApiId=api_id)
+    except ClientError:
+        raise ValueError("Health probe API is not this tenant's applied API") from None
+    tags = api.get("Tags") if isinstance(api, dict) else None
+    if not isinstance(tags, dict) or tags.get("DavDeployProject") != project_tag or api.get("ApiId") != api_id:
+        raise ValueError("Health probe API is not this tenant's applied API")
+
+
 @router.post("/api/v1/nova-apply/credentials", include_in_schema=False)
 def issue_nova_apply_credentials(
     body: NovaApplyCredentialRequest,
@@ -822,7 +874,11 @@ def issue_nova_apply_credentials(
     ):
         raise HTTPException(403, "Approved-plan apply permission scope is unavailable")
 
-    role_session_name = f"davdeploy-nova-apply-{apply_run.runner_run_id}"
+    approved_policy_sha256 = policy_sha256
+    role_session_name, assumed_policy, policy_version, policy_sha256 = _credential_session(
+        body, apply_run.runner_run_id, session_policy, encoded_session_policy, artifact.target_account_id,
+        policy_version, policy_sha256,
+    )
     try:
         external_id = configured_connection_secret_store().get_external_id(
             connection.external_id_secret_ref
@@ -837,7 +893,7 @@ def issue_nova_apply_credentials(
             RoleSessionName=role_session_name,
             ExternalId=external_id,
             DurationSeconds=900,
-            Policy=encoded_session_policy.decode("utf-8"),
+            Policy=assumed_policy,
         )
         credentials = assumed.get("Credentials") if isinstance(assumed, dict) else None
         if not isinstance(credentials, dict):
@@ -848,6 +904,7 @@ def issue_nova_apply_credentials(
             aws_session_token=credentials.get("SessionToken"),
         )
         identity = session.client("sts").get_caller_identity()
+        _require_tenant_api(body, session, artifact.region, session_policy)
     except (BotoCoreError, ClientError, OSError, RuntimeError, TypeError, ValueError):
         raise HTTPException(403, "The exact customer execution role could not be verified") from None
 
@@ -898,7 +955,10 @@ def issue_nova_apply_credentials(
                 "execution_role_arn": role_arn,
                 "role_profile_version": role_profile.version,
                 "role_profile_sha256": role_profile.sha256,
-                "apply_session_policy_sha256": policy_sha256,
+                "apply_session_policy_sha256": approved_policy_sha256,
+                "purpose": body.purpose,
+                **({"health_session_policy_sha256": policy_sha256, "api_id": body.api_id}
+                   if body.purpose == "health" else {}),
             },
         )
     )

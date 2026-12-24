@@ -10512,7 +10512,7 @@ class ProductService:
                     or result["aws_provider_version"] != artifact.aws_provider_version
                 ):
                     raise ValueError
-                state = "APPLIED_UNVERIFIED"
+                state = result["execution_status"]
                 finished_at = now
                 result_metadata = {
                     "codebuild_status": build.status,
@@ -10522,6 +10522,7 @@ class ProductService:
                     "result_sha256": result_sha256,
                     "manifest_sha256": run.manifest_sha256,
                     "execution_status": result["execution_status"],
+                    **({"teardown": result["teardown"]} if "teardown" in result else {"health": result["health"]}),
                     "state_id": result["state_id"],
                     "state_scope_sha256": result["state_scope_sha256"],
                 }

@@ -19,11 +19,17 @@ from urllib.parse import urlsplit
 from uuid import UUID
 
 import boto3
+from botocore.credentials import Credentials
 from botocore.exceptions import BotoCoreError, ClientError
 
 from davdeploy.generated_terraform_plan import (
     PINNED_AWS_PROVIDER_VERSION,
     PINNED_TERRAFORM_VERSION,
+)
+from davdeploy.nova_apply_access import (
+    NOVA_APPLY_HEALTH_POLICY_VERSION,
+    NovaApplyAccessPolicyError,
+    blueprint_health_session_policy,
 )
 from davdeploy.nova_apply_clients import (
     NovaApplyApiError,
@@ -39,6 +45,22 @@ from davdeploy.nova_apply_contract import (
 from davdeploy.nova_apply_workspace import (
     NovaApplyWorkspaceError,
     prepare_nova_apply_workspace,
+)
+from davdeploy.nova_health_probes import (
+    NovaHealthProbeError,
+    ProbeResult,
+    blueprint_api_id,
+    blueprint_endpoint,
+    health_document,
+    run_blueprint_health,
+    sigv4_sender,
+)
+from davdeploy.nova_teardown import (
+    BlueprintResources,
+    NovaTeardownError,
+    blueprint_resources,
+    prepare_blueprint_teardown,
+    verify_blueprint_teardown,
 )
 from davdeploy.nova_terraform_state_client import (
     TerraformHTTPBackend,
@@ -95,8 +117,10 @@ def run_nova_apply_build(
     workspace_root: str | Path | None = None,
     command_timeout_seconds: int = APPLY_TIMEOUT_SECONDS,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    health_checker: Callable[..., dict[str, Any]] | None = None,
+    teardown: tuple[Callable[..., Any], Callable[..., dict[str, Any]]] | None = None,
 ) -> dict[str, Any]:
-    """Restore the exact approved workspace and apply only its saved plan."""
+    """Restore the exact approved workspace, apply only its saved plan, then probe health."""
     env = dict(os.environ if environment is None else environment)
     run_id = _canonical_run_id(run_id)
     if env.get(RUN_ID_ENV) != run_id:
@@ -265,6 +289,18 @@ def run_nova_apply_build(
         credentials=customer_credentials.boto3_credentials(),
         region=request.region,
     )
+    gate_kwargs = {
+        "root": prepared.root,
+        "runner": runner,
+        "terraform_binary": terraform_binary,
+        "env": apply_environment,
+        "credentials": customer_credentials,
+        "timeout": command_timeout_seconds,
+    }
+    prepare_teardown, verify_teardown = teardown or (_prepare_blueprint_teardown, _verify_blueprint_teardown)
+    # Gate 6: a destroy-only plan first clears what Terraform cannot (deletion
+    # protection, object versions) and records what must be gone afterwards.
+    teardown_scope = prepare_teardown(request, **gate_kwargs) if _destroy_only(request.manifest) else None
     started_at = clock().astimezone(UTC)
     try:
         result = runner(
@@ -286,11 +322,36 @@ def run_nova_apply_build(
             diagnostics=terraform_failure_diagnostics(f"{result.stdout or ''}\n{result.stderr or ''}"),
         )
 
+    # Gate 5 (apply) or gate 6 (destroy): a failed check is a recorded outcome,
+    # never a reason to hide what was applied.
+    def health_credentials(api_id: str) -> NovaApplyRoleCredentials:
+        # Gate 5 probes sign with a separate broker session bound to this one API.
+        _, policy_sha256 = blueprint_health_session_policy(
+            apply_access.get("session_policy"), account_id=request.target_account_id, api_id=api_id
+        )
+        issued = credential_fetch(
+            broker_url=credential_url,
+            run_id=run_id,
+            expected_account_id=request.target_account_id,
+            expected_region=request.region,
+            expected_policy_version=NOVA_APPLY_HEALTH_POLICY_VERSION,
+            expected_policy_sha256=policy_sha256,
+            credentials=base_credentials,
+            health_api_id=api_id,
+        )
+        _verify_customer_identity(issued, request, run_id, session_prefix="davdeploy-nova-health")
+        return issued
+
+    outcome_name, outcome, execution_status = _post_apply_outcome(
+        request, teardown_scope, verify_teardown, health_checker or _blueprint_health_gate, gate_kwargs,
+        health_credentials,
+    )
     result_document = _result_document(
         request,
         project_name=project_name,
         build_arn=build_arn,
-        execution_status="APPLIED_UNVERIFIED",
+        execution_status=execution_status,
+        outcome=(outcome_name, outcome),
         started_at=started_at,
         finished_at=finished_at,
         terraform_version=prepared.terraform_version,
@@ -333,9 +394,11 @@ def _verify_customer_identity(
     credentials: NovaApplyRoleCredentials,
     request: NovaApplyRequest,
     run_id: str,
+    *,
+    session_prefix: str = "davdeploy-nova-apply",
 ) -> None:
     role_name = credentials.role_arn.rsplit("/", 1)[-1]
-    expected_session = f"davdeploy-nova-apply-{run_id}"
+    expected_session = f"{session_prefix}-{run_id}"
     session = boto3.Session(
         aws_access_key_id=credentials.access_key_id,
         aws_secret_access_key=credentials.secret_access_key,
@@ -451,6 +514,7 @@ def _result_document(
     finished_at: datetime,
     terraform_version: str,
     provider_version: str,
+    outcome: tuple[str, dict[str, Any]],
 ) -> dict[str, Any]:
     return {
         "contract": "davdeploy.nova-apply-result.v1",
@@ -471,7 +535,154 @@ def _result_document(
         "finished_at": finished_at.isoformat(),
         "terraform_version": terraform_version,
         "aws_provider_version": provider_version,
+        outcome[0]: outcome[1],
     }
+
+
+def _post_apply_outcome(
+    request: NovaApplyRequest,
+    teardown_scope: Any,
+    verify_teardown: Callable[..., dict[str, Any]],
+    health_checker: Callable[..., dict[str, Any]],
+    gate_kwargs: dict[str, Any],
+    health_credentials: Callable[[str], NovaApplyRoleCredentials],
+) -> tuple[str, dict[str, Any], str]:
+    if teardown_scope is not None:
+        outcome = verify_teardown(request, teardown_scope, credentials=gate_kwargs["credentials"])
+        return "teardown", outcome, outcome["status"]
+    outcome = health_checker(request, **gate_kwargs, health_credentials=health_credentials)
+    return "health", outcome, "APPLIED_HEALTHY" if outcome["status"] == "HEALTHY" else "APPLIED_UNHEALTHY"
+
+
+def _destroy_only(manifest: dict[str, Any]) -> bool:
+    summary = manifest.get("summary") or {}
+    return (
+        isinstance(summary, dict)
+        and summary.get("delete_count", 0) > 0
+        and summary.get("create_count", 0) == 0
+        and summary.get("update_count", 0) == 0
+        and summary.get("replacement_count", 0) == 0
+    )
+
+
+def _teardown_suffix(request: NovaApplyRequest) -> str:
+    """The tenant suffix bound into the approved session policy (never read from state)."""
+    policy = (request.manifest.get("customer_apply_access") or {}).get("session_policy") or {}
+    pattern = re.compile(rf"arn:aws:s3:::davdeploy-{request.target_account_id}-([a-f0-9]{{20}})\*")
+    found = set()
+    for statement in policy.get("Statement") or ():
+        if not isinstance(statement, dict) or statement.get("Effect") != "Allow":
+            continue
+        resources = statement.get("Resource")
+        for resource in resources if isinstance(resources, list) else [resources]:
+            match = pattern.fullmatch(resource) if isinstance(resource, str) else None
+            if match:
+                found.add(match.group(1))
+    if len(found) == 1:
+        return found.pop()
+    raise NovaApplyBuildError("approved destroy plan has no tenant-scoped apply session")
+
+
+def _customer_session(credentials: NovaApplyRoleCredentials, region: str) -> Any:
+    session = credentials.boto3_credentials()
+    return boto3.Session(
+        aws_access_key_id=session["AccessKeyId"],
+        aws_secret_access_key=session["SecretAccessKey"],
+        aws_session_token=session["SessionToken"],
+        region_name=region,
+    )
+
+
+def _prepare_blueprint_teardown(
+    request: NovaApplyRequest,
+    *,
+    root: Path,
+    runner: Callable[..., subprocess.CompletedProcess],
+    terraform_binary: str,
+    env: dict[str, str],
+    credentials: NovaApplyRoleCredentials,
+    timeout: int,
+) -> BlueprintResources:
+    try:
+        shown = runner(terraform_binary, ["show", "-json", "-no-color"], cwd=root, env=env, timeout=timeout)
+        if shown.returncode != 0:
+            raise ValueError("terraform show failed")
+        resources = blueprint_resources(
+            json.loads(shown.stdout), account_id=request.target_account_id, name_suffix=_teardown_suffix(request)
+        )
+        session = _customer_session(credentials, request.region)
+        prepare_blueprint_teardown(
+            resources,
+            dynamodb=session.client("dynamodb"),
+            s3=session.client("s3"),
+            expected_bucket_owner=request.target_account_id,
+        )
+    except NovaApplyBuildError:
+        raise
+    except (OSError, subprocess.TimeoutExpired, TypeError, ValueError, NovaTeardownError, BotoCoreError, ClientError):
+        raise NovaApplyBuildError("blueprint teardown could not be prepared") from None
+    return resources
+
+
+def _verify_blueprint_teardown(
+    request: NovaApplyRequest, resources: BlueprintResources, *, credentials: NovaApplyRoleCredentials
+) -> dict[str, Any]:
+    session = _customer_session(credentials, request.region)
+    return verify_blueprint_teardown(
+        resources,
+        dynamodb=session.client("dynamodb"),
+        s3=session.client("s3"),
+        sqs=session.client("sqs"),
+        lambda_client=session.client("lambda"),
+        iam=session.client("iam"),
+        expected_bucket_owner=request.target_account_id,
+    )
+
+
+def _blueprint_health_gate(
+    request: NovaApplyRequest,
+    *,
+    root: Path,
+    runner: Callable[..., subprocess.CompletedProcess],
+    terraform_binary: str,
+    env: dict[str, str],
+    credentials: NovaApplyRoleCredentials,
+    timeout: int,
+    health_credentials: Callable[[str], NovaApplyRoleCredentials],
+) -> dict[str, Any]:
+    """Read the applied stage URL from state and run the plan's health assertions.
+
+    ``credentials`` (the apply session) read state; the probes sign with
+    ``health_credentials(api_id)``, a session that can invoke only that API.
+    """
+    requirements = request.manifest.get("proposal_requirements") or {}
+    assertions = requirements.get("health_assertions") if isinstance(requirements, dict) else None
+    if not isinstance(assertions, list) or not assertions:
+        return health_document([ProbeResult("declared", "plan", False, "NO_HEALTH_ASSERTIONS")])
+    try:
+        shown = runner(terraform_binary, ["show", "-json", "-no-color"], cwd=root, env=env, timeout=timeout)
+        if shown.returncode != 0:
+            raise ValueError("terraform show failed")
+        endpoint = blueprint_endpoint(json.loads(shown.stdout), region=request.region)
+    except (OSError, subprocess.TimeoutExpired, TypeError, ValueError, NovaHealthProbeError):
+        return health_document([ProbeResult("endpoint", "stage", False, "ENDPOINT_UNAVAILABLE")])
+    del credentials
+    try:
+        probe_credentials = health_credentials(blueprint_api_id(endpoint))
+    except (NovaApplyApiError, NovaApplyBuildError, NovaApplyAccessPolicyError, NovaHealthProbeError,
+            BotoCoreError, ClientError, OSError, TypeError, ValueError):
+        return health_document([ProbeResult("credentials", "stage", False, "HEALTH_CREDENTIALS_UNAVAILABLE")])
+    session = probe_credentials.boto3_credentials()
+    signer_credentials = Credentials(
+        session["AccessKeyId"], session["SecretAccessKey"], session["SessionToken"]
+    )
+    results = run_blueprint_health(
+        [item for item in assertions if isinstance(item, dict)],
+        endpoint=endpoint,
+        send=sigv4_sender(signer_credentials, request.region),
+        run_id=request.run_id,
+    )
+    return health_document(results)
 
 
 def _put_result(

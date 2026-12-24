@@ -161,7 +161,9 @@ def test_fixed_runner_initializes_tenant_state_and_applies_only_saved_plan(monke
     assert "TF_CLI_ARGS_apply" not in calls[1][1]["env"]
     assert "TF_WORKSPACE" not in calls[1][1]["env"]
     assert calls[2][1]["env"]["AWS_ACCESS_KEY_ID"] == applied_credentials.access_key_id
-    assert result["execution_status"] == "APPLIED_UNVERIFIED"
+    # The fixture declares no health assertions, so gate 5 cannot pass.
+    assert result["execution_status"] == "APPLIED_UNHEALTHY"
+    assert result["health"]["probes"][0]["code"] == "NO_HEALTH_ASSERTIONS"
     assert s3.puts[0]["Key"].endswith("/result.json")
     assert s3.puts[0]["ServerSideEncryption"] == "aws:kms"
     assert s3.puts[0]["IfNoneMatch"] == "*"
@@ -329,3 +331,87 @@ def test_terraform_failure_diagnostics_keep_only_fixed_vocabulary_facts():
     joined = " ".join(diagnostics)
     assert "arn:" not in joined and "654654474502" not in joined and "davdeploy-abc" not in joined
     assert terraform_failure_diagnostics("") == ()
+
+
+def test_health_outcome_must_agree_with_status_and_shape():
+    from davdeploy.nova_apply_dispatch import _valid_health_outcome
+
+    healthy = {"contract": "davdeploy.nova-blueprint-health.v1", "status": "HEALTHY",
+               "probes": [{"kind": "http_response", "target_resource_id": "stage", "passed": True, "code": "PASSED"}]}
+    assert _valid_health_outcome("APPLIED_HEALTHY", healthy)
+    assert not _valid_health_outcome("APPLIED_UNHEALTHY", healthy)
+    assert not _valid_health_outcome("APPLIED_UNVERIFIED", healthy)
+    lying = {**healthy, "probes": [{**healthy["probes"][0], "passed": False}]}
+    assert not _valid_health_outcome("APPLIED_HEALTHY", lying)
+    leaky = {**healthy, "probes": [{**healthy["probes"][0], "code": "body: secret text"}]}
+    assert not _valid_health_outcome("APPLIED_HEALTHY", leaky)
+    assert not _valid_health_outcome("APPLIED_HEALTHY", {**healthy, "extra": 1})
+
+
+
+def test_health_gate_reads_applied_state_with_the_apply_session(tmp_path):
+    request = _request()
+    request.manifest["proposal_requirements"] = {
+        "health_assertions": [{"kind": "http_response", "target_resource_id": "stage", "path": "/health"}]
+    }
+    calls = []
+
+    def runner(_binary, arguments, **kwargs):
+        calls.append((arguments, kwargs["env"]))
+        return subprocess.CompletedProcess(arguments, 0, stdout=json.dumps({"values": {"root_module": {}}}), stderr="")
+
+    credentials = NovaApplyRoleCredentials(
+        role_arn=f"arn:aws:iam::{request.target_account_id}:role/davdeployNovaApply-connection-1",
+        account_id=request.target_account_id, region=request.region, policy_version="v", policy_sha256="0" * 64,
+        access_key_id="ASIA" + "C" * 16, secret_access_key="S" * 40, session_token="t" * 40,
+        expires_at=datetime.now(UTC) + timedelta(minutes=10),
+    )
+    health = worker._blueprint_health_gate(
+        request, root=tmp_path, runner=runner, terraform_binary="/tmp/terraform",
+        env={"AWS_ACCESS_KEY_ID": credentials.access_key_id}, credentials=credentials, timeout=60,
+        health_credentials=lambda _api: pytest.fail("no probe credentials without an endpoint"),
+    )
+    assert calls[0][0] == ["show", "-json", "-no-color"]
+    assert health["status"] == "UNHEALTHY"
+    assert health["probes"][0]["code"] == "ENDPOINT_UNAVAILABLE"
+
+
+def test_destroy_only_plan_prepares_teardown_before_apply_and_verifies_after():
+    from davdeploy.nova_apply_codebuild import _destroy_only, _post_apply_outcome, _teardown_suffix
+
+    request = _request()
+    assert not _destroy_only({"summary": {"create_count": 1, "delete_count": 1}})
+    assert _destroy_only({"summary": {"create_count": 0, "update_count": 0, "replacement_count": 0, "delete_count": 20}})
+
+    from davdeploy.nova_apply_access import BlueprintApplyScope, blueprint_apply_access_policy
+
+    approved = blueprint_apply_access_policy(
+        account_id=request.target_account_id, region=request.region,
+        scope=BlueprintApplyScope(name_suffix="b" * 20, project_tag="sha256:" + "c" * 64),
+    ).document
+    request.manifest["customer_apply_access"] = {"session_policy": approved}
+    assert _teardown_suffix(request) == "b" * 20
+    request.manifest["customer_apply_access"] = {"session_policy": {"Statement": []}}
+    with pytest.raises(worker.NovaApplyBuildError):
+        _teardown_suffix(request)
+
+    verified = {"status": "DESTROYED_VERIFIED", "checked": 5, "survivors": []}
+    name, outcome, status = _post_apply_outcome(
+        request, object(), lambda *_a, **_k: verified, lambda *_a, **_k: pytest.fail("no health on destroy"),
+        {"credentials": None}, lambda _api: pytest.fail("no health credentials on destroy"),
+    )
+    assert (name, outcome, status) == ("teardown", verified, "DESTROYED_VERIFIED")
+
+
+def test_teardown_outcome_must_agree_with_status_and_shape():
+    from davdeploy.nova_apply_dispatch import _valid_teardown_outcome
+
+    done = {"status": "DESTROYED_VERIFIED", "checked": 5, "survivors": []}
+    assert _valid_teardown_outcome("DESTROYED_VERIFIED", done)
+    assert not _valid_teardown_outcome("TEARDOWN_INCOMPLETE", done)
+    partial = {"status": "TEARDOWN_INCOMPLETE", "checked": 5,
+               "survivors": [{"kind": "table", "name": "davdeploy-" + "a" * 20 + "-records", "code": "STILL_PRESENT"}]}
+    assert _valid_teardown_outcome("TEARDOWN_INCOMPLETE", partial)
+    assert not _valid_teardown_outcome("DESTROYED_VERIFIED", partial)
+    assert not _valid_teardown_outcome("TEARDOWN_INCOMPLETE", {**partial, "survivors": [{**partial["survivors"][0], "name": "x"}]})
+    assert not _valid_teardown_outcome("DESTROYED_VERIFIED", {**done, "checked": 0})
