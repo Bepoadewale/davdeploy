@@ -142,6 +142,27 @@ class NovaPlanBuildError(RuntimeError):
     """A CodeBuild plan request failed closed without exposing its input."""
 
 
+_SAFE_PIPELINE_DETAIL = re.compile(r"[A-Za-z0-9 ,.'()_-]{1,200}")
+
+
+def _safe_plan_pipeline_detail(error: Exception) -> str | None:
+    """Name the fixed plan-pipeline step that failed, never its data.
+
+    TerraformPlanExecutionError messages are literal strings in
+    generated_terraform_plan (two interpolate only the Terraform subcommand
+    and exit code). The underlying cause is reported by class name only,
+    because its message can contain proposal-derived names.
+    """
+    inner = error.__context__
+    if not isinstance(inner, TerraformPlanExecutionError):
+        return None
+    message = str(inner)
+    if not _SAFE_PIPELINE_DETAIL.fullmatch(message):
+        return "unclassified"
+    cause = inner.__cause__
+    return message + (f" [{type(cause).__name__}]" if cause is not None else "")
+
+
 def _safe_runner_failure_code(error: Exception) -> str:
     """Return a fixed diagnostic code without exposing exception text."""
     if isinstance(error, NovaPlanBuildError):
@@ -1039,9 +1060,11 @@ def main() -> int:
     try:
         run_nova_plan_build(run_id)
     except NovaPlanBuildError as error:
+        detail = _safe_plan_pipeline_detail(error)
         print(
             "Nova plan runner failed closed; "
             f"failure_code={_safe_runner_failure_code(error)}."
+            + (f" failure_detail={detail}" if detail else "")
         )
         return 1
     except Exception:  # noqa: BLE001 - never print request data or credentials
