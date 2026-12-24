@@ -491,8 +491,10 @@ class TerraformStateStorage:
                 )
             if metadata.serial != state.serial + 1:
                 raise TerraformStateError("Terraform state serial skipped an expected version")
-        elif metadata.serial != 0:
-            raise TerraformStateError("initial Terraform state serial must be zero")
+        elif metadata.serial not in (0, 1):
+            # Terraform increments the serial of its empty starting state on the
+            # first persist, so a first apply's state arrives as serial 1.
+            raise TerraformStateError("initial Terraform state serial must be 0 or 1")
 
         write = self.db.scalar(
             select(TerraformStateWrite).where(

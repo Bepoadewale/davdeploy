@@ -2077,3 +2077,29 @@ def test_expired_lock_reclaim_racing_new_acquisition_requires_retry(tmp_path):
             "new-lock",
         )
     engine.dispose()
+
+
+def test_state_storage_accepts_a_first_apply_state_at_serial_one():
+    # `terraform apply` of a saved plan against empty state persists serial 1.
+    s3 = _FakeS3()
+    engine, db, state, storage = _state_storage(s3)
+    storage.lock(
+        state_id=state.id,
+        run_id="run-1",
+        build_id="project:build-1",
+        raw=_lock_bytes(),
+        expires_at=datetime.now(UTC) + timedelta(minutes=5),
+    )
+    with pytest.raises(TerraformStateError, match="initial Terraform state serial"):
+        storage.write(
+            state_id=state.id, run_id="run-1", build_id="project:build-1", lock_id="lock-1",
+            raw=_state_bytes(serial=2),
+        )
+    for serial in (1, 2):
+        assert storage.write(
+            state_id=state.id, run_id="run-1", build_id="project:build-1", lock_id="lock-1",
+            raw=_state_bytes(serial=serial),
+        ).serial == serial
+    assert storage.read(state.id) == _state_bytes(serial=2)
+    db.close()
+    engine.dispose()

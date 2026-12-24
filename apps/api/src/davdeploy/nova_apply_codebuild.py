@@ -54,9 +54,33 @@ APPLY_TIMEOUT_SECONDS = 720
 class NovaApplyBuildError(RuntimeError):
     """The fixed apply pipeline failed closed or needs outcome reconciliation."""
 
-    def __init__(self, message: str, *, outcome_uncertain: bool = False):
+    def __init__(
+        self, message: str, *, outcome_uncertain: bool = False, diagnostics: tuple[str, ...] = ()
+    ):
         super().__init__(message)
         self.outcome_uncertain = outcome_uncertain
+        self.diagnostics = diagnostics
+
+
+_AWS_OPERATION_FAILURE = re.compile(
+    r"operation error ([A-Za-z0-9 ]{1,40}): ([A-Za-z0-9]{1,64}), https response error "
+    r"StatusCode: (\d{3})(?:.*?api error ([A-Za-z0-9]{1,64}))?"
+)
+_TERRAFORM_STATE_FAILURES = ("Failed to save state", "Failed to persist state", "Error saving state")
+
+
+def terraform_failure_diagnostics(output: str, *, limit: int = 8) -> tuple[str, ...]:
+    """Reduce Terraform output to fixed-vocabulary facts that are safe to log.
+
+    Only AWS service and operation names, HTTP status codes, AWS error codes and
+    Terraform's own state-persistence phrases survive: no ARNs, names or messages.
+    """
+    found: list[str] = []
+    for match in _AWS_OPERATION_FAILURE.finditer(output if isinstance(output, str) else ""):
+        service, operation, status, code = match.groups()
+        found.append(f"{service.strip()} {operation} {status} {code or 'unknown'}")
+    found.extend(phrase for phrase in _TERRAFORM_STATE_FAILURES if phrase in (output or ""))
+    return tuple(dict.fromkeys(found))[:limit]
 
 
 def run_nova_apply_build(
@@ -257,7 +281,9 @@ def run_nova_apply_build(
     finished_at = clock().astimezone(UTC)
     if result.returncode != 0:
         raise NovaApplyBuildError(
-            "saved-plan apply outcome requires reconciliation", outcome_uncertain=True
+            "saved-plan apply outcome requires reconciliation",
+            outcome_uncertain=True,
+            diagnostics=terraform_failure_diagnostics(f"{result.stdout or ''}\n{result.stderr or ''}"),
         )
 
     result_document = _result_document(
@@ -631,6 +657,8 @@ def main() -> int:
         sys.stderr.write(
             f"DavDeploy exact-plan apply did not complete ({error}); inspect the durable run.\n"
         )
+        for line in error.diagnostics:
+            sys.stderr.write(f"DavDeploy terraform failure: {line}\n")
         return 1
     return 0
 
