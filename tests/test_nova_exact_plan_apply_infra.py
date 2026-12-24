@@ -150,7 +150,8 @@ def test_apply_runner_is_separate_and_invokes_the_fixed_saved_plan_worker() -> N
     ):
         assert key in api_artifacts
     assert '"s3:x-amz-server-side-encryption"                = "aws:kms"' in api_artifacts
-    assert "log-group:/aws/codebuild/davdeploy-nova-saved-plan-apply" in OPERATIONS
+    assert "log-group:/aws/codebuild/davdeploy-nova-*" in OPERATIONS
+    assert "project/davdeploy-nova-*" in OPERATIONS
 
 
 def test_apply_dispatch_uses_only_durable_run_id_and_denies_build_overrides() -> None:

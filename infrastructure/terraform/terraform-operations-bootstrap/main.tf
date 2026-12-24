@@ -718,8 +718,7 @@ data "aws_iam_policy_document" "apply_control_plane" {
     ]
     resources = [
       "arn:${data.aws_partition.current.partition}:codebuild:${var.region}:${data.aws_caller_identity.current.account_id}:project/davdeploy-customer-executor",
-      "arn:${data.aws_partition.current.partition}:codebuild:${var.region}:${data.aws_caller_identity.current.account_id}:project/davdeploy-nova-plan-only",
-      "arn:${data.aws_partition.current.partition}:codebuild:${var.region}:${data.aws_caller_identity.current.account_id}:project/davdeploy-nova-saved-plan-apply"
+      "arn:${data.aws_partition.current.partition}:codebuild:${var.region}:${data.aws_caller_identity.current.account_id}:project/davdeploy-nova-*"
     ]
   }
   statement {
@@ -853,10 +852,9 @@ data "aws_iam_policy_document" "apply_control_plane" {
       "logs:ListTagsForResource", "logs:TagResource", "logs:UntagResource"
     ]
     resources = [
-      "arn:${data.aws_partition.current.partition}:logs:${var.region}:${data.aws_caller_identity.current.account_id}:log-group:/aws/codebuild/davdeploy-nova-plan-only",
-      "arn:${data.aws_partition.current.partition}:logs:${var.region}:${data.aws_caller_identity.current.account_id}:log-group:/aws/codebuild/davdeploy-nova-plan-only:*",
-      "arn:${data.aws_partition.current.partition}:logs:${var.region}:${data.aws_caller_identity.current.account_id}:log-group:/aws/codebuild/davdeploy-nova-saved-plan-apply",
-      "arn:${data.aws_partition.current.partition}:logs:${var.region}:${data.aws_caller_identity.current.account_id}:log-group:/aws/codebuild/davdeploy-nova-saved-plan-apply:*"
+      # One pattern for the plan-only and saved-plan-apply runners (and their
+      # ":*" stream ARNs): this role's inline policies are near IAM's 10,240-byte cap.
+      "arn:${data.aws_partition.current.partition}:logs:${var.region}:${data.aws_caller_identity.current.account_id}:log-group:/aws/codebuild/davdeploy-nova-*"
     ]
   }
   # API Gateway creates a CloudWatch Logs delivery when stage access logging is enabled.

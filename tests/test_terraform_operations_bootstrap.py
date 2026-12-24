@@ -159,9 +159,9 @@ def test_apply_role_can_manage_the_nova_plan_project_and_its_exact_log_group() -
     assert '"codebuild:UpdateProject"' in project_lifecycle
     assert '"codebuild:DeleteProject"' in project_lifecycle
     assert 'project/davdeploy-customer-executor' in project_lifecycle
-    assert 'project/davdeploy-nova-plan-only' in project_lifecycle
-    assert 'log-group:/aws/codebuild/davdeploy-nova-plan-only"' in nova_logs
-    assert 'log-group:/aws/codebuild/davdeploy-nova-plan-only:*' in nova_logs
+    assert 'project/davdeploy-nova-*' in project_lifecycle
+    # One prefix covers the plan-only and saved-plan-apply runners and their stream ARNs.
+    assert 'log-group:/aws/codebuild/davdeploy-nova-*"' in nova_logs
     assert '"logs:CreateLogGroup"' in nova_logs
     assert '"logs:DeleteLogGroup"' in nova_logs
     assert '"logs:PutRetentionPolicy"' in nova_logs
