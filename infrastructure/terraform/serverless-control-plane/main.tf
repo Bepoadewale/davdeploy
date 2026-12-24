@@ -23,7 +23,6 @@ locals {
   nova_plan_only_scoped_workspace_key        = "${local.nova_plan_only_scoped_prefix}/org-*/project-*/revision-*/*.workspace.tar.gz"
   nova_exact_plan_apply_project_name         = "${local.name}-nova-saved-plan-apply"
   nova_exact_plan_apply_input_key            = "plans/nova-generated/apply-requests/*/input.json"
-  nova_exact_plan_apply_build_prefix         = "plans/nova-generated/apply-builds/*"
   nova_exact_plan_apply_build_scoped_prefix  = "plans/nova-generated/apply-builds/$${codebuild:buildArn}"
   nova_exact_plan_apply_scoped_result_key    = "${local.nova_exact_plan_apply_build_scoped_prefix}/result.json"
   nova_exact_plan_apply_scoped_plan_key      = "${local.nova_exact_plan_apply_build_scoped_prefix}/artifacts/*/saved.tfplan"
