@@ -12,7 +12,10 @@ from urllib.parse import unquote
 from davdeploy.nova_apply_access import (
     APPLY_ROLE_ACCESS_TAG,
     APPLY_ROLE_POLICY_NAME,
+    DYNAMODB_KEY_ACTIONS,
     DYNAMODB_MANAGED_KEY_ALIAS,
+    LAMBDA_KEY_ACTIONS,
+    LAMBDA_MANAGED_KEY_ALIAS,
     NOVA_APPLY_ROLE_PROFILE_VERSION,
     STAR_SCOPE_ACTIONS,
     NovaApplyAccessPolicyError,
@@ -134,11 +137,14 @@ def _add_prefix_scope_targets(
         # DynamoDB makes as the caller name an in-region key, so probe one (the
         # regional deny exempts no "*" key call); the ceiling needs kms:ViaService.
         account = role_arn.split(":")[4]
-        key_actions = frozenset(action for action in STAR_SCOPE_ACTIONS if action.startswith("kms:"))
         expanded = [
-            ("*", frozenset(STAR_SCOPE_ACTIONS) - key_actions, {}),
-            (f"arn:aws:kms:{region}:{account}:key/{_KEY_PROBE}", key_actions,
+            ("*", frozenset(action for action in STAR_SCOPE_ACTIONS if not action.startswith("kms:")), {}),
+            (f"arn:aws:kms:{region}:{account}:key/{_KEY_PROBE}", DYNAMODB_KEY_ACTIONS,
              {"kms:ViaService": f"dynamodb.{region}.amazonaws.com"}),
+            # Lambda's environment-variable encryption with its managed key.
+            (f"arn:aws:kms:{region}:{account}:key/{_LAMBDA_KEY_PROBE}", LAMBDA_KEY_ACTIONS,
+             {"kms:ViaService": f"lambda.{region}.amazonaws.com",
+              "kms:ResourceAliases": [LAMBDA_MANAGED_KEY_ALIAS]}),
             # The provider's own read of the managed key, with no calling service.
             (f"arn:aws:kms:{region}:{account}:key/{_DIRECT_KEY_PROBE}", frozenset({"kms:DescribeKey"}),
              {"kms:ResourceAliases": [DYNAMODB_MANAGED_KEY_ALIAS]}),
@@ -153,6 +159,7 @@ def _add_prefix_scope_targets(
 
 _KEY_PROBE = "00000000-0000-4000-8000-000000000000"
 _DIRECT_KEY_PROBE = "00000000-0000-4000-8000-000000000001"
+_LAMBDA_KEY_PROBE = "00000000-0000-4000-8000-000000000002"
 
 
 def _session_region(statements: list[Any]) -> str | None:

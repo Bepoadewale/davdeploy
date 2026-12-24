@@ -32,7 +32,7 @@ def policy(*changes: dict):
 def test_apply_scope_binds_supported_create_to_exact_bucket_and_operations():
     result = policy(change("aws_s3_bucket", ["create"], after={"bucket": "pilot-data"}))
 
-    assert result.version == "nova-apply-plan-scope.v6"
+    assert result.version == "nova-apply-plan-scope.v7"
     assert result.version == NOVA_APPLY_ACCESS_POLICY_VERSION
     allows = [
         statement
@@ -421,8 +421,17 @@ def test_role_ceiling_bounds_stage_tagging_and_the_dynamodb_managed_key():
         "Action": "kms:DescribeKey",
         "Resource": "*",
         "Condition": {"ForAnyValue:StringEquals": {"kms:ResourceAliases": "alias/aws/dynamodb"}},
+    }, {
+        # Lambda's environment-variable encryption: via Lambda and its managed key only.
+        "Effect": "Allow",
+        "Action": ["kms:Decrypt", "kms:Encrypt"],
+        "Resource": "*",
+        "Condition": {
+            "StringLike": {"kms:ViaService": "lambda.*.amazonaws.com"},
+            "ForAnyValue:StringEquals": {"kms:ResourceAliases": "alias/aws/lambda"},
+        },
     }]
     deny = statements[-1]
     assert deny["Effect"] == "Deny"
     assert {"kms:CreateGrant", "kms:DescribeKey"} <= set(deny["NotAction"])
-    assert not {"kms:Decrypt", "kms:ScheduleKeyDeletion", "kms:PutKeyPolicy"} & set(deny["NotAction"])
+    assert not {"kms:ScheduleKeyDeletion", "kms:PutKeyPolicy", "kms:ReEncryptFrom"} & set(deny["NotAction"])

@@ -8,8 +8,8 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-NOVA_APPLY_ACCESS_POLICY_VERSION = "nova-apply-plan-scope.v6"
-NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v6"
+NOVA_APPLY_ACCESS_POLICY_VERSION = "nova-apply-plan-scope.v7"
+NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v7"
 APPLY_ROLE_POLICY_NAME = "davdeployNovaApplyBoundedExecution"
 APPLY_ROLE_ACCESS_TAG = "nova-apply-bounded-v1"
 MAX_SESSION_POLICY_BYTES = 2048
@@ -243,6 +243,11 @@ DYNAMODB_VIA_SERVICE = "dynamodb.*.amazonaws.com"
 # The AWS provider also reads the table's key itself (DescribeKey on
 # alias/aws/dynamodb), outside DynamoDB; that read is bound to the managed alias.
 DYNAMODB_MANAGED_KEY_ALIAS = "alias/aws/dynamodb"
+# Lambda encrypts (and, for reads, decrypts) function environment variables
+# with its AWS managed key, calling KMS as the caller.
+LAMBDA_KEY_ACTIONS = frozenset({"kms:Decrypt", "kms:Encrypt"})
+LAMBDA_VIA_SERVICE = "lambda.*.amazonaws.com"
+LAMBDA_MANAGED_KEY_ALIAS = "alias/aws/lambda"
 _IAM_ROLE_ACTIONS = _IAM_WORKLOAD_ACTIONS | _IAM_BOUNDED_ACTIONS | {_IAM_PASS_ROLE}
 # Creating an HTTP API stage makes API Gateway call iam:CreateServiceLinkedRole
 # as the caller (even when the role already exists).
@@ -250,7 +255,9 @@ APIGATEWAY_SERVICE_NAME = "ops.apigateway.amazonaws.com"
 CREATE_SERVICE_LINKED_ROLE = "iam:CreateServiceLinkedRole"
 
 
-STAR_SCOPE_ACTIONS = sorted(DYNAMODB_KEY_ACTIONS | {"logs:DescribeLogGroups", "sts:GetCallerIdentity"})
+# kms:* here is bounded by the role ceiling to the managed-key calls above, and
+# by the session's regional deny to this account and region.
+STAR_SCOPE_ACTIONS = ["kms:*", "logs:DescribeLogGroups", "sts:GetCallerIdentity"]
 
 
 def apigateway_service_linked_role_arn(account_id: str) -> str:
@@ -263,7 +270,7 @@ _ROLE_ALLOWED_ACTIONS = frozenset(
     for action in service_actions
 ) | frozenset(APPLY_ROLE_INSPECTION_ACTIONS) | _IAM_ROLE_ACTIONS | {
     "sts:GetCallerIdentity", CREATE_SERVICE_LINKED_ROLE
-} | DYNAMODB_KEY_ACTIONS
+} | DYNAMODB_KEY_ACTIONS | LAMBDA_KEY_ACTIONS
 _APPLY_ROLE_ARN = re.compile(
     r"arn:aws:iam::(?P<account>\d{12}):role/davdeployNovaApply-(?P<connection>[A-Za-z0-9-]{8,40})"
 )
@@ -356,6 +363,15 @@ def build_nova_apply_role_policy(role_arn: str) -> dict[str, Any]:
                 "Action": "kms:DescribeKey",
                 "Resource": "*",
                 "Condition": {"ForAnyValue:StringEquals": {"kms:ResourceAliases": DYNAMODB_MANAGED_KEY_ALIAS}},
+            },
+            {
+                "Effect": "Allow",
+                "Action": sorted(LAMBDA_KEY_ACTIONS),
+                "Resource": "*",
+                "Condition": {
+                    "StringLike": {"kms:ViaService": LAMBDA_VIA_SERVICE},
+                    "ForAnyValue:StringEquals": {"kms:ResourceAliases": LAMBDA_MANAGED_KEY_ALIAS},
+                },
             },
             {"Effect": "Allow", "Action": "sts:GetCallerIdentity", "Resource": "*"},
             {
