@@ -8,9 +8,13 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import unquote
 
-from davdeploy.nova_plan_access import PLAN_ROLE_READ_ACTIONS
+from davdeploy.nova_plan_access import (
+    PLAN_LAMBDA_DECRYPT,
+    PLAN_ROLE_READ_ACTIONS,
+    plan_role_decrypt_statements,
+)
 
-NOVA_PLAN_ROLE_PROFILE_VERSION = "nova-plan-role-profile.v1"
+NOVA_PLAN_ROLE_PROFILE_VERSION = "nova-plan-role-profile.v2"
 PLAN_ROLE_POLICY_NAME = "davdeployNovaPlanReadOnlyProfile"
 PLAN_ROLE_ACCESS_TAG = "nova-plan-only-read-v1"
 
@@ -100,14 +104,21 @@ def _statements(document: dict[str, Any]) -> list[dict[str, Any]]:
 
 def _validate_inline_policy(document: dict[str, Any], account_id: str) -> dict[str, Any]:
     statements = _statements(document)
-    if len(statements) != 3:
+    if len(statements) != 5:
         raise NovaPlanRoleProfileError("role policy has unexpected statements")
     expected_actions = set(PLAN_ROLE_READ_ACTIONS)
+    expected_deny_actions = expected_actions | {PLAN_LAMBDA_DECRYPT}
+    decrypt_statements = [_canonical(item) for item in plan_role_decrypt_statements()]
     found_allow = found_account_deny = found_other_deny = False
+    found_decrypt: list[Any] = []
     for statement in statements:
         effect = statement.get("Effect")
         resource = statement.get("Resource")
-        if effect == "Allow":
+        if statement.get("Action") == PLAN_LAMBDA_DECRYPT:
+            if _canonical(statement) not in decrypt_statements or _canonical(statement) in found_decrypt:
+                raise NovaPlanRoleProfileError("role Lambda decrypt statement differs from profile")
+            found_decrypt.append(_canonical(statement))
+        elif effect == "Allow":
             if (
                 found_allow
                 or set(statement) != {"Effect", "Action", "Resource"}
@@ -135,14 +146,14 @@ def _validate_inline_policy(document: dict[str, Any], account_id: str) -> dict[s
                 found_other_deny
                 or set(statement) != {"Effect", "NotAction", "Resource"}
                 or resource != "*"
-                or len(_items(statement.get("NotAction"))) != len(expected_actions)
-                or set(_items(statement.get("NotAction"))) != expected_actions
+                or len(_items(statement.get("NotAction"))) != len(expected_deny_actions)
+                or set(_items(statement.get("NotAction"))) != expected_deny_actions
             ):
                 raise NovaPlanRoleProfileError("role explicit-deny boundary differs from profile")
             found_other_deny = True
         else:
             raise NovaPlanRoleProfileError("role policy contains an unsupported statement")
-    if not (found_allow and found_account_deny and found_other_deny):
+    if not (found_allow and found_account_deny and found_other_deny and len(found_decrypt) == 2):
         raise NovaPlanRoleProfileError("role policy is missing a required profile statement")
     return _canonical(document)
 

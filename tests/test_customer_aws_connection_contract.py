@@ -94,7 +94,7 @@ def test_quick_create_plan_role_is_separate_and_has_bounded_read_only_actions():
     template_actions = set(
         re.findall(r"^\s+- ([a-z0-9*]+:[A-Za-z0-9*]+)$", policy, re.MULTILINE)
     )
-    assert template_actions == set(PLAN_ROLE_READ_ACTIONS)
+    assert template_actions == set(PLAN_ROLE_READ_ACTIONS) | {"kms:Decrypt"}
     assert "AdministratorAccess" not in plan_role
     assert "NovaPlanOnlyRoleArn" in template
 

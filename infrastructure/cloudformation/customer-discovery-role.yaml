@@ -121,8 +121,11 @@ Resources:
                   - ec2:DescribeVpcs
                   - iam:Get*
                   - iam:List*
+                  - kms:DescribeKey
                   - lambda:Get*
                   - lambda:List*
+                  - logs:DescribeLogGroups
+                  - logs:ListTagsForResource
                   - rds:DescribeDBClusters
                   - rds:DescribeDBInstances
                   - rds:DescribeDBSubnetGroups
@@ -135,6 +138,23 @@ Resources:
                   - sqs:ListQueueTags
                   - sts:GetCallerIdentity
                 Resource: "*"
+              # Lambda decrypts function environments as the caller on reads; allow
+              # that only through Lambda on its managed key, and deny any decrypt
+              # not made through Lambda.
+              - Effect: Allow
+                Action: kms:Decrypt
+                Resource: "*"
+                Condition:
+                  StringLike:
+                    kms:ViaService: lambda.*.amazonaws.com
+                  ForAnyValue:StringEquals:
+                    kms:ResourceAliases: alias/aws/lambda
+              - Effect: Deny
+                Action: kms:Decrypt
+                Resource: "*"
+                Condition:
+                  StringNotLike:
+                    kms:ViaService: lambda.*.amazonaws.com
               - Effect: Deny
                 Action: s3:*
                 Resource: "*"
@@ -152,8 +172,12 @@ Resources:
                   - ec2:DescribeVpcs
                   - iam:Get*
                   - iam:List*
+                  - kms:Decrypt
+                  - kms:DescribeKey
                   - lambda:Get*
                   - lambda:List*
+                  - logs:DescribeLogGroups
+                  - logs:ListTagsForResource
                   - rds:DescribeDBClusters
                   - rds:DescribeDBInstances
                   - rds:DescribeDBSubnetGroups

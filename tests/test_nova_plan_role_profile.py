@@ -3,7 +3,7 @@ from __future__ import annotations
 from copy import deepcopy
 
 import pytest
-from davdeploy.nova_plan_access import PLAN_ROLE_READ_ACTIONS
+from davdeploy.nova_plan_access import PLAN_ROLE_READ_ACTIONS, plan_role_decrypt_statements
 from davdeploy.nova_plan_role_profile import (
     NovaPlanRoleProfileError,
     build_nova_plan_role_inspection_policy,
@@ -57,9 +57,10 @@ def valid_role_document() -> dict:
                 },
                 {
                     "Effect": "Deny",
-                    "NotAction": list(PLAN_ROLE_READ_ACTIONS),
+                    "NotAction": [*PLAN_ROLE_READ_ACTIONS, "kms:Decrypt"],
                     "Resource": "*",
                 },
+                *plan_role_decrypt_statements(),
             ],
         },
     }
@@ -105,7 +106,7 @@ def test_exact_plan_role_profile_verifies_and_returns_only_a_digest():
 
     assert result.account_id == ACCOUNT
     assert result.role_arn == ROLE_ARN
-    assert result.version == "nova-plan-role-profile.v1"
+    assert result.version == "nova-plan-role-profile.v2"
     assert len(result.sha256) == 64
     assert EXTERNAL_ID not in result.sha256
 
@@ -191,5 +192,18 @@ def test_changed_role_profile_fails_closed(mutation):
     elif mutation == "wrong_role_arn":
         iam.document["Role"]["Arn"] = f"arn:aws:iam::{ACCOUNT}:role/davdeployPlan-other"
 
+    with pytest.raises(NovaPlanRoleProfileError):
+        verify(iam)
+
+
+@pytest.mark.parametrize("mutate", [
+    # Widen the decrypt allow beyond Lambda's managed key.
+    lambda statements: statements[3]["Condition"].pop("ForAnyValue:StringEquals"),
+    # Drop the deny on decrypts not made through Lambda.
+    lambda statements: statements.pop(4) and statements.append(deepcopy(statements[3])),
+])
+def test_plan_role_decrypt_is_confined_to_lambda(mutate):
+    iam = FakeIam()
+    mutate(iam.document["PolicyDocument"]["Statement"])
     with pytest.raises(NovaPlanRoleProfileError):
         verify(iam)

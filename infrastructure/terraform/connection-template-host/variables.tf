@@ -17,6 +17,7 @@ variable "retained_template_keys" {
     "cloudformation/customer-discovery-role-600858c0ab944fd3f5aef06626ec5bc6ef9ed46352b418d87d651e05196bc11d.yaml",
     "cloudformation/customer-discovery-role-7e03683a397f0d4e2a5f68b9559d2790ff127e5513540457b47e9c4779b2b793.yaml",
     "cloudformation/customer-discovery-role-f3d9e1e5776fe147bbbc10107e41d221497f9b98c6b641eb8ac08467fd54aedb.yaml",
+    "cloudformation/customer-discovery-role-8c5d1c82682b3bb90ff1f45d121b475e7b33b484f556feabafbf387c335aea4e.yaml",
     "cloudformation/customer-nova-apply-role-dc3a395673fdb26340d3c699df5b3072faf773a629e8ad084825b7aecf75cdf7.yaml",
     "cloudformation/customer-nova-apply-role-3800f4f91f974c219792d2e7b3ed89058dce71d08a2c735cccf0ee638505c2af.yaml",
     "cloudformation/customer-nova-apply-role-120fae085b9275e313bac3f38d236e11ef63430ce7953e26caa1418233cf05ab.yaml",
