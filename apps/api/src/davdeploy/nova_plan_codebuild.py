@@ -40,6 +40,7 @@ from davdeploy.generated_terraform_plan import (
     GeneratedTerraformPlanRunner,
     TerraformPlanExecutionError,
 )
+from davdeploy.nova_apply_access import NOVA_APPLY_ACCESS_POLICY_VERSION
 from davdeploy.nova_plan_access import (
     NovaPlanAccessError,
     build_nova_plan_access_policy,
@@ -78,6 +79,7 @@ _SAFE_FAILURE_MESSAGE_CODES = {
     "durable Nova run ID is invalid": "RUN_BINDING_INVALID",
     "durable control-plane request ID is invalid": "RUN_BINDING_INVALID",
     "durable plan request binding is invalid": "RUN_BINDING_INVALID",
+    "plan request targets a different apply permission scope": "RUN_BINDING_INVALID",
     "durable revision or ownership data is missing": "RUN_BINDING_INVALID",
     "proposal or immutable customer revision binding is invalid": "RUN_BINDING_INVALID",
     "customer account or region does not match the revision": "RUN_BINDING_INVALID",
@@ -721,6 +723,13 @@ def _validate_input_document(
         "generator_model",
         "runner_project",
     }
+    # Plans requested since the v4 apply scope bind the scope version, so a
+    # scope bump yields a new request (and a fresh plan) for an approved revision.
+    request_document_value = document.get("request_document")
+    if isinstance(request_document_value, dict) and "apply_access_policy_version" in request_document_value:
+        expected_request_fields = expected_request_fields | {"apply_access_policy_version"}
+        if request_document_value["apply_access_policy_version"] != NOVA_APPLY_ACCESS_POLICY_VERSION:
+            raise NovaPlanBuildError("plan request targets a different apply permission scope")
     request_document = document.get("request_document")
     request_sha256 = document.get("request_sha256")
     control_plane_run_id = document.get("control_plane_run_id")
