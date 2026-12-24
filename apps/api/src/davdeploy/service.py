@@ -459,6 +459,22 @@ def _verified_source_artifact_manifest_for_result(
     return None
 
 
+def _check_serverless_certification_modules(content: dict[str, Any], operation: str) -> None:
+    """Building the source artifact only packages the pinned repository.
+
+    It creates no infrastructure, so it accepts Nova blueprint revisions, which
+    carry storage, data and job modules beside the Lambda API and need this
+    artifact for their hosted plan. Infrastructure phases keep the one-module rule.
+    """
+    module_payload = (content.get("architecture") or {}).get("modules") or []
+    module_ids = [module.get("identifier") for module in module_payload if isinstance(module, dict)]
+    if operation == "build-artifact":
+        if "aws-serverless-api" not in module_ids:
+            raise ValueError("a source-artifact build requires a Lambda API module")
+    elif module_ids != ["aws-serverless-api"]:
+        raise ValueError("serverless certification requires exactly one Lambda API module")
+
+
 class ProductService:
     def __init__(
         self,
@@ -8801,9 +8817,7 @@ class ProductService:
         content = revision.content
         if (content.get("summary") or {}).get("selected_profile") != "aws-lambda-api":
             raise ValueError("serverless certification requires an approved Lambda API plan")
-        module_payload = (content.get("architecture") or {}).get("modules") or []
-        if len(module_payload) != 1 or module_payload[0].get("identifier") != "aws-serverless-api":
-            raise ValueError("serverless certification requires exactly one Lambda API module")
+        _check_serverless_certification_modules(content, operation)
         connection_id = str((content.get("target") or {}).get("connection_id") or "")
         if not connection_id:
             raise ValueError("serverless certification requires a verified cloud connection")
