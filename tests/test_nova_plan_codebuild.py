@@ -1332,3 +1332,35 @@ def test_plan_runner_refuses_a_request_bound_to_another_plan_permission_version(
     codebuild_runner._validate_input_document(bound(current), RUN_ID, PROJECT, build_arn, environment=environment)
     with pytest.raises(codebuild_runner.NovaPlanBuildError, match="different apply permission scope"):
         codebuild_runner._validate_input_document(bound("old"), RUN_ID, PROJECT, build_arn, environment=environment)
+
+
+def test_destroy_plan_mode_is_bound_and_reaches_terraform_as_destroy():
+    from pathlib import Path
+
+    from davdeploy.generated_terraform_plan import TerraformPlanExecutionError, _plan_arguments
+
+    build_arn = build_arn_for()
+    environment = {
+        **build_env(build_arn=build_arn),
+        "DAVDEPLOY_CUSTOMER_EXECUTION_STATE_BUCKET": "customer-execution-state",
+    }
+
+    def bound(mode):
+        document = make_lambda_input_document()
+        request = dict(document["request_document"], plan_mode=mode)
+        document.update(request_document=request, request_sha256=canonical_json_digest(request), plan_mode=mode)
+        return document
+
+    binding = codebuild_runner._validate_input_document(bound("destroy"), RUN_ID, PROJECT, build_arn, environment=environment)
+    assert binding["plan_mode"] == "destroy"
+    assert codebuild_runner._validate_input_document(
+        make_lambda_input_document(), RUN_ID, PROJECT, build_arn, environment=environment
+    )["plan_mode"] == "apply"
+    with pytest.raises(codebuild_runner.NovaPlanBuildError, match="binding is invalid"):
+        codebuild_runner._validate_input_document(bound("apply"), RUN_ID, PROJECT, build_arn, environment=environment)
+
+    assert _plan_arguments(Path("p"), remote_state=True, destroy=True)[-1] == "-destroy"
+    assert "-destroy" not in _plan_arguments(Path("p"), remote_state=True, destroy=False)
+    assert "-lock=false" in _plan_arguments(Path("p"), remote_state=False, destroy=False)
+    with pytest.raises(TerraformPlanExecutionError, match="isolated remote state"):
+        _plan_arguments(Path("p"), remote_state=False, destroy=True)

@@ -1520,6 +1520,7 @@ def request_generated_plan_run(
             revision_id,
             request.content_digest,
             idempotency_key,
+            mode=request.mode,
         )
     except (
         PermissionError,

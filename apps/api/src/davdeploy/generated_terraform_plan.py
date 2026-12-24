@@ -214,8 +214,13 @@ class GeneratedTerraformPlanRunner:
         plan_access_policy_version: str = "NOT_APPLICABLE",
         plan_access_policy_sha256: str = "0" * 64,
         lambda_source_artifact: LambdaSourceArtifact | None = None,
+        destroy: bool = False,
     ) -> GeneratedTerraformPlan:
-        """Validate and plan; never apply, destroy, or return resource values."""
+        """Validate and plan; never apply, destroy, or return resource values.
+
+        ``destroy`` saves a plan that removes what the isolated remote state
+        records; it needs that state and is still only a plan.
+        """
         if not isinstance(ownership_scope, PlanOwnershipScope):
             raise TerraformPlanExecutionError("trusted plan ownership scope is required")
         if not isinstance(trusted_pricing_context, TrustedPlanPricingContext):
@@ -333,11 +338,8 @@ class GeneratedTerraformPlanRunner:
         config_digest = hashlib.sha256(config_bytes).hexdigest()
 
         self._run(["validate", "-no-color"], working_root, env=terraform_environment)
-        plan_arguments = ["plan", "-input=false", "-no-color", f"-out={plan_path}"]
-        if remote_state is None:
-            plan_arguments.insert(2, "-lock=false")
         self._run(
-            plan_arguments,
+            _plan_arguments(plan_path, remote_state=remote_state is not None, destroy=destroy),
             working_root,
             allowed_exit_codes=frozenset({0, 2}),
             env=terraform_environment,
@@ -649,6 +651,17 @@ class GeneratedTerraformPlanRunner:
         if not isinstance(account, str):
             raise TerraformPlanExecutionError("AWS STS returned an invalid account identity")
         return account
+
+
+def _plan_arguments(plan_path: Path, *, remote_state: bool, destroy: bool) -> list[str]:
+    arguments = ["plan", "-input=false", "-no-color", f"-out={plan_path}"]
+    if not remote_state:
+        if destroy:
+            raise TerraformPlanExecutionError("a destroy plan needs the isolated remote state")
+        arguments.insert(2, "-lock=false")
+    if destroy:
+        arguments.append("-destroy")
+    return arguments
 
 
 def verify_saved_plan_artifact(path: str | Path, expected_sha256: str) -> None:

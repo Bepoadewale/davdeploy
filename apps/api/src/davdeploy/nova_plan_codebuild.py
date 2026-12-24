@@ -386,6 +386,7 @@ def run_nova_plan_build(
             plan_access_policy_version=access_policy.version,
             plan_access_policy_sha256=access_policy.sha256,
             lambda_source_artifact=source_artifact,
+            **({"destroy": True} if binding["plan_mode"] == "destroy" else {}),
         )
     except (TerraformPlanExecutionError, OSError, TypeError, ValueError):
         raise NovaPlanBuildError("the fixed Terraform plan pipeline rejected this request") from None
@@ -710,6 +711,15 @@ def _bound_permission_versions(request_document: object) -> set[str]:
     return bound
 
 
+def _bound_plan_mode(request_document: object) -> set[str]:
+    """``plan_mode`` is bound only for destroy plans; any other value is refused."""
+    if not isinstance(request_document, dict) or "plan_mode" not in request_document:
+        return set()
+    if request_document["plan_mode"] != "destroy":
+        raise NovaPlanBuildError("durable plan request binding is invalid")
+    return {"plan_mode"}
+
+
 def _validate_input_document(
     document: dict[str, Any],
     run_id: str,
@@ -752,7 +762,7 @@ def _validate_input_document(
     }
     expected_request_fields = expected_request_fields | _bound_permission_versions(
         document.get("request_document")
-    )
+    ) | _bound_plan_mode(document.get("request_document"))
     request_document = document.get("request_document")
     request_sha256 = document.get("request_sha256")
     control_plane_run_id = document.get("control_plane_run_id")
@@ -892,6 +902,7 @@ def _validate_input_document(
         "source_artifact_binding": source_artifact_binding,
         "source_artifact_receipt": source_artifact_document["receipt"] if source_artifact_document else None,
         "staged_source_artifact": staged_source_artifact,
+        "plan_mode": "destroy" if request_document.get("plan_mode") == "destroy" else "apply",
     }
 
 

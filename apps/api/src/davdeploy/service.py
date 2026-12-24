@@ -2281,6 +2281,8 @@ class ProductService:
         revision_id: str,
         content_digest: str,
         idempotency_key: str,
+        *,
+        mode: str = "apply",
     ) -> dict[str, Any]:
         """Persist one exact submitted revision and wake the isolated plan worker.
 
@@ -2389,6 +2391,7 @@ class ProductService:
             "plan_access_policy_version": PLAN_ROLE_ACCESS_POLICY_VERSION,
             "plan_role_profile_version": NOVA_PLAN_ROLE_PROFILE_VERSION,
         }
+        self._bind_plan_mode(principal, revision.id, request_document, mode)
         request_sha256 = canonical_json_digest(request_document)
         idempotency_sha256 = hashlib.sha256(idempotency_key.encode("utf-8")).hexdigest()
         existing = self._generated_plan_run_for_idempotency_key(
@@ -2660,6 +2663,28 @@ class ProductService:
         cursor.updated_at = datetime.now(UTC)
         self.db.commit()
         return selected_index
+
+    def _bind_plan_mode(
+        self, principal: Principal, revision_id: str, request_document: dict[str, Any], mode: str
+    ) -> None:
+        """Bind ``plan_mode`` only when destroying, so apply-plan digests are unchanged.
+
+        A destroy plan needs an earlier protected apply of this exact revision.
+        """
+        if mode == "apply":
+            return
+        if mode != "destroy":
+            raise ValueError("plan mode must be apply or destroy")
+        applied = self.db.scalar(
+            select(GeneratedPlanApplyRun.id).where(
+                GeneratedPlanApplyRun.organization_id == principal.organization_id,
+                GeneratedPlanApplyRun.revision_id == revision_id,
+                GeneratedPlanApplyRun.state.like("APPLIED_%"),
+            ).limit(1)
+        )
+        if applied is None:
+            raise ValueError("a destroy plan needs an earlier completed apply of this revision")
+        request_document["plan_mode"] = "destroy"
 
     def _generated_plan_run_for_idempotency_key(
         self, organization_id: str, idempotency_key_sha256: str
