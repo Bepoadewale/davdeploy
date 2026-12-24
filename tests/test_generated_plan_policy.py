@@ -9623,3 +9623,29 @@ def test_isolated_aurora_network_rejects_unknown_security_rules():
     findings = []
     _check_vpc_topology(document, resources, findings, REGION)
     assert "isolated_aurora_network_invalid" in {finding.code for finding in findings}
+
+
+def test_refreshed_sqs_mapping_may_record_the_referenced_function_arn():
+    document, proposal_value = sqs_lambda_consumer_case()
+    resources = document["planned_values"]["root_module"]["resources"]
+    function_name = next(item for item in resources if item["type"] == "aws_lambda_function")["values"]["function_name"]
+
+    def mapping_function(value):
+        for item in resources:
+            if item["type"] == "aws_lambda_event_source_mapping":
+                item["values"]["function_name"] = value
+        for change in document["resource_changes"]:
+            if change["type"] == "aws_lambda_event_source_mapping":
+                change["change"]["after"]["function_name"] = value
+        return codes(evaluate(document, proposal_value))
+
+    # A refresh of an existing mapping records the function's exact ARN.
+    assert "sqs_lambda_function_reference_mismatch" not in mapping_function(
+        f"arn:aws:lambda:{REGION}:{ACCOUNT}:function:{function_name}"
+    )
+    for other in (
+        f"arn:aws:lambda:{REGION}:{ACCOUNT}:function:{function_name}-other",
+        f"arn:aws:lambda:{REGION}:000000000000:function:{function_name}",
+        f"{function_name}-other",
+    ):
+        assert "sqs_lambda_function_reference_mismatch" in mapping_function(other)
