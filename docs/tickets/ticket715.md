@@ -65,8 +65,8 @@ the saved refresh token; no CLI authentication-flow change is needed.
 
 The app client remains public, token revocation remains enabled, MFA is
 unchanged, and access and ID tokens remain short-lived at 15 minutes. The 30-day
-refresh window is the maximum lifetime of a saved CLI session before another
-interactive sign-in is required. Existing sessions may need one fresh sign-in
+refresh window is fixed from sign-in and is not extended when the CLI refreshes
+the short-lived identity token. Existing sessions may need one fresh sign-in
 after deployment to receive a refresh token issued with the new validity.
 
 ## Follow-up work
