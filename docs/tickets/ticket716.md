@@ -25,12 +25,12 @@ Add IP, method, path and user agent to the existing access log, preserving statu
 
 - [x] Add the four supported context fields to the existing log format.
 - [x] Keep 30-day retention, status fields, alarms and notification actions unchanged in the proposed configuration.
-- [ ] Run focused validation and required CI, and record results.
+- [x] Run focused validation and required CI, and record results.
 - [ ] After deployment, send a controlled unauthorized request whose user agent contains a quote; verify the resulting log is valid JSON and matches the 401 filter. Revert the logging change if either check fails.
 
 ## Acceptance status
 
-The configuration and focused validation are complete. CI and production verification remain pending.
+The configuration, focused validation and required CI passed. Production verification remains pending.
 
 ## Tests / validation performed
 
@@ -39,6 +39,7 @@ The configuration and focused validation are complete. CI and production verific
 - `GITHUB_EVENT_NAME=pull_request GITHUB_PR_NUMBER=716 PR_AUTHOR=Bepoadewale python3 scripts/check_doc_conventions.py`: passed.
 - `git diff --check`: passed.
 - AWS `logs test-metric-filter` with simulated expanded 401 and 200 events: only the 401 matched. This does not verify real API Gateway interpolation or escaping.
+- GitHub Actions run 51520389500: all eight checks passed, including the policy, Terraform security and integration checks.
 
 ## Evidence files produced
 
