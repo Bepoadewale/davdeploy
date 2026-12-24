@@ -716,6 +716,8 @@ class AwsPriceListCatalog:
                 ("regionCode", region),
             ],
             "Requests",
+            # The group also holds S3 annotation request SKUs.
+            usage_type=f"Requests-Tier{tier}",
         )
 
     def sqs_request_rate(self, region: str, *, fifo: bool) -> CatalogRate:
@@ -1244,6 +1246,7 @@ class AwsPriceListCatalog:
         rate_key: str,
         attributes: list[tuple[str, str]],
         expected_unit: str,
+        usage_type: str | None = None,
     ) -> CatalogRate:
         if not isinstance(region, str) or not re.fullmatch(r"[a-z]{2}(?:-[a-z0-9]+)+-\d", region):
             raise PlanPricingError("plan region is invalid")
@@ -1268,6 +1271,10 @@ class AwsPriceListCatalog:
         if response.get("NextToken"):
             raise PlanPricingError("AWS regional price results are truncated")
         raw_products = response.get("PriceList")
+        if usage_type is not None and isinstance(raw_products, list):
+            raw_products = [
+                item for item in raw_products if _product_usage_type_matches(item, usage_type)
+            ]
         if not isinstance(raw_products, list) or len(raw_products) != 1:
             raise PlanPricingError("AWS regional price match is missing or ambiguous")
         rate = _parse_regional_product(
@@ -1276,6 +1283,18 @@ class AwsPriceListCatalog:
         with self._cache_lock:
             self._cache[cache_key] = (now + self.cache_ttl_seconds, rate)
         return rate
+
+
+def _product_usage_type_matches(raw_product: Any, usage_type: str) -> bool:
+    """Exact usage type, allowing only AWS's regional prefix (e.g. ``USW2-``)."""
+    try:
+        product = json.loads(raw_product) if isinstance(raw_product, str) else raw_product
+        actual = product["product"]["attributes"]["usagetype"]
+    except (ValueError, TypeError, KeyError):
+        return False
+    return isinstance(actual, str) and re.fullmatch(
+        rf"(?:[A-Z]{{2,4}}[0-9]?-)?{re.escape(usage_type)}", actual
+    ) is not None
 
 
 # These resources have no direct hourly, request, storage, or transfer charge.
@@ -1306,11 +1325,84 @@ ZERO_DIRECT_CHARGE_RESOURCE_TYPES = frozenset(
         "aws_key_pair",
         "aws_apigatewayv2_route",
         "aws_apigatewayv2_deployment",
+        "aws_lambda_permission",
+        "aws_s3_bucket_ownership_controls",
+        "aws_s3_bucket_policy",
+        "aws_s3_bucket_public_access_block",
+        "aws_s3_bucket_versioning",
         "aws_batch_compute_environment",
         "aws_batch_job_queue",
         "aws_batch_job_definition",
     }
 )
+
+
+def _conditional_zero_charge_error(
+    resource_type: str, values: Any, address: str, document: dict[str, Any] | None
+) -> tuple[str, str] | None:
+    """Zero direct charge only in the configuration that has none.
+
+    SSE-S3 has no request charge (KMS does), and an SQS event-source mapping
+    without provisioned pollers has none (its SQS requests and Lambda
+    invocations are priced with those services).
+    """
+    if not isinstance(values, dict):
+        return "resource_pricing_unavailable", "This resource has no verified price and usage calculation yet."
+    if resource_type == "aws_s3_bucket_server_side_encryption_configuration":
+        rules = values.get("rule")
+        defaults = [
+            item for rule in rules if isinstance(rule, dict)
+            for item in (rule.get("apply_server_side_encryption_by_default") or [])
+        ] if isinstance(rules, list) else []
+        if not defaults or any(
+            not isinstance(item, dict) or item.get("sse_algorithm") != "AES256" for item in defaults
+        ):
+            return "s3_encryption_pricing_unavailable", "Only SSE-S3 (AES256) bucket encryption has a verified price."
+        return None
+    source = values.get("event_source_arn")
+    source_is_sqs = (
+        source.startswith("arn:aws:sqs:")
+        if isinstance(source, str)
+        else _references_one_planned_sqs_queue_arn(document, address)
+    )
+    if not source_is_sqs or values.get("provisioned_poller_config") not in (None, []):
+        return (
+            "event_source_mapping_pricing_unavailable",
+            "Only on-demand SQS event-source mappings have a verified price.",
+        )
+    return None
+
+
+def _references_one_planned_sqs_queue_arn(document: dict[str, Any] | None, address: str) -> bool:
+    """An unknown source ARN is SQS only when configured as exactly one queue's ARN."""
+    if not isinstance(document, dict):
+        return False
+    references = set(_configured_attribute_references(document, address, "event_source_arn"))
+    queues = {item.rsplit(".", 1)[0] for item in references if item.endswith(".arn")}
+    if len(queues) != 1:
+        return False
+    queue = next(iter(queues))
+    return queue.startswith("aws_sqs_queue.") and references == {queue, f"{queue}.arn"}
+
+
+_CONDITIONAL_ZERO_CHARGE_RESOURCE_TYPES = frozenset(
+    {"aws_s3_bucket_server_side_encryption_configuration", "aws_lambda_event_source_mapping"}
+)
+
+
+def _handled_as_zero_charge(
+    resource_type: str, values: Any, address: str, document: dict[str, Any] | None,
+    findings: list[PlanPricingFinding],
+) -> bool:
+    """True when the resource has no direct charge, or a finding explains why it is unpriced."""
+    if resource_type in ZERO_DIRECT_CHARGE_RESOURCE_TYPES:
+        return True
+    if resource_type not in _CONDITIONAL_ZERO_CHARGE_RESOURCE_TYPES:
+        return False
+    zero_error = _conditional_zero_charge_error(resource_type, values, address, document)
+    if zero_error:
+        findings.append(PlanPricingFinding(zero_error[0], address, zero_error[1]))
+    return True
 
 
 def evaluate_generated_plan_pricing(
@@ -1525,6 +1617,7 @@ def evaluate_generated_plan_pricing(
         changes=changes,
         region=region,
         resources=resources,
+        document=document,
     )
 
     ecs_express_shape_valid = False
@@ -1623,6 +1716,7 @@ def evaluate_generated_plan_pricing(
         dynamodb_document=dynamodb_document,
         dynamodb_tables=groups.dynamodb_tables,
         region=region,
+        document=document,
     )
 
     vpc_usage_document = trusted_context.vpc_usage_assumptions
@@ -1736,6 +1830,7 @@ def _group_priced_resources(
     changes: dict[str, dict[str, Any]],
     region: str,
     resources: tuple[dict[str, Any], ...],
+    document: dict[str, Any] | None = None,
 ) -> None:
     """Sort planned resources into the families priced below; price EBS volumes directly."""
     s3_buckets = groups.s3_buckets
@@ -1789,7 +1884,7 @@ def _group_priced_resources(
         if resource_type == "aws_subnet":
             planned_subnets.append(resource)
             continue
-        if resource_type in ZERO_DIRECT_CHARGE_RESOURCE_TYPES:
+        if _handled_as_zero_charge(resource_type, values, address, document, findings):
             continue
         if resource_type == "aws_s3_bucket":
             s3_buckets.append(resource)
@@ -3493,6 +3588,7 @@ def _price_dynamodb_tables(
     dynamodb_document: dict[str, Any] | None,
     dynamodb_tables: list[dict[str, Any]],
     region: str,
+    document: dict[str, Any] | None = None,
 ) -> None:
     lines = run.lines
     findings = run.findings
@@ -3537,7 +3633,8 @@ def _price_dynamodb_tables(
                             for address, item in tables_by_address.items()
                             if (
                                 error := _validate_dynamodb_table(
-                                    item["values"], changes.get(address)
+                                    item["values"], changes.get(address),
+                                    _computed_dynamodb_paths(document, address, item["values"]),
                                 )
                             )
                             is not None
@@ -5394,8 +5491,56 @@ def _dynamodb_pitr_enabled(values: dict[str, Any]) -> bool | None:
     return enabled if isinstance(enabled, bool) else None
 
 
+def _root_configured_expressions(document: dict[str, Any] | None, address: str) -> dict[str, Any] | None:
+    configuration = document.get("configuration") if isinstance(document, dict) else None
+    root = configuration.get("root_module") if isinstance(configuration, dict) else None
+    resources = root.get("resources") if isinstance(root, dict) else None
+    if not isinstance(resources, list):
+        return None
+    for item in resources:
+        if isinstance(item, dict) and item.get("address") == address:
+            expressions = item.get("expressions")
+            return expressions if isinstance(expressions, dict) else None
+    return None
+
+
+def _true_unknown_paths(tree: Any, prefix: tuple[str | int, ...] = ()) -> list[tuple[str | int, ...]]:
+    if tree is True:
+        return [prefix]
+    if isinstance(tree, dict):
+        return [path for key, value in tree.items() for path in _true_unknown_paths(value, (*prefix, key))]
+    if isinstance(tree, list):
+        return [path for index, value in enumerate(tree) for path in _true_unknown_paths(value, (*prefix, index))]
+    return []
+
+
+def _computed_dynamodb_paths(
+    document: dict[str, Any] | None, address: str, values: dict[str, Any]
+) -> frozenset[tuple[str | int, ...]]:
+    """Provider-computed values that cannot change the price.
+
+    With encryption enabled and no configured key, AWS assigns its managed
+    ``aws/dynamodb`` key ARN; with streams known disabled, the view type is
+    computed empty. A configured key or stream setting is never excused.
+    """
+    expressions = _root_configured_expressions(document, address)
+    if expressions is None:
+        return frozenset()
+    computed: set[tuple[str | int, ...]] = set()
+    encryption = expressions.get("server_side_encryption")
+    if (
+        isinstance(encryption, list) and len(encryption) == 1
+        and isinstance(encryption[0], dict) and "kms_key_arn" not in encryption[0]
+    ):
+        computed.add(("server_side_encryption", 0, "kms_key_arn"))
+    if values.get("stream_enabled") is False and "stream_view_type" not in expressions:
+        computed.add(("stream_view_type",))
+    return frozenset(computed)
+
+
 def _validate_dynamodb_table(
-    values: dict[str, Any], change: dict[str, Any] | None
+    values: dict[str, Any], change: dict[str, Any] | None,
+    computed_paths: frozenset[tuple[str | int, ...]] = frozenset(),
 ) -> tuple[str, str] | None:
     if change is None or not isinstance(change.get("change"), dict):
         return "dynamodb_plan_change_metadata_missing", "The DynamoDB plan lacks table-level cost metadata."
@@ -5417,13 +5562,21 @@ def _validate_dynamodb_table(
         not isinstance(after, dict)
         or not isinstance(unknown, dict)
         or not _valid_unknown_tree(unknown)
-        or any(key not in values or key not in after or values[key] != after[key] for key in required)
-        or any(_path_contains_unknown(unknown, (key,)) for key in required)
+        or any(
+            (key not in values or key not in after or values[key] != after[key])
+            and (key,) not in computed_paths
+            for key in required
+        )
+        or any(
+            path[0] in required and path not in computed_paths
+            for path in _true_unknown_paths(unknown)
+        )
     ):
         return "dynamodb_configuration_unknown", "The DynamoDB plan lacks known final cost-driving settings."
     if values.get("billing_mode") != "PAY_PER_REQUEST":
         return "dynamodb_capacity_mode_unpriced", "Only DynamoDB on-demand capacity tables are priced."
-    if values.get("table_class") != "STANDARD":
+    # A known null is AWS's default class; provider 5.x plans "STANDARD" as null.
+    if values.get("table_class") not in ("STANDARD", None):
         return "dynamodb_table_class_unpriced", "Only DynamoDB Standard tables are priced."
     for key, code, message in (
         (
