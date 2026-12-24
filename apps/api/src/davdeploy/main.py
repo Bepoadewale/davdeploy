@@ -1528,6 +1528,20 @@ def get_generated_plan_run(
         translate(error)
 
 
+@app.post("/api/v1/generated-plan-apply-runs/{apply_run_id}/retry-dispatch", status_code=202)
+def retry_generated_plan_apply_dispatch(
+    apply_run_id: str,
+    principal: Principal = Depends(verify_token),
+    service: ProductService = Depends(product_service),
+):
+    """Re-queue an exact-plan apply whose dispatch recorded no CodeBuild build."""
+    REQUESTS.labels("generated_plan_apply_runs.retry_dispatch").inc()
+    try:
+        return service.retry_generated_plan_apply_dispatch(principal, apply_run_id)
+    except (PermissionError, ValueError, KeyError) as error:
+        translate(error)
+
+
 @app.get("/api/v1/generated-plan-apply-runs/{apply_run_id}")
 def get_generated_plan_apply_run(
     apply_run_id: str,
