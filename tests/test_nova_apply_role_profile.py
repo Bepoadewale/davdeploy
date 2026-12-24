@@ -126,7 +126,7 @@ def test_apply_role_profile_accepts_exact_trust_tags_and_fixed_permission_ceilin
 
     assert profile.account_id == ACCOUNT
     assert profile.role_arn == ROLE_ARN
-    assert profile.version == "nova-apply-role-profile.v5"
+    assert profile.version == "nova-apply-role-profile.v6"
     assert len(profile.sha256) == 64
     assert profile.simulated_action_resource_pairs == 7  # DynamoDB create reads PITR and TTL
     assert EXTERNAL_ID not in profile.sha256
@@ -298,12 +298,20 @@ def test_blueprint_prefix_scope_simulates_concrete_ceiling_actions_with_conditio
     ]
     # The managed-key calls are probed on an in-region key (the regional deny
     # would refuse them on "*"), with DynamoDB as the calling service.
-    (key,) = [arn for arn in by_resource if arn.startswith("arn:aws:kms:")]
-    assert re.fullmatch(rf"arn:aws:kms:[a-z0-9-]+:{ACCOUNT}:key/[0-9a-f-]{{36}}", key)
-    assert by_resource[key]["ActionNames"] == ["kms:CreateGrant", "kms:DescribeKey"]
-    (via,) = by_resource[key]["ContextEntries"]
+    keys = sorted(arn for arn in by_resource if arn.startswith("arn:aws:kms:"))
+    assert len(keys) == 2
+    assert all(re.fullmatch(rf"arn:aws:kms:[a-z0-9-]+:{ACCOUNT}:key/[0-9a-f-]{{36}}", key) for key in keys)
+    via_key, direct_key = keys
+    assert by_resource[via_key]["ActionNames"] == ["kms:CreateGrant", "kms:DescribeKey"]
+    (via,) = by_resource[via_key]["ContextEntries"]
     assert via["ContextKeyName"] == "kms:ViaService"
     assert re.fullmatch(r"dynamodb\.[a-z0-9-]+\.amazonaws\.com", via["ContextKeyValues"][0])
+    # The provider reads the managed key directly: no calling service, alias-bound.
+    assert by_resource[direct_key]["ActionNames"] == ["kms:DescribeKey"]
+    assert by_resource[direct_key]["ContextEntries"] == [{
+        "ContextKeyName": "kms:ResourceAliases", "ContextKeyValues": ["alias/aws/dynamodb"],
+        "ContextKeyType": "stringList",
+    }]
     stages = next(arn for arn in by_resource if arn.endswith("/stages"))
     assert by_resource[stages]["ActionNames"] == ["apigateway:TagResource", "apigateway:UntagResource"]
     slr = f"arn:aws:iam::{ACCOUNT}:role/aws-service-role/ops.apigateway.amazonaws.com/AWSServiceRoleForAPIGateway"
