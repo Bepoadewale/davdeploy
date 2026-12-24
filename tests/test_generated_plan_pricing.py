@@ -738,7 +738,7 @@ class FakeS3PriceList:
             }
         elif service == "AmazonS3" and family == "API Request":
             tier = 1 if filters["group"] == "S3-API-Tier1" else 2
-            attributes = {"regionCode": REGION, "group": f"S3-API-Tier{tier}"}
+            attributes = {"regionCode": REGION, "group": f"S3-API-Tier{tier}", "usagetype": f"Requests-Tier{tier}"}
             sku, unit, price = (
                 f"s3-request-{tier}", "Requests", "0.000005" if tier == 1 else "0.0000004"
             )
@@ -766,6 +766,12 @@ class FakeS3PriceList:
                 "priceDimensions": dimensions,
             }}},
         }
+        if service == "AmazonS3" and family == "API Request":
+            # Live Price List also returns S3 annotation request SKUs in the same group.
+            decoy = json.loads(json.dumps(product))
+            decoy["product"]["attributes"]["usagetype"] = f"Requests-Annotation-Tier{tier}"
+            decoy["product"]["sku"] = decoy["terms"]["OnDemand"]["offer"]["sku"] = f"{sku}-annotation"
+            return {"PriceList": [json.dumps(decoy), json.dumps(product)]}
         return {"PriceList": [json.dumps(product)]}
 
 

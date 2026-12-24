@@ -129,7 +129,7 @@ def _data_resources(context: BlueprintContext, name: str, bucket: str, timeout: 
         "Condition": {"Bool": {"aws:SecureTransport": "false", "aws:PrincipalIsAWSService": "false"}},
     }]}, sort_keys=True, separators=(",", ":"))
     return [
-        _resource("uploads", "aws_s3_bucket", {"bucket": bucket, "force_destroy": False}, outputs=[_output("id", "resource_name")]),
+        _resource("uploads", "aws_s3_bucket", {"bucket": bucket, "force_destroy": False, "object_lock_enabled": False}, outputs=[_output("id", "resource_name")]),
         _resource("uploads-owner", "aws_s3_bucket_ownership_controls", {
             "bucket": _ref("uploads", "id", "resource_name"),
             "rule": [{"object_ownership": "BucketOwnerEnforced"}],
@@ -156,6 +156,8 @@ def _data_resources(context: BlueprintContext, name: str, bucket: str, timeout: 
             "point_in_time_recovery": [{"enabled": True, "recovery_period_in_days": 35}],
             "server_side_encryption": [{"enabled": True}],
             "deletion_protection_enabled": True,
+            "stream_enabled": False,
+            "table_class": "STANDARD",
         })]),
         _resource("dead-letter", "aws_sqs_queue", {
             "name": f"{name}-queue-dlq", "sqs_managed_sse_enabled": True,
