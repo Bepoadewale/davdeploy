@@ -1,0 +1,239 @@
+{
+  "contract_version": 1,
+  "shape": "dynamodb-http-api",
+  "source": "CloudTrail 2026-12-24T22:41:00Z..2026-12-24T22:43:30Z; CloudTrail davdeploy-nova-apply-6dfbcb9a-7efe-43ea-94ca-8b621d5e1506 2026-12-24T21:21:00Z..2026-12-24T21:23:30Z",
+  "calls": [
+    {
+      "action": "apigateway:GET",
+      "via": "caller"
+    },
+    {
+      "action": "apigateway:POST",
+      "via": "caller"
+    },
+    {
+      "action": "dynamodb:CreateTable",
+      "via": "caller"
+    },
+    {
+      "action": "dynamodb:DescribeContinuousBackups",
+      "via": "caller"
+    },
+    {
+      "action": "dynamodb:DescribeTable",
+      "via": "caller"
+    },
+    {
+      "action": "dynamodb:DescribeTimeToLive",
+      "via": "caller"
+    },
+    {
+      "action": "dynamodb:ListTagsOfResource",
+      "via": "caller"
+    },
+    {
+      "action": "dynamodb:UpdateContinuousBackups",
+      "via": "caller"
+    },
+    {
+      "action": "iam:CreateRole",
+      "via": "caller"
+    },
+    {
+      "action": "iam:CreateServiceLinkedRole",
+      "via": "apigateway.amazonaws.com"
+    },
+    {
+      "action": "iam:GetRole",
+      "via": "caller"
+    },
+    {
+      "action": "iam:GetRolePolicy",
+      "via": "caller"
+    },
+    {
+      "action": "iam:ListAttachedRolePolicies",
+      "via": "caller"
+    },
+    {
+      "action": "iam:ListRolePolicies",
+      "via": "caller"
+    },
+    {
+      "action": "iam:PutRolePolicy",
+      "via": "caller"
+    },
+    {
+      "action": "kms:CreateGrant",
+      "via": "dynamodb.amazonaws.com"
+    },
+    {
+      "action": "kms:Decrypt",
+      "via": "lambda.amazonaws.com"
+    },
+    {
+      "action": "kms:DescribeKey",
+      "via": "caller"
+    },
+    {
+      "action": "kms:DescribeKey",
+      "via": "dynamodb.amazonaws.com"
+    },
+    {
+      "action": "kms:DescribeKey",
+      "via": "lambda.amazonaws.com"
+    },
+    {
+      "action": "kms:Encrypt",
+      "via": "lambda.amazonaws.com"
+    },
+    {
+      "action": "lambda:AddPermission",
+      "via": "caller"
+    },
+    {
+      "action": "lambda:CreateEventSourceMapping",
+      "via": "caller"
+    },
+    {
+      "action": "lambda:CreateFunction",
+      "via": "caller"
+    },
+    {
+      "action": "lambda:GetEventSourceMapping",
+      "via": "caller"
+    },
+    {
+      "action": "lambda:GetFunction",
+      "via": "caller"
+    },
+    {
+      "action": "lambda:GetFunctionCodeSigningConfig",
+      "via": "caller"
+    },
+    {
+      "action": "lambda:GetPolicy",
+      "via": "caller"
+    },
+    {
+      "action": "lambda:ListTags",
+      "via": "caller"
+    },
+    {
+      "action": "lambda:ListVersionsByFunction",
+      "via": "caller"
+    },
+    {
+      "action": "logs:CreateLogGroup",
+      "via": "caller"
+    },
+    {
+      "action": "logs:DescribeLogGroups",
+      "via": "caller"
+    },
+    {
+      "action": "logs:ListTagsForResource",
+      "via": "caller"
+    },
+    {
+      "action": "logs:PutRetentionPolicy",
+      "via": "caller"
+    },
+    {
+      "action": "s3:CreateBucket",
+      "via": "caller"
+    },
+    {
+      "action": "s3:GetAccelerateConfiguration",
+      "via": "caller"
+    },
+    {
+      "action": "s3:GetBucketAcl",
+      "via": "caller"
+    },
+    {
+      "action": "s3:GetBucketCors",
+      "via": "caller"
+    },
+    {
+      "action": "s3:GetBucketLogging",
+      "via": "caller"
+    },
+    {
+      "action": "s3:GetBucketObjectLockConfiguration",
+      "via": "caller"
+    },
+    {
+      "action": "s3:GetBucketOwnershipControls",
+      "via": "caller"
+    },
+    {
+      "action": "s3:GetBucketPolicy",
+      "via": "caller"
+    },
+    {
+      "action": "s3:GetBucketPublicAccessBlock",
+      "via": "caller"
+    },
+    {
+      "action": "s3:GetBucketRequestPayment",
+      "via": "caller"
+    },
+    {
+      "action": "s3:GetBucketTagging",
+      "via": "caller"
+    },
+    {
+      "action": "s3:GetBucketVersioning",
+      "via": "caller"
+    },
+    {
+      "action": "s3:GetBucketWebsite",
+      "via": "caller"
+    },
+    {
+      "action": "s3:GetEncryptionConfiguration",
+      "via": "caller"
+    },
+    {
+      "action": "s3:GetLifecycleConfiguration",
+      "via": "caller"
+    },
+    {
+      "action": "s3:GetReplicationConfiguration",
+      "via": "caller"
+    },
+    {
+      "action": "s3:PutBucketOwnershipControls",
+      "via": "caller"
+    },
+    {
+      "action": "s3:PutBucketPolicy",
+      "via": "caller"
+    },
+    {
+      "action": "s3:PutBucketPublicAccessBlock",
+      "via": "caller"
+    },
+    {
+      "action": "s3:PutBucketTagging",
+      "via": "caller"
+    },
+    {
+      "action": "s3:PutBucketVersioning",
+      "via": "caller"
+    },
+    {
+      "action": "s3:PutEncryptionConfiguration",
+      "via": "caller"
+    },
+    {
+      "action": "sqs:CreateQueue",
+      "via": "caller"
+    },
+    {
+      "action": "sts:GetCallerIdentity",
+      "via": "caller"
+    }
+  ]
+}
