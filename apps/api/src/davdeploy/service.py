@@ -115,8 +115,8 @@ from davdeploy.invitation_email import (
 )
 from davdeploy.model_gateway import ModelGatewayUnavailable, NovaGatewayConfig
 from davdeploy.model_generation_report import (
-    TERRAFORM_PROMPT_PREFIX,
     GenerationRun,
+    is_generation_prompt,
     summarize_generation_runs,
 )
 from davdeploy.models import (
@@ -794,7 +794,7 @@ class ProductService:
         ]
 
     def model_generation_report(self, principal: Principal) -> list[dict[str, Any]]:
-        """Nova Terraform generation success rate and cost per prompt version."""
+        """Nova plan generation success rate and cost per prompt version."""
         self.workspace_profile(principal)
         records = self.db.scalars(
             select(UsageRecord).where(
@@ -807,9 +807,7 @@ class ProductService:
         for record in records:
             detail = record.detail or {}
             prompt_version = detail.get("prompt_version")
-            if not isinstance(prompt_version, str) or not prompt_version.startswith(
-                TERRAFORM_PROMPT_PREFIX
-            ):
+            if not is_generation_prompt(prompt_version):
                 continue
             runs.append(
                 GenerationRun(

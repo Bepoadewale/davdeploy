@@ -92,8 +92,10 @@ not the lower global-profile rates. When AWS publishes new prices, update
 
 ## Success rate and cost per prompt version
 
-`GET /api/v1/usage/model-generations` groups the workspace's Terraform
-generation runs by prompt version. For each version it reports runs, successes,
+`GET /api/v1/usage/model-generations` groups the workspace's plan generation
+runs by prompt version. It counts both prompt families: free-form Terraform
+generation (`terraform-nova2-contract-vN`) and bounded blueprint selection
+(`nova-blueprint-selection-vN`), which hosted plans have used since PR #678. For each version it reports runs, successes,
 failures, success rate, mean attempts, tokens and estimated cost. The cost of a
 run covers every attempt in it, and cost per successful plan divides all spend
 for that version, failed runs included, by the number of validated proposals.
@@ -103,9 +105,11 @@ added to the usage record, are flagged `cost_complete: false` or
 
 ## Hosted run corpus
 
-`tests/fixtures/nova_hosted_runs.json` records every hosted Terraform
-generation run whose evidence in `docs/test/` or `docs/tickets/` names the run
-ID, the full prompt version and the failure. `scripts/nova_run_corpus.py`
+`tests/fixtures/nova_hosted_runs.json` records every hosted generation run
+whose evidence in `docs/test/` or `docs/tickets/` names the run ID, one full
+prompt version of either family, and its outcome. A run counts as failed when
+its evidence states a failure, and as succeeded when it says "validated
+proposal" and states no failure. `scripts/nova_run_corpus.py`
 builds it from those files; values the prose does not state unambiguously are
 null. `python scripts/nova_run_corpus.py --report` prints runs, successes, mean
 attempts, tokens and estimated cost per prompt version.

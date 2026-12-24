@@ -1,4 +1,8 @@
-"""Success rate and cost of Nova Terraform generation, per prompt version.
+"""Success rate and cost of Nova plan generation, per prompt version.
+
+Two prompt families count: free-form Terraform generation
+(``terraform-nova2-contract-vN``) and bounded blueprint selection
+(``nova-blueprint-selection-vN``), which replaced it for hosted plans in PR #678.
 
 A generation run is one bounded request that ends in a validated proposal or a
 failure. Its cost covers every attempt in that run, failed attempts included.
@@ -15,6 +19,12 @@ from dataclasses import dataclass
 from typing import Any
 
 TERRAFORM_PROMPT_PREFIX = "terraform-nova2-contract-v"
+BLUEPRINT_PROMPT_PREFIX = "nova-blueprint-selection-v"
+GENERATION_PROMPT_PREFIXES = (TERRAFORM_PROMPT_PREFIX, BLUEPRINT_PROMPT_PREFIX)
+
+
+def is_generation_prompt(prompt_version: object) -> bool:
+    return isinstance(prompt_version, str) and prompt_version.startswith(GENERATION_PROMPT_PREFIXES)
 
 
 @dataclass(frozen=True)
@@ -49,9 +59,13 @@ def run_cost_usd(
     ) / 1_000_000
 
 
-def _version_number(prompt_version: str) -> tuple[int, str]:
-    suffix = prompt_version.removeprefix(TERRAFORM_PROMPT_PREFIX)
-    return (int(suffix), "") if suffix.isdigit() else (-1, prompt_version)
+def _version_number(prompt_version: str) -> tuple[int, int, str]:
+    """Terraform versions first, then blueprint versions, each in numeric order."""
+    for family, prefix in enumerate(GENERATION_PROMPT_PREFIXES):
+        suffix = prompt_version.removeprefix(prefix)
+        if suffix != prompt_version and suffix.isdigit():
+            return (family, int(suffix), "")
+    return (-1, -1, prompt_version)
 
 
 def summarize_generation_runs(
