@@ -191,11 +191,13 @@ from davdeploy.nova_blueprint_selection import (
 from davdeploy.nova_blueprints import BlueprintContext, blueprint_name_suffix
 from davdeploy.nova_plan_access import (
     PLAN_ACCESS_ARGUMENT_FIELDS,
+    PLAN_ROLE_ACCESS_POLICY_VERSION,
     NovaPlanAccessError,
     build_nova_plan_access_policy,
     nova_plan_access_repair_code,
 )
 from davdeploy.nova_plan_dispatch import NovaPlanDispatchError, NovaPlanOnlyDispatcher
+from davdeploy.nova_plan_role_profile import NOVA_PLAN_ROLE_PROFILE_VERSION
 from davdeploy.nova_source_artifact import (
     ArtifactBuildBinding,
     read_bound_source_artifact,
@@ -2382,6 +2384,10 @@ class ProductService:
             # revision from returning a plan reviewed against older permissions.
             "apply_access_policy_version": NOVA_APPLY_ACCESS_POLICY_VERSION,
             "apply_role_profile_version": NOVA_APPLY_ROLE_PROFILE_VERSION,
+            # Likewise for the plan role: a new read scope or profile means the
+            # earlier plan (or its failure) no longer answers this request.
+            "plan_access_policy_version": PLAN_ROLE_ACCESS_POLICY_VERSION,
+            "plan_role_profile_version": NOVA_PLAN_ROLE_PROFILE_VERSION,
         }
         request_sha256 = canonical_json_digest(request_document)
         idempotency_sha256 = hashlib.sha256(idempotency_key.encode("utf-8")).hexdigest()

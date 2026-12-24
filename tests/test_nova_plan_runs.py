@@ -2706,5 +2706,10 @@ def test_plan_request_binds_the_apply_scope_version_so_a_bump_needs_a_fresh_plan
     from davdeploy.nova_apply_access import NOVA_APPLY_ROLE_PROFILE_VERSION
 
     assert stored.request_document["apply_role_profile_version"] == NOVA_APPLY_ROLE_PROFILE_VERSION
+    from davdeploy.nova_plan_access import PLAN_ROLE_ACCESS_POLICY_VERSION
+    from davdeploy.nova_plan_role_profile import NOVA_PLAN_ROLE_PROFILE_VERSION
+
+    assert stored.request_document["plan_access_policy_version"] == PLAN_ROLE_ACCESS_POLICY_VERSION
+    assert stored.request_document["plan_role_profile_version"] == NOVA_PLAN_ROLE_PROFILE_VERSION
     again = service.request_generated_plan_run(founder(), revision.id, revision.content_digest, "scope-version-key-0002")
     assert again["id"] == first["id"]

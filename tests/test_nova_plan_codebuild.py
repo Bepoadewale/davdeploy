@@ -1308,3 +1308,27 @@ def test_plan_runner_accepts_only_the_current_role_profile_version():
         codebuild_runner._validate_input_document(
             with_profile("nova-apply-role-profile.v5"), RUN_ID, PROJECT, build_arn, environment=environment
         )
+
+
+@pytest.mark.parametrize("field", ["plan_access_policy_version", "plan_role_profile_version"])
+def test_plan_runner_refuses_a_request_bound_to_another_plan_permission_version(field):
+    from davdeploy.nova_plan_access import PLAN_ROLE_ACCESS_POLICY_VERSION
+    from davdeploy.nova_plan_role_profile import NOVA_PLAN_ROLE_PROFILE_VERSION
+
+    current = {"plan_access_policy_version": PLAN_ROLE_ACCESS_POLICY_VERSION,
+               "plan_role_profile_version": NOVA_PLAN_ROLE_PROFILE_VERSION}[field]
+    build_arn = build_arn_for()
+    environment = {
+        **build_env(build_arn=build_arn),
+        "DAVDEPLOY_CUSTOMER_EXECUTION_STATE_BUCKET": "customer-execution-state",
+    }
+
+    def bound(version):
+        document = make_lambda_input_document()
+        request = dict(document["request_document"], **{field: version})
+        document.update(request_document=request, request_sha256=canonical_json_digest(request), **{field: version})
+        return document
+
+    codebuild_runner._validate_input_document(bound(current), RUN_ID, PROJECT, build_arn, environment=environment)
+    with pytest.raises(codebuild_runner.NovaPlanBuildError, match="different apply permission scope"):
+        codebuild_runner._validate_input_document(bound("old"), RUN_ID, PROJECT, build_arn, environment=environment)
