@@ -2788,3 +2788,94 @@ def test_customer_image_build_pins_source_and_requires_foundation(monkeypatch):
     assert persisted.evidence["execution_environment"][
         "DAVDEPLOY_CUSTOMER_ECR_REPOSITORY_URL"
     ].endswith("-workload")
+
+
+def test_blueprint_revision_can_build_its_artifact_but_not_run_certification_phases(monkeypatch):
+    """Nova blueprint revisions carry several modules; only the artifact build is allowed."""
+    service, db = make_service()
+    revision, connection = approved_serverless_customer_review(service, db)
+    content = dict(revision.content)
+    serverless = content["architecture"]["modules"][0]
+    content["architecture"] = {
+        **content["architecture"],
+        "modules": [
+            serverless,
+            {**serverless, "identifier": "aws-nosql-data", "display_name": "NoSQL data"},
+            {**serverless, "identifier": "aws-file-storage", "display_name": "File storage"},
+            {**serverless, "identifier": "aws-jobs-events", "display_name": "Jobs and events"},
+        ],
+    }
+    revision.content = content
+    revision.content_digest = plan_hash(content)
+    decision = db.scalar(
+        select(InfrastructurePlanDecisionRecord).where(
+            InfrastructurePlanDecisionRecord.revision_id == revision.id
+        )
+    )
+    assert decision is not None
+    decision.approved_digest = revision.content_digest
+    db.commit()
+    allow_serverless_certification(monkeypatch, founder().organization_id)
+    source_commit = "c" * 40
+
+    class GitHubResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"sha": source_commit}
+
+    monkeypatch.setattr("davdeploy.service.httpx.get", lambda *args, **kwargs: GitHubResponse())
+    request = {
+        "content_digest": revision.content_digest,
+        "terraform_render_id": None,
+        "preflight_id": None,
+        "terraform_plan_review_id": None,
+        "expected_account_id": connection.account_id,
+        "expected_region": "us-east-1",
+        "mode": "AUTHENTICATED_SERVERLESS_CERTIFICATION",
+        "confirmation": None,
+    }
+    artifact = service.create_cloud_execution_run_for_revision(
+        operator(), revision.id, serverless_operation="build-artifact",
+        source_commit=source_commit, **request,
+    )
+    assert artifact["state"] == "READY_FOR_OPERATOR_SERVERLESS_CERTIFICATION"
+    artifact_run = db.get(CloudExecutionRun, artifact["id"])
+    assert artifact_run is not None
+    artifact_run.state = "ARTIFACT_READY"
+    db.commit()
+    with pytest.raises(ValueError, match="exactly one Lambda API module"):
+        service.create_cloud_execution_run_for_revision(
+            operator(), revision.id, serverless_operation="plan",
+            prior_run_id=artifact["id"], **request,
+        )
+
+
+def test_artifact_build_still_requires_a_lambda_api_module(monkeypatch):
+    service, db = make_service()
+    revision, connection = approved_serverless_customer_review(service, db)
+    content = dict(revision.content)
+    content["architecture"] = {
+        **content["architecture"],
+        "modules": [{**content["architecture"]["modules"][0], "identifier": "aws-file-storage"}],
+    }
+    revision.content = content
+    revision.content_digest = plan_hash(content)
+    decision = db.scalar(
+        select(InfrastructurePlanDecisionRecord).where(
+            InfrastructurePlanDecisionRecord.revision_id == revision.id
+        )
+    )
+    assert decision is not None
+    decision.approved_digest = revision.content_digest
+    db.commit()
+    allow_serverless_certification(monkeypatch, founder().organization_id)
+    with pytest.raises(ValueError, match="requires a Lambda API module"):
+        service.create_cloud_execution_run_for_revision(
+            operator(), revision.id, content_digest=revision.content_digest,
+            terraform_render_id=None, preflight_id=None, terraform_plan_review_id=None,
+            expected_account_id=connection.account_id, expected_region="us-east-1",
+            mode="AUTHENTICATED_SERVERLESS_CERTIFICATION", confirmation=None,
+            serverless_operation="build-artifact", source_commit="d" * 40,
+        )
