@@ -199,6 +199,8 @@ def _is_terraform_state_backend_request(request: Request) -> bool:
     return request.headers.get("authorization", "")[:6].lower() == "basic "
 
 
+_NOVA_APPLY_RUNNER_PATHS = frozenset({"/api/v1/nova-apply/input", "/api/v1/nova-apply/credentials"})
+
 @app.middleware("http")
 async def apply_api_guardrails(request: Request, call_next):
     """Apply bounded abuse protection, contract metadata and security headers."""
@@ -228,9 +230,18 @@ async def apply_api_guardrails(request: Request, call_next):
             os.getenv("DAVDEPLOY_NOVA_PLAN_ONLY_ROLE_ARN"),
         )
     )
+    # The apply runner's input and credential routes are IAM-authorized in API
+    # Gateway, which overwrites x-davdeploy-bootstrap-principal on them.
+    is_nova_apply_runner_request = (
+        request.method == "POST"
+        and request.url.path in _NOVA_APPLY_RUNNER_PATHS
+        and apply_runner_enabled
+        and trusted_codebuild_role_matches(bootstrap_principal, apply_role)
+    )
     if not (
         is_terraform_state_bootstrap
         or is_nova_plan_credential_bootstrap
+        or is_nova_apply_runner_request
         or _is_terraform_state_backend_request(request)
     ) and not edge_origin_is_authorized(request.headers.get("x-davdeploy-edge")):
         return JSONResponse(
