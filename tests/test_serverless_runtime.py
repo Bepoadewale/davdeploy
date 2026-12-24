@@ -540,6 +540,24 @@ def test_serverless_stack_manages_logs_and_actionable_alarms():
         assert f'resource "aws_cloudwatch_metric_alarm" "{alarm}"' in terraform
 
 
+def test_api_access_log_context_excludes_credentials_and_preserves_alarm_status():
+    terraform = (ROOT / "infrastructure/terraform/serverless-control-plane/main.tf").read_text()
+    log_settings = terraform.split("  access_log_settings {", 1)[1].split("\n  }", 1)[0]
+    values = dict(re.findall(r'(\w+)\s*=\s*"(\$context\.[^"]+)"', log_settings))
+    assert values == {
+        "requestId": "$context.requestId",
+        "routeKey": "$context.routeKey",
+        "status": "$context.status",
+        "integrationError": "$context.integrationErrorMessage",
+        "sourceIp": "$context.identity.sourceIp",
+        "httpMethod": "$context.httpMethod",
+        "path": "$context.path",
+        "userAgent": "$context.identity.userAgent",
+    }
+    for status in (401, 403, 429):
+        assert f'pattern        = "{{ $.status = {status} }}"' in terraform
+
+
 def test_serverless_stack_limits_sensitive_routes_before_application_work():
     terraform = (ROOT / "infrastructure/terraform/serverless-control-plane/main.tf").read_text()
     for route in (
