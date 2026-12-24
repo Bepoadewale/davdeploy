@@ -37,6 +37,23 @@ server-side membership, tenant, operation, plan digest, policy result, approval
 and scope. The browser never receives AWS credentials, GitHub App secrets,
 Terraform state, model-provider secrets or execution-runner authority.
 
+## Machine routes that bypass the edge
+
+Browsers and the CLI use `https://api.davdeploy.tech` (the Cloudflare edge Worker).
+Hosted runners call the API Gateway origin directly on these routes only:
+
+- `POST /api/v1/terraform-state/credentials` and `POST /api/v1/nova-plan/credentials`,
+  admitted for the exact trusted CodeBuild role.
+- Terraform's HTTP backend on `/api/v1/terraform-state/<uuid>` (`GET`, `POST`),
+  `/lock` (`POST`) and `/unlock` (`DELETE`), admitted only with Basic credentials
+  while remote state is enabled. The handlers verify the short-lived, per-state
+  credentials, and the application rate limiter still applies.
+
+Measured 2026-12-24: Cloudflare's bot protection answers Terraform's Go client
+from AWS addresses with a 403 challenge before the origin, which Terraform reports
+as "HTTP remote state endpoint invalid auth". So `NOVA_TERRAFORM_STATE_API_URL`
+is the API Gateway endpoint, not the edge domain.
+
 ## Deployment order
 
 1. Keep `https://davdeploy.tech` as the canonical Cloudflare Pages origin.

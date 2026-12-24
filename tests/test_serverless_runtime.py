@@ -613,3 +613,35 @@ def test_serverless_stack_allows_only_preflight_without_jwt():
     assert terraform.count("authorizer_id      = aws_apigatewayv2_authorizer.cognito.id") == 2
     assert 'resource "aws_apigatewayv2_route" "authenticated"' in terraform
     assert 'resource "aws_apigatewayv2_route" "sensitive"' in terraform
+
+
+def test_edge_guard_admits_only_authenticated_terraform_state_backend_requests(monkeypatch):
+    """Cloudflare challenges Terraform's Go client from AWS, so runners reach state directly."""
+    edge_origin.configured_origin_token.cache_clear()
+    monkeypatch.setenv("DAVDEPLOY_EDGE_ORIGIN_TOKEN_SSM_PARAMETER", "/davdeploy/edge")
+    monkeypatch.setenv("DAVDEPLOY_TERRAFORM_STATE_ENABLED", "true")
+
+    class Ssm:
+        def get_parameter(self, **kwargs):
+            return {"Parameter": {"Value": "edge-secret"}}
+
+    monkeypatch.setattr(edge_origin.boto3, "client", lambda service: Ssm())
+    client = TestClient(main.app)
+    state = "/api/v1/terraform-state/00000000-0000-4000-8000-000000000000"
+    basic = {"authorization": "Basic dXNlcjpwYXNz"}
+
+    def edge_blocked(response):
+        return response.status_code == 403 and "edge endpoint" in response.json().get("detail", "")
+
+    assert not edge_blocked(client.get(state, headers=basic))
+    assert not edge_blocked(client.post(f"{state}/lock", headers=basic, json={}))
+    assert not edge_blocked(client.delete(f"{state}/unlock", headers=basic))
+    assert edge_blocked(client.get(state))
+    assert edge_blocked(client.get(state, headers={"authorization": "Bearer token"}))
+    assert edge_blocked(client.delete(state, headers=basic))
+    assert edge_blocked(client.get(f"{state}/lock", headers=basic))
+    assert edge_blocked(client.get("/api/v1/terraform-state/not-a-uuid", headers=basic))
+    assert edge_blocked(client.get("/api/v1/me", headers=basic))
+    monkeypatch.setenv("DAVDEPLOY_TERRAFORM_STATE_ENABLED", "false")
+    assert edge_blocked(client.get(state, headers=basic))
+    edge_origin.configured_origin_token.cache_clear()

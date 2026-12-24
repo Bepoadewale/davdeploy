@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit
@@ -174,6 +175,30 @@ configure_frontend_cors(
 )
 
 
+_TERRAFORM_STATE_BACKEND_PATH = re.compile(
+    r"/api/v1/terraform-state/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+    r"(?P<action>/lock|/unlock)?"
+)
+_TERRAFORM_STATE_BACKEND_METHODS = {None: {"GET", "POST"}, "/lock": {"POST"}, "/unlock": {"DELETE"}}
+
+
+def _is_terraform_state_backend_request(request: Request) -> bool:
+    """Terraform's HTTP backend may reach the state routes without the edge.
+
+    Cloudflare's bot protection challenges Terraform's Go client from AWS
+    addresses (403 before the origin), so hosted runners use the API Gateway
+    origin directly. Only the exact state routes and methods, carrying Basic
+    credentials, skip the edge header; the handlers still verify the
+    short-lived, per-state credentials and the rate limiter still applies.
+    """
+    if os.getenv("DAVDEPLOY_TERRAFORM_STATE_ENABLED", "false").lower() != "true":
+        return False
+    match = _TERRAFORM_STATE_BACKEND_PATH.fullmatch(request.url.path)
+    if match is None or request.method not in _TERRAFORM_STATE_BACKEND_METHODS[match.group("action")]:
+        return False
+    return request.headers.get("authorization", "")[:6].lower() == "basic "
+
+
 @app.middleware("http")
 async def apply_api_guardrails(request: Request, call_next):
     """Apply bounded abuse protection, contract metadata and security headers."""
@@ -204,7 +229,9 @@ async def apply_api_guardrails(request: Request, call_next):
         )
     )
     if not (
-        is_terraform_state_bootstrap or is_nova_plan_credential_bootstrap
+        is_terraform_state_bootstrap
+        or is_nova_plan_credential_bootstrap
+        or _is_terraform_state_backend_request(request)
     ) and not edge_origin_is_authorized(request.headers.get("x-davdeploy-edge")):
         return JSONResponse(
             status_code=403,
