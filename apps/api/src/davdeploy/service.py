@@ -5082,11 +5082,17 @@ class ProductService:
     def retry_generated_plan_apply_dispatch(
         self, principal: Principal, apply_run_id: str
     ) -> dict[str, Any]:
-        """Re-queue an apply whose dispatch never recorded a CodeBuild build.
+        """Re-queue an apply that provably never ran Terraform against the customer.
 
-        Safe because the worker looks up any build carrying this run's durable
-        ID before it starts one, so a build that did start is adopted, never
-        duplicated. Runs with a recorded build must be reconciled instead.
+        Two cases are safe:
+        - The dispatch recorded no build. The worker looks up any build carrying
+          this run's runner ID before it starts one, so a build that did start
+          is adopted, never duplicated.
+        - The build failed before the credential broker issued customer
+          credentials. The broker commits ``nova_apply_credentials.issued``
+          before returning credentials, so without that record the build could
+          not have changed customer resources. The run gets a fresh runner ID
+          and idempotency token, so the old failed build is not adopted.
         """
         if principal.role != "administrator":
             raise PermissionError("workspace administrator role required for exact-plan apply")
@@ -5100,12 +5106,18 @@ class ProductService:
         if run is None or run.organization_id != principal.organization_id:
             raise KeyError("apply run not found")
         artifact = self.db.get(GeneratedPlanArtifact, run.artifact_id)
-        if (
-            run.state != "RECONCILIATION_REQUIRED"
-            or run.error_code not in _RETRYABLE_APPLY_DISPATCH_ERRORS
-            or run.codebuild_build_id is not None
+        rotate_runner = self._apply_failed_before_customer_credentials(run)
+        if run.state != "RECONCILIATION_REQUIRED" or not (
+            rotate_runner
+            or (
+                run.error_code in _RETRYABLE_APPLY_DISPATCH_ERRORS
+                and run.codebuild_build_id is None
+            )
         ):
-            raise ValueError("only an apply whose dispatch recorded no build can be retried")
+            raise ValueError(
+                "only an apply whose dispatch recorded no build, or whose build failed "
+                "before customer credentials were issued, can be retried"
+            )
         if artifact is None or as_aware_utc(artifact.expires_at) <= datetime.now(UTC):
             raise ValueError("generated plan artifact has expired")
         now = datetime.now(UTC)
@@ -5114,7 +5126,9 @@ class ProductService:
             .where(
                 GeneratedPlanApplyRun.id == run.id,
                 GeneratedPlanApplyRun.state == "RECONCILIATION_REQUIRED",
-                GeneratedPlanApplyRun.codebuild_build_id.is_(None),
+                GeneratedPlanApplyRun.codebuild_build_id == run.codebuild_build_id
+                if run.codebuild_build_id is not None
+                else GeneratedPlanApplyRun.codebuild_build_id.is_(None),
             )
             .values(
                 state="QUEUED",
@@ -5122,6 +5136,7 @@ class ProductService:
                 error_summary=None,
                 finished_at=None,
                 updated_at=now,
+                **(self._fresh_apply_runner_values() if rotate_runner else {}),
             )
             .execution_options(synchronize_session=False)
         )
@@ -5133,12 +5148,42 @@ class ProductService:
             "generated_plan_apply.dispatch_retried",
             "generated_plan_apply_run",
             run.id,
-            {"previous_error_code": run.error_code},
+            {
+                "previous_error_code": run.error_code,
+                "previous_build_id": run.codebuild_build_id,
+                "runner_rotated": rotate_runner,
+            },
         )
         self.db.commit()
         self.db.refresh(run)
         self._wake_generated_plan_apply_run(run)
         return self.generated_plan_apply_run_detail(principal, run.id)
+
+    def _apply_failed_before_customer_credentials(self, run: GeneratedPlanApplyRun) -> bool:
+        if run.error_code != "APPLY_BUILD_FAILED" or run.codebuild_build_id is None:
+            return False
+        issued = self.db.scalar(
+            select(AuditEvent.id).where(
+                AuditEvent.entity_type == "generated_plan_apply_run",
+                AuditEvent.entity_id == run.id,
+                AuditEvent.action == "nova_apply_credentials.issued",
+            )
+        )
+        return issued is None
+
+    @staticmethod
+    def _fresh_apply_runner_values() -> dict[str, Any]:
+        runner_run_id = str(uuid.uuid4())
+        return {
+            "runner_run_id": runner_run_id,
+            "codebuild_idempotency_token": hashlib.sha256(
+                f"davdeploy:nova-exact-plan-apply:{runner_run_id}".encode()
+            ).hexdigest(),
+            "codebuild_build_id": None,
+            "codebuild_build_arn": None,
+            "result_metadata": None,
+            "started_at": None,
+        }
 
     def generated_plan_apply_run_detail(
         self, principal: Principal, apply_run_id: str
