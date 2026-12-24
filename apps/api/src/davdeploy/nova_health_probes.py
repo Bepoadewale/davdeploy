@@ -1,0 +1,228 @@
+"""Gate 5: prove an applied Nova blueprint is healthy through its own API.
+
+The blueprint's HTTP API uses AWS IAM authorization, so every probe is a SigV4
+request signed with the apply session's credentials. Each health assertion maps
+to the blueprint's workload contract:
+
+- ``http_response``: ``GET <path>`` returns the expected status.
+- ``database_roundtrip``: a synthetic record is written, read back, deleted,
+  and is then absent.
+- ``storage_roundtrip``: a synthetic object is written, read back with a
+  matching SHA-256, and deleted.
+- ``event_processing``: a synthetic job is enqueued and reaches ``complete``
+  through the queue-triggered function.
+
+Probe identifiers are derived from the run, so a retried check reuses the same
+idempotency keys. Results carry only safe codes, never response bodies.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import re
+import time
+import urllib.error
+import urllib.request
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from typing import Any
+
+HEALTH_CONTRACT = "davdeploy.nova-blueprint-health.v1"
+_MAX_RESPONSE_BYTES = 65_536
+_INVOKE_URL = re.compile(r"https://[a-z0-9]{10}\.execute-api\.([a-z0-9-]+)\.amazonaws\.com(?:/[A-Za-z0-9_$-]+)?/?")
+
+# send(method, url, headers, body) -> (status, parsed JSON object or None)
+Sender = Callable[[str, str, dict[str, str], bytes | None], tuple[int, dict[str, Any] | None]]
+
+
+class NovaHealthProbeError(RuntimeError):
+    """The applied workload cannot be probed (no endpoint, bad state)."""
+
+
+@dataclass(frozen=True)
+class ProbeResult:
+    kind: str
+    target_resource_id: str
+    passed: bool
+    code: str
+
+    def document(self) -> dict[str, Any]:
+        return {
+            "kind": self.kind,
+            "target_resource_id": self.target_resource_id,
+            "passed": self.passed,
+            "code": self.code,
+        }
+
+
+def blueprint_endpoint(state: dict[str, Any], *, region: str) -> str:
+    """Return the single API stage invoke URL recorded in ``terraform show -json`` state."""
+    module = (state.get("values") or {}).get("root_module") or {}
+    urls = [
+        (resource.get("values") or {}).get("invoke_url")
+        for resource in module.get("resources") or ()
+        if isinstance(resource, dict)
+        and resource.get("mode") == "managed"
+        and resource.get("type") == "aws_apigatewayv2_stage"
+    ]
+    if len(urls) != 1 or not isinstance(urls[0], str):
+        raise NovaHealthProbeError("applied state does not hold exactly one API stage")
+    match = _INVOKE_URL.fullmatch(urls[0])
+    if match is None or match.group(1) != region:
+        raise NovaHealthProbeError("API stage invoke URL is not an execute-api URL in the target region")
+    return urls[0].rstrip("/")
+
+
+def health_document(results: Sequence[ProbeResult]) -> dict[str, Any]:
+    healthy = bool(results) and all(result.passed for result in results)
+    return {
+        "contract": HEALTH_CONTRACT,
+        "status": "HEALTHY" if healthy else "UNHEALTHY",
+        "probes": [result.document() for result in results],
+    }
+
+
+def run_blueprint_health(
+    assertions: Sequence[dict[str, Any]],
+    *,
+    endpoint: str,
+    send: Sender,
+    run_id: str,
+    sleep: Callable[[float], None] = time.sleep,
+    monotonic: Callable[[], float] = time.monotonic,
+) -> list[ProbeResult]:
+    """Run every assertion; one failure never skips the rest."""
+    results: list[ProbeResult] = []
+    for assertion in assertions:
+        kind = str(assertion.get("kind"))
+        target = str(assertion.get("target_resource_id"))
+        probe = _PROBES.get(kind)
+        if probe is None:
+            results.append(ProbeResult(kind, target, False, "UNSUPPORTED_ASSERTION"))
+            continue
+        context = _ProbeContext(endpoint, send, f"davdeploy-health-{run_id}-{target}", sleep, monotonic)
+        try:
+            code = probe(context, assertion)
+        except (OSError, ValueError, TypeError, KeyError):
+            code = "PROBE_TRANSPORT_FAILED"
+        results.append(ProbeResult(kind, target, code == "PASSED", code))
+    return results
+
+
+@dataclass(frozen=True)
+class _ProbeContext:
+    endpoint: str
+    send: Sender
+    key: str
+    sleep: Callable[[float], None]
+    monotonic: Callable[[], float]
+
+    def call(self, method: str, path: str, body: dict[str, Any] | None = None, *, idempotent_write: bool = False):
+        headers = {"accept": "application/json"}
+        data = None
+        if body is not None:
+            data = json.dumps(body, separators=(",", ":")).encode()
+            headers["content-type"] = "application/json"
+        if idempotent_write:
+            headers["Idempotency-Key"] = self.key
+        return self.send(method, f"{self.endpoint}{path}", headers, data)
+
+
+def _http_response(context: _ProbeContext, assertion: dict[str, Any]) -> str:
+    status, _ = context.call(str(assertion.get("method", "GET")), str(assertion.get("path", "/")))
+    return "PASSED" if status == int(assertion.get("expected_status_code", 200)) else f"HTTP_{status}"
+
+
+def _database_roundtrip(context: _ProbeContext, _assertion: dict[str, Any]) -> str:
+    payload = {"davdeploy_health_probe": context.key}
+    status, created = context.call("POST", "/records", payload, idempotent_write=True)
+    record_id = (created or {}).get("id")
+    if status not in (200, 201) or not isinstance(record_id, str) or not re.fullmatch(r"[a-f0-9]{64}", record_id):
+        return f"WRITE_HTTP_{status}"
+    status, read = context.call("GET", f"/records/{record_id}")
+    if status != 200 or (read or {}).get("record") != payload:
+        return f"READ_HTTP_{status}" if status != 200 else "READ_MISMATCH"
+    status, _ = context.call("DELETE", f"/records/{record_id}")
+    if status != 204:
+        return f"DELETE_HTTP_{status}"
+    status, _ = context.call("GET", f"/records/{record_id}")
+    return "PASSED" if status == 404 else "CLEANUP_NOT_VERIFIED"
+
+
+def _storage_roundtrip(context: _ProbeContext, assertion: dict[str, Any]) -> str:
+    size = int(assertion.get("payload_size_bytes", 128))
+    content = (context.key * (size // len(context.key) + 1))[:size]
+    digest = hashlib.sha256(content.encode()).hexdigest()
+    status, created = context.call(
+        "POST", "/uploads", {"content": content, "content_type": "text/plain"}, idempotent_write=True
+    )
+    object_id = (created or {}).get("id")
+    if status not in (200, 201) or not isinstance(object_id, str) or not re.fullmatch(r"[a-f0-9]{64}", object_id):
+        return f"WRITE_HTTP_{status}"
+    status, read = context.call("GET", f"/uploads/{object_id}")
+    body = read or {}
+    try:
+        returned = base64.b64decode(str(body.get("content", "")), validate=True)
+    except ValueError:
+        returned = b""
+    if status != 200 or body.get("sha256") != digest or hashlib.sha256(returned).hexdigest() != digest:
+        return f"READ_HTTP_{status}" if status != 200 else "READ_MISMATCH"
+    status, _ = context.call("DELETE", f"/uploads/{object_id}")
+    return "PASSED" if status == 204 else f"DELETE_HTTP_{status}"
+
+
+def _event_processing(context: _ProbeContext, assertion: dict[str, Any]) -> str:
+    status, queued = context.call(
+        "POST", "/jobs", {"payload": {"davdeploy_health_probe": context.key}}, idempotent_write=True
+    )
+    job_id = (queued or {}).get("id")
+    if status not in (200, 202) or not isinstance(job_id, str) or not re.fullmatch(r"[a-f0-9]{64}", job_id):
+        return f"ENQUEUE_HTTP_{status}"
+    deadline = context.monotonic() + int(assertion.get("timeout_seconds", 120))
+    while True:
+        status, job = context.call("GET", f"/jobs/{job_id}")
+        if status == 200 and (job or {}).get("status") == "complete":
+            return "PASSED"
+        if status not in (200, 404) or context.monotonic() >= deadline:
+            return "NOT_PROCESSED" if status == 200 else f"POLL_HTTP_{status}"
+        context.sleep(3)
+
+
+_PROBES: dict[str, Callable[[_ProbeContext, dict[str, Any]], str]] = {
+    "http_response": _http_response,
+    "database_roundtrip": _database_roundtrip,
+    "storage_roundtrip": _storage_roundtrip,
+    "event_processing": _event_processing,
+}
+
+
+def sigv4_sender(credentials: Any, region: str, *, timeout_seconds: int = 15) -> Sender:
+    """A sender that signs each request for ``execute-api`` with the given botocore credentials."""
+    from botocore.auth import SigV4Auth
+    from botocore.awsrequest import AWSRequest
+
+    signer = SigV4Auth(credentials, "execute-api", region)
+
+    def send(method: str, url: str, headers: dict[str, str], body: bytes | None):
+        request = AWSRequest(method=method, url=url, data=body or b"", headers=dict(headers))
+        signer.add_auth(request)
+        prepared = urllib.request.Request(
+            url, data=body, method=method, headers=dict(request.headers.items())
+        )
+        try:
+            with urllib.request.urlopen(prepared, timeout=timeout_seconds) as response:
+                return response.status, _json_object(response.read(_MAX_RESPONSE_BYTES))
+        except urllib.error.HTTPError as error:
+            return error.code, _json_object(error.read(_MAX_RESPONSE_BYTES))
+
+    return send
+
+
+def _json_object(raw: bytes) -> dict[str, Any] | None:
+    try:
+        value = json.loads(raw or b"null")
+    except ValueError:
+        return None
+    return value if isinstance(value, dict) else None

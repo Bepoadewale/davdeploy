@@ -967,7 +967,7 @@ def test_state_bootstrap_binds_exact_plan_apply_to_active_approved_build(monkeyp
                     verify_apply_role=lambda _connection_id, role_arn, _external_id, _region, _session_policy: SimpleNamespace(
                     account_id=account_id,
                     role_arn=role_arn,
-                        version="nova-apply-role-profile.v7",
+                        version="nova-apply-role-profile.v8",
                     sha256="a" * 64,
                 )
             ),
@@ -1190,7 +1190,8 @@ def test_state_bootstrap_binds_exact_plan_apply_to_active_approved_build(monkeyp
             }
             return (
                 {
-                    "execution_status": "APPLIED_UNVERIFIED",
+                    "execution_status": "APPLIED_HEALTHY",
+                    "health": {"contract": "davdeploy.nova-blueprint-health.v1", "status": "HEALTHY", "probes": [{"kind": "http_response", "target_resource_id": "stage", "passed": True, "code": "PASSED"}]},
                     "state_id": state_id,
                     "state_scope_sha256": state_scope,
                     "terraform_version": "1.14.7",
@@ -1210,7 +1211,7 @@ def test_state_bootstrap_binds_exact_plan_apply_to_active_approved_build(monkeyp
     assert reconciler.reconcile_generated_plan_apply_build(event_build_id) is True
     db.expire_all()
     reconciled_run = db.get(GeneratedPlanApplyRun, apply_run_id)
-    assert reconciled_run.state == "APPLIED_UNVERIFIED"
+    assert reconciled_run.state == "APPLIED_HEALTHY"
     assert reconciled_run.result_metadata == {
         "codebuild_status": "SUCCEEDED",
         "codebuild_build_arn": build_arn,
@@ -1218,7 +1219,8 @@ def test_state_bootstrap_binds_exact_plan_apply_to_active_approved_build(monkeyp
         "result_version_id": "result-version-1",
         "result_sha256": "a" * 64,
         "manifest_sha256": manifest_digest,
-        "execution_status": "APPLIED_UNVERIFIED",
+        "execution_status": "APPLIED_HEALTHY",
+        "health": {"contract": "davdeploy.nova-blueprint-health.v1", "status": "HEALTHY", "probes": [{"kind": "http_response", "target_resource_id": "stage", "passed": True, "code": "PASSED"}]},
         "state_id": state_id,
         "state_scope_sha256": state_scope,
     }

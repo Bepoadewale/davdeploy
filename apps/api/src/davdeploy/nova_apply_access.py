@@ -8,8 +8,8 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-NOVA_APPLY_ACCESS_POLICY_VERSION = "nova-apply-plan-scope.v7"
-NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v7"
+NOVA_APPLY_ACCESS_POLICY_VERSION = "nova-apply-plan-scope.v8"
+NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v8"
 APPLY_ROLE_POLICY_NAME = "davdeployNovaApplyBoundedExecution"
 APPLY_ROLE_ACCESS_TAG = "nova-apply-bounded-v1"
 MAX_SESSION_POLICY_BYTES = 2048
@@ -248,6 +248,13 @@ DYNAMODB_MANAGED_KEY_ALIAS = "alias/aws/dynamodb"
 LAMBDA_KEY_ACTIONS = frozenset({"kms:Decrypt", "kms:Encrypt"})
 LAMBDA_VIA_SERVICE = "lambda.*.amazonaws.com"
 LAMBDA_MANAGED_KEY_ALIAS = "alias/aws/lambda"
+# Gate 5 signs health probes to the applied API, with a separate broker session
+# bound to that one API; gate 6 empties the versioned uploads bucket before
+# destroy, confined to the tenant bucket by the apply session policy.
+_S3_TEARDOWN_ACTIONS = frozenset({"s3:DeleteObject", "s3:DeleteObjectVersion", "s3:ListBucketVersions"})
+_ROLE_ACTIONS_BY_SERVICE["s3"] = set(_ROLE_ACTIONS_BY_SERVICE["s3"]) | set(_S3_TEARDOWN_ACTIONS)
+_ROLE_ACTIONS_BY_SERVICE["execute-api"] = {"execute-api:Invoke"}
+_S3_OBJECT_ACTIONS = frozenset({"s3:DeleteObject", "s3:DeleteObjectVersion"})
 _IAM_ROLE_ACTIONS = _IAM_WORKLOAD_ACTIONS | _IAM_BOUNDED_ACTIONS | {_IAM_PASS_ROLE}
 # Creating an HTTP API stage makes API Gateway call iam:CreateServiceLinkedRole
 # as the caller (even when the role already exists).
@@ -590,6 +597,9 @@ def _blueprint_scope_policy(
         ]
     )
     bucket = f"arn:{partition}:s3:::davdeploy-{account_id}-{scope.name_suffix}"
+    # One pattern for the bucket and its objects ("*" also matches "/...").
+    # The 20-hex tenant suffix ends the name, so it names this tenant's bucket.
+    bucket_and_objects = f"{bucket}*"
     mappings = f"arn:{partition}:lambda:{region}:{account_id}:event-source-mapping:*"
     apis = [
         f"arn:{partition}:apigateway:{region}::/apis",
@@ -604,7 +614,7 @@ def _blueprint_scope_policy(
                 # (the tenant bucket included) grants exactly the per-service scopes.
                 "Effect": "Allow",
                 "Action": ["dynamodb:*", "iam:*", "lambda:*", "logs:*", "s3:*", "sqs:*"],
-                "Resource": sorted([*named, bucket]),
+                "Resource": sorted([*named, bucket_and_objects]),
             },
             {
                 # "*" admits only the mapping create, which AWS evaluates
@@ -616,7 +626,8 @@ def _blueprint_scope_policy(
                 "Condition": {"StringLikeIfExists": {"lambda:FunctionArn": function}},
             },
             # DescribeLogGroups and GetCallerIdentity authorize only against "*";
-            # the role ceiling limits the key actions to calls made via DynamoDB.
+            # the role ceiling limits the key actions to managed-key calls via
+            # DynamoDB and Lambda.
             {"Effect": "Allow", "Action": STAR_SCOPE_ACTIONS, "Resource": "*"},
             {
                 "Effect": "Allow",
@@ -647,7 +658,7 @@ def _blueprint_scope_policy(
                         f"arn:{partition}:apigateway:{region}::/*",
                         f"arn:{partition}:iam::{account_id}:role/{prefix}-*",
                         service_linked_roles,
-                        bucket,
+                        bucket_and_objects,
                     ]
                 ),
             },
@@ -930,7 +941,7 @@ def blueprint_simulation_targets(
         if isinstance(condition, dict) else None
     )
     kinds: list[tuple[str, str, frozenset[str]]] = [
-        ("s3", r"arn:aws:s3:::davdeploy-\d{12}-[a-f0-9]{20}", frozenset(_ROLE_ACTIONS_BY_SERVICE["s3"])),
+        ("s3", r"arn:aws:s3:::davdeploy-\d{12}-[a-f0-9]{20}\*", frozenset(_ROLE_ACTIONS_BY_SERVICE["s3"])),
         ("dynamodb", r"arn:aws:dynamodb:[a-z0-9-]+:\d{12}:table/davdeploy-[a-f0-9]{20}-\*",
          frozenset(_ROLE_ACTIONS_BY_SERVICE["dynamodb"])),
         ("sqs", r"arn:aws:sqs:[a-z0-9-]+:\d{12}:davdeploy-[a-f0-9]{20}-\*",
@@ -976,7 +987,11 @@ def blueprint_simulation_targets(
         elif service == "apigateway":
             context = {key: value for key, value in tag_values.items() if isinstance(value, str)}
         elif service == "s3":
-            context = {"aws:ResourceAccount": account}
+            # The bucket-and-objects pattern needs one bucket and one object probe.
+            bucket = resource.removesuffix("*")
+            targets.append((bucket, concrete_actions - _S3_OBJECT_ACTIONS, {"aws:ResourceAccount": account}))
+            targets.append((f"{bucket}/{_PROBE}", _S3_OBJECT_ACTIONS, {"aws:ResourceAccount": account}))
+            continue
         targets.append((resource.replace("*", _PROBE), concrete_actions, context))
         if service == "apigateway" and resource.endswith("/apis/*"):
             targets.append((resource.replace("*", f"{_PROBE}/stages"), _APIGATEWAY_TAG_ACTIONS, context))
