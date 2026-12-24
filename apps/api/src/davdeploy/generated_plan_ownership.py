@@ -130,9 +130,13 @@ def _lambda_log_group_ownership_is_explicit(resources: dict[str, Any], instances
                 or function.get("publish") is not False):
             return False
         if any(function.get(key) not in (None, [], {}) for key in (
-            "vpc_config", "layers", "file_system_config", "dead_letter_config", "tracing_config",
+            "vpc_config", "layers", "file_system_config", "dead_letter_config",
             "snap_start", "code_signing_config_arn", "image_uri",
         )):
+            return False
+        # PassThrough tracing creates no X-Ray resources; plan policy needs the
+        # value explicit (known) rather than left to the provider default.
+        if function.get("tracing_config") not in (None, [], {}, [{"mode": "PassThrough"}]):
             return False
         logging = function.get("logging_config")
         expected_name = f"/aws/lambda/{name}"

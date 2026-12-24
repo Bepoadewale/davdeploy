@@ -421,6 +421,140 @@ def _expected_reference_traversal(address: str, output_name: str) -> frozenset[s
     return frozenset(result)
 
 
+def _lambda_unknown_paths(
+    proposal: GeneratedDeploymentProposal, document: dict[str, Any]
+) -> dict[str, frozenset[tuple[str | int, ...]]]:
+    """Union of every proven computed Lambda value, by function address."""
+    result: dict[str, frozenset[tuple[str | int, ...]]] = {}
+    for proven in (
+        _rds_managed_secret_lambda_unknown_paths(proposal, document),
+        _planned_role_lambda_unknown_paths(proposal, document),
+    ):
+        for address, paths in proven.items():
+            result[address] = result.get(address, frozenset()) | paths
+    return result
+
+
+def _lambda_required_field_matches(
+    field: str, values: dict[str, Any], after: dict[str, Any], after_unknown: dict[str, Any],
+    bound_unknown_paths: frozenset[tuple[str | int, ...]],
+) -> bool:
+    """A required field is known and integrity-matched, or wholly a proven unknown."""
+    if (field,) in bound_unknown_paths and after_unknown.get(field) is True:
+        if field not in values and field not in after:
+            return True
+        return field in values and field in after and values[field] == after[field]
+    if field not in values or field not in after or values[field] != after[field]:
+        return False
+    return not (
+        _path_contains_unknown(after_unknown, (field,))
+        and (field,) not in bound_unknown_paths
+        and not (
+            field == "environment"
+            and any(path[0] == "environment" for path in bound_unknown_paths)
+        )
+    )
+
+
+def _planned_role_lambda_unknown_paths(
+    proposal: GeneratedDeploymentProposal, document: dict[str, Any]
+) -> dict[str, frozenset[tuple[str | int, ...]]]:
+    """Allow an unknown Lambda role only when it is a named role created in this plan.
+
+    The proposal binds the function to the role's ARN output, the Terraform
+    configuration references exactly that role's ARN, and the role itself is
+    created here with a fixed name, so the unknown ARN cannot name another role.
+    """
+    by_id = {item.resource_id: item for item in proposal.resources}
+    configured = _configured_resources(document)
+    creates = _created_addresses(document)
+    unknown_by_address = _after_unknown_by_address(document)
+    result: dict[str, frozenset[tuple[str | int, ...]]] = {}
+    for function in proposal.resources:
+        if function.resource_type != "aws_lambda_function":
+            continue
+        reference = function.arguments.get("role")
+        role = by_id.get(reference.get("resource_id")) if isinstance(reference, dict) else None
+        if (
+            not isinstance(reference, dict)
+            or reference.get("kind") != "resource_reference"
+            or reference.get("output_name") != "arn"
+            or reference.get("value_type") != "aws_arn"
+            or role is None
+            or role.resource_type != "aws_iam_role"
+            or not isinstance(role.arguments.get("name"), str)
+            or not role.arguments.get("name")
+            or "name_prefix" in role.arguments
+        ):
+            continue
+        function_address = f"aws_lambda_function.{function.name}"
+        role_address = f"aws_iam_role.{role.name}"
+        configured_function = configured.get(function_address)
+        expressions = (
+            configured_function.get("expressions") if isinstance(configured_function, dict) else None
+        )
+        role_expression = expressions.get("role") if isinstance(expressions, dict) else None
+        unknown = unknown_by_address.get(function_address)
+        if (
+            role_address not in creates
+            or set(_expression_references(role_expression))
+            != _expected_reference_traversal(role_address, "arn")
+            or not isinstance(unknown, dict)
+            or unknown.get("role") is not True
+        ):
+            continue
+        result[function_address] = frozenset({("role",)})
+    return result
+
+
+_SQS_REDRIVE_FIELDS = ("redrive_policy", "redrive_allow_policy")
+_SQS_STANDALONE_REDRIVE_TYPES = frozenset(
+    {"aws_sqs_queue_redrive_policy", "aws_sqs_queue_redrive_allow_policy"}
+)
+
+
+def _unconfigured_sqs_redrive_unknown_paths(
+    address: Any, change: dict[str, Any], document: dict[str, Any]
+) -> frozenset[tuple[str | int, ...]]:
+    """Allow an unknown redrive field only on a new queue that leaves it unset.
+
+    The provider marks an unset optional-computed redrive field unknown on
+    create. With no configured expression and no standalone redrive resource in
+    the plan, AWS can only return its empty default for a new queue.
+    """
+    if not isinstance(address, str) or change.get("actions") != ["create"]:
+        return frozenset()
+    changes = document.get("resource_changes")
+    if not isinstance(changes, list) or any(
+        isinstance(item, dict) and item.get("type") in _SQS_STANDALONE_REDRIVE_TYPES
+        for item in changes
+    ):
+        return frozenset()
+    configured = _configured_resources(document).get(address)
+    expressions = configured.get("expressions") if isinstance(configured, dict) else None
+    unknown = change.get("after_unknown")
+    if not isinstance(expressions, dict) or not isinstance(unknown, dict):
+        return frozenset()
+    return frozenset(
+        (field,) for field in _SQS_REDRIVE_FIELDS
+        if field not in expressions and unknown.get(field) is True
+    )
+
+
+def _created_addresses(document: dict[str, Any]) -> frozenset[str]:
+    changes = document.get("resource_changes")
+    if not isinstance(changes, list):
+        return frozenset()
+    return frozenset(
+        item["address"]
+        for item in changes
+        if isinstance(item, dict)
+        and isinstance(item.get("address"), str)
+        and isinstance(item.get("change"), dict)
+        and item["change"].get("actions") == ["create"]
+    )
+
+
 def _rds_managed_secret_lambda_unknown_paths(
     proposal: GeneratedDeploymentProposal, document: dict[str, Any]
 ) -> dict[str, frozenset[tuple[str | int, ...]]]:
@@ -958,7 +1092,9 @@ def _allowed_policy_unknown_paths(
     document: dict[str, Any], trusted_configuration: dict[str, Any] | None,
 ) -> frozenset[tuple[str | int, ...]]:
     if kind == "aws_lambda_function":
-        return _rds_managed_secret_lambda_unknown_paths(proposal, document).get(address, frozenset())
+        return _lambda_unknown_paths(proposal, document).get(address, frozenset())
+    if kind == "aws_sqs_queue":
+        return _unconfigured_sqs_redrive_unknown_paths(address, change, document)
     if kind == "aws_lambda_permission" and _owned_api_permission_source_proven(
         address, change, proposal, document, trusted_configuration
     ):
@@ -1108,19 +1244,21 @@ def _owned_api_permission_pair(
 
 
 def _valid_unknown_tree(tree: dict[str, Any]) -> bool:
-    pending: list[Any] = [tree]
+    pending: list[tuple[Any, bool]] = [(tree, False)]
     visited = 0
     while pending:
-        value = pending.pop()
+        value, in_list = pending.pop()
         visited += 1
         if visited > 10_000:
             raise GeneratedPlanPolicyError("unknown-value metadata exceeds its limit")
-        if value is True:
+        # Terraform marks known list elements with false (e.g. "architectures": [false]);
+        # a known map attribute is omitted, so false there is malformed.
+        if value is True or (value is False and in_list):
             continue
         if isinstance(value, dict):
-            pending.extend(value.values())
+            pending.extend((child, False) for child in value.values())
         elif isinstance(value, list):
-            pending.extend(value)
+            pending.extend((child, True) for child in value)
         else:
             return False
     return True
@@ -8596,7 +8734,7 @@ def _check_lambda_functions(
         for item in resources
         if item.get("type") == "aws_iam_role" and isinstance(item.get("values"), dict)
     ]
-    allowed_unknowns = _rds_managed_secret_lambda_unknown_paths(proposal, document)
+    allowed_unknowns = _lambda_unknown_paths(proposal, document)
 
     required_fields = (
         "function_name",
@@ -8643,16 +8781,8 @@ def _check_lambda_functions(
                 for path in unknown_paths
             )
             or any(
-                field not in values
-                or field not in after
-                or values[field] != after[field]
-                or (
-                    _path_contains_unknown(after_unknown, (field,))
-                    and (field,) not in bound_unknown_paths
-                    and not (
-                        field == "environment"
-                        and any(path[0] == "environment" for path in bound_unknown_paths)
-                    )
+                not _lambda_required_field_matches(
+                    field, values, after, after_unknown, bound_unknown_paths
                 )
                 for field in required_fields
             )
@@ -9096,6 +9226,28 @@ def _check_lambda_permissions(
             )
 
 
+def _after_unknown_by_address(document: dict[str, Any]) -> dict[Any, Any]:
+    changes = document.get("resource_changes")
+    return {
+        item.get("address"): (item.get("change") or {}).get("after_unknown")
+        for item in changes if isinstance(item, dict) and isinstance(item.get("change"), dict)
+    } if isinstance(changes, list) else {}
+
+
+def _route_api_id_resolved(values: Any, after_unknown: Any) -> bool:
+    """A known API id, or one unknown only because the API is created in this plan.
+
+    The caller has already proven from configuration that the route references
+    exactly the planned API's id, so an unknown value cannot name another API.
+    """
+    if not isinstance(values, dict):
+        return False
+    api_id = values.get("api_id")
+    if isinstance(api_id, str) and api_id:
+        return True
+    return isinstance(after_unknown, dict) and after_unknown.get("api_id") is True
+
+
 def _check_api_gateway_routes(
     document: dict[str, Any],
     resources: tuple[dict[str, Any], ...],
@@ -9106,6 +9258,7 @@ def _check_api_gateway_routes(
     planned_by_address = {item.get("address"): item for item in resources}
     proposal_by_id = {item.resource_id: item for item in proposal.resources}
     configured_references = _configured_resource_references(document)
+    unknown_by_address = _after_unknown_by_address(document)
     for item in resources:
         if item.get("type") != "aws_apigatewayv2_route":
             continue
@@ -9142,12 +9295,13 @@ def _check_api_gateway_routes(
             api_proposal is None
             or api_proposal.resource_type != "aws_apigatewayv2_api"
             or not any(output.name == "id" for output in api_proposal.outputs)
-            or api_references != (f"{expected_api_address}.id",)
+            or set(api_references) not in (
+                {f"{expected_api_address}.id"},
+                _expected_reference_traversal(expected_api_address, "id"),
+            )
             or not isinstance(planned_api, dict)
             or planned_api.get("type") != "aws_apigatewayv2_api"
-            or not isinstance(values, dict)
-            or not isinstance(values.get("api_id"), str)
-            or not values.get("api_id")
+            or not _route_api_id_resolved(values, unknown_by_address.get(address))
         ):
             _deny(
                 findings,

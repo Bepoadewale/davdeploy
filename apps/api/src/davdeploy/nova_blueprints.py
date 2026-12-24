@@ -152,11 +152,14 @@ def _data_resources(context: BlueprintContext, name: str, bucket: str, timeout: 
         *([] if relational else [_resource("records", "aws_dynamodb_table", {
             "name": f"{name}-table", "billing_mode": "PAY_PER_REQUEST", "hash_key": "id",
             "attribute": [{"name": "id", "type": "S"}],
-            "point_in_time_recovery": [{"enabled": True}],
+            # Plan policy requires each of these to be explicit and known.
+            "point_in_time_recovery": [{"enabled": True, "recovery_period_in_days": 35}],
+            "server_side_encryption": [{"enabled": True}],
+            "deletion_protection_enabled": True,
         })]),
         _resource("dead-letter", "aws_sqs_queue", {
             "name": f"{name}-queue-dlq", "sqs_managed_sse_enabled": True,
-            "message_retention_seconds": 1209600,
+            "message_retention_seconds": 1209600, "visibility_timeout_seconds": 30,
             "redrive_allow_policy": json.dumps({"redrivePermission": "byQueue", "sourceQueueArns": [queue_arn]}),
         }),
         _resource("queue", "aws_sqs_queue", {
@@ -201,6 +204,7 @@ def _compute_resources(context: BlueprintContext, selection: BlueprintSelection,
             "memory_size": selection.memory_mb, "timeout": selection.timeout_seconds,
             "architectures": ["x86_64"], "publish": False, "ephemeral_storage": [{"size": 512}],
             "logging_config": [{"log_format": "Text", "log_group": f"/aws/lambda/{name}-api"}],
+            "tracing_config": [{"mode": "PassThrough"}],
             "environment": [{"variables": variables}],
         }, depends_on=("runtime-logs", "runtime-role", "runtime-policy", "uploads", "records", "queue",
                        *(("database-secret-access", "database-writer") if relational else ())),
@@ -211,7 +215,7 @@ def _compute_resources(context: BlueprintContext, selection: BlueprintSelection,
         _resource("queue-consumer", "aws_lambda_event_source_mapping", {
             "function_name": _ref("api-function", "arn", "aws_arn"),
             "event_source_arn": _ref("queue", "arn", "aws_arn"),
-            "batch_size": 1, "enabled": True,
+            "batch_size": 1, "enabled": True, "maximum_batching_window_in_seconds": 0,
         }, depends_on=("api-function", "queue")),
     ]
 
