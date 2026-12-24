@@ -208,7 +208,7 @@ def run_migrations(target: Engine | None = None) -> None:
             _install_generated_plan_immutability(connection)
             # create_all uses current model metadata, so new databases already include
             # every column through the latest schema version.
-            connection.execute(text("INSERT INTO schema_migrations(version) VALUES (36)"))
+            connection.execute(text("INSERT INTO schema_migrations(version) VALUES (37)"))
             return
         if version < 2:
             connection.execute(
@@ -571,7 +571,18 @@ def run_migrations(target: Engine | None = None) -> None:
             )
             connection.execute(text("INSERT INTO schema_migrations(version) VALUES (36)"))
             version = 36
+        # 37: generated_plan_permission_preflights (#758).
+        version = _create_missing_tables(connection, version, 37)
         _install_generated_plan_immutability(connection)
+
+
+def _create_missing_tables(connection, version: int, target: int) -> int:
+    """A migration that only adds tables: create_all creates just the missing ones."""
+    if version >= target:
+        return version
+    Base.metadata.create_all(bind=connection)
+    connection.execute(text(f"INSERT INTO schema_migrations(version) VALUES ({int(target)})"))
+    return target
 
 
 def session() -> Generator[Session, None, None]:
