@@ -10,6 +10,8 @@ from davdeploy.domain import (
 from davdeploy.integrations import DesiredStatePullRequest
 from davdeploy.models import (
     DesiredStatePublication,
+    Environment,
+    ExecutionJob,
     GitHubAppInstallationState,
     RepositoryConnection,
     UsageRecord,
@@ -138,6 +140,35 @@ def test_simple_fastapi_customer_review_selects_one_non_eks_aws_plan_with_monito
     assert content["evidence"]["pricing"] == {}
     assert content["deployment_strategy"]["boundary"].startswith("Submission and approval")
     assert service.create_customer_plan_review(founder(), deployment.id).id == review.id
+
+    # Remote Terraform state is scoped by environment: the target binds one
+    # stable project environment, reused by later revisions, and queues no work.
+    environment = service.db.get(Environment, content["target"]["environment_id"])
+    assert environment is not None
+    assert environment.project_id == project.id
+    assert environment.state == "PLANNED"
+    assert environment.desired_state == {
+        "state_binding": {
+            "kind": "customer-plan-target",
+            "connection_id": connection.id,
+            "region": content["target"]["region"],
+        }
+    }
+    assert not service.db.scalars(
+        select(ExecutionJob).where(ExecutionJob.environment_id == environment.id)
+    ).all()
+    second_intent = service.create_intent(
+        founder(),
+        project.id,
+        complete_prompt(500),
+        project.repository_url,
+        connection.id,
+        "customer-review-fastapi-002",
+    )
+    second = service.create_customer_plan_review(
+        founder(), service.plan_intent(founder(), second_intent.id).id
+    )
+    assert second.content["target"]["environment_id"] == environment.id
 
 
 def test_customer_review_preserves_composed_module_resource_and_policy_contracts():
