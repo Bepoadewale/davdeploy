@@ -44,23 +44,26 @@ the saved refresh token; no CLI authentication-flow change is needed.
 - [x] Access and ID tokens remain 15 minutes.
 - [x] The CLI auth documentation states the 30-day refresh period.
 - [x] A regression test checks the configured token lifetimes.
-- [ ] Required GitHub Actions checks pass.
+- [x] Required GitHub Actions checks pass.
 - [ ] Protected Terraform apply updates the production Cognito app client.
 - [ ] A read-only Cognito API check confirms 30 days in the deployed app client.
 
 ## Acceptance status
 
-Implementation is complete. The first hosted run found that the ticket headings
-did not meet the required format; they are corrected. Hosted validation must
-pass before the protected deployment and live Cognito verification.
+Implementation and hosted CI are complete. The first hosted run found that the
+ticket headings did not meet the required format; they are corrected, and all
+eight jobs passed on run `51513830648`. Protected deployment and live Cognito
+verification remain open.
 
 ## Tests / validation performed
 
 - No local test suite run; validation will use the required GitHub Actions checks.
-- `git diff --check` — pending final review.
-- Hosted CI run `51512857038` caught the ticket heading mismatch in documentation
-  checks and the same convention check in the Python and local-e2e jobs. The
-  ticket now has the required headings; rerun pending.
+- `git diff --check` — passed.
+- Hosted CI run `51512857038` caught a ticket heading mismatch in documentation,
+  Python, and local-e2e checks. The required headings were corrected.
+- Hosted CI run `51513830648` — all eight jobs passed, including Python tests,
+  local-e2e, cloud contracts, policy, supply-chain, Terraform security, secrets,
+  and documentation conventions.
 - No customer workload was run; this PR changes authentication-session
   configuration only.
 
