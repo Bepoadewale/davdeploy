@@ -415,6 +415,12 @@ def test_role_ceiling_bounds_stage_tagging_and_the_dynamodb_managed_key():
         "Action": ["kms:CreateGrant", "kms:DescribeKey"],
         "Resource": "*",
         "Condition": {"StringLike": {"kms:ViaService": "dynamodb.*.amazonaws.com"}},
+    }, {
+        # The provider's own read of the table key, bound to the managed alias.
+        "Effect": "Allow",
+        "Action": "kms:DescribeKey",
+        "Resource": "*",
+        "Condition": {"ForAnyValue:StringEquals": {"kms:ResourceAliases": "alias/aws/dynamodb"}},
     }]
     deny = statements[-1]
     assert deny["Effect"] == "Deny"

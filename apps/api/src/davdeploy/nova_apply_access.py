@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import Any
 
 NOVA_APPLY_ACCESS_POLICY_VERSION = "nova-apply-plan-scope.v6"
-NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v5"
+NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v6"
 APPLY_ROLE_POLICY_NAME = "davdeployNovaApplyBoundedExecution"
 APPLY_ROLE_ACCESS_TAG = "nova-apply-bounded-v1"
 MAX_SESSION_POLICY_BYTES = 2048
@@ -240,6 +240,9 @@ _ROLE_ACTIONS_BY_SERVICE["apigateway"] = set(_APIGATEWAY_ACTIONS | _APIGATEWAY_T
 # CreateTable calls these through DynamoDB as the caller.
 DYNAMODB_KEY_ACTIONS = frozenset({"kms:CreateGrant", "kms:DescribeKey"})
 DYNAMODB_VIA_SERVICE = "dynamodb.*.amazonaws.com"
+# The AWS provider also reads the table's key itself (DescribeKey on
+# alias/aws/dynamodb), outside DynamoDB; that read is bound to the managed alias.
+DYNAMODB_MANAGED_KEY_ALIAS = "alias/aws/dynamodb"
 _IAM_ROLE_ACTIONS = _IAM_WORKLOAD_ACTIONS | _IAM_BOUNDED_ACTIONS | {_IAM_PASS_ROLE}
 # Creating an HTTP API stage makes API Gateway call iam:CreateServiceLinkedRole
 # as the caller (even when the role already exists).
@@ -347,6 +350,12 @@ def build_nova_apply_role_policy(role_arn: str) -> dict[str, Any]:
                 "Action": sorted(DYNAMODB_KEY_ACTIONS),
                 "Resource": "*",
                 "Condition": {"StringLike": {"kms:ViaService": DYNAMODB_VIA_SERVICE}},
+            },
+            {
+                "Effect": "Allow",
+                "Action": "kms:DescribeKey",
+                "Resource": "*",
+                "Condition": {"ForAnyValue:StringEquals": {"kms:ResourceAliases": DYNAMODB_MANAGED_KEY_ALIAS}},
             },
             {"Effect": "Allow", "Action": "sts:GetCallerIdentity", "Resource": "*"},
             {

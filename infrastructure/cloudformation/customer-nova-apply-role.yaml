@@ -236,6 +236,12 @@ Resources:
               StringLike:
                 kms:ViaService: dynamodb.*.amazonaws.com
           - Effect: Allow
+            Action: kms:DescribeKey
+            Resource: '*'
+            Condition:
+              ForAnyValue:StringEquals:
+                kms:ResourceAliases: alias/aws/dynamodb
+          - Effect: Allow
             Action: sts:GetCallerIdentity
             Resource: '*'
           - Effect: Deny

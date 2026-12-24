@@ -12,6 +12,7 @@ from urllib.parse import unquote
 from davdeploy.nova_apply_access import (
     APPLY_ROLE_ACCESS_TAG,
     APPLY_ROLE_POLICY_NAME,
+    DYNAMODB_MANAGED_KEY_ALIAS,
     NOVA_APPLY_ROLE_PROFILE_VERSION,
     STAR_SCOPE_ACTIONS,
     NovaApplyAccessPolicyError,
@@ -111,6 +112,9 @@ def _add_prefix_scope_targets(
             ("*", frozenset(STAR_SCOPE_ACTIONS) - key_actions, {}),
             (f"arn:aws:kms:{region}:{account}:key/{_KEY_PROBE}", key_actions,
              {"kms:ViaService": f"dynamodb.{region}.amazonaws.com"}),
+            # The provider's own read of the managed key, with no calling service.
+            (f"arn:aws:kms:{region}:{account}:key/{_DIRECT_KEY_PROBE}", frozenset({"kms:DescribeKey"}),
+             {"kms:ResourceAliases": [DYNAMODB_MANAGED_KEY_ALIAS]}),
         ]
     if expanded is None:
         return False
@@ -121,6 +125,7 @@ def _add_prefix_scope_targets(
 
 
 _KEY_PROBE = "00000000-0000-4000-8000-000000000000"
+_DIRECT_KEY_PROBE = "00000000-0000-4000-8000-000000000001"
 
 
 def _session_region(statements: list[Any]) -> str | None:
@@ -149,12 +154,16 @@ def _session_statements(session_policy: object) -> list[Any]:
     return statements
 
 
-def _context_entries(resource: str, context: dict[str, str], account_id: str) -> list[dict[str, Any]]:
-    values = dict(context)
+def _context_entries(
+    resource: str, context: dict[str, str | list[str]], account_id: str
+) -> list[dict[str, Any]]:
+    values: dict[str, str | list[str]] = dict(context)
     if resource.startswith("arn:aws:s3:::"):
         values["aws:ResourceAccount"] = account_id
     return [
-        {"ContextKeyName": key, "ContextKeyValues": [value], "ContextKeyType": "string"}
+        {"ContextKeyName": key, "ContextKeyValues": list(value), "ContextKeyType": "stringList"}
+        if isinstance(value, list)
+        else {"ContextKeyName": key, "ContextKeyValues": [value], "ContextKeyType": "string"}
         for key, value in sorted(values.items())
     ]
 
