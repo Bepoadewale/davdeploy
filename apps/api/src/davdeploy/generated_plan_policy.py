@@ -8528,15 +8528,11 @@ def _check_sqs_lambda_consumers(
         planned_function_name = function_values.get("function_name")
         # A refreshed mapping records the referenced function's ARN; a planned
         # one may still hold its name. Both must name the same planned function.
-        referenced = (
-            {
-                planned_function_name,
-                f"arn:{_aws_partition_for_region(expected_region) or 'aws'}:lambda:{expected_region}:"
-                f"{expected_account_id}:function:{planned_function_name}",
-            }
-            if isinstance(planned_function_name, str)
-            else set()
+        partition = _aws_partition_for_region(expected_region) or "aws"
+        function_arn = (
+            f"arn:{partition}:lambda:{expected_region}:{expected_account_id}:function:{planned_function_name}"
         )
+        referenced = {planned_function_name, function_arn}
         if (
             isinstance(mapping_function_name, str)
             and isinstance(planned_function_name, str)
