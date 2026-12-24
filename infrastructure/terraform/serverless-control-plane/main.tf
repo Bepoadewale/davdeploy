@@ -184,7 +184,7 @@ resource "aws_cognito_user_pool_client" "frontend" {
   explicit_auth_flows                  = ["ALLOW_USER_PASSWORD_AUTH", "ALLOW_REFRESH_TOKEN_AUTH"]
   access_token_validity                = 15
   id_token_validity                    = 15
-  refresh_token_validity               = 1
+  refresh_token_validity               = 30
 
   token_validity_units {
     access_token  = "minutes"
