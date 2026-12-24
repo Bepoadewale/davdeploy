@@ -287,3 +287,39 @@ def test_dynamodb_assumption_digest_changes_approval_context():
         ),
         now=NOW,
     )
+
+
+def destroy_plan():
+    kept = table_plan()
+    return {
+        **kept,
+        "planned_values": {"root_module": {}},
+        "resource_changes": [
+            {
+                "address": item["address"],
+                "mode": "managed",
+                "type": item["type"],
+                "change": {"actions": ["delete"], "before": item["values"], "after": None},
+            }
+            for item in kept["planned_values"]["root_module"]["resources"]
+        ],
+    }
+
+
+def test_destroy_only_plan_prices_nothing_remaining_despite_table_assumptions():
+    result, _, _ = evaluate(document=destroy_plan(), assumptions=usage())
+
+    assert result.status == PlanPricingStatus.COMPLETE
+    assert (result.monthly_low_minor, result.monthly_high_minor) == (0, 0)
+    assert all(item.treatment == "REMOVED_FROM_POST_APPLY_STEADY_STATE" for item in result.transitions)
+
+
+def test_stale_table_assumptions_still_block_a_plan_that_keeps_resources():
+    document = table_plan()
+    root = document["planned_values"]["root_module"]
+    root["resources"] = [item for item in root["resources"] if item["type"] != "aws_dynamodb_table"]
+    document["resource_changes"] = [
+        item for item in document["resource_changes"] if item["type"] != "aws_dynamodb_table"
+    ]
+    result, _, _ = evaluate(document=document, assumptions=usage())
+    assert "dynamodb_usage_assumptions_stale" in {item.code for item in result.findings}
