@@ -1757,6 +1757,7 @@ def evaluate_generated_plan_pricing(
                 "The verified monthly estimate exceeds the stated budget ceiling.",
             )
         )
+    findings = _without_removed_usage_assumptions(document, findings)
     has_pricing_blocker = any(finding.code != "monthly_budget_exceeded" for finding in findings)
     status = (
         PlanPricingStatus.UNAVAILABLE
@@ -1788,6 +1789,30 @@ def evaluate_generated_plan_pricing(
         ecr_usage_assumptions=trusted_context.ecr_usage_assumptions,
         ecs_express_usage_assumptions=trusted_context.ecs_express_usage_assumptions,
         transitions=transitions,
+    )
+
+
+def _without_removed_usage_assumptions(
+    document: dict[str, Any], findings: list[PlanPricingFinding]
+) -> list[PlanPricingFinding]:
+    """In a destroy-only plan, assumptions describe removed resources; nothing remains to price."""
+    if not _is_destroy_only(document):
+        return findings
+    return [item for item in findings if not item.code.endswith("_usage_assumptions_stale")]
+
+
+def _is_destroy_only(document: dict[str, Any]) -> bool:
+    """True when every managed change deletes and the final planned state holds nothing."""
+    planned = (document.get("planned_values") or {}).get("root_module") or {}
+    changes = [
+        item for item in document.get("resource_changes") or ()
+        if isinstance(item, dict) and item.get("mode", "managed") == "managed"
+    ]
+    return (
+        not planned.get("resources")
+        and not planned.get("child_modules")
+        and bool(changes)
+        and all((item.get("change") or {}).get("actions") == ["delete"] for item in changes)
     )
 
 

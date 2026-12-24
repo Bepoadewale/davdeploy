@@ -9649,3 +9649,34 @@ def test_refreshed_sqs_mapping_may_record_the_referenced_function_arn():
         f"{function_name}-other",
     ):
         assert "sqs_lambda_function_reference_mismatch" in mapping_function(other)
+
+
+def destroy_only_plan():
+    kept = plan()
+    resources = kept["planned_values"]["root_module"]["resources"]
+    return {
+        **kept,
+        "planned_values": {"root_module": {}},
+        "prior_state": {"values": {"root_module": {"resources": resources}}},
+        "resource_changes": [
+            change(item["address"], item["type"], actions=("delete",)) for item in resources
+        ],
+    }
+
+
+def test_destroy_only_plan_is_judged_against_the_resources_it_deletes():
+    result = evaluate(destroy_only_plan())
+
+    assert result.verdict == PlanPolicyVerdict.REVIEW_REQUIRED
+    assert codes(result) == {"destructive_change_requires_review"}
+
+
+def test_destroy_only_plan_must_delete_exactly_the_prior_state():
+    document = destroy_only_plan()
+    document["resource_changes"].pop()
+    assert codes(evaluate(document)) == {"plan_policy_input_invalid"}
+
+    partial = destroy_only_plan()
+    partial["prior_state"]["values"]["root_module"]["resources"].pop(0)
+    partial["resource_changes"].pop(0)
+    assert "plan_resource_inventory_mismatch" in codes(evaluate(partial))

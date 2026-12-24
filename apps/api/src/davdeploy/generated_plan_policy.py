@@ -722,9 +722,11 @@ def _evaluate(
     findings: list[PlanPolicyFinding] = []
     _check_region(document, expected_region)
     resources = _planned_resources(document)
-    _check_proposal_inventory(resources, document, proposal, findings)
+    # A destroy-only plan keeps nothing, so its inventory is what it deletes.
+    inventory = _destroyed_resources(document, resources) or resources
+    _check_proposal_inventory(inventory, document, proposal, findings)
     _validate_untagged_resource_ownership(
-        untagged_resource_ownership, resources, proposal, findings
+        untagged_resource_ownership, inventory, proposal, findings
     )
     _check_resource_ownership(
         document, resources, ownership_scope, findings, untagged_resource_ownership
@@ -1314,6 +1316,34 @@ def _check_region(document: dict[str, Any], expected_region: str) -> None:
     )
     if not constant_match and not trusted_variable_match:
         raise GeneratedPlanPolicyError("AWS plan region is unknown or does not match trusted scope")
+
+
+def _destroyed_resources(
+    document: dict[str, Any], planned: tuple[dict[str, Any], ...]
+) -> tuple[dict[str, Any], ...]:
+    """Prior-state managed resources when every change deletes and nothing remains; else ()."""
+    changes = document.get("resource_changes")
+    managed = [
+        item for item in changes or ()
+        if isinstance(item, dict) and item.get("mode", "managed") == "managed"
+    ] if isinstance(changes, list) else []
+    if planned or not managed or any(
+        not isinstance(item.get("change"), dict) or item["change"].get("actions") != ["delete"]
+        for item in managed
+    ):
+        return ()
+    prior = document.get("prior_state")
+    values = prior.get("values") if isinstance(prior, dict) else None
+    root = values.get("root_module") if isinstance(values, dict) else None
+    if not isinstance(root, dict) or root.get("child_modules"):
+        raise GeneratedPlanPolicyError("destroyed resource inventory is malformed")
+    destroyed = tuple(
+        item for item in root.get("resources") or ()
+        if isinstance(item, dict) and item.get("mode", "managed") == "managed"
+    )
+    if {item.get("address") for item in destroyed} != {item.get("address") for item in managed}:
+        raise GeneratedPlanPolicyError("destroyed resources do not match the prior state")
+    return destroyed
 
 
 def _planned_resources(document: dict[str, Any]) -> tuple[dict[str, Any], ...]:
