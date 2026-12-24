@@ -29,7 +29,8 @@ from davdeploy.nova_blueprints import (
 )
 from davdeploy.terraform_generation import _generation_failure, generation_context_digest
 
-NOVA_BLUEPRINT_SELECTION_PROMPT_VERSION = "nova-blueprint-selection-v2"
+NOVA_BLUEPRINT_SELECTION_PROMPT_VERSION = "nova-blueprint-selection-v3"
+_RATIONALE_MAX = 500
 _NOSQL_BLUEPRINT = "serverless-api-data-async-v1"
 _POSTGRES_BLUEPRINT = "serverless-api-postgres-async-v1"
 
@@ -74,6 +75,20 @@ def _validate_selection_binding(
         raise ValueError("blueprint target does not match the source revision")
 
 
+def _bounded_rationale(output: Any) -> Any:
+    """Shorten only the free-text audit note; every other field stays strict.
+
+    Nova 2 Lite chose the right blueprint in hosted run 68809ec9 but wrote a
+    rationale past the schema's 500 characters, which rejected the whole
+    answer. The rationale carries no authority.
+    """
+    if isinstance(output, dict) and isinstance(output.get("rationale"), str):
+        text = " ".join(output["rationale"].split())
+        if len(text) > _RATIONALE_MAX:
+            return {**output, "rationale": text[: _RATIONALE_MAX - 3].rstrip() + "..."}
+    return output
+
+
 def select_blueprint(
     *, gateway: ModelGateway, model_id: str, approved_plan: dict[str, Any],
     tenant: TenantScope, context: BlueprintContext, timeout_seconds: int = 60,
@@ -88,7 +103,8 @@ def select_blueprint(
                    else "a DynamoDB table")
                 + ". Choose it only if one Python handler serves HTTP and SQS events; "
                 "otherwise choose unsupported. The approved plan's module list names every "
-                "candidate the planner considered, not the modules to build.",
+                "candidate the planner considered, not the modules to build. "
+                "Keep rationale to one or two sentences, under 300 characters.",
         "offered_blueprint": expected,
         "approved_plan": approved_plan,
     }
@@ -123,7 +139,7 @@ def select_blueprint(
         raise _generation_failure("Blueprint response did not match its bound request.", [response],
                                   failure_code="request_binding_mismatch") from None
     try:
-        selected = SelectionResponse.model_validate(response.output)
+        selected = SelectionResponse.model_validate(_bounded_rationale(response.output))
     except ValidationError:
         raise _generation_failure("Blueprint selection did not match its bounded schema.", [response]) from None
     if selected.blueprint == "unsupported":

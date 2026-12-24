@@ -358,3 +358,40 @@ def test_model_is_offered_only_the_blueprint_for_the_required_database(capabilit
         select_blueprint(gateway=gateway(wrong), model_id="nova-test", approved_plan=plan,
                          tenant=tenant, context=bound)
     assert offered == {"enum": [expected, "unsupported"], "document": expected}
+
+
+def test_long_rationale_is_shortened_but_other_fields_stay_strict():
+    """Hosted Nova wrote 600+ character rationales for a correct selection."""
+    from dataclasses import replace
+
+    from davdeploy.contracts import ModelResponse, TenantScope
+    from davdeploy.nova_blueprint_selection import select_blueprint
+    from davdeploy.terraform_generation import (
+        NovaTerraformGenerationFailed,
+        generation_context_digest,
+    )
+
+    plan = {"target": {"account_id": "123456789012", "region": "us-east-1"},
+            "architecture": {"required_capabilities": ["file_storage", "nosql_data", "jobs"]}}
+    bound = replace(context(), context_sha256=generation_context_digest(plan, "revision-1"))
+
+    def gateway(output):
+        class Gateway:
+            def generate_structured(self, request, document, output_schema):
+                return ModelResponse(request=request, output=output)
+        return Gateway()
+
+    tenant = TenantScope(organization_id="org", workspace_id="org", project_id="project-one", actor_id="actor")
+    long_note = "word " * 200
+    result = select_blueprint(
+        gateway=gateway({"blueprint": "serverless-api-data-async-v1", "memory_mb": 256,
+                         "timeout_seconds": 30, "rationale": long_note}),
+        model_id="nova-test", approved_plan=plan, tenant=tenant, context=bound,
+    )
+    assert any(len(item) <= 500 and item.endswith("...") for item in result.proposal.assumptions)
+    with pytest.raises(NovaTerraformGenerationFailed, match="bounded schema"):
+        select_blueprint(
+            gateway=gateway({"blueprint": "serverless-api-data-async-v1", "memory_mb": 300,
+                             "timeout_seconds": 30, "rationale": long_note}),
+            model_id="nova-test", approved_plan=plan, tenant=tenant, context=bound,
+        )
