@@ -86,7 +86,6 @@ def _request_document(*, now: datetime | None = None) -> dict:
             "organization_id": organization_id,
             "project_id": project_id,
             "revision_id": revision_id,
-            "environment_id": environment_id,
         },
         "target": {"account_id": "654654474502", "region": "us-east-1"},
         "remote_state": {
@@ -134,6 +133,7 @@ def _request_document(*, now: datetime | None = None) -> dict:
             "revision_id": revision_id,
             "artifact_id": "artifact-1",
             "source_plan_run_id": source_plan_run_id,
+            "environment_id": environment_id,
         },
         "target_account_id": "654654474502",
         "region": "us-east-1",
@@ -358,4 +358,20 @@ def test_rejects_coerced_artifact_sizes_and_unsafe_object_keys():
     document["manifest_sha256"] = canonical_json_digest(manifest)
     document["approval"]["approved_manifest_sha256"] = document["manifest_sha256"]
     with pytest.raises(NovaApplyContractError, match="outside the fixed versioned bucket"):
+        _validate(document)
+
+
+def test_rejects_a_request_environment_the_approved_state_scope_does_not_commit_to():
+    document = _request_document()
+    document["tenant"]["environment_id"] = str(uuid4())
+
+    with pytest.raises(NovaApplyContractError, match="scope does not match"):
+        _validate(document)
+
+
+def test_rejects_a_request_without_its_environment():
+    document = _request_document()
+    del document["tenant"]["environment_id"]
+
+    with pytest.raises(NovaApplyContractError):
         _validate(document)

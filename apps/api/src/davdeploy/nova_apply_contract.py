@@ -56,6 +56,9 @@ class ApplyTenantBinding(StrictApplyModel):
     revision_id: str = Field(min_length=1, max_length=160)
     artifact_id: str = Field(min_length=1, max_length=160)
     source_plan_run_id: str
+    # The revision target's environment, supplied by the trusted API. The
+    # approved manifest commits to it through remote_state.scope_sha256.
+    environment_id: str = Field(min_length=1, max_length=160)
 
 
 class ApplyApprovalBinding(StrictApplyModel):
@@ -217,6 +220,7 @@ def validate_nova_apply_request(
         or tenant.get("revision_id") != request.tenant.revision_id
         or target.get("account_id") != request.target_account_id
         or target.get("region") != request.region
+        or tenant.get("environment_id", request.tenant.environment_id) != request.tenant.environment_id
     ):
         raise NovaApplyContractError("Nova apply target or tenant does not match its manifest")
     _validate_manifest_source_artifact(manifest, request.tenant.revision_id, digests)
@@ -230,7 +234,7 @@ def validate_nova_apply_request(
         expected_state_scope = terraform_state_scope_digest(
             organization_id=request.tenant.organization_id,
             project_id=request.tenant.project_id,
-            environment_id=tenant.get("environment_id"),
+            environment_id=request.tenant.environment_id,
             target_account_id=request.target_account_id,
             region=request.region,
         )

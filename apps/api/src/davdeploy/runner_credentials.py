@@ -242,7 +242,8 @@ def _require_current_approved_apply_run(
         or tenant.get("organization_id") != apply_run.organization_id
         or tenant.get("project_id") != apply_run.project_id
         or tenant.get("revision_id") != apply_run.revision_id
-        or tenant.get("environment_id") != target.get("environment_id")
+        or not isinstance(target.get("environment_id"), str)
+        or tenant.get("environment_id", target.get("environment_id")) != target.get("environment_id")
         or not connection
         or connection.organization_id != apply_run.organization_id
         or connection.provider != "aws"
@@ -252,7 +253,6 @@ def _require_current_approved_apply_run(
         or target.get("region") != artifact.region
         or manifest_target.get("account_id") != artifact.target_account_id
         or manifest_target.get("region") != artifact.region
-        or tenant.get("environment_id") != target.get("environment_id")
     ):
         raise HTTPException(403, "Approved customer target is no longer verified")
     try:
@@ -1023,6 +1023,8 @@ def get_nova_apply_input(
             "revision_id": apply_run.revision_id,
             "artifact_id": artifact.id,
             "source_plan_run_id": source_run.id,
+            # Checked against the approved remote_state scope by the contract.
+            "environment_id": (revision.content.get("target") or {}).get("environment_id"),
         },
         "target_account_id": artifact.target_account_id,
         "region": artifact.region,
