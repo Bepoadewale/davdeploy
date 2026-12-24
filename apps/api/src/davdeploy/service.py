@@ -490,6 +490,23 @@ def _check_serverless_certification_modules(content: dict[str, Any], operation: 
         raise ValueError("serverless certification requires exactly one Lambda API module")
 
 
+
+_SAFE_RESULT_CHECK = re.compile(r"[A-Za-z0-9 ,.'()_-]{1,200}")
+
+
+def _safe_plan_result_check(error: Exception) -> str:
+    """Name the fixed verification check that rejected a plan result.
+
+    Only DavDeploy's own exception types qualify, never subclasses such as
+    pydantic or JSON decode errors, and only safe fixed text; anything else,
+    including provider errors that may echo object contents, is ``unclassified``.
+    """
+    if type(error) not in {ValueError, GeneratedPlanArtifactError, NovaPlanDispatchError}:
+        return "unclassified"
+    message = str(error).strip().rstrip(".")
+    return message if _SAFE_RESULT_CHECK.fullmatch(message) else "unclassified"
+
+
 class ProductService:
     def __init__(
         self,
@@ -5312,8 +5329,9 @@ class ProductService:
                 TypeError,
                 KeyError,
                 OSError,
-            ):
+            ) as error:
                 self.db.rollback()
+                failed_check = _safe_plan_result_check(error)
                 failed_read = self.db.execute(
                     update(GeneratedPlanRun)
                     .where(
@@ -5336,6 +5354,7 @@ class ProductService:
                         error_summary=(
                             "The successful build result or saved-plan object could not be matched to "
                             "the durable tenant, revision, account, input, and build. No plan is approvable."
+                            + (f" Failed check: {failed_check}." if failed_check else "")
                         ),
                         preparation_phase=None,
                         updated_at=datetime.now(UTC),
