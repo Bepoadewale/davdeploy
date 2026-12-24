@@ -2644,3 +2644,51 @@ def test_apply_dispatch_retry_requeues_only_runs_without_a_recorded_build(monkey
     db.commit()
     with pytest.raises(ValueError, match="recorded no build"):
         service.retry_generated_plan_apply_dispatch(admin, run.id)
+
+
+def test_apply_retry_after_a_failed_build_requires_that_no_customer_credentials_were_issued(monkeypatch):
+    import dataclasses
+
+    from davdeploy.models import AuditEvent, GeneratedPlanArtifact
+
+    service, db, _, _ = service_with_dispatcher()
+    project, _, revision = make_submitted_revision(service)
+    admin = dataclasses.replace(founder(), role="administrator")
+    real_get = db.get
+    artifact = SimpleNamespace(expires_at=datetime.now(UTC) + timedelta(hours=1))
+    monkeypatch.setattr(db, "get", lambda model, key: artifact if model is GeneratedPlanArtifact else real_get(model, key))
+    monkeypatch.setenv("DAVDEPLOY_NOVA_EXACT_PLAN_APPLY_RUNNER_READY", "true")
+    monkeypatch.setattr(service, "_wake_worker", lambda *_: None)
+    monkeypatch.setattr(service, "generated_plan_apply_run_detail", lambda _p, run_id: {"id": run_id})
+
+    def failed_run(index):
+        run = _apply_history_run(
+            project_id=project.id, revision_id=revision.id, organization_id=admin.organization_id,
+            requester_subject=admin.subject, created_at=datetime(2026, 1, 1, tzinfo=UTC), index=index,
+        )
+        run.state, run.error_code = "RECONCILIATION_REQUIRED", "APPLY_BUILD_FAILED"
+        run.codebuild_build_id = f"private-apply-project:build-{index}"
+        run.codebuild_build_arn = f"arn:aws:codebuild:us-east-1:111111111111:build/{run.codebuild_build_id}"
+        db.add(run)
+        db.commit()
+        return run
+
+    clean = failed_run(11)
+    old_runner, old_token = clean.runner_run_id, clean.codebuild_idempotency_token
+    service.retry_generated_plan_apply_dispatch(admin, clean.id)
+    db.expire_all()
+    stored = real_get(GeneratedPlanApplyRun, clean.id)
+    assert stored.state == "QUEUED"
+    assert stored.codebuild_build_id is None and stored.codebuild_build_arn is None
+    assert stored.runner_run_id != old_runner and str(uuid.UUID(stored.runner_run_id)) == stored.runner_run_id
+    assert stored.codebuild_idempotency_token != old_token
+
+    touched = failed_run(12)
+    db.add(AuditEvent(
+        organization_id=admin.organization_id, actor_subject="arn:aws:sts::1:assumed-role/x/y",
+        action="nova_apply_credentials.issued", entity_type="generated_plan_apply_run",
+        entity_id=touched.id, detail={},
+    ))
+    db.commit()
+    with pytest.raises(ValueError, match="before customer credentials"):
+        service.retry_generated_plan_apply_dispatch(admin, touched.id)
