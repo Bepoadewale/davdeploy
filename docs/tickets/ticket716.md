@@ -26,7 +26,7 @@ Add IP, method, path and user agent to the existing access log, preserving statu
 - [x] Add the four supported context fields to the existing log format.
 - [x] Keep 30-day retention, status fields, alarms and notification actions unchanged in the proposed configuration.
 - [ ] Run focused validation and required CI, and record results.
-- [ ] Verify the deployed access log and status filter behavior with a controlled request after an approved deployment.
+- [ ] After deployment, send a controlled unauthorized request whose user agent contains a quote; verify the resulting log is valid JSON and matches the 401 filter. Revert the logging change if either check fails.
 
 ## Acceptance status
 
@@ -35,7 +35,7 @@ The configuration and focused validation are complete. CI and production verific
 ## Tests / validation performed
 
 - `terraform fmt -check infrastructure/terraform/serverless-control-plane/main.tf`: passed.
-- `/Users/adewale/Projects/davdeploy/.venv/bin/python -m pytest -q tests/test_serverless_runtime.py -k 'api_access_log_context or serverless_stack_manages_logs_and_actionable_alarms or serverless_stack_limits_sensitive_routes_before_application_work'`: 3 passed.
+- `.venv/bin/python -m pytest -q tests/test_serverless_runtime.py -k 'api_access_log_context or serverless_stack_manages_logs_and_actionable_alarms or serverless_stack_limits_sensitive_routes_before_application_work'`: 3 passed.
 - `GITHUB_EVENT_NAME=pull_request GITHUB_PR_NUMBER=716 PR_AUTHOR=Bepoadewale python3 scripts/check_doc_conventions.py`: passed.
 - `git diff --check`: passed.
 - AWS `logs test-metric-filter` with simulated expanded 401 and 200 events: only the 401 matched. This does not verify real API Gateway interpolation or escaping.
@@ -50,4 +50,4 @@ This records the immediate source address, not necessarily the end-user address 
 
 ## Follow-up work
 
-Inspect subsequent access events to distinguish client failures from scanning, if needed. Confirm runtime escaping of caller-controlled fields before treating JSON metric coverage as verified.
+Inspect subsequent access events to distinguish client failures from scanning, if needed. The hosted quote test is required before treating JSON metric coverage as verified.
