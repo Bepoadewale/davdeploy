@@ -171,6 +171,7 @@ from davdeploy.module_ports import (
     validate_module_outputs,
 )
 from davdeploy.nova_apply_access import (
+    NOVA_APPLY_ACCESS_POLICY_VERSION,
     BlueprintApplyScope,
     NovaApplyAccessPolicyError,
     blueprint_apply_access_policy,
@@ -2366,6 +2367,9 @@ class ProductService:
             "region": region,
             "generator_model": self.terraform_generator.model_id,
             "runner_project": dispatcher.project_name,
+            # A new apply scope version needs a fresh plan; binding it here keeps
+            # an approved revision from returning a plan the broker cannot apply.
+            "apply_access_policy_version": NOVA_APPLY_ACCESS_POLICY_VERSION,
         }
         request_sha256 = canonical_json_digest(request_document)
         idempotency_sha256 = hashlib.sha256(idempotency_key.encode("utf-8")).hexdigest()

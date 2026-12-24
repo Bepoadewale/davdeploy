@@ -2692,3 +2692,16 @@ def test_apply_retry_after_a_failed_build_requires_that_no_customer_credentials_
     db.commit()
     with pytest.raises(ValueError, match="before customer credentials"):
         service.retry_generated_plan_apply_dispatch(admin, touched.id)
+
+
+def test_plan_request_binds_the_apply_scope_version_so_a_bump_needs_a_fresh_plan():
+    """An approved revision must not keep returning a plan its apply scope can no longer apply."""
+    from davdeploy.nova_apply_access import NOVA_APPLY_ACCESS_POLICY_VERSION
+
+    service, db, _, _ = service_with_dispatcher()
+    _, _, revision = make_submitted_revision(service)
+    first = service.request_generated_plan_run(founder(), revision.id, revision.content_digest, "scope-version-key-0001")
+    stored = db.get(GeneratedPlanRun, first["id"])
+    assert stored.request_document["apply_access_policy_version"] == NOVA_APPLY_ACCESS_POLICY_VERSION
+    again = service.request_generated_plan_run(founder(), revision.id, revision.content_digest, "scope-version-key-0002")
+    assert again["id"] == first["id"]
