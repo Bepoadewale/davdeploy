@@ -1682,6 +1682,7 @@ def evaluate_generated_plan_pricing(
 
     _price_aurora(
         run,
+        document=document,
         aurora_clusters=groups.aurora_clusters,
         aurora_instances=groups.aurora_instances,
         changes=changes,
@@ -3040,6 +3041,7 @@ def _price_sqs_queues(
 def _price_aurora(
     run: _PricingRun,
     *,
+    document: dict[str, Any],
     aurora_clusters: list[dict[str, Any]],
     aurora_instances: list[dict[str, Any]],
     changes: dict[str, dict[str, Any]],
@@ -3097,7 +3099,8 @@ def _price_aurora(
                     or usage.aurora_monthly_cross_region_transfer_gb.maximum > 0
                     or usage.aurora_monthly_internet_egress_gb.maximum > 0
                     else _validate_aurora_cluster(
-                        cluster["values"], changes.get(cluster["address"])
+                        cluster["values"], changes.get(cluster["address"]),
+                        configured=_root_configured_expressions(document, cluster["address"]),
                     ) or _validate_aurora_instance(
                         instance["values"], changes.get(instance["address"])
                     )
@@ -4902,13 +4905,27 @@ def _aurora_evidence_line_matches(line: dict[str, Any], description: str, quanti
             and "." in address and address.rsplit(".", 2)[-2] == "aws_rds_cluster")
 
 
+# Computed until apply when unset; AWS then uses its managed keys, which carry no key charge.
+_AURORA_DEFAULT_KEY_FIELDS = ("kms_key_id", "master_user_secret_kms_key_id")
+
+
 def _validate_aurora_cluster(
-    values: dict[str, Any], change: dict[str, Any] | None
+    values: dict[str, Any], change: dict[str, Any] | None, *, configured: dict[str, Any] | None = None
 ) -> tuple[str, str] | None:
     if change is None or not isinstance(change.get("change"), dict):
         return "aurora_plan_change_metadata_missing", "The Aurora cluster lacks final pricing metadata."
     plan_change = change["change"]
     after, unknown = plan_change.get("after"), plan_change.get("after_unknown")
+    if isinstance(configured, dict) and isinstance(after, dict) and isinstance(unknown, dict):
+        defaulted = {
+            key for key in _AURORA_DEFAULT_KEY_FIELDS
+            if key not in configured and key not in values and key not in after and unknown.get(key) is True
+        }
+        if defaulted:
+            # Price the managed-key default the configuration leaves to AWS.
+            values = {**values, **dict.fromkeys(defaulted)}
+            after = {**after, **dict.fromkeys(defaulted)}
+            unknown = {key: value for key, value in unknown.items() if key not in defaulted}
     required = (
         "engine", "engine_mode", "storage_type", "manage_master_user_password",
         "storage_encrypted", "backup_retention_period", "serverlessv2_scaling_configuration",

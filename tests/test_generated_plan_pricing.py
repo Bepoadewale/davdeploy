@@ -3944,3 +3944,42 @@ def test_refreshed_bucket_records_an_absent_object_lock_block_as_an_empty_list()
     assert refreshed.status == PlanPricingStatus.COMPLETE
     assert locked.status == PlanPricingStatus.INCOMPLETE
     assert "s3_object_lock_unpriced" in {item.code for item in locked.findings}
+
+
+def _aurora_plan_with_default_keys(configured_keys=None):
+    cluster = aurora_values(enable_http_endpoint=True, serverlessv2_scaling_configuration=[{
+        "min_capacity": 0, "max_capacity": 2, "seconds_until_auto_pause": 900,
+    }])
+    for key in ("kms_key_id", "master_user_secret_kms_key_id"):
+        cluster.pop(key)
+    document = aurora_plan(cluster=cluster)
+    change = next(item for item in document["resource_changes"] if item["type"] == "aws_rds_cluster")
+    change["change"]["after_unknown"] = {"kms_key_id": True, "master_user_secret_kms_key_id": True}
+    if configured_keys is not None:
+        expressions = {"engine": {"constant_value": "aurora-postgresql"}, **configured_keys}
+        document.setdefault("configuration", {}).setdefault("root_module", {})["resources"] = [
+            {"address": "aws_rds_cluster.this", "expressions": expressions}
+        ]
+    return document
+
+
+@pytest.mark.parametrize(
+    ("configured_keys", "complete"),
+    [
+        ({}, True),
+        ({"kms_key_id": {"references": ["aws_kms_key.data.arn"]}}, False),
+        ({"master_user_secret_kms_key_id": {"constant_value": "alias/custom"}}, False),
+        (None, False),
+    ],
+)
+def test_aurora_managed_key_default_is_priced_only_when_the_configuration_leaves_it_unset(
+    configured_keys, complete
+):
+    usage = {**AURORA_USAGE, "aurora_monthly_data_api_units": {"minimum": 0, "maximum": 3_000_000}}
+    result, _ = evaluate(_aurora_plan_with_default_keys(configured_keys), rds_usage_assumptions=usage,
+                         catalog_client=FakeRdsPriceList())
+    if complete:
+        assert result.status == PlanPricingStatus.COMPLETE, result.findings
+    else:
+        assert result.status == PlanPricingStatus.INCOMPLETE
+        assert "aurora_cost_driver_unknown" in {finding.code for finding in result.findings}
