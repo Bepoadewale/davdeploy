@@ -374,13 +374,16 @@ def test_composed_api_storage_database_async_profile_fits_sts_policy_limit():
     assert len(encoded) <= 2048
     allow = next(item for item in policy.document["Statement"] if item["Effect"] == "Allow")
     assert not any(action.startswith("rds:") for action in allow["Action"])
-    assert "arn:aws:s3:::app-private-storage" in allow["Resource"]
-    assert "arn:aws:dynamodb:us-east-1:123456789012:table/app-records" in allow["Resource"]
-    assert "arn:aws:sqs:us-east-1:123456789012:app-jobs" in allow["Resource"]
-    assert "arn:aws:lambda:us-east-1:123456789012:event-source-mapping:*" in allow["Resource"]
-    assert "arn:aws:apigateway:us-east-1::/apis/*" in allow["Resource"]
+    # At this size the allow names "*"; the resource deny confines it to these ARNs.
+    scope = next(item for item in policy.document["Statement"] if "NotResource" in item)
+    assert "arn:aws:s3:::app-private-storage" in scope["NotResource"]
+    assert "arn:aws:dynamodb:us-east-1:123456789012:table/app-records" in scope["NotResource"]
+    assert "arn:aws:sqs:us-east-1:123456789012:app-jobs" in scope["NotResource"]
+    assert "arn:aws:lambda:us-east-1:123456789012:event-source-mapping:*" in scope["NotResource"]
+    assert "arn:aws:apigateway:us-east-1::/apis/*" in scope["NotResource"]
     network_allow = next(
-        item for item in policy.document["Statement"] if item.get("Resource") == "*" and item.get("Effect") == "Allow"
+        item for item in policy.document["Statement"]
+        if item.get("Resource") == "*" and item.get("Effect") == "Allow" and "Condition" in item
     )
     assert network_allow["Action"] == sorted(PLAN_NETWORK_METADATA_ACTIONS)
     assert network_allow["Condition"] == {"StringEquals": {"ec2:Region": REGION}}
@@ -389,8 +392,21 @@ def test_composed_api_storage_database_async_profile_fits_sts_policy_limit():
         for item in policy.document["Statement"]
         if item["Effect"] == "Deny" and "NotResource" in item
     )
-    assert scope_deny["NotAction"] == ["sts:GetCallerIdentity"]
-    assert scope_deny["Condition"] == {"StringNotEquals": {"ec2:Region": REGION}}
+    # With the mapping's "*" get, this profile uses the compact network form:
+    # EC2 reads get their own region deny, and the get stays exempt.
+    assert scope_deny["NotAction"] == ["ec2:*", "sts:*", "lambda:GetEventSourceMapping"]
+    assert "Condition" not in scope_deny
+    assert any(item.get("Action") == "ec2:*" and item.get("Condition") == {
+        "StringNotEquals": {"ec2:Region": REGION}} for item in policy.document["Statement"])
+    mapping_deny = next(
+        item for item in policy.document["Statement"]
+        if item.get("Action") == "lambda:GetEventSourceMapping" and item["Effect"] == "Deny"
+    )
+    assert mapping_deny["Condition"] == {
+        "Null": {"lambda:FunctionArn": "false"},
+        "StringNotLike": {
+            "lambda:FunctionArn": [f"arn:aws:lambda:{REGION}:{ACCOUNT_ID}:function:app-worker"]},
+    }
 
 
 @pytest.mark.parametrize(
