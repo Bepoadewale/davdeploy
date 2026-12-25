@@ -725,7 +725,7 @@ resource "aws_codebuild_project" "customer_executor" {
 # plane hands it the source and one presigned upload URL for the run's own
 # image key, and verifies the uploaded archive itself (nova_container_image_build.py).
 locals {
-  container_image_build_project_name = "${local.name}-container-image-build"
+  container_image_build_project_name = "${local.name}-nova-container-image-build"
 }
 
 resource "aws_cloudwatch_log_group" "container_image_build" {
