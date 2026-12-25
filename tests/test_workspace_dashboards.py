@@ -15,8 +15,8 @@ def administrator() -> Principal:
     return Principal(subject, organization_id, role)
 
 
-def submitted_plan(service):
-    project = service.create_project(founder(), "dashboard-api", "https://github.com/example/dashboard")
+def submitted_plan(service, name="dashboard-api"):
+    project = service.create_project(founder(), name, "https://github.com/example/dashboard")
     revision = service.create_infrastructure_plan(founder(), project.id, "Dashboard API", plan_content())
     return service.submit_infrastructure_plan(founder(), revision.id)
 
@@ -219,3 +219,27 @@ def test_developer_cannot_read_administrator_pending_queue():
         assert "administrator" in str(error)
     else:
         raise AssertionError("developer received the administrator queue")
+
+
+def test_review_queue_loads_in_batches_and_keeps_newest_first(monkeypatch):
+    """The hosted Data API refuses results over 1 MiB, so full rows load in small batches."""
+    from davdeploy import service as service_module
+
+    monkeypatch.setattr(service_module, "ADMIN_PLAN_QUEUE_BATCH", 2)
+    service, db = make_service()
+    revisions = [submitted_plan(service, f"dashboard-api-{index}") for index in range(5)]
+    base = datetime.now(UTC)
+    for index, revision in enumerate(revisions):
+        revision.created_at = base + timedelta(minutes=index)
+    db.commit()
+    statements = []
+    from sqlalchemy import event
+
+    @event.listens_for(db.get_bind(), "before_cursor_execute")
+    def _count(_conn, _cursor, statement, *_args):
+        if "FROM infrastructure_plan_revisions JOIN" in statement:
+            statements.append(statement)
+
+    pending = service.pending_infrastructure_plan_revisions(administrator())
+    assert [item["id"] for item in pending] == [revision.id for revision in reversed(revisions)]
+    assert len(statements) == 3  # 5 rows in batches of 2
