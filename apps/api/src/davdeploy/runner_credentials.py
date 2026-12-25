@@ -61,6 +61,7 @@ from davdeploy.nova_apply_access import (
     NOVA_APPLY_ACCESS_POLICY_VERSION,
     NOVA_APPLY_HEALTH_POLICY_VERSION,
     NovaApplyAccessPolicyError,
+    blueprint_api_scope_statement,
     blueprint_health_session_policy,
 )
 from davdeploy.nova_apply_artifacts import NovaApplyArtifactError, stage_nova_apply_artifacts
@@ -768,11 +769,11 @@ def _require_tenant_api(
     if body.purpose != "health":
         return
     api_id = body.api_id or ""
-    statement = next(
-        item for item in apply_session_policy["Statement"]
-        if isinstance(item, dict) and item.get("Action") == "apigateway:*"
-    )
-    project_tag = statement["Condition"]["StringEqualsIfExists"]["aws:ResourceTag/DavDeployProject"]
+    try:
+        statement = blueprint_api_scope_statement(apply_session_policy)
+        project_tag = statement["Condition"]["StringEqualsIfExists"]["aws:ResourceTag/DavDeployProject"]
+    except (NovaApplyAccessPolicyError, KeyError, TypeError):
+        raise ValueError("Health probe scope is unavailable for this apply") from None
     try:
         api = session.client("apigatewayv2", region_name=region).get_api(ApiId=api_id)
     except ClientError:
