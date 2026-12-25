@@ -480,3 +480,16 @@ def test_a_widened_container_session_is_not_probed_as_one():
             iam, account_id=ACCOUNT, connection_id=CONNECTION, broker_role_arn=BROKER_ARN,
             external_id=EXTERNAL_ID, session_policy=session,
         )
+
+
+@pytest.mark.parametrize("build", [build_nova_apply_role_policy, build_nova_apply_container_policy])
+def test_role_ceilings_fit_iam_and_name_every_service_exactly(build):
+    longest = "arn:aws:iam::123456789012:role/davdeployNovaApply-" + "a" * 40
+    document = build(longest)
+    limit = 10_240 if build is build_nova_apply_role_policy else 6_144
+    assert len(json.dumps(document, separators=(",", ":"))) <= limit
+    for statement in document["Statement"]:
+        actions = statement.get("Action") or statement.get("NotAction")
+        for action in [actions] if isinstance(actions, str) else actions:
+            # IAM rejects "Action vendors ... must not contain wildcards".
+            assert "*" not in action.split(":", 1)[0], action
