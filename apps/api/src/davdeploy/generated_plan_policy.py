@@ -17,6 +17,14 @@ from davdeploy.generated_deployment_contract import (
     GeneratedResource,
     terraform_resource_blocks,
 )
+from davdeploy.generated_plan_container_policy import (
+    IMAGE_PUSH_ADDRESS as CONTAINER_IMAGE_PUSH_ADDRESS,
+)
+from davdeploy.generated_plan_container_policy import (
+    check_container_blueprint,
+    container_unknown_paths,
+    is_container_blueprint_plan,
+)
 from davdeploy.generated_plan_inspection import (
     TerraformPlanInspectionError,
     inspect_terraform_plan,
@@ -750,9 +758,17 @@ def _evaluate(
     _check_s3(document, resources, expected_region, findings, expected_account_id)
     _check_cloudfront_viewer_tls(resources, findings)
     _check_cloudfront_origin_tls(resources, findings)
-    ecs_express_ecr_addresses = _check_ecs_express_pilot(
-        document, resources, findings, expected_account_id, expected_region
-    )
+    if is_container_blueprint_plan(resources):
+        container_findings, ecs_express_ecr_addresses = check_container_blueprint(
+            document, resources, account_id=expected_account_id, region=expected_region,
+            proposal=proposal, trusted_configuration=trusted_configuration,
+        )
+        findings.extend(PlanPolicyFinding(code, severity, _safe_address(address), message)
+                        for severity, code, address, message in container_findings)
+    else:
+        ecs_express_ecr_addresses = _check_ecs_express_pilot(
+            document, resources, findings, expected_account_id, expected_region
+        )
     _check_ecr_repositories(
         resources, findings, allowed_force_delete_addresses=ecs_express_ecr_addresses
     )
@@ -1125,6 +1141,8 @@ def _allowed_policy_unknown_paths(
         return _lambda_unknown_paths(proposal, document).get(address, frozenset())
     if kind == "aws_sqs_queue":
         return _unconfigured_sqs_redrive_unknown_paths(address, change, document)
+    if kind == "aws_ecs_express_gateway_service":
+        return container_unknown_paths(address, document)
     if kind == "aws_lambda_permission" and _owned_api_permission_source_proven(
         address, change, proposal, document, trusted_configuration
     ):
@@ -1476,6 +1494,8 @@ def _check_proposal_inventory(
 ) -> None:
     expected = {f"{item.resource_type}.{item.name}" for item in proposal.resources}
     expected.add(TRUSTED_GUARD_ADDRESS)
+    if any(item.resource_type == "aws_ecs_express_gateway_service" for item in proposal.resources):
+        expected.add(CONTAINER_IMAGE_PUSH_ADDRESS)
     actual = {item.get("address") for item in resources}
     # A destroy removes what remains of the approved resources: after an
     # interrupted teardown that is a subset, never anything outside it.
@@ -7222,7 +7242,7 @@ def _check_ecr_repositories(
                 findings,
                 "ecr_force_delete_pilot_review",
                 address,
-                "This exact disposable pilot repository can be force-deleted only after verifying its tagged scope and cleanup evidence.",
+                "This DavDeploy-managed image repository is deleted with its images at teardown, within its verified tagged scope.",
             )
         elif values.get("force_delete") is not False:
             _deny(

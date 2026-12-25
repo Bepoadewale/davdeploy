@@ -379,6 +379,7 @@ HEALTH_ASSERTION_TARGET_RESOURCE_TYPES = {
     "http_response": frozenset(
         {
             "aws_apprunner_service",
+            "aws_ecs_express_gateway_service",
             "aws_apigatewayv2_stage",
             "aws_api_gateway_stage",
             "aws_lb",

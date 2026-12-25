@@ -57,6 +57,163 @@ Resources:
         - Effect: Allow
           Action: secretsmanager:GetSecretValue
           Resource: !Sub "arn:${AWS::Partition}:secretsmanager:*:${AWS::AccountId}:secret:rds!cluster-*"
+  NovaApplyContainerPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: !Sub "davdeployNovaApplyContainers-${ConnectionId}"
+      Description: The apply role's ceiling for the container web service blueprint.
+      Roles:
+      - !Ref NovaApplyRole
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+        - Effect: Allow
+          Action:
+          - ecr:BatchCheckLayerAvailability
+          - ecr:BatchGetImage
+          - ecr:CompleteLayerUpload
+          - ecr:CreateRepository
+          - ecr:DeleteRepository
+          - ecr:DescribeImages
+          - ecr:DescribeRepositories
+          - ecr:InitiateLayerUpload
+          - ecr:ListTagsForResource
+          - ecr:PutImage
+          - ecr:PutImageScanningConfiguration
+          - ecr:PutImageTagMutability
+          - ecr:TagResource
+          - ecr:UntagResource
+          - ecr:UploadLayerPart
+          Resource: '*'
+        - Effect: Allow
+          Action:
+          - ecs:AssociateGatewayWithCluster
+          - ecs:CreateCluster
+          - ecs:CreateExpressGatewayService
+          - ecs:CreateGateway
+          - ecs:DeleteExpressGatewayService
+          - ecs:DescribeClusters
+          - ecs:DescribeExpressGatewayService
+          - ecs:DescribeServiceDeployments
+          - ecs:DescribeServiceRevisions
+          - ecs:DescribeServices
+          - ecs:ListServiceDeployments
+          - ecs:ListTagsForResource
+          - ecs:RegisterTaskDefinition
+          - ecs:TagResource
+          - ecs:UntagResource
+          - ecs:UpdateExpressGatewayService
+          Resource: '*'
+        - Effect: Allow
+          Action:
+          - ec2:AssociateRouteTable
+          - ec2:AttachInternetGateway
+          - ec2:CreateInternetGateway
+          - ec2:CreateRoute
+          - ec2:CreateRouteTable
+          - ec2:DeleteInternetGateway
+          - ec2:DeleteRoute
+          - ec2:DeleteRouteTable
+          - ec2:DescribeInternetGateways
+          - ec2:DetachInternetGateway
+          - ec2:DisassociateRouteTable
+          - ec2:ReplaceRoute
+          Resource: '*'
+        - Effect: Allow
+          Action: iam:PassRole
+          Resource:
+          - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/davdeployEcsInfrastructure-${ConnectionId}"
+          - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/davdeployEcsTaskExecution-${ConnectionId}"
+          Condition:
+            StringEquals:
+              iam:PassedToService:
+              - ecs-tasks.amazonaws.com
+              - ecs.amazonaws.com
+        - Effect: Allow
+          Action: iam:CreateServiceLinkedRole
+          Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/aws-service-role/ecs.amazonaws.com/AWSServiceRoleForECS"
+          Condition:
+            StringEquals:
+              iam:AWSServiceName: ecs.amazonaws.com
+        - Effect: Allow
+          Action:
+          - iam:GetPolicy
+          - iam:GetPolicyVersion
+          Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/davdeployNovaApplyContainers-${ConnectionId}"
+        - Effect: Deny
+          Action:
+          - ec2:CreateInternetGateway
+          - ec2:CreateRouteTable
+          Resource:
+          - arn:aws:ec2:*:*:internet-gateway/*
+          - arn:aws:ec2:*:*:route-table/*
+          Condition:
+            'Null':
+              aws:RequestTag/DavDeployProject: 'true'
+        - Effect: Deny
+          Action:
+          - ec2:AssociateRouteTable
+          - ec2:AttachInternetGateway
+          - ec2:CreateRoute
+          - ec2:CreateRouteTable
+          - ec2:DeleteInternetGateway
+          - ec2:DeleteRoute
+          - ec2:DeleteRouteTable
+          - ec2:DetachInternetGateway
+          - ec2:DisassociateRouteTable
+          - ec2:ReplaceRoute
+          Resource:
+          - arn:aws:ec2:*:*:internet-gateway/*
+          - arn:aws:ec2:*:*:route-table/*
+          - arn:aws:ec2:*:*:subnet/*
+          - arn:aws:ec2:*:*:vpc/*
+          Condition:
+            'Null':
+              aws:ResourceTag/DavDeployProject: 'true'
+  EcsTaskExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "davdeployEcsTaskExecution-${ConnectionId}"
+      Description: Pulls the container blueprint's image and writes its logs.
+      Tags:
+      - Key: ManagedBy
+        Value: davdeploy
+      - Key: ConnectionId
+        Value: !Ref ConnectionId
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+        - Effect: Allow
+          Principal:
+            Service: ecs-tasks.amazonaws.com
+          Action: sts:AssumeRole
+          Condition:
+            StringEquals:
+              aws:SourceAccount: !Ref AWS::AccountId
+      ManagedPolicyArns:
+      - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
+  EcsInfrastructureRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "davdeployEcsInfrastructure-${ConnectionId}"
+      Description: Lets ECS Express manage the container blueprint's load balancer and scaling.
+      Tags:
+      - Key: ManagedBy
+        Value: davdeploy
+      - Key: ConnectionId
+        Value: !Ref ConnectionId
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+        - Effect: Allow
+          Principal:
+            Service: ecs.amazonaws.com
+          Action: sts:AssumeRole
+          Condition:
+            StringEquals:
+              aws:SourceAccount: !Ref AWS::AccountId
+      ManagedPolicyArns:
+      - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AmazonECSInfrastructureRoleforExpressGatewayServices"
   NovaApplyRole:
     Type: AWS::IAM::Role
     Properties:
@@ -404,12 +561,13 @@ Resources:
             - dynamodb:UntagResource
             - dynamodb:UpdateContinuousBackups
             - dynamodb:UpdateTable
-            - ec2:*
+            - ec*:*
             - execute-api:Invoke
             - iam:CreateRole
             - iam:CreateServiceLinkedRole
             - iam:DeleteRole
             - iam:DeleteRolePolicy
+            - iam:GetPolicy*
             - iam:GetRole
             - iam:GetRolePolicy
             - iam:ListAttachedRolePolicies

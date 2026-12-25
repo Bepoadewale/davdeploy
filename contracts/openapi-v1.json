@@ -708,7 +708,10 @@
             "$ref": "#/components/schemas/BatchCloudWatchLogPricingUsageAssumptions"
           },
           "log_group_address": {
-            "const": "aws_cloudwatch_log_group.workload",
+            "enum": [
+              "aws_cloudwatch_log_group.workload",
+              "aws_cloudwatch_log_group.service_logs"
+            ],
             "title": "Log Group Address",
             "type": "string"
           },
@@ -731,7 +734,10 @@
             "$ref": "#/components/schemas/MonthlyUsageRange"
           },
           "service_address": {
-            "const": "aws_ecs_express_gateway_service.workload[0]",
+            "enum": [
+              "aws_ecs_express_gateway_service.workload[0]",
+              "aws_ecs_express_gateway_service.service"
+            ],
             "title": "Service Address",
             "type": "string"
           }

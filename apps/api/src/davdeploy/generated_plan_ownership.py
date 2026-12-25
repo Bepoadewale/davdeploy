@@ -39,7 +39,7 @@ _S3_STATE_OWNED_CHILDREN = frozenset({
 })
 UNTAGGABLE_RESOURCE_TYPES_WITH_STATE_OWNERSHIP = frozenset({
     "aws_apigatewayv2_route", "aws_apigatewayv2_integration", "aws_iam_role_policy",
-    "aws_lambda_permission", *_S3_STATE_OWNED_CHILDREN,
+    "aws_lambda_permission", "aws_route", "aws_route_table_association", *_S3_STATE_OWNED_CHILDREN,
 })
 
 
@@ -189,6 +189,17 @@ def _untagged_relationship_is_bound(resources: dict[str, Any], kind: str, argume
     if kind == "aws_apigatewayv2_integration":
         return (_same_plan_reference(resources, arguments.get("api_id"), "aws_apigatewayv2_api", "id")
                 and _same_plan_reference(resources, arguments.get("integration_uri"), "aws_lambda_function", "invoke_arn"))
+    if kind == "aws_route":
+        # Only the default route of this plan's route table to this plan's gateway.
+        return (_same_plan_reference(resources, arguments.get("route_table_id"), "aws_route_table", "id")
+                and _same_plan_reference(resources, arguments.get("gateway_id"), "aws_internet_gateway", "id")
+                and arguments.get("destination_cidr_block") == "0.0.0.0/0"
+                and set(arguments) == {"route_table_id", "gateway_id", "destination_cidr_block"})
+    if kind == "aws_route_table_association":
+        # Binds one of this plan's subnets to one of this plan's route tables.
+        return (_same_plan_reference(resources, arguments.get("subnet_id"), "aws_subnet", "id")
+                and _same_plan_reference(resources, arguments.get("route_table_id"), "aws_route_table", "id")
+                and set(arguments) <= {"subnet_id", "route_table_id"})
     if kind == "aws_lambda_permission":
         return (arguments.get("principal") == "apigateway.amazonaws.com"
                 and arguments.get("action") == "lambda:InvokeFunction"

@@ -11,6 +11,7 @@ from davdeploy.nova_apply_access import (
     APPLY_ROLE_ACCESS_TAG,
     APPLY_ROLE_POLICY_NAME,
     build_nova_apply_access_policy,
+    build_nova_apply_container_policy,
     build_nova_apply_role_policy,
 )
 from davdeploy.nova_apply_role_profile import (
@@ -79,7 +80,19 @@ class FakeIam:
 
     def list_attached_role_policies(self, *, RoleName, **_kwargs):
         assert RoleName == f"davdeployNovaApply-{CONNECTION}"
-        return {"AttachedPolicies": [], "IsTruncated": False}
+        return {"AttachedPolicies": [{"PolicyName": f"davdeployNovaApplyContainers-{CONNECTION}"}],
+                "IsTruncated": False}
+
+    container_policy = None
+
+    def get_policy(self, *, PolicyArn):
+        assert PolicyArn == f"arn:aws:iam::{ACCOUNT}:policy/davdeployNovaApplyContainers-{CONNECTION}"
+        return {"Policy": {"DefaultVersionId": "v3"}}
+
+    def get_policy_version(self, *, PolicyArn, VersionId):
+        assert VersionId == "v3"
+        document = self.container_policy or build_nova_apply_container_policy(ROLE_ARN)
+        return {"PolicyVersion": {"Document": document}}
 
     def list_role_policies(self, *, RoleName, **_kwargs):
         assert RoleName == f"davdeployNovaApply-{CONNECTION}"
@@ -127,7 +140,7 @@ def test_apply_role_profile_accepts_exact_trust_tags_and_fixed_permission_ceilin
 
     assert profile.account_id == ACCOUNT
     assert profile.role_arn == ROLE_ARN
-    assert profile.version == "nova-apply-role-profile.v11"
+    assert profile.version == "nova-apply-role-profile.v12"
     assert len(profile.sha256) == 64
     assert profile.simulated_action_resource_pairs == 7  # DynamoDB create reads PITR and TTL
     assert EXTERNAL_ID not in profile.sha256
@@ -158,7 +171,7 @@ def test_apply_role_profile_rejects_unexpected_managed_policies():
         "IsTruncated": False,
     }
 
-    with pytest.raises(NovaApplyRoleProfileError, match="attached managed policies"):
+    with pytest.raises(NovaApplyRoleProfileError, match="managed policies differ"):
         verify(iam)
 
 
@@ -168,7 +181,7 @@ def test_customer_role_template_matches_the_broker_policy_ceiling():
         / "infrastructure/cloudformation/customer-nova-apply-role.yaml"
     ).read_text()
     not_action = template.split("NotAction:\n", 1)[1].split('Resource: "*"', 1)[0]
-    template_actions = set(re.findall(r"^\s+- ['\"]?([a-z][a-z0-9-]*:(?:[A-Za-z]+|\*))['\"]?$", not_action, re.MULTILINE))
+    template_actions = set(re.findall(r"^\s+- ['\"]?([a-z][a-z0-9*-]*:(?:[A-Za-z]+\*?|\*))['\"]?$", not_action, re.MULTILINE))
     expected_actions = set(
         next(
             statement["NotAction"]
@@ -405,3 +418,65 @@ def test_role_ceiling_bounds_workload_iam_by_prefix_boundary_and_lambda():
     assert passing["Condition"] == {"StringEquals": {"iam:PassedToService": "lambda.amazonaws.com"}}
     assert not any("iam:PutRolePermissionsBoundary" in str(s) or "iam:DeleteRolePermissionsBoundary" in str(s)
                    for s in policy["Statement"] if s["Effect"] == "Allow")
+
+
+def _container_scope():
+    from davdeploy.nova_apply_access import BlueprintApplyScope, blueprint_apply_access_policy
+
+    return blueprint_apply_access_policy(
+        account_id=ACCOUNT, region="us-east-1",
+        scope=BlueprintApplyScope(name_suffix="a" * 20, project_tag="sha256:" + "b" * 64, container=True),
+    ).document
+
+
+def test_an_edited_container_policy_is_outdated_and_names_what_it_lost():
+    from davdeploy.nova_apply_role_profile import NovaApplyRoleOutdatedError
+
+    iam = FakeIam()
+    edited = build_nova_apply_container_policy(ROLE_ARN)
+    edited["Statement"] = edited["Statement"][1:]
+    iam.container_policy = edited
+
+    with pytest.raises(NovaApplyRoleOutdatedError, match="container policy differs") as raised:
+        verify(iam)
+    assert "ecr:PutImage" in raised.value.missing_actions
+
+
+def test_a_container_session_is_probed_at_its_tenant_service_repository_and_stack_roles():
+    session = _container_scope()
+    iam = FakeIam()
+    iam.expected_session_policy = session
+    probed: dict[str, set[str]] = {}
+    simulate = iam.simulate_principal_policy
+
+    def record(**request):
+        probed.setdefault(request["ResourceArns"][0], set()).update(request["ActionNames"])
+        return simulate(**request)
+
+    iam.simulate_principal_policy = record
+    verify_nova_apply_role_profile(
+        iam, account_id=ACCOUNT, connection_id=CONNECTION, broker_role_arn=BROKER_ARN,
+        external_id=EXTERNAL_ID, session_policy=session,
+    )
+
+    prefix = "davdeploy-" + "a" * 20
+    assert "ecs:CreateExpressGatewayService" in probed[f"arn:aws:ecs:us-east-1:{ACCOUNT}:service/default/{prefix}"]
+    assert "ecr:PutImage" in probed[f"arn:aws:ecr:us-east-1:{ACCOUNT}:repository/{prefix}-app"]
+    assert probed[f"arn:aws:iam::{ACCOUNT}:role/davdeployEcsTaskExecution-{CONNECTION}"] == {"iam:PassRole"}
+    assert probed[f"arn:aws:iam::{ACCOUNT}:role/davdeployEcsInfrastructure-{CONNECTION}"] == {"iam:PassRole"}
+    assert "ec2:CreateInternetGateway" in probed[
+        f"arn:aws:ec2:us-east-1:{ACCOUNT}:internet-gateway/internet-gateway-probe"
+    ]
+
+
+def test_a_widened_container_session_is_not_probed_as_one():
+    session = _container_scope()
+    session["Statement"][0]["Resource"] = [*session["Statement"][0]["Resource"], "*"]
+    iam = FakeIam()
+    iam.expected_session_policy = session
+
+    with pytest.raises(NovaApplyRoleProfileError, match="scope is invalid"):
+        verify_nova_apply_role_profile(
+            iam, account_id=ACCOUNT, connection_id=CONNECTION, broker_role_arn=BROKER_ARN,
+            external_id=EXTERNAL_ID, session_policy=session,
+        )

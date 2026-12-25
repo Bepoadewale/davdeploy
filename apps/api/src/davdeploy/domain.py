@@ -535,8 +535,9 @@ class EcsExpressPricingUsageAssumptions(BaseModel):
 
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    service_address: Literal["aws_ecs_express_gateway_service.workload[0]"]
-    log_group_address: Literal["aws_cloudwatch_log_group.workload"]
+    # The pilot root's addresses, or the container blueprint's.
+    service_address: Literal["aws_ecs_express_gateway_service.workload[0]", "aws_ecs_express_gateway_service.service"]
+    log_group_address: Literal["aws_cloudwatch_log_group.workload", "aws_cloudwatch_log_group.service_logs"]
     monthly_task_starts: MonthlyUsageRange
     average_billed_task_runtime_seconds: MonthlyUsageRange
     average_task_public_ipv4_address_seconds: MonthlyUsageRange

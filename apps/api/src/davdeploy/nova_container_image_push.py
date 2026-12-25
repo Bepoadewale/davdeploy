@@ -1,0 +1,63 @@
+"""The trusted plan step that pushes the approved image before its service exists.
+
+The plan runner adds this ``terraform_data`` resource itself; a proposal can
+never declare one. It runs only during apply, inside the apply runner, with the
+apply session's credentials. Its command is fixed: it verifies the staged image
+archive against the approved digest and uploads it to the plan's own
+repository, so the service it precedes always starts the exact approved image.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from davdeploy.generated_deployment_contract import GeneratedDeploymentProposal
+from davdeploy.nova_container_blueprint import IMAGE_ARCHIVE_FILENAME
+
+PUSH_COMMAND_PREFIX = "python3.12 -m davdeploy.container_image_archive"
+_IMAGE_RE = re.compile(
+    r"(?P<account>\d{12})\.dkr\.ecr\.(?P<region>[a-z0-9-]+)\.amazonaws\.com/(?P<repository>[a-z0-9-]{1,200})"
+    r"@(?P<digest>sha256:[a-f0-9]{64})\Z"
+)
+
+
+def container_image_digest(proposal: GeneratedDeploymentProposal) -> str | None:
+    """The one image digest an ECS Express proposal runs, or None without a service."""
+    pushed = _pushed_image(proposal)
+    return pushed[1] if pushed else None
+
+
+def _pushed_image(proposal: GeneratedDeploymentProposal) -> tuple[str, str, str] | None:
+    services = [r for r in proposal.resources if r.resource_type == "aws_ecs_express_gateway_service"]
+    if not services:
+        return None
+    repositories = [r for r in proposal.resources if r.resource_type == "aws_ecr_repository"]
+    if len(services) != 1 or len(repositories) != 1:
+        raise ValueError("an ECS Express proposal must hold exactly one service and one repository")
+    containers = services[0].arguments.get("primary_container")
+    image = containers[0].get("image") if isinstance(containers, list) and len(containers) == 1 \
+        and isinstance(containers[0], dict) else None
+    match = _IMAGE_RE.fullmatch(image) if isinstance(image, str) else None
+    repository = repositories[0].arguments.get("name")
+    if match is None or match["repository"] != repository:
+        raise ValueError("the service image must be a digest in the plan's own repository")
+    return repositories[0].name, match["digest"], services[0].name
+
+
+def container_image_push_block(proposal: GeneratedDeploymentProposal) -> tuple[dict[str, Any], tuple[str, ...]] | None:
+    """The trusted push resource and the service names that must wait for it."""
+    pushed = _pushed_image(proposal)
+    if pushed is None:
+        return None
+    repository_resource, digest, service_name = pushed
+    repository_ref = f"aws_ecr_repository.{repository_resource}"
+    block = {
+        # A new digest replaces this resource, which pushes the new image first.
+        "triggers_replace": [digest, f"${{{repository_ref}.name}}"],
+        "depends_on": [repository_ref],
+        "provisioner": [{"local-exec": {
+            "command": f"{PUSH_COMMAND_PREFIX} {IMAGE_ARCHIVE_FILENAME} ${{{repository_ref}.name}} {digest}",
+        }}],
+    }
+    return block, (service_name,)

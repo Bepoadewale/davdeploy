@@ -12,6 +12,7 @@ from urllib.parse import unquote
 from davdeploy.nova_apply_access import (
     APPLY_ROLE_ACCESS_TAG,
     APPLY_ROLE_POLICY_NAME,
+    CONTAINER_POLICY_PREFIX,
     DYNAMODB_KEY_ACTIONS,
     DYNAMODB_MANAGED_KEY_ALIAS,
     EC2_READ_ACTIONS,
@@ -26,7 +27,10 @@ from davdeploy.nova_apply_access import (
     STAR_SCOPE_ACTIONS,
     NovaApplyAccessPolicyError,
     blueprint_simulation_targets,
+    build_nova_apply_container_policy,
     build_nova_apply_role_policy,
+    container_policy_arn,
+    container_simulation_targets,
 )
 
 
@@ -256,6 +260,23 @@ def _record_simulation_result(
     verified.append((resource, action))
 
 
+def _seed_container_targets(
+    session_policy: dict[str, Any],
+    statements: list[Any],
+    role_arn: str,
+    actions_by_resource: dict[str, set[str]],
+    context_by_resource: dict[str, dict[str, str]],
+) -> list[Any]:
+    """Probe a container session as a whole; return the statements left to probe one by one."""
+    container = container_simulation_targets(session_policy, role_arn=role_arn)
+    if container is None:
+        return statements
+    for resource, concrete, context in container:
+        actions_by_resource.setdefault(resource, set()).update(concrete)
+        context_by_resource.setdefault(resource, {}).update(context)
+    return []
+
+
 def _simulate_plan_permissions(
     iam: Any, *, role_arn: str, account_id: str, session_policy: dict[str, Any]
 ) -> list[tuple[str, str]]:
@@ -265,6 +286,9 @@ def _simulate_plan_permissions(
 
     actions_by_resource: dict[str, set[str]] = {}
     context_by_resource: dict[str, dict[str, str]] = {}
+    statements = _seed_container_targets(
+        session_policy, statements, role_arn, actions_by_resource, context_by_resource
+    )
     for statement in statements:
         if not isinstance(statement, dict):
             raise NovaApplyRoleProfileError("approved apply permission scope is invalid")
@@ -348,6 +372,32 @@ def _simulate_plan_permissions(
     return sorted(verified)
 
 
+def _verify_container_policy(
+    iam: Any, role_name: str, role_arn: str, account_id: str, connection_id: str
+) -> None:
+    """The only attached policy is the stack's container ceiling, exactly."""
+    if _policy_names(iam, "list_attached_role_policies", role_name) != [CONTAINER_POLICY_PREFIX + connection_id]:
+        raise NovaApplyRoleOutdatedError(
+            "dedicated customer apply role managed policies differ from profile",
+            missing_actions=[],
+        )
+    arn = container_policy_arn(account_id, connection_id)
+    try:
+        policy = iam.get_policy(PolicyArn=arn)["Policy"]
+        version = iam.get_policy_version(PolicyArn=arn, VersionId=policy["DefaultVersionId"])
+        document = _document(version["PolicyVersion"]["Document"])
+    except NovaApplyRoleProfileError:
+        raise
+    except Exception as error:
+        raise NovaApplyRoleProfileError("dedicated customer apply container policy is unavailable") from error
+    expected = build_nova_apply_container_policy(role_arn)
+    if _canonical(document) != _canonical(expected):
+        raise NovaApplyRoleOutdatedError(
+            "dedicated customer apply container policy differs from profile",
+            missing_actions=sorted(_policy_actions(expected) - _policy_actions(document)),
+        )
+
+
 def verify_nova_apply_role_profile(
     iam: Any,
     *,
@@ -419,8 +469,7 @@ def verify_nova_apply_role_profile(
     ):
         raise NovaApplyRoleProfileError("dedicated customer apply role trust differs from profile")
 
-    if _policy_names(iam, "list_attached_role_policies", expected_name):
-        raise NovaApplyRoleProfileError("dedicated customer apply role has attached managed policies")
+    _verify_container_policy(iam, expected_name, expected_arn, account_id, connection_id)
     if _policy_names(iam, "list_role_policies", expected_name) != [APPLY_ROLE_POLICY_NAME]:
         raise NovaApplyRoleProfileError("dedicated customer apply role inline policy set differs")
     policy_response = iam.get_role_policy(
@@ -465,7 +514,8 @@ def verify_nova_apply_role_profile(
                 "tags": expected_tags,
                 "max_session_duration": 3600,
                 "permissions_boundary": None,
-                "managed_policy_arns": [],
+                "managed_policy_arns": [container_policy_arn(account_id, connection_id)],
+                "container_policy": _canonical(build_nova_apply_container_policy(expected_arn)),
                 "trust": _canonical(redacted_trust),
                 "inline_policy_name": APPLY_ROLE_POLICY_NAME,
                 "inline_policy": _canonical(policy_document),

@@ -8,8 +8,8 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-NOVA_APPLY_ACCESS_POLICY_VERSION = "nova-apply-plan-scope.v11"
-NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v11"
+NOVA_APPLY_ACCESS_POLICY_VERSION = "nova-apply-plan-scope.v12"
+NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v12"
 APPLY_ROLE_POLICY_NAME = "davdeployNovaApplyBoundedExecution"
 APPLY_ROLE_ACCESS_TAG = "nova-apply-bounded-v1"
 MAX_SESSION_POLICY_BYTES = 2048
@@ -231,6 +231,11 @@ _IAM_WORKLOAD_ACTIONS = frozenset(
 )
 _IAM_BOUNDED_ACTIONS = frozenset({"iam:CreateRole", "iam:PutRolePolicy"})
 _IAM_PASS_ROLE = "iam:PassRole"
+# Authorization checks AWS makes for CreateExpressGatewayService beyond the call itself.
+ECS_EXPRESS_CREATE_DEPENDENCIES = frozenset({
+    "ecs:AssociateGatewayWithCluster", "ecs:CreateCluster", "ecs:CreateGateway",
+    "ecs:DescribeClusters", "ecs:RegisterTaskDefinition", "ecs:TagResource",
+})
 WORKLOAD_ROLE_PREFIX = "davdeploy-"
 WORKLOAD_BOUNDARY_POLICY_PREFIX = "davdeployNovaWorkloadBoundary-"
 _ROLE_ACTIONS_BY_SERVICE["logs"] = set(_LOGS_ACTIONS)
@@ -500,9 +505,12 @@ def build_nova_apply_role_policy(role_arn: str) -> dict[str, Any]:
                 # here cannot widen access past the explicit allows above (and
                 # keeps the ceiling inside IAM's inline policy size limit).
                 "Effect": "Deny",
+                # "ec*:*" is EC2 plus the container blueprint's ECS and ECR, whose
+                # ceiling is the attached managed policy (CONTAINER_POLICY_PREFIX),
+                # as are its own two reads; the inline policy is at IAM's size limit.
                 "NotAction": sorted(
                     {action for action in _ROLE_ALLOWED_ACTIONS if action.split(":", 1)[0] not in {"ec2", "rds"}}
-                    | {"ec2:*", "rds:*"}
+                    | {"ec*:*", "iam:GetPolicy*", "rds:*"}
                 ),
                 "Resource": "*",
             },
@@ -553,6 +561,100 @@ def _ec2_ownership_denies() -> list[dict[str, Any]]:
     ]
 
 
+# The container blueprint's part of the role ceiling. The inline ceiling is at
+# IAM's 10,240-byte limit, so it lives in a managed policy the same stack
+# creates and attaches; the broker verifies it byte for byte like the inline one.
+CONTAINER_POLICY_PREFIX = "davdeployNovaApplyContainers-"
+CONTAINER_POLICY_READ_ACTIONS = ("iam:GetPolicy", "iam:GetPolicyVersion")
+ECS_SERVICE_ACTIONS = frozenset({
+    "ecs:CreateExpressGatewayService", "ecs:DeleteExpressGatewayService", "ecs:DescribeExpressGatewayService",
+    "ecs:DescribeServiceDeployments", "ecs:DescribeServiceRevisions", "ecs:DescribeServices",
+    "ecs:ListServiceDeployments", "ecs:ListTagsForResource", "ecs:TagResource", "ecs:UntagResource",
+    "ecs:UpdateExpressGatewayService",
+})
+ECS_ACTIONS = ECS_SERVICE_ACTIONS | ECS_EXPRESS_CREATE_DEPENDENCIES
+ECR_ACTIONS = frozenset({
+    "ecr:BatchCheckLayerAvailability", "ecr:BatchGetImage", "ecr:CompleteLayerUpload", "ecr:CreateRepository",
+    "ecr:DeleteRepository", "ecr:DescribeImages", "ecr:DescribeRepositories", "ecr:InitiateLayerUpload",
+    "ecr:ListTagsForResource", "ecr:PutImage", "ecr:PutImageScanningConfiguration", "ecr:PutImageTagMutability",
+    "ecr:TagResource", "ecr:UntagResource", "ecr:UploadLayerPart",
+})
+# The public VPC: an internet gateway and a route table, both tag-bound.
+EC2_PUBLIC_CREATE_ACTIONS = frozenset({"ec2:CreateInternetGateway", "ec2:CreateRouteTable"})
+EC2_PUBLIC_OWNED_ACTIONS = frozenset({
+    "ec2:AssociateRouteTable", "ec2:AttachInternetGateway", "ec2:CreateRoute", "ec2:DeleteInternetGateway",
+    "ec2:DeleteRoute", "ec2:DeleteRouteTable", "ec2:DetachInternetGateway", "ec2:DisassociateRouteTable",
+    "ec2:ReplaceRoute",
+})
+EC2_PUBLIC_READ_ACTIONS = frozenset({"ec2:DescribeInternetGateways"})
+ECS_SERVICE_NAME = "ecs.amazonaws.com"
+ECS_PASSED_TO_SERVICES = ("ecs-tasks.amazonaws.com", "ecs.amazonaws.com")
+
+
+def ecs_service_linked_role_arn(account_id: str) -> str:
+    return f"arn:aws:iam::{account_id}:role/aws-service-role/{ECS_SERVICE_NAME}/AWSServiceRoleForECS"
+
+
+def container_policy_arn(account_id: str, connection_id: str) -> str:
+    return f"arn:aws:iam::{account_id}:policy/{CONTAINER_POLICY_PREFIX}{connection_id}"
+
+
+def build_nova_apply_container_policy(role_arn: str) -> dict[str, Any]:
+    """The container blueprint's fixed ceiling, attached to the apply role."""
+    match = _APPLY_ROLE_ARN.fullmatch(role_arn) if isinstance(role_arn, str) else None
+    if match is None:
+        raise NovaApplyAccessPolicyError("dedicated Nova apply role ARN is invalid")
+    account_id, connection_id = match.group("account"), match.group("connection")
+    tag = "aws:ResourceTag/DavDeployProject"
+    return {
+        "Version": "2012-10-17",
+        "Statement": [
+            {"Effect": "Allow", "Action": sorted(ECR_ACTIONS), "Resource": "*"},
+            {"Effect": "Allow", "Action": sorted(ECS_ACTIONS), "Resource": "*"},
+            {
+                "Effect": "Allow",
+                "Action": sorted(EC2_PUBLIC_CREATE_ACTIONS | EC2_PUBLIC_OWNED_ACTIONS | EC2_PUBLIC_READ_ACTIONS),
+                "Resource": "*",
+            },
+            {
+                # Only the two ECS roles this stack creates, and only to ECS.
+                "Effect": "Allow",
+                "Action": _IAM_PASS_ROLE,
+                "Resource": [
+                    f"arn:aws:iam::{account_id}:role/davdeployEcsInfrastructure-{connection_id}",
+                    f"arn:aws:iam::{account_id}:role/davdeployEcsTaskExecution-{connection_id}",
+                ],
+                "Condition": {"StringEquals": {"iam:PassedToService": list(ECS_PASSED_TO_SERVICES)}},
+            },
+            {
+                "Effect": "Allow",
+                "Action": CREATE_SERVICE_LINKED_ROLE,
+                "Resource": ecs_service_linked_role_arn(account_id),
+                "Condition": {"StringEquals": {"iam:AWSServiceName": ECS_SERVICE_NAME}},
+            },
+            {
+                "Effect": "Allow",
+                "Action": list(CONTAINER_POLICY_READ_ACTIONS),
+                "Resource": container_policy_arn(account_id, connection_id),
+            },
+            {
+                "Effect": "Deny",
+                "Action": sorted(EC2_PUBLIC_CREATE_ACTIONS),
+                "Resource": ["arn:aws:ec2:*:*:internet-gateway/*", "arn:aws:ec2:*:*:route-table/*"],
+                "Condition": {"Null": {"aws:RequestTag/DavDeployProject": "true"}},
+            },
+            {
+                # A route table only in a tagged VPC; every other change only on tagged resources.
+                "Effect": "Deny",
+                "Action": sorted(EC2_PUBLIC_OWNED_ACTIONS | {"ec2:CreateRouteTable"}),
+                "Resource": ["arn:aws:ec2:*:*:internet-gateway/*", "arn:aws:ec2:*:*:route-table/*",
+                             "arn:aws:ec2:*:*:subnet/*", "arn:aws:ec2:*:*:vpc/*"],
+                "Condition": {"Null": {tag: "true"}},
+            },
+        ],
+    }
+
+
 def build_nova_apply_role_inspection_policy(role_arn: str) -> dict[str, Any]:
     """Limit role-profile inspection credentials to one customer role."""
     if not isinstance(role_arn, str) or re.fullmatch(
@@ -566,6 +668,11 @@ def build_nova_apply_role_inspection_policy(role_arn: str) -> dict[str, Any]:
                 "Effect": "Allow",
                 "Action": list(APPLY_ROLE_INSPECTION_ACTIONS),
                 "Resource": role_arn,
+            },
+            {
+                "Effect": "Allow",
+                "Action": list(CONTAINER_POLICY_READ_ACTIONS),
+                "Resource": container_policy_arn(*role_arn.split(":")[4:5], role_arn.split("davdeployNovaApply-")[1]),
             },
             {"Effect": "Allow", "Action": "sts:GetCallerIdentity", "Resource": "*"},
         ],
@@ -679,11 +786,15 @@ class BlueprintApplyScope:
     project_tag: str
     # The PostgreSQL blueprint's scope: RDS, its VPC and its managed secret.
     relational: bool = False
+    # The container blueprint's scope: ECS Express, its ECR repository and VPC.
+    container: bool = False
 
     def __post_init__(self) -> None:
         if not re.fullmatch(r"[a-f0-9]{20}", self.name_suffix or "") or not re.fullmatch(
             r"sha256:[a-f0-9]{64}", self.project_tag or ""
-        ) or not isinstance(self.relational, bool):
+        ) or not isinstance(self.relational, bool) or not isinstance(self.container, bool) or (
+            self.relational and self.container
+        ):
             raise NovaApplyAccessPolicyError("blueprint apply scope is invalid")
 
 
@@ -711,8 +822,23 @@ RELATIONAL_BLUEPRINT_TYPES = frozenset(
         "aws_vpc",
     }
 )
+CONTAINER_BLUEPRINT_TYPES = frozenset(
+    {
+        "aws_cloudwatch_log_group",
+        "aws_ecr_repository",
+        "aws_ecs_express_gateway_service",
+        "aws_internet_gateway",
+        "aws_route",
+        "aws_route_table",
+        "aws_route_table_association",
+        "aws_subnet",
+        "aws_vpc",
+    }
+)
+# The two ECS roles the customer's apply-role stack creates; a plan only passes them.
+ECS_STACK_ROLE_PREFIX = "davdeployEcs"
 # EC2 resources have provider-assigned IDs; each must carry the tenant's tag.
-_TAG_BOUND_TYPES = frozenset({"aws_security_group", "aws_subnet", "aws_vpc"})
+_TAG_BOUND_TYPES = frozenset({"aws_internet_gateway", "aws_route_table", "aws_security_group", "aws_subnet", "aws_vpc"})
 # Planned identity field per type; a None prefix means the value is the exact bucket.
 _BLUEPRINT_NAME_FIELDS: dict[str, tuple[str, str | None]] = {
     "aws_sqs_queue": ("name", ""),
@@ -727,6 +853,7 @@ _BLUEPRINT_NAME_FIELDS: dict[str, tuple[str, str | None]] = {
     "aws_rds_cluster": ("cluster_identifier", ""),
     "aws_rds_cluster_instance": ("identifier", ""),
     "aws_security_group": ("name", ""),
+    "aws_ecr_repository": ("name", ""),
 }
 
 
@@ -739,7 +866,7 @@ def _blueprint_change_in_scope(
         tags = values.get("tags")
         if not isinstance(tags, dict) or tags.get("DavDeployProject") != project_tag:
             return False
-        if resource_type in {"aws_vpc", "aws_subnet"}:
+        if resource_type in {"aws_vpc", "aws_subnet", "aws_internet_gateway", "aws_route_table"}:
             return True
     if resource_type in _RESOURCE_PROFILES and _RESOURCE_PROFILES[resource_type][0] == "s3":
         # A bucket setting references its bucket, which is unknown until apply;
@@ -751,6 +878,11 @@ def _blueprint_change_in_scope(
         # An inline policy lives on its role; the session reaches only tenant roles.
         role = values.get("role")
         return isinstance(role, str) and role.startswith(f"{prefix}-") and _exact_name(role) is not None
+    if resource_type == "aws_cloudwatch_log_group" and str(values.get("name", "")).startswith("/aws/ecs/"):
+        return values["name"] == f"/aws/ecs/{prefix}"
+    if resource_type == "aws_ecs_express_gateway_service":
+        # The service is named the tenant prefix itself, in the default cluster.
+        return values.get("service_name") == prefix and values.get("cluster") in {None, "default"}
     if resource_type in _BLUEPRINT_NAME_FIELDS:
         field, path = _BLUEPRINT_NAME_FIELDS[resource_type]
         name = values.get(field)
@@ -764,12 +896,70 @@ def _blueprint_change_in_scope(
         "aws_apigatewayv2_route",
         "aws_apigatewayv2_stage",
         "aws_lambda_event_source_mapping",
+        # A route and an association live on the tag-bound route table and subnet.
+        "aws_route",
+        "aws_route_table_association",
+    }
+
+
+def _container_scope_policy(*, account_id: str, region: str, scope: BlueprintApplyScope) -> dict[str, Any]:
+    """ECS Express, its repository, logs and tag-pinned VPC for one tenant."""
+    partition = _aws_partition(region)
+    prefix = f"davdeploy-{scope.name_suffix}"
+    ecs = f"arn:{partition}:ecs:{region}:{account_id}"
+    stack_roles = f"arn:{partition}:iam::{account_id}:role/{ECS_STACK_ROLE_PREFIX}*"
+    ecs_linked_role = f"arn:{partition}:iam::{account_id}:role/aws-service-role/ecs.amazonaws.com/*"
+    star_reads = ["ec2:Describe*", "logs:DescribeLogGroups", "sts:GetCallerIdentity"]
+    return {
+        "Version": "2012-10-17",
+        "Statement": [
+            {
+                # The service, its deployments and revisions in the default
+                # cluster; the tenant's repository and log group.
+                "Effect": "Allow",
+                "Action": ["ecr:*", "ecs:*", "logs:*"],
+                "Resource": [
+                    f"{ecs}:service*/default/{prefix}*",
+                    f"arn:{partition}:ecr:{region}:{account_id}:repository/{prefix}-*",
+                    f"arn:{partition}:logs:{region}:{account_id}:log-group:/aws/ecs/{prefix}*",
+                ],
+            },
+            {
+                # What creating an Express service also authorizes; none deletes.
+                "Effect": "Allow",
+                "Action": sorted(ECS_EXPRESS_CREATE_DEPENDENCIES),
+                "Resource": f"{ecs}:*",
+            },
+            {"Effect": "Allow", "Action": "iam:PassRole", "Resource": stack_roles},
+            {"Effect": "Allow", "Action": CREATE_SERVICE_LINKED_ROLE, "Resource": ecs_linked_role},
+            {"Effect": "Allow", "Action": star_reads, "Resource": "*"},
+            {
+                "Effect": "Allow",
+                "Action": "ec2:*",
+                "Resource": f"arn:{partition}:ec2:{region}:{account_id}:*",
+                "Condition": {
+                    "StringEqualsIfExists": {
+                        "aws:RequestTag/DavDeployProject": scope.project_tag,
+                        "aws:ResourceTag/DavDeployProject": scope.project_tag,
+                    }
+                },
+            },
+            {
+                # Nothing outside this account and region, but the two stack
+                # roles and the ECS service-linked role.
+                "Effect": "Deny",
+                "NotAction": sorted(star_reads),
+                "NotResource": sorted([f"arn:{partition}:*:{region}:{account_id}:*", stack_roles, ecs_linked_role]),
+            },
+        ],
     }
 
 
 def _blueprint_scope_policy(
     *, account_id: str, region: str, scope: BlueprintApplyScope
 ) -> dict[str, Any]:
+    if scope.container:
+        return _container_scope_policy(account_id=account_id, region=region, scope=scope)
     partition = _aws_partition(region)
     prefix = f"davdeploy-{scope.name_suffix}"
     function = f"arn:{partition}:lambda:{region}:{account_id}:function:{prefix}-*"
@@ -906,10 +1096,22 @@ def _build_blueprint_apply_access_policy(
         item["type"] in RELATIONAL_BLUEPRINT_TYPES and _MUTATING_ACTIONS.intersection(item["change"]["actions"])
         for item in changes
     )
-    if relational:
-        scope = BlueprintApplyScope(name_suffix=scope.name_suffix, project_tag=scope.project_tag, relational=True)
-    supported = set(_RESOURCE_PROFILES) | _BLUEPRINT_ONLY_TYPES | {"terraform_data"} | (
-        RELATIONAL_BLUEPRINT_TYPES if relational else frozenset()
+    # The container blueprint shares only its VPC types with the relational one;
+    # its ECR repository (kept until the service is gone) marks every plan of it.
+    container = any(
+        item["type"] in {"aws_ecs_express_gateway_service", "aws_ecr_repository"}
+        and _MUTATING_ACTIONS.intersection(item["change"]["actions"])
+        for item in changes
+    )
+    if container and any(item["type"].startswith(("aws_rds_", "aws_db_")) for item in changes):
+        raise NovaApplyAccessPolicyError("saved plan mixes the relational and container blueprints")
+    relational = relational and not container
+    if relational or container:
+        scope = BlueprintApplyScope(name_suffix=scope.name_suffix, project_tag=scope.project_tag,
+                                    relational=relational, container=container)
+    supported = (CONTAINER_BLUEPRINT_TYPES | {"terraform_data"}) if container else (
+        set(_RESOURCE_PROFILES) | _BLUEPRINT_ONLY_TYPES | {"terraform_data"}
+        | (RELATIONAL_BLUEPRINT_TYPES if relational else frozenset())
     )
     if relational and any(item["type"] == "aws_dynamodb_table" for item in changes):
         raise NovaApplyAccessPolicyError("saved plan mixes the relational and key-value blueprints")
@@ -996,7 +1198,8 @@ def _validate_target(account_id: object, region: object) -> None:
 
 def _needs_blueprint_scope(changes: list[Any]) -> bool:
     return any(
-        isinstance(item, dict) and item.get("type") in _BLUEPRINT_ONLY_TYPES | RELATIONAL_BLUEPRINT_TYPES
+        isinstance(item, dict)
+        and item.get("type") in _BLUEPRINT_ONLY_TYPES | RELATIONAL_BLUEPRINT_TYPES | CONTAINER_BLUEPRINT_TYPES
         and _MUTATING_ACTIONS.intersection((item.get("change") or {}).get("actions") or ())
         for item in changes
     )
@@ -1139,6 +1342,70 @@ def build_nova_apply_access_policy(
 
 
 _PROBE = "probe"
+
+
+def container_simulation_targets(
+    session_policy: object, *, role_arn: str
+) -> list[tuple[str, frozenset[str], dict[str, str]]] | None:
+    """Concrete probes for a container session, or None if it is not exactly one.
+
+    The session is recognised only when it equals the policy recomputed from its
+    own tenant suffix and tag, so a probe list never stands in for a different policy.
+    """
+    match = _APPLY_ROLE_ARN.fullmatch(role_arn) if isinstance(role_arn, str) else None
+    statements = session_policy.get("Statement") if isinstance(session_policy, dict) else None
+    if match is None or not isinstance(statements, list) or len(statements) != 7:
+        return None
+    ec2, first = statements[5], statements[0]
+    resources = first.get("Resource") if isinstance(first, dict) else None
+    service = resources[0] if isinstance(resources, list) and resources else ""
+    found = re.fullmatch(r"arn:aws:ecs:([a-z0-9-]+):(\d{12}):service\*/default/davdeploy-([a-f0-9]{20})\*", service)
+    tag = (((ec2.get("Condition") or {}).get("StringEqualsIfExists") or {}).get("aws:ResourceTag/DavDeployProject")
+           if isinstance(ec2, dict) else None)
+    if found is None or found[2] != match.group("account") or not isinstance(tag, str):
+        return None
+    region, account, suffix = found[1], found[2], found[3]
+    try:
+        scope = BlueprintApplyScope(name_suffix=suffix, project_tag=tag, container=True)
+    except NovaApplyAccessPolicyError:
+        return None
+    if session_policy != _container_scope_policy(account_id=account, region=region, scope=scope):
+        return None
+    prefix = f"davdeploy-{suffix}"
+    ecs = f"arn:aws:ecs:{region}:{account}"
+    connection = match.group("connection")
+    tags = {"aws:RequestTag/DavDeployProject": tag, "aws:ResourceTag/DavDeployProject": tag}
+    targets: list[tuple[str, frozenset[str], dict[str, str]]] = [
+        (f"{ecs}:service/default/{prefix}", ECS_SERVICE_ACTIONS - {"ecs:DescribeServiceDeployments",
+                                                                  "ecs:DescribeServiceRevisions"}, {}),
+        (f"{ecs}:service-deployment/default/{prefix}/{_PROBE}", frozenset({"ecs:DescribeServiceDeployments"}), {}),
+        (f"{ecs}:service-revision/default/{prefix}/{_PROBE}", frozenset({"ecs:DescribeServiceRevisions"}), {}),
+        # ECS Express names its gateway and task definition itself.
+        (f"{ecs}:cluster/default", frozenset({"ecs:CreateCluster", "ecs:DescribeClusters", "ecs:TagResource"}), {}),
+        (f"{ecs}:gateway/{_PROBE}/{_PROBE}", frozenset({"ecs:AssociateGatewayWithCluster", "ecs:CreateGateway"}), {}),
+        (f"{ecs}:task-definition/{prefix}:1", frozenset({"ecs:RegisterTaskDefinition"}), {}),
+        (f"arn:aws:ecr:{region}:{account}:repository/{prefix}-app", ECR_ACTIONS, {}),
+        (f"arn:aws:logs:{region}:{account}:log-group:/aws/ecs/{prefix}", _LOGS_ACTIONS - {"logs:DescribeLogGroups"},
+         {}),
+        (f"arn:aws:iam::{account}:role/davdeployEcsTaskExecution-{connection}", frozenset({_IAM_PASS_ROLE}),
+         {"iam:PassedToService": "ecs-tasks.amazonaws.com"}),
+        (f"arn:aws:iam::{account}:role/davdeployEcsInfrastructure-{connection}", frozenset({_IAM_PASS_ROLE}),
+         {"iam:PassedToService": ECS_SERVICE_NAME}),
+        (ecs_service_linked_role_arn(account), frozenset({CREATE_SERVICE_LINKED_ROLE}),
+         {"iam:AWSServiceName": ECS_SERVICE_NAME}),
+        ("*", EC2_READ_ACTIONS | EC2_PUBLIC_READ_ACTIONS | {"logs:DescribeLogGroups", "sts:GetCallerIdentity"}, {}),
+    ]
+    for kind, actions in (
+        ("vpc", {"ec2:CreateVpc", "ec2:DeleteVpc", "ec2:ModifyVpcAttribute", "ec2:CreateTags",
+                 "ec2:AttachInternetGateway", "ec2:CreateRouteTable", "ec2:CreateSubnet"}),
+        ("subnet", {"ec2:CreateSubnet", "ec2:DeleteSubnet", "ec2:ModifySubnetAttribute", "ec2:AssociateRouteTable"}),
+        ("internet-gateway", {"ec2:CreateInternetGateway", "ec2:AttachInternetGateway", "ec2:DetachInternetGateway",
+                              "ec2:DeleteInternetGateway"}),
+        ("route-table", {"ec2:CreateRouteTable", "ec2:CreateRoute", "ec2:DeleteRoute", "ec2:AssociateRouteTable",
+                         "ec2:DisassociateRouteTable", "ec2:DeleteRouteTable"}),
+    ):
+        targets.append((f"arn:aws:ec2:{region}:{account}:{kind}/{kind}-{_PROBE}", frozenset(actions), dict(tags)))
+    return targets
 
 
 def blueprint_simulation_targets(
