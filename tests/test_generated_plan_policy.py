@@ -9769,3 +9769,51 @@ def test_destroy_ignores_ownership_records_of_resources_already_removed():
             if item["address"] != gone[0]
         ]), gone,
     ))
+
+
+def _as_destroy_only(kept, *, drop=()):
+    resources = [item for item in kept["planned_values"]["root_module"]["resources"] if item["address"] not in drop]
+    return {
+        **kept,
+        "planned_values": {"root_module": {}},
+        "prior_state": {"values": {"root_module": {"resources": resources}}},
+        "resource_changes": [
+            change(item["address"], item["type"], actions=("delete",)) for item in resources
+        ],
+    }
+
+
+def test_destroy_only_plan_may_remove_a_database_secret_grant_and_its_role():
+    proposal_value = rds_managed_secret_lambda_proposal()
+    kept = rds_managed_secret_lambda_plan(proposal_value)
+    assert "iam_secret_grant_role_must_be_new" not in codes(evaluate(kept, proposal_value))
+    # After an interrupted apply the grant may never have been created.
+    for drop in ((), ("aws_iam_role_policy.secret_access",)):
+        result = evaluate(_as_destroy_only(kept, drop=drop), proposal_value)
+        assert "iam_secret_grant_role_must_be_new" not in codes(result)
+
+
+def test_apply_plan_still_requires_a_new_role_for_a_database_secret_grant():
+    proposal_value = rds_managed_secret_lambda_proposal()
+    document = rds_managed_secret_lambda_plan(proposal_value)
+    role_change = next(item for item in document["resource_changes"] if item["address"] == "aws_iam_role.role")
+    role_change["change"]["actions"] = ["no-op"]
+    assert "iam_secret_grant_role_must_be_new" in codes(evaluate(document, proposal_value))
+
+
+def test_destroy_only_plan_of_a_partial_network_skips_the_creation_shape():
+    # An interrupted PostgreSQL apply can leave a VPC without its subnets.
+    base = rds_managed_secret_lambda_proposal().model_dump(mode="json")
+    base["resources"].append({
+        "resource_id": "database-vpc", "resource_type": "aws_vpc", "name": "database_vpc",
+        "arguments": {"cidr_block": "10.204.0.0/16"}, "rationale": "Isolates the database.",
+    })
+    proposal_value = GeneratedDeploymentProposal.model_validate(base)
+    kept = rds_managed_secret_lambda_plan(proposal_value)
+    kept["planned_values"]["root_module"]["resources"].append(
+        resource("aws_vpc.database_vpc", "aws_vpc", {"cidr_block": "10.204.0.0/16"})
+    )
+    destroyed = _as_destroy_only(kept, drop=("aws_rds_cluster.database",))
+    assert not {"vpc_supported_shape_incomplete", "vpc_subnet_count_unsupported"} & codes(
+        evaluate(destroyed, proposal_value)
+    )
