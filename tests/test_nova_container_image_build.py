@@ -79,27 +79,27 @@ def test_the_builder_refuses_any_other_source(repository, commit):
 
 
 def test_a_build_outside_its_run_scope_does_not_start(monkeypatch):
-    monkeypatch.setenv("DAVDEPLOY_CONTAINER_IMAGE_BUILD_PROJECT", "davdeploy-container-image-build")
+    monkeypatch.setenv("DAVDEPLOY_CONTAINER_IMAGE_BUILD_PROJECT", "davdeploy-nova-container-image-build")
     other = image_artifact_key("conn-1", "project-1", DIGEST, "run-2")
     with pytest.raises(ContainerImageBuildError, match="outside its run scope"):
         start_image_build(object(), FakeS3(b""), environment(DAVDEPLOY_SERVERLESS_ARTIFACT_S3_URI=f"s3://state-bucket/{other}"))
 
 
 def test_the_executor_sends_a_container_packaging_run_to_the_image_builder(monkeypatch):
-    monkeypatch.setenv("DAVDEPLOY_CONTAINER_IMAGE_BUILD_PROJECT", "davdeploy-container-image-build")
+    monkeypatch.setenv("DAVDEPLOY_CONTAINER_IMAGE_BUILD_PROJECT", "davdeploy-nova-container-image-build")
     started: list[dict] = []
 
     class FakeCodeBuild:
         def start_build(self, **request):
             started.append(request)
-            return {"build": {"id": "davdeploy-container-image-build:1", "arn": "arn:build"}}
+            return {"build": {"id": "davdeploy-nova-container-image-build:1", "arn": "arn:build"}}
 
     adapter = CodeBuildCloudExecutionAdapter(project_name="davdeploy-customer-executor", client=FakeCodeBuild())
     monkeypatch.setattr("davdeploy.cloud_execution.boto3.client", lambda name: FakeS3(b""))
     build = adapter._start(environment(), overrides=[{"name": "DAVDEPLOY_CUSTOMER_EXECUTION_ROLE_ARN", "value": "x"}])
 
-    assert build["id"] == "davdeploy-container-image-build:1"
-    assert started[0]["projectName"] == "davdeploy-container-image-build"
+    assert build["id"] == "davdeploy-nova-container-image-build:1"
+    assert started[0]["projectName"] == "davdeploy-nova-container-image-build"
     assert "DAVDEPLOY_CUSTOMER_EXECUTION_ROLE_ARN" not in {item["name"] for item in started[0]["environmentVariablesOverride"]}
 
     with pytest.raises(ValueError, match="only packaging"):
