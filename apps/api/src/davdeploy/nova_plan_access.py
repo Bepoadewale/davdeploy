@@ -15,7 +15,8 @@ from dataclasses import dataclass
 
 from davdeploy.generated_deployment_contract import GeneratedDeploymentProposal, GeneratedResource
 
-PLAN_ROLE_ACCESS_POLICY_VERSION = "nova-plan-read-v1.5"
+PLAN_ROLE_ACCESS_POLICY_VERSION = "nova-plan-read-v1.6"
+_MAPPING_GET = "lambda:GetEventSourceMapping"
 
 # EC2's Describe APIs in this set do not support resource-level authorization.
 # Keep them separate from the ordinary ARN-scoped profile and allow them only
@@ -384,7 +385,9 @@ def _fit_session_policy(
         # The global action deny above still admits only the four EC2 reads
         # and GetCallerIdentity; these short patterns only avoid denying their
         # "*" resource while keeping every other action explicitly denied.
-        scope_deny["NotAction"] = ["ec2:*", "sts:*"]
+        scope_deny["NotAction"] = [
+            "ec2:*", "sts:*", *(item for item in scope_deny["NotAction"] if item == _MAPPING_GET)
+        ]
         scope_deny.pop("Condition", None)
         statements.append({
             "Effect": "Deny", "Action": "ec2:*", "Resource": "*",
@@ -405,6 +408,38 @@ def _fit_session_policy(
             *(item for item in statements if item.get("Effect") == "Deny"),
         ]
     return statements
+
+
+def _deleted_mapping_get_statements(
+    statements: list[dict[str, object]],
+    resources_by_service: dict[str, set[str]],
+    *,
+    has_scope: bool,
+) -> list[str]:
+    """Let a refresh see a deleted SQS mapping as gone; return the planned functions.
+
+    A get of a mapping that no longer exists authorizes against "*" (an
+    existing one against its own ARN, with lambda:FunctionArn). The get is
+    allowed on "*" and bound to the planned functions by a deny that every
+    size fallback keeps. The deny applies only when the key is present: a
+    negated operator also matches a missing key, the deleted-mapping case.
+    """
+    if not (resources_by_service["lambda-event-source-mapping"] and has_scope):
+        return []
+    functions = sorted(resources_by_service["lambda"])
+    statements.append({"Effect": "Allow", "Action": _MAPPING_GET, "Resource": "*"})
+    statements.append(
+        {
+            "Effect": "Deny",
+            "Action": _MAPPING_GET,
+            "Resource": "*",
+            "Condition": {
+                "Null": {"lambda:FunctionArn": "false"},
+                "StringNotLike": {"lambda:FunctionArn": functions},
+            },
+        }
+    )
+    return functions
 
 
 def build_nova_plan_access_policy(
@@ -854,6 +889,9 @@ def build_nova_plan_access_policy(
             "Resource": "*",
         }
     )
+    mapping_functions = _deleted_mapping_get_statements(
+        statements, resources_by_service, has_scope=bool(scoped_resources)
+    )
     # The action deny above prevents writes and out-of-profile APIs. This
     # resource deny also blocks direct resource-policy grants to the assumed
     # role session from escaping the proposal's resource scope.
@@ -864,7 +902,7 @@ def build_nova_plan_access_policy(
                 # With network resources, the region condition deliberately
                 # applies to EC2 actions too: in-region reads pass this deny,
                 # while out-of-region reads are explicitly denied.
-                "NotAction": ["sts:GetCallerIdentity"],
+                "NotAction": ["sts:GetCallerIdentity", *([_MAPPING_GET] if mapping_functions else [])],
                 "NotResource": scoped_resources,
                 **(
                     {"Condition": {"StringNotEquals": {"ec2:Region": region}}}
