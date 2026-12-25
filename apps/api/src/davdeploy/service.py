@@ -2944,6 +2944,10 @@ class ProductService:
         from this or an earlier revision: the plan's current revision governs
         its one deployment. It binds the newest one, the apply it reverses, so
         destroying again after a newer apply is a new request.
+
+        An apply that failed after the broker issued customer credentials may
+        have created resources, so it counts too: without it, a partial apply
+        could neither be retried (its resources are no longer new) nor removed.
         """
         if mode == "apply":
             return
@@ -2959,6 +2963,19 @@ class ProductService:
             if revision is not None
             else None
         )
+        newest = (
+            self._latest_plan_apply_run(principal.organization_id, revision.infrastructure_plan_id)
+            if revision is not None
+            else None
+        )
+        if (
+            newest is not None
+            and newest is not applied
+            and newest.state == "RECONCILIATION_REQUIRED"
+            and newest.error_code == "APPLY_BUILD_FAILED"
+            and not self._apply_failed_before_customer_credentials(newest)
+        ):
+            applied = newest
         if applied is None:
             raise ValueError("a destroy plan needs an earlier completed apply of this plan")
         request_document["plan_mode"] = "destroy"
