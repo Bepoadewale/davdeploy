@@ -155,7 +155,6 @@ Resources:
           - ec2:AssociateRouteTable
           - ec2:AttachInternetGateway
           - ec2:CreateRoute
-          - ec2:CreateRouteTable
           - ec2:DeleteInternetGateway
           - ec2:DeleteRoute
           - ec2:DeleteRouteTable
@@ -167,6 +166,12 @@ Resources:
           - arn:aws:ec2:*:*:route-table/*
           - arn:aws:ec2:*:*:subnet/*
           - arn:aws:ec2:*:*:vpc/*
+          Condition:
+            'Null':
+              aws:ResourceTag/DavDeployProject: 'true'
+        - Effect: Deny
+          Action: ec2:CreateRouteTable
+          Resource: arn:aws:ec2:*:*:vpc/*
           Condition:
             'Null':
               aws:ResourceTag/DavDeployProject: 'true'
