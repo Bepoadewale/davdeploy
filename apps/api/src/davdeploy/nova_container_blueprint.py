@@ -1,0 +1,142 @@
+"""The container web service blueprint: one customer image on ECS Express.
+
+The image is built from the customer's pinned commit, verified by DavDeploy,
+and pushed during apply into an ECR repository in the customer's own account,
+so the running service never depends on DavDeploy's account. ECS Express
+provides the HTTPS endpoint, load balancer and scaling.
+
+The two ECS roles come from the customer's apply-role stack, never from the
+plan: the plan can only pass them to ECS, not create roles with their
+permissions.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+
+CONTAINER_BLUEPRINT = "container-web-service-v1"
+# Fargate CPU units and the memory sizes each allows (MiB), kept to small services.
+FARGATE_SIZES = {256: (512, 1024, 2048), 512: (1024, 2048, 4096), 1024: (2048, 4096, 8192)}
+DEFAULT_HEALTH_PATH = "/healthz"
+_HEALTH_PATH_RE = re.compile(r"/[A-Za-z0-9._~/-]{0,127}\Z")
+IMAGE_ARCHIVE_FILENAME = "customer-image.tar"
+_VPC_CIDR = "10.206.0.0/16"
+_SUBNETS = (("a", "10.206.0.0/24"), ("b", "10.206.1.0/24"))
+
+
+def ecs_infrastructure_role_name(connection_id: str) -> str:
+    return f"davdeployEcsInfrastructure-{connection_id}"
+
+
+def ecs_task_execution_role_name(connection_id: str) -> str:
+    return f"davdeployEcsTaskExecution-{connection_id}"
+
+
+@dataclass(frozen=True)
+class ContainerImageBinding:
+    """Verified facts about the customer's image, read from its own config."""
+
+    manifest_digest: str
+    container_port: int
+    health_path: str = DEFAULT_HEALTH_PATH
+
+    def __post_init__(self) -> None:
+        if not re.fullmatch(r"sha256:[a-f0-9]{64}", self.manifest_digest or ""):
+            raise ValueError("container image digest is invalid")
+        if (not isinstance(self.container_port, int) or isinstance(self.container_port, bool)
+                or not 1 <= self.container_port <= 65535):
+            raise ValueError("container image port is invalid")
+        if not isinstance(self.health_path, str) or not _HEALTH_PATH_RE.fullmatch(self.health_path) \
+                or "//" in self.health_path or "/../" in f"{self.health_path}/":
+            raise ValueError("container health path is invalid")
+
+
+def image_repository_name(name: str) -> str:
+    return f"{name}-app"
+
+
+def image_repository_url(account_id: str, region: str, name: str) -> str:
+    return f"{account_id}.dkr.ecr.{region}.amazonaws.com/{image_repository_name(name)}"
+
+
+def _ref(resource_id: str, output_name: str, value_type: str) -> dict[str, str]:
+    return {"kind": "resource_reference", "resource_id": resource_id,
+            "output_name": output_name, "value_type": value_type}
+
+
+def _resource(resource_id: str, kind: str, arguments: dict, *, depends_on=(), outputs=()) -> dict:
+    return {
+        "resource_id": resource_id, "resource_type": kind,
+        "name": resource_id.replace("-", "_"), "arguments": arguments,
+        "depends_on": list(depends_on), "outputs": list(outputs),
+        "rationale": "Implements the selected container web service.",
+    }
+
+
+def _output(name: str, value_type: str) -> dict:
+    return {"name": name, "value_type": value_type}
+
+
+def container_resources(*, account_id: str, region: str, connection_id: str, name: str,
+                        image: ContainerImageBinding, cpu: int, memory_mb: int) -> list[dict]:
+    if region != "us-east-1":
+        raise ValueError("the container blueprint currently supports us-east-1 only")
+    if memory_mb not in FARGATE_SIZES.get(cpu, ()):
+        raise ValueError("container CPU and memory are not a supported Fargate size")
+    vpc = _ref("service-vpc", "id", "resource_name")
+    gateway = _ref("service-gateway", "id", "resource_name")
+    routes = _ref("service-routes", "id", "resource_name")
+    role_base = f"arn:aws:iam::{account_id}:role/"
+    return [
+        _resource("service-vpc", "aws_vpc", {
+            "cidr_block": _VPC_CIDR, "enable_dns_support": True, "enable_dns_hostnames": True,
+        }, outputs=[_output("id", "resource_name")]),
+        _resource("service-gateway", "aws_internet_gateway", {"vpc_id": vpc},
+                  outputs=[_output("id", "resource_name")]),
+        *[_resource(f"service-subnet-{label}", "aws_subnet", {
+            "vpc_id": vpc, "cidr_block": cidr, "availability_zone": f"{region}{label}",
+            # ECS Express gives tasks in a public subnet a public address; the
+            # subnet itself assigns none to anything else launched into it.
+            "map_public_ip_on_launch": False,
+        }, outputs=[_output("id", "resource_name")]) for label, cidr in _SUBNETS],
+        _resource("service-routes", "aws_route_table", {"vpc_id": vpc}, outputs=[_output("id", "resource_name")]),
+        _resource("service-internet-route", "aws_route", {
+            "route_table_id": routes, "destination_cidr_block": "0.0.0.0/0", "gateway_id": gateway,
+        }),
+        *[_resource(f"service-route-{label}", "aws_route_table_association", {
+            "subnet_id": _ref(f"service-subnet-{label}", "id", "resource_name"), "route_table_id": routes,
+        }) for label, _cidr in _SUBNETS],
+        _resource("image-repository", "aws_ecr_repository", {
+            "name": image_repository_name(name), "image_tag_mutability": "IMMUTABLE",
+            # Teardown removes the images DavDeploy pushed with the repository.
+            "force_delete": True,
+            "image_scanning_configuration": [{"scan_on_push": True}],
+            "encryption_configuration": [{"encryption_type": "AES256"}],
+        }, outputs=[_output("repository_url", "resource_name")]),
+        _resource("service-logs", "aws_cloudwatch_log_group", {
+            "name": f"/aws/ecs/{name}", "retention_in_days": 30, "log_group_class": "STANDARD",
+        }),
+        _resource("service", "aws_ecs_express_gateway_service", {
+            "service_name": name,
+            "execution_role_arn": role_base + ecs_task_execution_role_name(connection_id),
+            "infrastructure_role_arn": role_base + ecs_infrastructure_role_name(connection_id),
+            "cpu": str(cpu), "memory": str(memory_mb),
+            "health_check_path": image.health_path, "wait_for_steady_state": True,
+            "primary_container": [{
+                # The exact digest, in the repository this plan creates; the
+                # trusted push step uploads it before the service is created.
+                "image": f"{image_repository_url(account_id, region, name)}@{image.manifest_digest}",
+                "container_port": image.container_port,
+                "aws_logs_configuration": [{"log_group": f"/aws/ecs/{name}", "log_stream_prefix": "app"}],
+            }],
+            # ECS Express makes the service's security group when none is named.
+            "network_configuration": [{"security_groups": None, "subnets": [
+                _ref(f"service-subnet-{label}", "id", "resource_name") for label, _cidr in _SUBNETS
+            ]}],
+            "scaling_target": [{"auto_scaling_metric": "AVERAGE_CPU", "auto_scaling_target_value": 70,
+                                "min_task_count": 1, "max_task_count": 1}],
+        }, depends_on=("image-repository", "service-logs", "service-internet-route", "service-route-a",
+                       "service-route-b"),
+            outputs=[_output("service_arn", "aws_arn")]),
+    ]

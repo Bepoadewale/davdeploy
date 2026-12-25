@@ -19,7 +19,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "apps/api/src"))
 from davdeploy.nova_apply_access import (
     APPLY_ROLE_ACCESS_TAG,
     APPLY_ROLE_POLICY_NAME,
+    CONTAINER_POLICY_PREFIX,
     WORKLOAD_BOUNDARY_POLICY_PREFIX,
+    build_nova_apply_container_policy,
     build_nova_apply_role_policy,
     build_nova_workload_boundary_policy,
 )
@@ -38,6 +40,31 @@ def _substitute(value):
         text = value.replace("arn:aws:", "arn:${AWS::Partition}:").replace(ACCOUNT, "${AWS::AccountId}")
         return SUB + text.replace(CONNECTION, "${ConnectionId}")
     return value
+
+
+def _ecs_role(name: str, service: str, managed: str, description: str) -> dict:
+    """A role ECS assumes for the container blueprint; apply sessions may only pass it to ECS."""
+    return {
+        "Type": "AWS::IAM::Role",
+        "Properties": {
+            "RoleName": SUB + name,
+            "Description": description,
+            "Tags": [
+                {"Key": "ManagedBy", "Value": "davdeploy"},
+                {"Key": "ConnectionId", "Value": "__REF__ConnectionId"},
+            ],
+            "AssumeRolePolicyDocument": {
+                "Version": "2012-10-17",
+                "Statement": [{
+                    "Effect": "Allow",
+                    "Principal": {"Service": service},
+                    "Action": "sts:AssumeRole",
+                    "Condition": {"StringEquals": {"aws:SourceAccount": "__REF__AWS::AccountId"}},
+                }],
+            },
+            "ManagedPolicyArns": [SUB + "arn:${AWS::Partition}:iam::aws:policy/" + managed],
+        },
+    }
 
 
 def render() -> str:
@@ -65,6 +92,27 @@ def render() -> str:
                     "PolicyDocument": _substitute(build_nova_workload_boundary_policy(ACCOUNT)),
                 },
             },
+            "NovaApplyContainerPolicy": {
+                "Type": "AWS::IAM::ManagedPolicy",
+                "Properties": {
+                    "ManagedPolicyName": SUB + CONTAINER_POLICY_PREFIX + "${ConnectionId}",
+                    "Description": "The apply role's ceiling for the container web service blueprint.",
+                    "Roles": ["__REF__NovaApplyRole"],
+                    "PolicyDocument": _substitute(build_nova_apply_container_policy(
+                        f"arn:aws:iam::{ACCOUNT}:role/davdeployNovaApply-{CONNECTION}"
+                    )),
+                },
+            },
+            "EcsTaskExecutionRole": _ecs_role(
+                "davdeployEcsTaskExecution-${ConnectionId}", "ecs-tasks.amazonaws.com",
+                "service-role/AmazonECSTaskExecutionRolePolicy",
+                "Pulls the container blueprint's image and writes its logs.",
+            ),
+            "EcsInfrastructureRole": _ecs_role(
+                "davdeployEcsInfrastructure-${ConnectionId}", "ecs.amazonaws.com",
+                "service-role/AmazonECSInfrastructureRoleforExpressGatewayServices",
+                "Lets ECS Express manage the container blueprint's load balancer and scaling.",
+            ),
             "NovaApplyRole": {
                 "Type": "AWS::IAM::Role",
                 "Properties": {
@@ -112,7 +160,7 @@ def render() -> str:
     }
     text = yaml.safe_dump(template, sort_keys=False, width=200, default_flow_style=False)
     text = re.sub(r"'?__SUB__([^'\n]*)'?", lambda m: f'!Sub "{m.group(1)}"', text)
-    text = re.sub(r"'?__REF__([A-Za-z]+)'?", r"!Ref \1", text)
+    text = re.sub(r"'?__REF__([A-Za-z:]+)'?", r"!Ref \1", text)
     return re.sub(r"'?__GETATT__([A-Za-z.]+)'?", r"!GetAtt \1", text)
 
 

@@ -547,6 +547,7 @@ _SAFE_RESULT_CHECK = re.compile(r"[A-Za-z0-9 ,.'()_-]{1,200}")
 def _trusted_apply_access_fields(
     reported: object, *, account_id: str, region: str, ownership_scope: PlanOwnershipScope,
     relational: bool = False,
+    container: bool = False,
 ) -> dict[str, Any]:
     """Apply access for the rebuilt manifest, recomputed from trusted inputs only.
 
@@ -567,6 +568,7 @@ def _trusted_apply_access_fields(
                 ),
                 project_tag=ownership_scope.tags()["DavDeployProject"],
                 relational=relational,
+                container=container,
             ),
         )
     except NovaApplyAccessPolicyError:
@@ -6561,6 +6563,10 @@ class ProductService:
                 # PostgreSQL blueprint's scope.
                 relational=any(
                     resource.resource_type == "aws_rds_cluster" for resource in proposal.resources
+                ),
+                container=any(
+                    resource.resource_type == "aws_ecs_express_gateway_service"
+                    for resource in proposal.resources
                 ),
             ),
         )

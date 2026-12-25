@@ -35,6 +35,12 @@ from davdeploy.domain import (
     SqsPricingUsageAssumptions,
     VpcPricingUsageAssumptions,
 )
+from davdeploy.generated_plan_container_policy import (
+    DEFAULT_CONTAINER_ECR_USAGE,
+    DEFAULT_CONTAINER_USAGE,
+    container_blueprint_shape_valid,
+    is_container_blueprint_plan,
+)
 
 
 class PlanPricingStatus(StrEnum):
@@ -600,6 +606,9 @@ class TrustedPlanPricingContext:
                 ).model_dump(mode="json", exclude_none=True)
             except (TypeError, ValueError):
                 raise PlanPricingError("persisted customer revision has invalid Batch pricing usage assumptions") from None
+        raw_ecr_usage_assumptions, raw_ecs_express_usage_assumptions = _container_usage_or_defaults(
+            revision_content, raw_ecr_usage_assumptions, raw_ecs_express_usage_assumptions
+        )
         if raw_ecr_usage_assumptions is None:
             ecr_usage_assumptions = None
         else:
@@ -1405,6 +1414,28 @@ def _handled_as_zero_charge(
     return True
 
 
+# Revisions that DavDeploy deploys as the container web service blueprint.
+CONTAINER_PROFILES = frozenset({"aws-app-runner", "aws-ecs-fargate"})
+
+
+def _is_container_default(document: Any, default: dict[str, Any]) -> bool:
+    """DavDeploy's own container bounds; unused by a plan, they are not a customer mistake."""
+    return document == default
+
+
+def _container_usage_or_defaults(revision_content: dict[str, Any], ecr: Any, ecs: Any) -> tuple[Any, Any]:
+    """A container revision the customer has not sized gets DavDeploy's fixed
+    bounds for one always-on task; the customer may set their own."""
+    if not _is_container_revision(revision_content):
+        return ecr, ecs
+    return ecr or DEFAULT_CONTAINER_ECR_USAGE, ecs or DEFAULT_CONTAINER_USAGE
+
+
+def _is_container_revision(revision_content: dict[str, Any]) -> bool:
+    summary = revision_content.get("summary")
+    return isinstance(summary, dict) and summary.get("selected_profile") in CONTAINER_PROFILES
+
+
 def evaluate_generated_plan_pricing(
     document: dict[str, Any],
     *,
@@ -2118,7 +2149,7 @@ def _price_ecr_repositories(
                                 low_cost_quantity=usage.minimum,
                             ))
                             priced_ecr_addresses.add(address)
-    elif ecr_usage_document is not None:
+    elif ecr_usage_document is not None and not _is_container_default(ecr_usage_document, DEFAULT_CONTAINER_ECR_USAGE):
         findings.append(PlanPricingFinding(
             "ecr_storage_assumptions_stale", None,
             "ECR storage usage assumptions do not match any ECR repository in this plan.",
@@ -2167,22 +2198,25 @@ def _price_ecs_express_services(
                 service = ecs_express_services[0]
                 address = service["address"]
                 usage = ecs_usage
+                # The shape check admitted only whole-number Fargate sizes.
+                cpu_units = int(service["values"].get("cpu") or 256)
+                memory_mib = int(service["values"].get("memory") or 512)
                 try:
                     if pricing_catalog is None:
                         pricing_catalog = AwsPriceListCatalog()
                     rates = [
                         (
                             "AWS Fargate Linux/x86 vCPU",
-                            usage.monthly_task_starts.minimum * max(60, usage.average_billed_task_runtime_seconds.minimum) * 256,
-                            usage.monthly_task_starts.maximum * max(60, usage.average_billed_task_runtime_seconds.maximum) * 256,
+                            usage.monthly_task_starts.minimum * max(60, usage.average_billed_task_runtime_seconds.minimum) * cpu_units,
+                            usage.monthly_task_starts.maximum * max(60, usage.average_billed_task_runtime_seconds.maximum) * cpu_units,
                             "milli-vCPU-seconds",
                             pricing_catalog.fargate_linux_x86_rate(region, dimension="vcpu"),
                             3_600_000,
                         ),
                         (
                             "AWS Fargate Linux/x86 memory",
-                            usage.monthly_task_starts.minimum * max(60, usage.average_billed_task_runtime_seconds.minimum) * 512,
-                            usage.monthly_task_starts.maximum * max(60, usage.average_billed_task_runtime_seconds.maximum) * 512,
+                            usage.monthly_task_starts.minimum * max(60, usage.average_billed_task_runtime_seconds.minimum) * memory_mib,
+                            usage.monthly_task_starts.maximum * max(60, usage.average_billed_task_runtime_seconds.maximum) * memory_mib,
                             "MiB-seconds",
                             pricing_catalog.fargate_linux_x86_rate(region, dimension="memory"),
                             3_686_400,
@@ -2295,7 +2329,9 @@ def _price_ecs_express_services(
                             unit_price_low_source_url=rate.low_rate_source_url,
                             low_cost_quantity=low_quantity,
                         ))
-    elif ecs_express_usage_document is not None:
+    elif ecs_express_usage_document is not None and not _is_container_default(
+        ecs_express_usage_document, DEFAULT_CONTAINER_USAGE
+    ):
         findings.append(PlanPricingFinding(
             "ecs_express_usage_assumptions_stale", None,
             "ECS Express usage assumptions do not match any ECS Express service in this plan.",
@@ -4222,6 +4258,8 @@ def _validate_ecs_express_pricing_shape(
     region: str,
 ) -> bool:
     """Accept only the reviewed single-service pilot inventory and bindings."""
+    if is_container_blueprint_plan(resources):
+        return container_blueprint_shape_valid(document, resources, region=region)
     configured_references = _pricing_configured_resource_references(document)
 
     def references_resource(

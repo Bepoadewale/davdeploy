@@ -22,12 +22,17 @@ from davdeploy.generated_deployment_contract import (
     WorkloadRequirements,
 )
 from davdeploy.nova_apply_access import workload_boundary_arn
+from davdeploy.nova_container_blueprint import (
+    CONTAINER_BLUEPRINT,
+    ContainerImageBinding,
+    container_resources,
+)
 
 
 class BlueprintSelection(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
-    blueprint: Literal["serverless-api-data-async-v1", "serverless-api-postgres-async-v1"]
+    blueprint: Literal["serverless-api-data-async-v1", "serverless-api-postgres-async-v1", "container-web-service-v1"]
     memory_mb: Literal[128, 256, 512, 1024] = 256
     timeout_seconds: int = Field(default=30, ge=1, le=120)
     rationale: str = Field(min_length=1, max_length=500)
@@ -50,6 +55,8 @@ class BlueprintContext:
     recovery: RecoveryRequirement = field(default_factory=RecoveryRequirement)
     # The verified connection whose apply-role stack owns the workload boundary.
     connection_id: str | None = None
+    # Set only for a revision packaged as a container image.
+    container_image: ContainerImageBinding | None = None
 
 
 def blueprint_name_suffix(
@@ -102,6 +109,11 @@ def validate_blueprint_context(context: BlueprintContext) -> None:
     if not isinstance(context.requirements, WorkloadRequirements) or context.requirements.region != context.region:
         raise ValueError("trusted blueprint requirements do not match its region")
     required = set(context.required_capabilities)
+    if context.container_image is not None:
+        # One web container and nothing else: data and job services are not offered yet.
+        if not isinstance(context.container_image, ContainerImageBinding) or required:
+            raise ValueError("workload requirements are not supported by this blueprint")
+        return
     if ("file_storage" not in required or not required.intersection({"jobs", "events"})
             or len(required.intersection({"nosql_data", "relational_data"})) != 1
             or not required <= {"backup_recovery", "file_storage", "nosql_data", "relational_data", "jobs", "events"}):
@@ -320,6 +332,10 @@ def _postgres_resources(context: BlueprintContext, name: str) -> list[dict]:
 def compile_blueprint(selection: BlueprintSelection, context: BlueprintContext) -> GeneratedDeploymentProposal:
     """Compile one explicitly selected profile; never infer unsupported requirements."""
     validate_blueprint_context(context)
+    if (selection.blueprint == CONTAINER_BLUEPRINT) != (context.container_image is not None):
+        raise ValueError("selected blueprint does not match the packaged artifact")
+    if context.container_image is not None:
+        return _compile_container(selection, context, context.container_image)
     relational = selection.blueprint == "serverless-api-postgres-async-v1"
     expected_database = "relational_data" if relational else "nosql_data"
     if expected_database not in context.required_capabilities:
@@ -346,5 +362,34 @@ def compile_blueprint(selection: BlueprintSelection, context: BlueprintContext) 
             "This blueprint requires a verified source artifact and exact-plan review before execution.",
             *(["Configured backup settings express the approved recovery objectives; a restore exercise is still required to measure actual RPO and RTO."]
               if context.recovery.backup_required else []),
+        ],
+    })
+
+
+def _compile_container(
+    selection: BlueprintSelection, context: BlueprintContext, image: ContainerImageBinding,
+) -> GeneratedDeploymentProposal:
+    if not context.connection_id:
+        raise ValueError("the container blueprint needs the connection's apply-role stack")
+    suffix = blueprint_name_suffix(context.account_id, context.region, context.organization_id,
+                                   context.project_id, context.environment_id)
+    name = f"davdeploy-{suffix}"
+    return GeneratedDeploymentProposal.model_validate({
+        "contract_version": "1.1", "source_revision": context.revision_id,
+        "context_digest": context.context_sha256, "requirements": context.requirements.model_dump(mode="json"),
+        "resources": container_resources(
+            account_id=context.account_id, region=context.region, connection_id=context.connection_id,
+            name=name, image=image, cpu=256, memory_mb=max(selection.memory_mb, 512),
+        ),
+        "health_assertions": [
+            {"kind": "http_response", "target_resource_id": "service", "path": image.health_path,
+             "description": "The container answers its health path over HTTPS."},
+        ],
+        "recovery": context.recovery.model_dump(mode="json"),
+        "assumptions": [selection.rationale,
+                        f"The image serves HTTP on port {image.container_port} and answers {image.health_path}."],
+        "limitations": [
+            "This blueprint requires a verified container image and exact-plan review before execution.",
+            "The service runs one task with a public HTTPS endpoint and no AWS permissions of its own.",
         ],
     })

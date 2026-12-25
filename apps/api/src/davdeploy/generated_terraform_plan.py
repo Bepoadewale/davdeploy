@@ -58,6 +58,7 @@ from davdeploy.nova_apply_access import (
     build_nova_apply_access_policy,
 )
 from davdeploy.nova_blueprints import blueprint_name_suffix
+from davdeploy.nova_container_image_push import container_image_push_block
 from davdeploy.nova_terraform_state_client import TerraformHTTPBackend
 from davdeploy.terraform_provider_pins import AWS_PROVIDER_V5, aws_provider_pin_for
 from davdeploy.terraform_state import TerraformStateError, terraform_state_scope_digest
@@ -519,8 +520,18 @@ class GeneratedTerraformPlanRunner:
                 proposal, expected_account_id=expected_account_id, region=region
             ),
         }
-        if "terraform_data" in generated["resource"] and "account_guard" in generated["resource"]["terraform_data"]:
+        if "terraform_data" in generated["resource"]:
             raise TerraformPlanExecutionError("proposal uses a reserved trusted Terraform resource address")
+        generated["resource"]["terraform_data"] = {}
+        image_push = container_image_push_block(proposal)
+        if image_push is not None:
+            if "container_image_push" in generated["resource"]["terraform_data"]:
+                raise TerraformPlanExecutionError("proposal uses a reserved trusted Terraform resource address")
+            push_block, service_names = image_push
+            generated["resource"]["terraform_data"]["container_image_push"] = push_block
+            for service_name in service_names:
+                service = generated["resource"]["aws_ecs_express_gateway_service"][service_name]
+                service["depends_on"] = sorted({*service.get("depends_on", []), "terraform_data.container_image_push"})
         generated["resource"].setdefault("terraform_data", {})["account_guard"] = {
             "lifecycle": {
                 "precondition": {
