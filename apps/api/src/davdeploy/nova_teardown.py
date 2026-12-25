@@ -48,6 +48,12 @@ class BlueprintResources:
     vpcs: tuple[str, ...] = ()
     subnets: tuple[str, ...] = ()
     final_snapshots: tuple[str, ...] = ()
+    # The container web service blueprint.
+    services: tuple[str, ...] = ()
+    repositories: tuple[str, ...] = ()
+    log_groups: tuple[str, ...] = ()
+    internet_gateways: tuple[str, ...] = ()
+    route_tables: tuple[str, ...] = ()
 
 
 def blueprint_resources(
@@ -70,7 +76,10 @@ def blueprint_resources(
         "aws_db_subnet_group": ("subnet_groups", "name"),
     }
     # EC2 resources are recorded by ID; they must carry DavDeploy's management tag.
-    by_id = {"aws_security_group": "security_groups", "aws_vpc": "vpcs", "aws_subnet": "subnets"}
+    by_id = {"aws_security_group": "security_groups", "aws_vpc": "vpcs", "aws_subnet": "subnets",
+             "aws_internet_gateway": "internet_gateways", "aws_route_table": "route_tables"}
+    # The container service is named exactly its tenant name, and so is its log group.
+    service_name = f"davdeploy-{name_suffix}"
     module = (state.get("values") or {}).get("root_module") or {}
     for resource in module.get("resources") or ():
         if not isinstance(resource, dict) or resource.get("mode") != "managed":
@@ -79,13 +88,17 @@ def blueprint_resources(
         if resource.get("type") in by_id:
             identifier = values.get("id")
             tags = values.get("tags_all") or values.get("tags") or {}
-            if not isinstance(identifier, str) or not re.fullmatch(r"(?:vpc|subnet|sg)-[a-f0-9]{8,17}", identifier) or (
+            if not isinstance(identifier, str) or not re.fullmatch(r"(?:vpc|subnet|sg|igw|rtb)-[a-f0-9]{8,17}", identifier) or (
                 not isinstance(tags, dict) or tags.get("DavDeployManagedBy") != "davdeploy"
             ):
                 raise NovaTeardownError("applied state holds a resource outside the tenant scope")
             if resource["type"] == "aws_security_group" and not str(values.get("name", "")).startswith(prefix):
                 raise NovaTeardownError("applied state holds a resource outside the tenant scope")
             found[by_id[resource["type"]]].append(identifier)
+            continue
+        container_item = _container_item(str(resource.get("type")), values, service_name, prefix)
+        if container_item is not None:
+            found[container_item[0]].append(container_item[1])
             continue
         kind = fields.get(str(resource.get("type")))
         if kind is None:
@@ -104,6 +117,24 @@ def blueprint_resources(
             raise NovaTeardownError("applied state holds a resource outside the tenant scope")
         found[kind[0]].append(name)
     return BlueprintResources(**{key: tuple(sorted(value)) for key, value in found.items()})
+
+
+def _container_item(kind: str, values: dict[str, Any], service_name: str, prefix: str) -> tuple[str, str] | None:
+    """The container blueprint's named resources: the service, its log group and repository."""
+    if kind == "aws_ecs_express_gateway_service":
+        cluster = str(values.get("cluster") or "default")
+        if values.get("service_name") != service_name or not (
+            cluster == "default" or cluster.endswith(":cluster/default")
+        ):
+            raise NovaTeardownError("applied state holds a resource outside the tenant scope")
+        return "services", service_name
+    if kind == "aws_cloudwatch_log_group" and values.get("name") == f"/aws/ecs/{service_name}":
+        return "log_groups", values["name"]
+    if kind == "aws_ecr_repository":
+        if not str(values.get("name", "")).startswith(prefix):
+            raise NovaTeardownError("applied state holds a resource outside the tenant scope")
+        return "repositories", values["name"]
+    return None
 
 
 def prepare_blueprint_teardown(
@@ -189,6 +220,26 @@ def _empty_versioned_bucket(s3: Any, bucket: str, owner: str) -> int:
     raise NovaTeardownError("bucket still holds object versions after the page limit")
 
 
+_ABSENT = "DavDeployResourceAbsent"
+
+
+def _absent(operation: str) -> ClientError:
+    return ClientError({"Error": {"Code": _ABSENT, "Message": "absent"}}, operation)
+
+
+def _require_live_service(ecs: Any, name: str) -> None:
+    """A deleted ECS service stays describable as INACTIVE; only that, or none, is absent."""
+    services = ecs.describe_services(cluster="default", services=[name]).get("services") or []
+    if not any(item.get("serviceName") == name and item.get("status") != "INACTIVE" for item in services):
+        raise _absent("DescribeServices")
+
+
+def _require_log_group(logs: Any, name: str) -> None:
+    groups = logs.describe_log_groups(logGroupNamePrefix=name).get("logGroups") or []
+    if not any(group.get("logGroupName") == name for group in groups):
+        raise _absent("DescribeLogGroups")
+
+
 def verify_blueprint_teardown(
     resources: BlueprintResources,
     *,
@@ -200,6 +251,9 @@ def verify_blueprint_teardown(
     expected_bucket_owner: str,
     rds: Any = None,
     ec2: Any = None,
+    ecs: Any = None,
+    ecr: Any = None,
+    logs: Any = None,
 ) -> dict[str, Any]:
     """Confirm every recorded resource is absent; report the survivors, never raise for them."""
     checks: list[tuple[str, str, Callable[[], Any], tuple[str, ...]]] = [
@@ -224,6 +278,16 @@ def verify_blueprint_teardown(
            ("InvalidSubnetID.NotFound",)) for name in resources.subnets],
         *[("vpc", name, lambda n=name: ec2.describe_vpcs(VpcIds=[n]),
            ("InvalidVpcID.NotFound",)) for name in resources.vpcs],
+        *[("internet_gateway", name, lambda n=name: ec2.describe_internet_gateways(InternetGatewayIds=[n]),
+           ("InvalidInternetGatewayID.NotFound",)) for name in resources.internet_gateways],
+        *[("route_table", name, lambda n=name: ec2.describe_route_tables(RouteTableIds=[n]),
+           ("InvalidRouteTableID.NotFound",)) for name in resources.route_tables],
+        *[("service", name, lambda n=name: _require_live_service(ecs, n), (_ABSENT,))
+          for name in resources.services],
+        *[("repository", name, lambda n=name: ecr.describe_repositories(repositoryNames=[n]),
+           ("RepositoryNotFoundException",)) for name in resources.repositories],
+        *[("log_group", name, lambda n=name: _require_log_group(logs, n), (_ABSENT,))
+          for name in resources.log_groups],
     ]
     survivors: list[dict[str, str]] = []
     for kind, name, probe, absent_codes in checks:
