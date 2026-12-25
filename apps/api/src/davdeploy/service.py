@@ -4926,8 +4926,9 @@ class ProductService:
     def _artifact_source_run(self, artifact: GeneratedPlanArtifact) -> GeneratedPlanRun | None:
         """The plan request that produced an artifact.
 
-        An artifact records the runner run id. It equals the request id on the
-        first attempt; an explicit retry gives the same request a new runner id.
+        An artifact records the runner run id, which an apply run keeps as its
+        ``source_plan_run_id``. It equals the request id on the first attempt;
+        an explicit retry gives the same request a new runner id.
         """
         return self.db.scalar(
             select(GeneratedPlanRun).where(
@@ -5039,7 +5040,7 @@ class ProductService:
             "project_id": artifact.project_id,
             "revision_id": artifact.revision_id,
             "revision_sha256": revision.content_digest,
-            "source_plan_run_id": source_run.id,
+            "source_plan_run_id": artifact.run_id,
             "artifact_id": artifact.id,
             "approval_id": approval.id,
             "manifest_sha256": artifact.manifest_sha256,
@@ -5090,7 +5091,7 @@ class ProductService:
             organization_id=artifact.organization_id,
             project_id=artifact.project_id,
             revision_id=artifact.revision_id,
-            source_plan_run_id=source_run.id,
+            source_plan_run_id=artifact.run_id,
             artifact_id=artifact.id,
             approval_id=approval.id,
             requester_subject=principal.subject,
@@ -10502,8 +10503,7 @@ class ProductService:
                     or artifact.organization_id != run.organization_id
                     or artifact.project_id != run.project_id
                     or artifact.revision_id != run.revision_id
-                    or getattr(self._artifact_source_run(artifact), "id", None)
-                    != run.source_plan_run_id
+                    or artifact.run_id != run.source_plan_run_id
                     or canonical_json_digest(request_document) != run.request_sha256
                     or request_document.get("manifest_sha256") != run.manifest_sha256
                     or request_document.get("artifact_id") != run.artifact_id

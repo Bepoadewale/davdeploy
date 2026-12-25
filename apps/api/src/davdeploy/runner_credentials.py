@@ -19,7 +19,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPBasicCredentials
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -159,7 +159,17 @@ def _build_matches_generated_plan_apply_run(
 def _require_current_approved_apply_run(
     db: Session, apply_run: GeneratedPlanApplyRun
 ) -> tuple[GeneratedPlanRun, InfrastructurePlanRevision]:
-    source_run = db.get(GeneratedPlanRun, apply_run.source_plan_run_id)
+    # ``source_plan_run_id`` is the source plan's runner run id, which the
+    # artifact and its stored objects carry; a retried request has a new one.
+    source_run = db.scalar(
+        select(GeneratedPlanRun).where(
+            GeneratedPlanRun.organization_id == apply_run.organization_id,
+            or_(
+                GeneratedPlanRun.id == apply_run.source_plan_run_id,
+                GeneratedPlanRun.runner_run_id == apply_run.source_plan_run_id,
+            ),
+        )
+    )
     artifact = db.get(GeneratedPlanArtifact, apply_run.artifact_id)
     approval = db.get(GeneratedPlanApproval, apply_run.approval_id)
     revision = db.get(InfrastructurePlanRevision, apply_run.revision_id)
@@ -181,7 +191,7 @@ def _require_current_approved_apply_run(
         or source_run.organization_id != apply_run.organization_id
         or source_run.project_id != apply_run.project_id
         or source_run.revision_id != apply_run.revision_id
-        or artifact.run_id != source_run.id
+        or artifact.run_id != apply_run.source_plan_run_id
         or artifact.organization_id != apply_run.organization_id
         or artifact.project_id != apply_run.project_id
         or artifact.revision_id != apply_run.revision_id
@@ -1008,7 +1018,7 @@ def get_nova_apply_input(
         or apply_run.codebuild_project != project_name
     ):
         raise HTTPException(403, "CodeBuild run is not bound to the exact-plan apply role")
-    source_run, revision = _require_current_approved_apply_run(db, apply_run)
+    _source_run, revision = _require_current_approved_apply_run(db, apply_run)
 
     try:
         codebuild_response = boto3.client("codebuild").batch_get_builds(ids=[build_id])
@@ -1039,7 +1049,7 @@ def get_nova_apply_input(
         or request_document.get("organization_id") != apply_run.organization_id
         or request_document.get("project_id") != apply_run.project_id
         or request_document.get("revision_id") != apply_run.revision_id
-        or request_document.get("source_plan_run_id") != source_run.id
+        or request_document.get("source_plan_run_id") != apply_run.source_plan_run_id
         or request_document.get("artifact_id") != artifact.id
         or request_document.get("approval_id") != approval.id
         or request_document.get("manifest_sha256") != apply_run.manifest_sha256
@@ -1082,7 +1092,7 @@ def get_nova_apply_input(
             "project_id": apply_run.project_id,
             "revision_id": apply_run.revision_id,
             "artifact_id": artifact.id,
-            "source_plan_run_id": source_run.id,
+            "source_plan_run_id": apply_run.source_plan_run_id,
             # Checked against the approved remote_state scope by the contract.
             "environment_id": (revision.content.get("target") or {}).get("environment_id"),
         },
@@ -1146,7 +1156,7 @@ def get_nova_apply_input(
             detail={
                 "codebuild_build_arn": builds[0].get("arn"),
                 "manifest_sha256": apply_run.manifest_sha256,
-                "source_plan_run_id": source_run.id,
+                "source_plan_run_id": apply_run.source_plan_run_id,
             },
         )
     )
@@ -1250,7 +1260,6 @@ def terraform_state_authorization(
             or apply_run.codebuild_build_id != credential.codebuild_build_id
             or apply_run.codebuild_project
             != os.getenv("DAVDEPLOY_NOVA_EXACT_PLAN_APPLY_PROJECT")
-            or apply_run.source_plan_run_id != credential.run_id
         ):
             raise HTTPException(401, "Terraform apply state credentials are no longer active")
         self_run, _ = _require_current_approved_apply_run(db, apply_run)
