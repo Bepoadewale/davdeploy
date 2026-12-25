@@ -8,8 +8,8 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-NOVA_APPLY_ACCESS_POLICY_VERSION = "nova-apply-plan-scope.v10"
-NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v10"
+NOVA_APPLY_ACCESS_POLICY_VERSION = "nova-apply-plan-scope.v11"
+NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v11"
 APPLY_ROLE_POLICY_NAME = "davdeployNovaApplyBoundedExecution"
 APPLY_ROLE_ACCESS_TAG = "nova-apply-bounded-v1"
 MAX_SESSION_POLICY_BYTES = 2048
@@ -289,6 +289,7 @@ _RDS_ACTIONS = frozenset(
         "rds:DescribeDBClusters",
         "rds:DescribeDBInstances",
         "rds:DescribeDBSubnetGroups",
+        "rds:DescribeGlobalClusters",
         "rds:DisableHttpEndpoint",
         "rds:EnableHttpEndpoint",
         "rds:ListTagsForResource",
@@ -351,8 +352,10 @@ _ROLE_ACTIONS_BY_SERVICE["ec2"] = set(_EC2_ACTIONS)
 # The relational session's "*" statement: reads AWS evaluates only against "*",
 # and the managed-secret and managed-key calls the ceiling binds to RDS.
 RELATIONAL_STAR_SCOPE_ACTIONS = [
-    "ec2:Describe*", "kms:*", "logs:DescribeLogGroups", "secretsmanager:*", "sts:GetCallerIdentity",
+    "ec2:Describe*", "kms:*", "logs:DescribeLogGroups", "rds:Describe*", "secretsmanager:*", "sts:GetCallerIdentity",
 ]
+# The AWS provider lists global clusters with no resource, so it is a "*" read.
+RDS_STAR_READ_ACTIONS = frozenset({"rds:DescribeGlobalClusters"})
 
 
 def rds_service_linked_role_arn(account_id: str) -> str:
@@ -820,7 +823,7 @@ def _blueprint_scope_policy(
         ]
         tagged_actions = ["apigateway:*", "ec2:*"]
         star_actions = RELATIONAL_STAR_SCOPE_ACTIONS
-        exempt_star_reads = ["ec2:Describe*", "logs:DescribeLogGroups"]
+        exempt_star_reads = ["ec2:Describe*", "logs:DescribeLogGroups", "rds:Describe*"]
     service_actions = ["dynamodb:*", "iam:*", "lambda:*", "logs:*", "s3:*", "sqs:*"]
     if scope.relational:
         service_actions = ["iam:*", "lambda:*", "logs:*", "rds:*", "s3:*", "sqs:*"]

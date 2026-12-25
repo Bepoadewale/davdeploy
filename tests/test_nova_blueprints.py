@@ -160,6 +160,12 @@ def test_postgres_blueprint_preserves_relational_secret_and_network_bindings():
     assert resources["records"].arguments["enable_http_endpoint"] is True
     assert resources["database-writer"].arguments["publicly_accessible"] is False
     assert resources["database-security"].arguments["ingress"] == []
+    # Each revision's teardown keeps its own final snapshot.
+    snapshot = resources["records"].arguments["final_snapshot_identifier"]
+    later = compile_blueprint(selection, replace(postgres, revision_id=f"{postgres.revision_id}-later"))
+    later_snapshot = next(r for r in later.resources if r.resource_id == "records").arguments["final_snapshot_identifier"]
+    assert snapshot.startswith(resources["records"].arguments["cluster_identifier"].removesuffix("-database") + "-final-")
+    assert snapshot != later_snapshot
     variables = resources["api-function"].arguments["environment"][0]["variables"]
     assert variables["DATABASE_SECRET_ARN"]["resource_id"] == "records"
     compiled = terraform_resource_blocks(proposal, expected_account_id=postgres.account_id, region=postgres.region)
