@@ -152,6 +152,8 @@ def test_administrator_dashboard_and_pending_queue_are_workspace_scoped():
     assert pending[0]["repository"] == "https://github.com/example/service"
     assert pending[0]["policy_result"] == "APPROVAL_REQUIRED"
     assert pending[0]["not_deployed"] is True
+    assert pending[0]["project_name"] == "dashboard-api"
+    assert pending[0]["created_at"]
     assert revision.state == InfrastructurePlanState.SUBMITTED
 
 
