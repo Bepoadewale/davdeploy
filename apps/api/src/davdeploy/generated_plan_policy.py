@@ -660,9 +660,21 @@ def _rds_managed_secret_lambda_unknown_paths(
     change = function_change.get("change") if isinstance(function_change, dict) else None
     unknown = change.get("after_unknown") if isinstance(change, dict) else None
     actual_unknowns = _true_unknown_paths(unknown)
-    allowed = frozenset(
-        path for path in (("role",), secret_path) if path in actual_unknowns
+    # The AWS provider marks the whole variables map unknown when one value is,
+    # so accept that only when the proposal proves every other variable is a
+    # literal and the configuration references nothing but the managed secret.
+    variables_path = secret_path[:3]
+    environment = function.arguments.get("environment")
+    variables = (
+        environment[0].get("variables")
+        if isinstance(environment, list) and environment and isinstance(environment[0], dict)
+        else None
     )
+    literal_variables = isinstance(variables, dict) and all(
+        isinstance(value, str) for key, value in variables.items() if key != secret_path[3]
+    )
+    candidates = [("role",), secret_path, *([variables_path] if literal_variables else [])]
+    allowed = frozenset(path for path in candidates if path in actual_unknowns)
     if any(
         path and path[0] in {"role", "environment"} and path not in allowed
         for path in actual_unknowns

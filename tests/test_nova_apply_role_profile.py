@@ -127,7 +127,7 @@ def test_apply_role_profile_accepts_exact_trust_tags_and_fixed_permission_ceilin
 
     assert profile.account_id == ACCOUNT
     assert profile.role_arn == ROLE_ARN
-    assert profile.version == "nova-apply-role-profile.v8"
+    assert profile.version == "nova-apply-role-profile.v9"
     assert len(profile.sha256) == 64
     assert profile.simulated_action_resource_pairs == 7  # DynamoDB create reads PITR and TTL
     assert EXTERNAL_ID not in profile.sha256
@@ -168,7 +168,7 @@ def test_customer_role_template_matches_the_broker_policy_ceiling():
         / "infrastructure/cloudformation/customer-nova-apply-role.yaml"
     ).read_text()
     not_action = template.split("NotAction:\n", 1)[1].split('Resource: "*"', 1)[0]
-    template_actions = set(re.findall(r"^\s+- ([a-z][a-z0-9-]*:[A-Za-z]+)$", not_action, re.MULTILINE))
+    template_actions = set(re.findall(r"^\s+- ['\"]?([a-z][a-z0-9-]*:(?:[A-Za-z]+|\*))['\"]?$", not_action, re.MULTILINE))
     expected_actions = set(
         next(
             statement["NotAction"]

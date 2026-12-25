@@ -616,6 +616,7 @@ def _prepare_blueprint_teardown(
             dynamodb=session.client("dynamodb"),
             s3=session.client("s3"),
             expected_bucket_owner=request.target_account_id,
+            rds=session.client("rds"),
         )
     except NovaApplyBuildError:
         raise
@@ -636,6 +637,8 @@ def _verify_blueprint_teardown(
         lambda_client=session.client("lambda"),
         iam=session.client("iam"),
         expected_bucket_owner=request.target_account_id,
+        rds=session.client("rds"),
+        ec2=session.client("ec2"),
     )
 
 
