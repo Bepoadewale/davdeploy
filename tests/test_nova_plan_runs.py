@@ -2767,6 +2767,39 @@ def test_destroy_plan_needs_an_earlier_completed_apply_and_is_a_distinct_request
     assert db.get(GeneratedPlanRun, again["id"]).request_document["destroys_apply_run_id"] == newer.id
 
 
+@pytest.mark.parametrize("credentials_issued", [True, False])
+def test_destroy_plan_can_reverse_an_apply_that_failed_after_customer_credentials(credentials_issued):
+    """A partial apply leaves resources that cannot be re-applied (no longer new),
+    so it must be removable; one that failed before credentials changed nothing."""
+    service, db, _, _ = service_with_dispatcher()
+    project, _, revision = make_submitted_revision(service)
+    failed = _apply_history_run(
+        project_id=project.id, revision_id=revision.id, organization_id=founder().organization_id,
+        requester_subject=founder().subject, created_at=datetime.now(UTC), index=7,
+    )
+    failed.state, failed.error_code, failed.codebuild_build_id = (
+        "RECONCILIATION_REQUIRED", "APPLY_BUILD_FAILED", "private-apply-project:build-7",
+    )
+    db.add(failed)
+    if credentials_issued:
+        db.add(AuditEvent(
+            organization_id=founder().organization_id, actor_subject="nova-apply-broker",
+            action="nova_apply_credentials.issued", entity_type="generated_plan_apply_run",
+            entity_id=failed.id, detail={},
+        ))
+    db.commit()
+    if not credentials_issued:
+        with pytest.raises(ValueError, match="earlier completed apply"):
+            service.request_generated_plan_run(
+                founder(), revision.id, revision.content_digest, "partial-destroy-key-1", mode="destroy"
+            )
+        return
+    destroy_plan = service.request_generated_plan_run(
+        founder(), revision.id, revision.content_digest, "partial-destroy-key-1", mode="destroy"
+    )
+    assert db.get(GeneratedPlanRun, destroy_plan["id"]).request_document["destroys_apply_run_id"] == failed.id
+
+
 def test_run_views_say_whether_a_request_deploys_or_tears_down():
     """The customer UI must tell a teardown from a deploy at every stage."""
     service, db, _, _ = service_with_dispatcher()
