@@ -2768,6 +2768,37 @@ class ProductService:
             return None
         return "DEPLOYMENT_TORN_DOWN"
 
+    def _newest_reversible_apply_run(
+        self, organization_id: str, infrastructure_plan_id: str
+    ) -> GeneratedPlanApplyRun | None:
+        """The newest apply that may have changed the account: applied, or failed with credentials.
+
+        A failed build that never received customer credentials changed nothing,
+        so it is passed over rather than hiding an earlier partial apply or teardown.
+        """
+        runs = self.db.scalars(
+            select(GeneratedPlanApplyRun)
+            .join(
+                InfrastructurePlanRevision,
+                InfrastructurePlanRevision.id == GeneratedPlanApplyRun.revision_id,
+            )
+            .where(
+                GeneratedPlanApplyRun.organization_id == organization_id,
+                InfrastructurePlanRevision.organization_id == organization_id,
+                InfrastructurePlanRevision.infrastructure_plan_id == infrastructure_plan_id,
+            )
+            .order_by(GeneratedPlanApplyRun.created_at.desc(), GeneratedPlanApplyRun.id.desc())
+            .limit(50)
+        )
+        for run in runs:
+            if run.state.startswith("APPLIED_") or (
+                run.state == "RECONCILIATION_REQUIRED"
+                and run.error_code == "APPLY_BUILD_FAILED"
+                and not self._apply_failed_before_customer_credentials(run)
+            ):
+                return run
+        return None
+
     def _latest_plan_apply_run(
         self, organization_id: str, infrastructure_plan_id: str, *, state_like: str | None = None
     ) -> GeneratedPlanApplyRun | None:
@@ -2955,27 +2986,10 @@ class ProductService:
             raise ValueError("plan mode must be apply or destroy")
         revision = self.db.get(InfrastructurePlanRevision, revision_id)
         applied = (
-            self._latest_plan_apply_run(
-                principal.organization_id,
-                revision.infrastructure_plan_id,
-                state_like="APPLIED_%",
-            )
+            self._newest_reversible_apply_run(principal.organization_id, revision.infrastructure_plan_id)
             if revision is not None
             else None
         )
-        newest = (
-            self._latest_plan_apply_run(principal.organization_id, revision.infrastructure_plan_id)
-            if revision is not None
-            else None
-        )
-        if (
-            newest is not None
-            and newest is not applied
-            and newest.state == "RECONCILIATION_REQUIRED"
-            and newest.error_code == "APPLY_BUILD_FAILED"
-            and not self._apply_failed_before_customer_credentials(newest)
-        ):
-            applied = newest
         if applied is None:
             raise ValueError("a destroy plan needs an earlier completed apply of this plan")
         request_document["plan_mode"] = "destroy"
