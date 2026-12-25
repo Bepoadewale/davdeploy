@@ -11,12 +11,14 @@ import os
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
-from typing import ClassVar, Protocol
+from typing import Any, ClassVar, Protocol
 
 import boto3
 
 from davdeploy.module_ports import validate_module_inputs
 from davdeploy.module_renderers import renderer_for
+from davdeploy.nova_container_image_build import ARTIFACT_KIND as CONTAINER_IMAGE_ARTIFACT_KIND
+from davdeploy.nova_container_image_build import start_image_build
 from davdeploy.universal_execution import validate_lifecycle_work_graph
 
 
@@ -278,43 +280,11 @@ class CodeBuildCloudExecutionAdapter:
                 outputs={},
                 failure_reason="Cloud execution environment is incomplete.",
             )
-        overrides = [
-            {"name": key, "value": str(value), "type": "PLAINTEXT"}
-            for key, value in sorted(environment.items())
-            if isinstance(key, str)
-            and isinstance(value, str)
-            and key != "DAVDEPLOY_RESOLVED_MODULE_INPUTS_JSON"
-        ]
-        overrides.append(
-            {
-                "name": "DAVDEPLOY_UNIVERSAL_LIFECYCLE_WORK_JSON",
-                "value": json.dumps([selected], sort_keys=True, separators=(",", ":")),
-                "type": "PLAINTEXT",
-            }
-        )
-        if resolved_inputs:
-            overrides.append(
-                {
-                    "name": "DAVDEPLOY_RESOLVED_MODULE_INPUTS_JSON",
-                    "value": json.dumps(resolved_inputs, sort_keys=True, separators=(",", ":")),
-                    "type": "PLAINTEXT",
-                }
-            )
-        if context.get("mode") == "AUTHENTICATED_SERVERLESS_CERTIFICATION":
-            certification_environment = {
-                "aws-serverless-api": "DAVDEPLOY_ENABLE_SERVERLESS_API_HOSTED_CERTIFICATION",
-                "aws-file-storage": "DAVDEPLOY_ENABLE_PRIVATE_S3_HOSTED_CERTIFICATION",
-                "aws-nosql-data": "DAVDEPLOY_ENABLE_DYNAMODB_HOSTED_CERTIFICATION",
-            }.get(str(selected["module_id"]))
-            if certification_environment:
-                overrides.append(
-                    {"name": certification_environment, "value": "true", "type": "PLAINTEXT"}
-                )
-        response = self.client.start_build(
-            projectName=self.project_name,
-            environmentVariablesOverride=overrides,
-        )
-        build = response["build"]
+        overrides = _build_overrides(environment, selected, resolved_inputs, context)
+        try:
+            build = self._start(environment, overrides)
+        except ValueError as error:
+            return CloudExecutionResult("FAILED", (), {}, str(error))
         build_id = str(build["id"])
         return CloudExecutionResult(
             state="SUBMITTED",
@@ -328,6 +298,57 @@ class CodeBuildCloudExecutionAdapter:
             ),
             outputs={"codebuild_build_id": build_id, "codebuild_build_arn": build.get("arn")},
         )
+
+
+    def _start(self, environment: dict[str, Any], overrides: list[dict[str, str]]) -> dict[str, Any]:
+        if environment.get("DAVDEPLOY_ARTIFACT_KIND") == CONTAINER_IMAGE_ARTIFACT_KIND:
+            # A customer Dockerfile builds only in the isolated image builder,
+            # which receives the source and one upload URL and nothing else.
+            if environment.get("DAVDEPLOY_EXECUTION_OPERATION") != "build-artifact":
+                raise ValueError("only packaging runs in the container image builder")
+            return start_image_build(self.client, boto3.client("s3"), environment)
+        return self.client.start_build(
+            projectName=self.project_name, environmentVariablesOverride=overrides,
+        )["build"]
+
+
+def _build_overrides(
+    environment: dict[str, Any], selected: dict[str, Any], resolved_inputs: dict[str, Any], context: dict[str, object]
+) -> list[dict[str, str]]:
+    """The executor's CodeBuild environment for one validated module instance."""
+    overrides = [
+        {"name": key, "value": str(value), "type": "PLAINTEXT"}
+        for key, value in sorted(environment.items())
+        if isinstance(key, str)
+        and isinstance(value, str)
+        and key != "DAVDEPLOY_RESOLVED_MODULE_INPUTS_JSON"
+    ]
+    overrides.append(
+        {
+            "name": "DAVDEPLOY_UNIVERSAL_LIFECYCLE_WORK_JSON",
+            "value": json.dumps([selected], sort_keys=True, separators=(",", ":")),
+            "type": "PLAINTEXT",
+        }
+    )
+    if resolved_inputs:
+        overrides.append(
+            {
+                "name": "DAVDEPLOY_RESOLVED_MODULE_INPUTS_JSON",
+                "value": json.dumps(resolved_inputs, sort_keys=True, separators=(",", ":")),
+                "type": "PLAINTEXT",
+            }
+        )
+    if context.get("mode") == "AUTHENTICATED_SERVERLESS_CERTIFICATION":
+        certification_environment = {
+            "aws-serverless-api": "DAVDEPLOY_ENABLE_SERVERLESS_API_HOSTED_CERTIFICATION",
+            "aws-file-storage": "DAVDEPLOY_ENABLE_PRIVATE_S3_HOSTED_CERTIFICATION",
+            "aws-nosql-data": "DAVDEPLOY_ENABLE_DYNAMODB_HOSTED_CERTIFICATION",
+        }.get(str(selected["module_id"]))
+        if certification_environment:
+            overrides.append(
+                {"name": certification_environment, "value": "true", "type": "PLAINTEXT"}
+            )
+    return overrides
 
 
 def configured_cloud_execution_adapter() -> CloudExecutionAdapter:

@@ -41,6 +41,7 @@ from davdeploy.generated_plan_container_policy import (
     container_blueprint_shape_valid,
     is_container_blueprint_plan,
 )
+from davdeploy.nova_container_blueprint import is_container_revision
 
 
 class PlanPricingStatus(StrEnum):
@@ -1414,8 +1415,6 @@ def _handled_as_zero_charge(
     return True
 
 
-# Revisions that DavDeploy deploys as the container web service blueprint.
-CONTAINER_PROFILES = frozenset({"aws-app-runner", "aws-ecs-fargate"})
 
 
 def _is_container_default(document: Any, default: dict[str, Any]) -> bool:
@@ -1426,14 +1425,9 @@ def _is_container_default(document: Any, default: dict[str, Any]) -> bool:
 def _container_usage_or_defaults(revision_content: dict[str, Any], ecr: Any, ecs: Any) -> tuple[Any, Any]:
     """A container revision the customer has not sized gets DavDeploy's fixed
     bounds for one always-on task; the customer may set their own."""
-    if not _is_container_revision(revision_content):
+    if not is_container_revision(revision_content):
         return ecr, ecs
     return ecr or DEFAULT_CONTAINER_ECR_USAGE, ecs or DEFAULT_CONTAINER_USAGE
-
-
-def _is_container_revision(revision_content: dict[str, Any]) -> bool:
-    summary = revision_content.get("summary")
-    return isinstance(summary, dict) and summary.get("selected_profile") in CONTAINER_PROFILES
 
 
 def evaluate_generated_plan_pricing(

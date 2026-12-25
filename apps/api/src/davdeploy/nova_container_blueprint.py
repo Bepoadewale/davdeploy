@@ -25,6 +25,15 @@ _VPC_CIDR = "10.206.0.0/16"
 _SUBNETS = (("a", "10.206.0.0/24"), ("b", "10.206.1.0/24"))
 
 
+# Revisions DavDeploy deploys as the container web service blueprint.
+CONTAINER_PROFILES = frozenset({"aws-app-runner", "aws-ecs-fargate"})
+
+
+def is_container_revision(revision_content: object) -> bool:
+    summary = revision_content.get("summary") if isinstance(revision_content, dict) else None
+    return isinstance(summary, dict) and summary.get("selected_profile") in CONTAINER_PROFILES
+
+
 def ecs_infrastructure_role_name(connection_id: str) -> str:
     return f"davdeployEcsInfrastructure-{connection_id}"
 
