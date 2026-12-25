@@ -2670,21 +2670,27 @@ class ProductService:
         """Bind ``plan_mode`` only when destroying, so apply-plan digests are unchanged.
 
         A destroy plan needs an earlier protected apply of this exact revision.
+        It binds the latest one, the apply it reverses, so destroying again
+        after a newer apply is a new request rather than the earlier destroy.
         """
         if mode == "apply":
             return
         if mode != "destroy":
             raise ValueError("plan mode must be apply or destroy")
         applied = self.db.scalar(
-            select(GeneratedPlanApplyRun.id).where(
+            select(GeneratedPlanApplyRun.id)
+            .where(
                 GeneratedPlanApplyRun.organization_id == principal.organization_id,
                 GeneratedPlanApplyRun.revision_id == revision_id,
                 GeneratedPlanApplyRun.state.like("APPLIED_%"),
-            ).limit(1)
+            )
+            .order_by(GeneratedPlanApplyRun.created_at.desc(), GeneratedPlanApplyRun.id.desc())
+            .limit(1)
         )
         if applied is None:
             raise ValueError("a destroy plan needs an earlier completed apply of this revision")
         request_document["plan_mode"] = "destroy"
+        request_document["destroys_apply_run_id"] = applied
 
     def _generated_plan_run_for_idempotency_key(
         self, organization_id: str, idempotency_key_sha256: str
