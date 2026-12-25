@@ -783,7 +783,8 @@ def _evaluate(
     )
     _check_lambda_permissions(resources, findings)
     _check_api_gateway_routes(document, resources, proposal, findings)
-    _check_iam(resources, findings, expected_account_id, expected_region, proposal, document)
+    _check_iam(resources, findings, expected_account_id, expected_region, proposal, document,
+               destroy_only=bool(destroyed))
     _check_network(resources, findings)
     _check_databases(document, resources, findings)
     _check_dynamodb_table_safety(resources, findings)
@@ -798,7 +799,9 @@ def _evaluate(
     _check_ebs_volumes(resources, findings)
     _check_instance_metadata(document, resources, findings)
     _check_autoscaling_groups(document, resources, findings)
-    if not any(item.get("type") == "aws_ecs_express_gateway_service" for item in resources):
+    # A destroy-only plan leaves no network behind, so the creation shape (and
+    # a partial one, after an interrupted apply) says nothing about its safety.
+    if not destroyed and not any(item.get("type") == "aws_ecs_express_gateway_service" for item in resources):
         _check_vpc_topology(document, resources, findings, expected_region)
 
     if summary.delete_count or summary.replacement_count:
@@ -2220,6 +2223,8 @@ def _check_iam(
     expected_region: str,
     proposal: GeneratedDeploymentProposal,
     document: dict[str, Any],
+    *,
+    destroy_only: bool = False,
 ) -> None:
     expected_secret_grants: dict[str, dict[str, Any]] = {}
     expected_secret_grant_roles: dict[str, str] = {}
@@ -2272,7 +2277,8 @@ def _check_iam(
         role_change = role_changes.get(role_address)
         change = role_change.get("change") if isinstance(role_change, dict) else None
         actions = change.get("actions") if isinstance(change, dict) else None
-        if actions != ["create"]:
+        # Removing the grant and its role cannot widen access to the secret.
+        if actions != ["create"] and not destroy_only:
             _deny(
                 findings,
                 "iam_secret_grant_role_must_be_new",
