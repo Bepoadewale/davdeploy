@@ -176,3 +176,24 @@ def test_api_credentials_are_listed_without_secrets_and_show_revocation():
     assert all("token" not in item and "token_digest" not in item for item in listed.values())
     with pytest.raises(PermissionError):
         service.api_credentials(founder())
+
+
+def test_revision_view_says_which_revision_governs_the_deployment():
+    service, _, _, _ = service_with_dispatcher()
+    _, _, revision = make_submitted_revision(service)
+    service.decide_infrastructure_plan(
+        workspace_admin(), revision.id, InfrastructurePlanDecision.APPROVED, revision.content_digest
+    )
+    change = service.revise_infrastructure_plan_constraints(
+        founder(), revision.infrastructure_plan_id, {"monthly_budget_usd": 250}
+    )
+    approved_view = service.infrastructure_plan_revision_detail(founder(), revision.id)
+    assert approved_view["governs_deployment"] is True
+    assert [item["id"] for item in approved_view["plan_revisions"]] == [change.id, revision.id]
+    assert approved_view["plan_revisions"][0]["state"] == "DRAFT"
+    service.submit_infrastructure_plan(founder(), change.id)
+    service.decide_infrastructure_plan(
+        workspace_admin(), change.id, InfrastructurePlanDecision.APPROVED, change.content_digest
+    )
+    assert service.infrastructure_plan_revision_detail(founder(), revision.id)["governs_deployment"] is False
+    assert service.infrastructure_plan_revision_detail(founder(), change.id)["governs_deployment"] is True
