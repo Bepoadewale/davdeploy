@@ -1,5 +1,40 @@
 # Implementation Status
 
+## 25 December 2026 — redeploy, in-place update and teardown certified hosted
+
+Deployed source: PR #783 merge `4baf9d8` (after #780–#783). On the approved
+fitness-backend DynamoDB HTTP API plan (`serverless-api-data-async-v1`,
+account 654654474502, us-east-1), one hosted run completed the full customer
+lifecycle through the same API calls the customer UI makes:
+
+1. **Redeploy after a verified teardown.** The torn-down deploy request
+   `d434bfb7-fa8d-42c2-b8be-23c83c0dfce3` was re-planned (`/replan`, reason
+   `DEPLOYMENT_TORN_DOWN`). The fresh plan had 20 to create and 0
+   updates, replacements or deletions; the preflight passed; approved.
+   Apply `87be6f97-8a83-4693-8441-eb706d288637` ended `APPLIED_HEALTHY`.
+   The first apply attempt returned 500 because of a foreign key on
+   `generated_plan_apply_runs.source_plan_run_id`, which also blocked every
+   retried plan; #783 dropped it (migration 38).
+2. **In-place update.** Revision 3 (`1cee4f32-bc54-4be6-aa77-fb55ab331c23`,
+   budget 300 → 350 USD) was created from the approved, deployed revision 2.
+   Revision 2 kept `governs_deployment` while the change was a draft and lost
+   it once revision 3 was approved. Packaging the approved branch head
+   without a commit (`c3d50250-6e4f-4bcf-9050-6e017b72c512`) pinned
+   `35d795613e634ed877ce9807b620a328b9ee8a69`. Plan
+   `0fd876ef-85b7-467d-baa5-fb57590519a6` had 0 to create, 10 updates and 0
+   replacements or deletions; apply `39f5c571-ac02-477b-b9c1-506ab7980894`
+   ended `APPLIED_HEALTHY`.
+3. **Teardown of the updated deployment.** The destroy plan
+   `bc700077-84bc-43b6-941e-a85adb92b326` bound the update's apply run
+   (plan-wide binding, #781) and planned 20 deletions only. Apply
+   `c7938193-ef04-43cd-bb2c-d837f3959913` ended `DESTROYED_VERIFIED`.
+
+The customer UI (davdeploy-frontend PRs #102–#108) offers every step:
+packaging, plan, permission check, approve, deploy, plan again, change
+requirements on an approved plan, teardown, plan recovery, and the
+credential list. `serverless-api-postgres-async-v1` is built but not yet
+hosted-certified.
+
 ## 28 November 2026 — hosted v32 output-reference failure
 
 PR #572 merge `2b0d8e8a53f0adfe26d5180ab7e03404be0ec48a` is the current
