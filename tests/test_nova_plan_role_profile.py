@@ -106,7 +106,7 @@ def test_exact_plan_role_profile_verifies_and_returns_only_a_digest():
 
     assert result.account_id == ACCOUNT
     assert result.role_arn == ROLE_ARN
-    assert result.version == "nova-plan-role-profile.v3"
+    assert result.version == "nova-plan-role-profile.v4"
     assert len(result.sha256) == 64
     assert EXTERNAL_ID not in result.sha256
 
@@ -207,3 +207,37 @@ def test_plan_role_decrypt_is_confined_to_lambda(mutate):
     mutate(iam.document["PolicyDocument"]["Statement"])
     with pytest.raises(NovaPlanRoleProfileError):
         verify(iam)
+
+
+def _with_actions(actions: list[str]) -> FakeIam:
+    iam = FakeIam()
+    statements = iam.document["PolicyDocument"]["Statement"]
+    statements[0]["Action"] = list(actions)
+    for statement in statements:
+        if "NotAction" in statement:
+            statement["NotAction"] = [*actions, "kms:Decrypt"]
+    return iam
+
+
+def test_a_connection_still_on_the_v3_role_keeps_its_verified_profile():
+    from davdeploy.nova_plan_role_profile import CONTAINER_PLAN_READ_ACTIONS
+
+    previous = [action for action in PLAN_ROLE_READ_ACTIONS if action not in CONTAINER_PLAN_READ_ACTIONS]
+    result = verify(_with_actions(previous))
+    assert result.version == "nova-plan-role-profile.v3"
+    assert result.sha256 != verify(FakeIam()).sha256
+
+
+def test_a_role_with_only_part_of_the_container_reads_matches_no_profile():
+    with pytest.raises(NovaPlanRoleProfileError):
+        verify(_with_actions([action for action in PLAN_ROLE_READ_ACTIONS if action != "ecr:DescribeRepositories"]))
+
+
+def test_the_customer_template_grants_exactly_the_current_profile():
+    from pathlib import Path
+
+    template = (Path(__file__).parents[1] / "infrastructure/cloudformation/customer-discovery-role.yaml").read_text()
+    section = template.split("davdeployNovaPlanReadOnlyProfile", 1)[1].split("kms:Decrypt", 1)[0]
+    granted = {line.strip()[2:] for line in section.splitlines()
+               if line.strip().startswith("- ") and ":" in line and " " not in line.strip()[2:]}
+    assert granted == set(PLAN_ROLE_READ_ACTIONS)

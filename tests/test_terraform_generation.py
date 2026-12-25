@@ -26,7 +26,7 @@ from davdeploy.nova_contract_generation import (
     normalize_iam_role_policy_name_reference,
     normalize_lambda_apigatewayv2_invoke_arn_reference,
 )
-from davdeploy.nova_plan_access import SUPPORTED_PLAN_RESOURCE_TYPES
+from davdeploy.nova_plan_access import MODEL_PLAN_RESOURCE_TYPES
 from davdeploy.terraform_generation import (
     _API_GATEWAY_ROUTE_HTTP_RESPONSE_GUIDANCE,
     _API_GATEWAY_ROUTE_TARGET_GUIDANCE,
@@ -280,7 +280,7 @@ def test_nova_generation_uses_typed_contract_and_stays_plan_only():
     assert resource_properties["resource_id"]["pattern"] == r"^[a-z][a-z0-9-]{0,23}$"
     assert resource_properties["name"]["pattern"] == r"^[a-z][a-z0-9_]{0,62}$"
     assert resource_properties["resource_type"]["enum"] == sorted(
-        SUPPORTED_PLAN_RESOURCE_TYPES
+        MODEL_PLAN_RESOURCE_TYPES
     )
     assert resource_properties["arguments"]["additionalProperties"] is True
     assert "Keep secret references" in resource_properties["arguments"]["description"]
@@ -6165,7 +6165,7 @@ def test_plan_access_profile_repair_exhaustion_returns_only_fixed_feedback():
     assert "trusted-access-profile-exhausted" not in str(failure.value.validation_feedback)
     assert all(
         resource_type in _PLAN_ACCESS_GUIDANCE["unsupported_resource_type"]
-        for resource_type in SUPPORTED_PLAN_RESOURCE_TYPES
+        for resource_type in MODEL_PLAN_RESOURCE_TYPES
     )
 
 

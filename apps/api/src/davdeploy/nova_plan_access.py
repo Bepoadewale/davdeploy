@@ -15,7 +15,7 @@ from dataclasses import dataclass
 
 from davdeploy.generated_deployment_contract import GeneratedDeploymentProposal, GeneratedResource
 
-PLAN_ROLE_ACCESS_POLICY_VERSION = "nova-plan-read-v1.7"
+PLAN_ROLE_ACCESS_POLICY_VERSION = "nova-plan-read-v1.8"
 # Refreshing an Aurora cluster lists global clusters with no resource ARN.
 PLAN_RDS_UNSCOPED_READS = ("rds:DescribeGlobalClusters",)
 _MAPPING_GET = "lambda:GetEventSourceMapping"
@@ -25,6 +25,7 @@ _MAPPING_GET = "lambda:GetEventSourceMapping"
 # for a proposal that actually contains the supported private-network types.
 # The per-run session policy constrains these reads to the trusted region.
 PLAN_NETWORK_METADATA_ACTIONS = (
+    "ec2:DescribeInternetGateways",
     # Refreshing a VPC reads its default network ACL and main route table.
     "ec2:DescribeNetworkAcls",
     "ec2:DescribeRouteTables",
@@ -38,6 +39,11 @@ SUPPORTED_PLAN_NETWORK_RESOURCE_TYPES = frozenset(
         "aws_vpc",
         "aws_subnet",
         "aws_security_group",
+        # The container web service's public network.
+        "aws_internet_gateway",
+        "aws_route",
+        "aws_route_table",
+        "aws_route_table_association",
     }
 )
 
@@ -49,6 +55,9 @@ PLAN_ROLE_READ_ACTIONS = (
     "dynamodb:Describe*",
     "dynamodb:ListTagsOfResource",
     *PLAN_NETWORK_METADATA_ACTIONS,
+    # Refreshing the container web service and its image repository.
+    *("ecr:DescribeRepositories", "ecr:ListTagsForResource"),
+    *("ecs:DescribeExpressGatewayService", "ecs:ListTagsForResource"),
     "iam:Get*",
     "iam:List*",
     # Refreshing existing resources: DynamoDB SSE key metadata and log groups.
@@ -164,6 +173,8 @@ SUPPORTED_PLAN_RESOURCE_TYPES = frozenset(
         "aws_apigatewayv2_stage",
         "aws_dynamodb_table",
         "aws_cloudwatch_log_group",
+        "aws_ecr_repository",
+        "aws_ecs_express_gateway_service",
         "aws_iam_policy",
         "aws_iam_role",
         "aws_iam_role_policy",
@@ -189,6 +200,15 @@ SUPPORTED_PLAN_RESOURCE_TYPES = frozenset(
         *SUPPORTED_PLAN_NETWORK_RESOURCE_TYPES,
     }
 )
+
+
+# Planned only through the deterministic container blueprint; free-form
+# generation is never offered these types.
+BLUEPRINT_ONLY_PLAN_RESOURCE_TYPES = frozenset({
+    "aws_ecr_repository", "aws_ecs_express_gateway_service", "aws_internet_gateway", "aws_route",
+    "aws_route_table", "aws_route_table_association",
+})
+MODEL_PLAN_RESOURCE_TYPES = SUPPORTED_PLAN_RESOURCE_TYPES - BLUEPRINT_ONLY_PLAN_RESOURCE_TYPES
 
 
 @dataclass(frozen=True)
@@ -340,6 +360,9 @@ def _validate_plan_log_group(resource: GeneratedResource, proposal: GeneratedDep
     allowed_names = {f"/aws/lambda/{item.arguments.get('function_name')}"
                      for item in proposal.resources if item.resource_type == "aws_lambda_function"
                      and isinstance(item.arguments.get("function_name"), str)}
+    allowed_names |= {f"/aws/ecs/{item.arguments.get('service_name')}"
+                      for item in proposal.resources if item.resource_type == "aws_ecs_express_gateway_service"
+                      and isinstance(item.arguments.get("service_name"), str)}
     if not isinstance(log_name, str) or log_name not in allowed_names:
         raise NovaPlanAccessError("resource name cannot be safely scoped",
                                   resource_type=resource.resource_type, argument_field="name")
@@ -365,7 +388,36 @@ def _refresh_metadata_access(
     if "aws_cloudwatch_log_group" in kinds:
         actions.update({"logs:DescribeLogGroups", "logs:ListTagsForResource"})
         resources.add(f"arn:{partition}:logs:{region}:{account_id}:log-group:*")
+    if "aws_ecs_express_gateway_service" in kinds:
+        actions.update({"ecs:DescribeExpressGatewayService", "ecs:ListTagsForResource"})
+    if "aws_ecr_repository" in kinds:
+        actions.update({"ecr:DescribeRepositories", "ecr:ListTagsForResource"})
     return actions, sorted(resources)
+
+
+_CONTAINER_NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,254}")
+
+
+def _container_plan_resources(
+    proposal: GeneratedDeploymentProposal, partition: str, region: str, account_id: str
+) -> dict[str, set[str]]:
+    """Exact ARNs of the container service (default cluster) and its repository."""
+    found: dict[str, set[str]] = {"ecs-service": set(), "ecr-repository": set()}
+    for resource in proposal.resources:
+        field, family, arn = {
+            "aws_ecs_express_gateway_service": (
+                "service_name", "ecs-service", f"arn:{partition}:ecs:{region}:{account_id}:service/default/"),
+            "aws_ecr_repository": ("name", "ecr-repository", f"arn:{partition}:ecr:{region}:{account_id}:repository/"),
+        }.get(resource.resource_type, (None, None, None))
+        if field is None:
+            continue
+        name = resource.arguments.get(field)
+        cluster = resource.arguments.get("cluster", "default")
+        if not isinstance(name, str) or not _CONTAINER_NAME.fullmatch(name) or cluster not in {None, "default"}:
+            raise NovaPlanAccessError("resource name cannot be safely scoped",
+                                      resource_type=resource.resource_type, argument_field=field)
+        found[str(family)].add(f"{arn}{name}")
+    return {family: values for family, values in found.items() if values}
 
 
 def _policy_bytes(statements: list[dict[str, object]]) -> int:
@@ -828,6 +880,7 @@ def build_nova_plan_access_policy(
                 )
             )
     _raise_plan_access_findings(access_findings)
+    resources_by_service.update(_container_plan_resources(proposal, partition, region, account_id))
     statements: list[dict[str, object]] = []
     scoped_resources = sorted(
         {resource for values in resources_by_service.values() for resource in values}

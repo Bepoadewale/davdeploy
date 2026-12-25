@@ -14,7 +14,18 @@ from davdeploy.nova_plan_access import (
     plan_role_decrypt_statements,
 )
 
-NOVA_PLAN_ROLE_PROFILE_VERSION = "nova-plan-role-profile.v3"
+NOVA_PLAN_ROLE_PROFILE_VERSION = "nova-plan-role-profile.v4"
+# v4 added the container web service's refresh reads. A connection whose stack
+# still has the v3 role keeps every plan it had; it cannot refresh a container.
+PREVIOUS_PLAN_ROLE_PROFILE_VERSION = "nova-plan-role-profile.v3"
+CONTAINER_PLAN_READ_ACTIONS = frozenset({
+    "ec2:DescribeInternetGateways", "ecr:DescribeRepositories", "ecr:ListTagsForResource",
+    "ecs:DescribeExpressGatewayService", "ecs:ListTagsForResource",
+})
+_PROFILE_ACTIONS = {
+    NOVA_PLAN_ROLE_PROFILE_VERSION: frozenset(PLAN_ROLE_READ_ACTIONS),
+    PREVIOUS_PLAN_ROLE_PROFILE_VERSION: frozenset(PLAN_ROLE_READ_ACTIONS) - CONTAINER_PLAN_READ_ACTIONS,
+}
 PLAN_ROLE_POLICY_NAME = "davdeployNovaPlanReadOnlyProfile"
 PLAN_ROLE_ACCESS_TAG = "nova-plan-only-read-v1"
 
@@ -102,11 +113,22 @@ def _statements(document: dict[str, Any]) -> list[dict[str, Any]]:
     return result
 
 
-def _validate_inline_policy(document: dict[str, Any], account_id: str) -> dict[str, Any]:
+def _profile_version(document: dict[str, Any]) -> str:
+    """The reviewed profile whose read actions this role's allow statement lists."""
+    allows = [item for item in _statements(document)
+              if isinstance(item, dict) and item.get("Effect") == "Allow" and item.get("Action") != PLAN_LAMBDA_DECRYPT]
+    actions = set(_items(allows[0].get("Action"))) if len(allows) == 1 else set()
+    return next((version for version, expected in _PROFILE_ACTIONS.items() if actions == expected),
+                NOVA_PLAN_ROLE_PROFILE_VERSION)
+
+
+def _validate_inline_policy(
+    document: dict[str, Any], account_id: str, version: str = NOVA_PLAN_ROLE_PROFILE_VERSION
+) -> dict[str, Any]:
     statements = _statements(document)
     if len(statements) != 5:
         raise NovaPlanRoleProfileError("role policy has unexpected statements")
-    expected_actions = set(PLAN_ROLE_READ_ACTIONS)
+    expected_actions = set(_PROFILE_ACTIONS[version])
     expected_deny_actions = expected_actions | {PLAN_LAMBDA_DECRYPT}
     decrypt_statements = [_canonical(item) for item in plan_role_decrypt_statements()]
     found_allow = found_account_deny = found_other_deny = False
@@ -270,11 +292,12 @@ def verify_nova_plan_role_profile(
     policy_document = _document(
         policy_response.get("PolicyDocument") if isinstance(policy_response, dict) else None
     )
-    canonical_policy = _validate_inline_policy(policy_document, account_id)
+    version = _profile_version(policy_document)
+    canonical_policy = _validate_inline_policy(policy_document, account_id, version)
     profile_sha256 = hashlib.sha256(
         json.dumps(
             {
-                "version": NOVA_PLAN_ROLE_PROFILE_VERSION,
+                "version": version,
                 "role_arn": expected_role_arn,
                 "tags": expected_tags,
                 "max_session_duration": 3600,
@@ -291,6 +314,6 @@ def verify_nova_plan_role_profile(
     return NovaPlanRoleProfile(
         account_id=account_id,
         role_arn=expected_role_arn,
-        version=NOVA_PLAN_ROLE_PROFILE_VERSION,
+        version=version,
         sha256=profile_sha256,
     )
