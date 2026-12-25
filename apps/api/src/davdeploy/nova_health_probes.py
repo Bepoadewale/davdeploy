@@ -83,6 +83,92 @@ def blueprint_endpoint(state: dict[str, Any], *, region: str) -> str:
     return urls[0].rstrip("/")
 
 
+# The container web service answers on its own public ECS Express endpoint.
+_CONTAINER_URL = re.compile(r"https://[a-z0-9-]{1,80}\.ecs\.([a-z0-9-]+)\.on\.aws")
+# A new service's first task starts and passes its load balancer checks in minutes.
+_CONTAINER_WARMUP_SECONDS = 600
+_CONTAINER_RETRY_SECONDS = 15
+
+
+def container_endpoint(state: dict[str, Any], *, region: str) -> str:
+    """Return the one public ECS Express endpoint recorded in ``terraform show -json`` state."""
+    module = (state.get("values") or {}).get("root_module") or {}
+    services = [
+        resource.get("values") or {}
+        for resource in module.get("resources") or ()
+        if isinstance(resource, dict)
+        and resource.get("mode") == "managed"
+        and resource.get("type") == "aws_ecs_express_gateway_service"
+    ]
+    if len(services) != 1:
+        raise NovaHealthProbeError("applied state does not hold exactly one container service")
+    public = [
+        item.get("endpoint")
+        for item in services[0].get("ingress_paths") or ()
+        if isinstance(item, dict) and item.get("access_type") == "PUBLIC"
+    ]
+    url = public[0].rstrip("/") if len(public) == 1 and isinstance(public[0], str) else ""
+    match = _CONTAINER_URL.fullmatch(url)
+    if match is None or match.group(1) != region:
+        raise NovaHealthProbeError("container endpoint is not an ECS Express URL in the target region")
+    return url
+
+
+def run_container_health(
+    assertions: Sequence[dict[str, Any]],
+    *,
+    endpoint: str,
+    send: Sender,
+    sleep: Callable[[float], None] = time.sleep,
+    monotonic: Callable[[], float] = time.monotonic,
+    warmup_seconds: float = _CONTAINER_WARMUP_SECONDS,
+) -> list[ProbeResult]:
+    """GET each health path until it answers as expected or the warm-up window ends."""
+    results: list[ProbeResult] = []
+    for assertion in assertions:
+        kind = str(assertion.get("kind"))
+        target = str(assertion.get("target_resource_id"))
+        path = assertion.get("path")
+        if kind != "http_response" or not isinstance(path, str) or not path.startswith("/"):
+            results.append(ProbeResult(kind, target, False, "UNSUPPORTED_ASSERTION"))
+            continue
+        expected = int(assertion.get("expected_status_code", 200))
+        deadline = monotonic() + warmup_seconds
+        while True:
+            try:
+                status, _ = send("GET", f"{endpoint}{path}", {"accept": "*/*"}, None)
+                code = "PASSED" if status == expected else f"HTTP_{status}"
+            except (OSError, ValueError):
+                code = "PROBE_TRANSPORT_FAILED"
+            if code == "PASSED" or monotonic() + _CONTAINER_RETRY_SECONDS > deadline:
+                break
+            sleep(_CONTAINER_RETRY_SECONDS)
+        results.append(ProbeResult(kind, target, code == "PASSED", code))
+    return results
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None
+
+
+def public_sender(*, timeout_seconds: int = 15) -> Sender:
+    """An unsigned HTTPS sender that never follows a redirect off the probed endpoint."""
+    opener = urllib.request.build_opener(_NoRedirect)
+
+    def send(method: str, url: str, headers: dict[str, str], body: bytes | None):
+        if not url.startswith("https://"):
+            raise ValueError("health probes use HTTPS only")
+        request = urllib.request.Request(url, data=body, method=method, headers=dict(headers))
+        try:
+            with opener.open(request, timeout=timeout_seconds) as response:
+                return response.status, None
+        except urllib.error.HTTPError as error:
+            return error.code, None
+
+    return send
+
+
 def health_document(results: Sequence[ProbeResult]) -> dict[str, Any]:
     healthy = bool(results) and all(result.passed for result in results)
     return {

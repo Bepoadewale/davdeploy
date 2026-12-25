@@ -50,8 +50,11 @@ from davdeploy.nova_health_probes import (
     ProbeResult,
     blueprint_api_id,
     blueprint_endpoint,
+    container_endpoint,
     health_document,
+    public_sender,
     run_blueprint_health,
+    run_container_health,
     sigv4_sender,
 )
 from davdeploy.nova_teardown import (
@@ -642,7 +645,34 @@ def _verify_blueprint_teardown(
         expected_bucket_owner=request.target_account_id,
         rds=session.client("rds"),
         ec2=session.client("ec2"),
+        ecs=session.client("ecs"),
+        ecr=session.client("ecr"),
+        logs=session.client("logs"),
     )
+
+
+def _container_health_gate(
+    request: NovaApplyRequest,
+    assertions: list[Any],
+    *,
+    root: Path,
+    runner: Callable[..., subprocess.CompletedProcess],
+    terraform_binary: str,
+    env: dict[str, str],
+    timeout: int,
+    send: Any = None,
+) -> dict[str, Any]:
+    """The container serves the public internet, so its probes need no credentials."""
+    try:
+        shown = runner(terraform_binary, ["show", "-json", "-no-color"], cwd=root, env=env, timeout=timeout)
+        if shown.returncode != 0:
+            raise ValueError("terraform show failed")
+        endpoint = container_endpoint(json.loads(shown.stdout), region=request.region)
+    except (OSError, subprocess.TimeoutExpired, TypeError, ValueError, NovaHealthProbeError):
+        return health_document([ProbeResult("endpoint", "service", False, "ENDPOINT_UNAVAILABLE")])
+    return health_document(run_container_health(
+        [item for item in assertions if isinstance(item, dict)], endpoint=endpoint, send=send or public_sender(),
+    ))
 
 
 def _blueprint_health_gate(
@@ -665,6 +695,9 @@ def _blueprint_health_gate(
     assertions = requirements.get("health_assertions") if isinstance(requirements, dict) else None
     if not isinstance(assertions, list) or not assertions:
         return health_document([ProbeResult("declared", "plan", False, "NO_HEALTH_ASSERTIONS")])
+    if request.manifest.get("container_image") is not None:
+        return _container_health_gate(request, assertions, root=root, runner=runner,
+                                      terraform_binary=terraform_binary, env=env, timeout=timeout)
     try:
         shown = runner(terraform_binary, ["show", "-json", "-no-color"], cwd=root, env=env, timeout=timeout)
         if shown.returncode != 0:

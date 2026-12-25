@@ -501,9 +501,12 @@ def _valid_health_outcome(status: object, health: object) -> bool:
 _TEARDOWN_NAMED_KINDS = frozenset({
     "table", "bucket", "queue", "function", "role",
     "database_cluster", "database_instance", "database_subnet_group", "final_snapshot",
+    "service", "repository",
 })
 # Network resources are recorded by their AWS-assigned ID, not a tenant name.
-_TEARDOWN_ID_PREFIXES = {"security_group": "sg", "subnet": "subnet", "vpc": "vpc"}
+_TEARDOWN_ID_PREFIXES = {
+    "security_group": "sg", "subnet": "subnet", "vpc": "vpc", "internet_gateway": "igw", "route_table": "rtb",
+}
 
 
 def _valid_teardown_item(item: object, codes: frozenset[str]) -> bool:
@@ -512,6 +515,8 @@ def _valid_teardown_item(item: object, codes: frozenset[str]) -> bool:
     kind, name = item.get("kind"), str(item.get("name"))
     if kind in _TEARDOWN_ID_PREFIXES:
         return re.fullmatch(rf"{_TEARDOWN_ID_PREFIXES[kind]}-[0-9a-f]{{8,17}}", name) is not None
+    if kind == "log_group":
+        return re.fullmatch(r"/aws/ecs/davdeploy-[a-f0-9]{20}", name) is not None
     return kind in _TEARDOWN_NAMED_KINDS and re.fullmatch(r"davdeploy-[a-z0-9-]{1,80}", name) is not None
 
 
