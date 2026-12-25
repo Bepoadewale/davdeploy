@@ -27,8 +27,14 @@ def stage_nova_apply_artifacts(
     s3_client: Any,
     expected_bucket_owner: str,
     expected_kms_key_arn: str,
+    source_object_run_id: str | None = None,
 ) -> tuple[ApplyArtifactObject, ApplyWorkspaceObject]:
-    """Copy the two approved versions to keys readable only by this build."""
+    """Copy the two approved versions to keys readable only by this build.
+
+    ``source_object_run_id`` is the run id the approved objects were written
+    under: the source plan's runner id, which a retried plan request changes.
+    It defaults to ``tenant.source_plan_run_id``.
+    """
     if not isinstance(request, NovaApplyRequest):
         raise NovaApplyArtifactError("Nova apply request was not validated")
     if not re.fullmatch(r"\d{12}", expected_bucket_owner):
@@ -59,7 +65,7 @@ def stage_nova_apply_artifacts(
             destination_key=key,
             expected_bucket_owner=expected_bucket_owner,
             expected_kms_key_arn=expected_kms_key_arn,
-            expected_source_run_id=request.tenant.source_plan_run_id,
+            expected_source_run_id=source_object_run_id or request.tenant.source_plan_run_id,
             expected_source_digest_metadata_key=(
                 "davdeploy-plan-sha256" if kind == "saved-plan" else "davdeploy-workspace-sha256"
             ),

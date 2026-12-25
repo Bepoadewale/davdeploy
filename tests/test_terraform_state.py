@@ -473,8 +473,8 @@ def test_state_bootstrap_issues_scope_bound_credential_and_rejects_other_state(m
     db.close()
 
 
-@pytest.mark.parametrize("retried", [False, True])
-def test_state_bootstrap_binds_exact_plan_apply_to_active_approved_build(monkeypatch, retried):
+@pytest.mark.parametrize("attempt", ["first", "retried", "retried-before-runner-id-binding"])
+def test_state_bootstrap_binds_exact_plan_apply_to_active_approved_build(monkeypatch, attempt):
     engine = create_engine(
         "sqlite+pysqlite:///:memory:",
         connect_args={"check_same_thread": False},
@@ -487,7 +487,9 @@ def test_state_bootstrap_binds_exact_plan_apply_to_active_approved_build(monkeyp
     plan_run_id = "7d1d82be-9e2a-4de1-8dd1-c78c9241a3a0"
     # An explicit retry keeps the request id and gives the runner a new id,
     # which the artifact, its stored objects and the apply run carry.
-    source_runner_run_id = "2b9c4c1e-7f3a-4d55-9a61-0c2f6e8d4b17" if retried else plan_run_id
+    # An apply run recorded before the runner-id binding holds the request id.
+    runner_id = plan_run_id if attempt == "first" else "2b9c4c1e-7f3a-4d55-9a61-0c2f6e8d4b17"
+    source_runner_run_id = plan_run_id if attempt.endswith("binding") else runner_id
     artifact_id = "ed350f1b-61b1-4edc-9799-35332aa96283"
     approval_id = "8f7c5f1e-9200-4d9c-91d9-8afdd81ec52f"
     state_id = "11111111-1111-4111-8111-111111111111"
@@ -691,7 +693,7 @@ def test_state_bootstrap_binds_exact_plan_apply_to_active_approved_build(monkeyp
                 idempotency_key_sha256="b" * 64,
                 request_sha256="c" * 64,
                 request_document={"target_account_id": account_id, "region": region},
-                runner_run_id=source_runner_run_id,
+                runner_run_id=runner_id,
                 revision_sha256=revision_digest,
                 state="PLAN_READY_REVIEW_ONLY",
                 codebuild_project="fixed-plan",
@@ -704,7 +706,7 @@ def test_state_bootstrap_binds_exact_plan_apply_to_active_approved_build(monkeyp
                 organization_id=ORG,
                 project_id=PROJECT,
                 revision_id=revision_id,
-                run_id=source_runner_run_id,
+                run_id=runner_id,
                 target_account_id=account_id,
                 region=region,
                 terraform_version="1.14.7",
