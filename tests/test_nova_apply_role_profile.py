@@ -344,11 +344,15 @@ def test_blueprint_prefix_scope_simulates_concrete_ceiling_actions_with_conditio
     assert by_resource[mapping]["ContextEntries"][0]["ContextKeyName"] == "lambda:FunctionArn"
     assert all("*" not in action for request in requests for action in request["ActionNames"])
     # Only actions without resource-level permissions are simulated against
-    # "*": the mapping create (under the tenant's function-prefix condition),
-    # the read-only listings, and the managed-key calls made via DynamoDB.
+    # "*": the mapping create and the get of a deleted mapping (under the
+    # tenant's function-prefix condition), the read-only listings, and the
+    # managed-key calls made via DynamoDB.
     star = [request for request in requests if request["ResourceArns"] == ["*"]]
     assert [request["ActionNames"] for request in star] == [
-        ["lambda:CreateEventSourceMapping", "logs:DescribeLogGroups", "sts:GetCallerIdentity"]
+        [
+            "lambda:CreateEventSourceMapping", "lambda:GetEventSourceMapping",
+            "logs:DescribeLogGroups", "sts:GetCallerIdentity",
+        ]
     ]
     # The managed-key calls are probed on an in-region key (the regional deny
     # would refuse them on "*"), with DynamoDB as the calling service.
