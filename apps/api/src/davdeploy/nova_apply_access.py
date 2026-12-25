@@ -1354,6 +1354,27 @@ NOVA_APPLY_HEALTH_POLICY_VERSION = "nova-apply-health-scope.v1"
 _API_ID = re.compile(r"[a-z0-9]{10}")
 
 
+# The tenant-tagged API Gateway statement: alone in the key-value session, and
+# shared with the tagged EC2 network in the relational one.
+_TAGGED_API_ACTIONS = ("apigateway:*", ["apigateway:*", "ec2:*"])
+
+
+def blueprint_api_scope_statement(apply_session_policy: Any) -> dict[str, Any]:
+    """The approved session's one tenant-tagged API Gateway statement.
+
+    The runner and the credential broker both locate it here, so they always
+    agree on which statement names the tenant's project tag.
+    """
+    statements = apply_session_policy.get("Statement") if isinstance(apply_session_policy, dict) else None
+    matches = [
+        item for item in statements or []
+        if isinstance(item, dict) and item.get("Effect") == "Allow" and item.get("Action") in _TAGGED_API_ACTIONS
+    ]
+    if len(matches) != 1:
+        raise NovaApplyAccessPolicyError("health probe scope cannot be derived from the approved apply scope")
+    return matches[0]
+
+
 def blueprint_health_session_policy(
     apply_session_policy: Any, *, account_id: str, api_id: str
 ) -> tuple[dict[str, Any], str]:
@@ -1363,13 +1384,8 @@ def blueprint_health_session_policy(
     names the region and the tenant's DavDeployProject tag), so the broker and
     the runner compute the same document and digest independently.
     """
-    statements = apply_session_policy.get("Statement") if isinstance(apply_session_policy, dict) else None
-    apigateway = [
-        item for item in statements or []
-        if isinstance(item, dict) and item.get("Effect") == "Allow"
-        and item.get("Action") in ("apigateway:*", ["apigateway:*", "ec2:*"])
-    ]
-    if len(apigateway) != 1 or not isinstance(api_id, str) or not _API_ID.fullmatch(api_id):
+    apigateway = [blueprint_api_scope_statement(apply_session_policy)]
+    if not isinstance(api_id, str) or not _API_ID.fullmatch(api_id):
         raise NovaApplyAccessPolicyError("health probe scope cannot be derived from the approved apply scope")
     condition = apigateway[0].get("Condition", {}).get("StringEqualsIfExists", {})
     project_tag = condition.get("aws:ResourceTag/DavDeployProject")

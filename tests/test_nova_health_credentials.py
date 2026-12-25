@@ -74,6 +74,22 @@ class _Session:
         return type("Client", (), {"get_api": staticmethod(get_api)})
 
 
+def test_broker_confirms_a_relational_tenants_api_from_the_shared_api_and_network_statement():
+    relational = blueprint_apply_access_policy(
+        account_id=ACCOUNT, region="us-east-1",
+        scope=BlueprintApplyScope(name_suffix="b" * 20, project_tag=TAG, relational=True),
+    ).document
+    assert any(item.get("Action") == ["apigateway:*", "ec2:*"] for item in relational["Statement"])
+    health = NovaApplyCredentialRequest(run_id="0" * 36, purpose="health", api_id="abcde12345")
+    runner_credentials._require_tenant_api(health, _Session({"Tags": {"DavDeployProject": TAG}}), "us-east-1", relational)
+    with pytest.raises(ValueError):
+        runner_credentials._require_tenant_api(
+            health, _Session({"Tags": {"DavDeployProject": "sha256:" + "d" * 64}}), "us-east-1", relational)
+    # No tagged API statement at all is a refusal, never a crash.
+    with pytest.raises(ValueError):
+        runner_credentials._require_tenant_api(health, _Session({"Tags": {}}), "us-east-1", {"Statement": []})
+
+
 def test_broker_confirms_the_api_is_the_tenants_with_the_health_session_itself():
     health = NovaApplyCredentialRequest(run_id="0" * 36, purpose="health", api_id="abcde12345")
     runner_credentials._require_tenant_api(health, _Session({"Tags": {"DavDeployProject": TAG}}), "us-east-1", approved())
