@@ -4929,6 +4929,30 @@ class ProductService:
             "revision_number": revision_number,
         }
 
+    def _apply_source_runs(
+        self, organization_id: str, apply_runs: list[GeneratedPlanApplyRun]
+    ) -> dict[str, GeneratedPlanRun]:
+        """Plan requests behind apply runs, keyed by the id each apply run records.
+
+        An apply run records its artifact's run id, which is the request id or,
+        after an explicit retry, the request's runner id.
+        """
+        ids = {apply_run.source_plan_run_id for apply_run in apply_runs}
+        if not ids:
+            return {}
+        runs = self.db.scalars(
+            select(GeneratedPlanRun).where(
+                GeneratedPlanRun.organization_id == organization_id,
+                or_(GeneratedPlanRun.id.in_(ids), GeneratedPlanRun.runner_run_id.in_(ids)),
+            )
+        )
+        found: dict[str, GeneratedPlanRun] = {}
+        for run in runs:
+            for key in (run.id, run.runner_run_id):
+                if key in ids:
+                    found[key] = run
+        return found
+
     def _artifact_source_run(self, artifact: GeneratedPlanArtifact) -> GeneratedPlanRun | None:
         """The plan request that produced an artifact.
 
@@ -5290,8 +5314,9 @@ class ProductService:
             and apply_run.requester_subject != principal.subject
         ):
             raise PermissionError("apply run is not visible to this user")
+        source_runs = self._apply_source_runs(principal.organization_id, [apply_run])
         return self._generated_plan_apply_run_payload(
-            apply_run, plan_title, revision_number
+            apply_run, plan_title, revision_number, source_runs.get(apply_run.source_plan_run_id)
         )
 
     def generated_plan_apply_run_history(
@@ -5402,10 +5427,15 @@ class ProductService:
         )
         has_more = len(selected) > limit
         page = selected[:limit]
+        source_runs = self._apply_source_runs(
+            principal.organization_id, [apply_run for apply_run, _, _ in page]
+        )
         return {
             "project_id": project.id,
             "items": [
-                self._generated_plan_apply_run_payload(apply_run, title, revision_number)
+                self._generated_plan_apply_run_payload(
+                    apply_run, title, revision_number, source_runs.get(apply_run.source_plan_run_id)
+                )
                 for apply_run, title, revision_number in page
             ],
             "next_cursor": page[-1][0].id if has_more and page else None,
@@ -5413,7 +5443,10 @@ class ProductService:
 
     @staticmethod
     def _generated_plan_apply_run_payload(
-        apply_run: GeneratedPlanApplyRun, plan_title: str, revision_number: int
+        apply_run: GeneratedPlanApplyRun,
+        plan_title: str,
+        revision_number: int,
+        source_run: GeneratedPlanRun | None = None,
     ) -> dict[str, Any]:
         """Return customer-safe run status, never build inputs or artifact locations."""
         error_code = (
@@ -5430,6 +5463,7 @@ class ProductService:
             "revision_number": revision_number,
             "source_plan_run_id": apply_run.source_plan_run_id,
             "artifact_id": apply_run.artifact_id,
+            "plan_mode": ProductService._plan_mode_fields(source_run)["plan_mode"],
             "state": apply_run.state,
             "created_at": apply_run.created_at.isoformat() if apply_run.created_at else None,
             "started_at": apply_run.started_at.isoformat() if apply_run.started_at else None,
@@ -5447,6 +5481,17 @@ class ProductService:
         }
 
     @staticmethod
+    def _plan_mode_fields(run: GeneratedPlanRun | None) -> dict[str, Any]:
+        """Whether a plan request deploys or tears down, as bound into its request."""
+        document = run.request_document if run is not None and isinstance(run.request_document, dict) else {}
+        destroying = document.get("plan_mode") == "destroy"
+        reversed_apply = document.get("destroys_apply_run_id") if destroying else None
+        return {
+            "plan_mode": "destroy" if destroying else "apply",
+            "destroys_apply_run_id": reversed_apply if isinstance(reversed_apply, str) else None,
+        }
+
+    @staticmethod
     def _generated_plan_run_payload(run: GeneratedPlanRun) -> dict[str, Any]:
         result_metadata = run.result_metadata if isinstance(run.result_metadata, dict) else {}
         generation_diagnostics = result_metadata.get("generation_diagnostics")
@@ -5461,6 +5506,7 @@ class ProductService:
             "revision_id": run.revision_id,
             "revision_sha256": run.revision_sha256,
             "proposal_sha256": run.proposal_sha256,
+            **ProductService._plan_mode_fields(run),
             "state": run.state,
             "artifact_id": (
                 run.result_metadata.get("artifact_id")
@@ -6691,6 +6737,7 @@ class ProductService:
         return {
             "id": artifact.id,
             "revision_id": artifact.revision_id,
+            "plan_mode": self._plan_mode_fields(self._artifact_source_run(artifact))["plan_mode"],
             "manifest_sha256": artifact.manifest_sha256,
             "target": {"account_id": artifact.target_account_id, "region": artifact.region},
             "toolchain": {
@@ -7275,6 +7322,28 @@ class ProductService:
         if connection.plan_role_setup_state == "VERIFIED":
             return "POLICY_UNATTESTED"
         return "EXPECTED_UNVERIFIED"
+
+    @staticmethod
+    def apply_role_setup_available(connection: CloudConnection) -> bool:
+        """Display hint: the guarded deploy-role setup link can be offered.
+
+        The role is verified for each exact plan by its permission preflight, so
+        this cannot say whether it is installed; the setup call repeats every check.
+        """
+        return bool(
+            connection.provider == "aws"
+            and connection.setup_state == "VERIFIED"
+            and connection.account_id
+            and connection.discovery_role_arn
+            and connection.external_id_secret_ref
+            and not connection.execution_role_arn
+            and connection.plan_role_arn
+            == f"arn:aws:iam::{connection.account_id}:role/davdeployPlan-{connection.id}"
+            and connection.plan_role_setup_state == "PROFILE_VERIFIED"
+            and os.getenv("DAVDEPLOY_NOVA_APPLY_ROLE_SETUP_ENABLED", "false").lower() == "true"
+            and os.getenv("DAVDEPLOY_NOVA_APPLY_BROKER_ROLE_ARN", "").strip()
+            and os.getenv("DAVDEPLOY_NOVA_APPLY_ROLE_TEMPLATE_URL", "").strip()
+        )
 
     @staticmethod
     def plan_role_setup_available(connection: CloudConnection) -> bool:
