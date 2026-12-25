@@ -13,7 +13,7 @@ from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 import boto3
 import httpx
@@ -1919,6 +1919,19 @@ class ProductService:
             "cloud_readiness_preflights": cloud_preflights,
             "terraform_plan_reviews": terraform_plan_reviews,
             "cloud_execution_runs": cloud_execution_runs,
+            "governs_deployment": revision_is_current(self.db, revision),
+            "plan_revisions": [
+                {"id": item.id, "revision": item.revision_number, "state": item.state}
+                for item in self.db.scalars(
+                    select(InfrastructurePlanRevision)
+                    .where(
+                        InfrastructurePlanRevision.infrastructure_plan_id == plan.id,
+                        InfrastructurePlanRevision.organization_id == principal.organization_id,
+                    )
+                    .order_by(InfrastructurePlanRevision.revision_number.desc())
+                    .limit(20)
+                )
+            ],
             "submitted_by_subject": revision.submitted_by_subject,
             "submitted_at": revision.submitted_at.isoformat() if revision.submitted_at else None,
             "decision": None
@@ -9658,12 +9671,15 @@ class ProductService:
             raise ValueError("this serverless lifecycle phase does not accept confirmation text")
 
         if operation == "build-artifact":
-            if not source_commit or not re.fullmatch(r"[a-fA-F0-9]{40}", source_commit):
+            # Without a pinned commit, package the head of the approved branch,
+            # resolved here to one immutable commit.
+            commit_ref = source_commit or branch
+            if source_commit is not None and not re.fullmatch(r"[a-fA-F0-9]{40}", source_commit):
                 raise ValueError("artifact build requires a full immutable source commit")
             try:
                 repository_name = self.public_github.repository_name(repository_url)
                 response = httpx.get(
-                    f"https://api.github.com/repos/{repository_name}/commits/{source_commit}",
+                    f"https://api.github.com/repos/{repository_name}/commits/{quote(commit_ref, safe='')}",
                     headers=self.public_github._headers(),
                     timeout=10,
                 )
@@ -9673,8 +9689,11 @@ class ProductService:
                 raise ValueError(
                     "the pinned source commit is not readable from the connected public repository"
                 ) from error
-            if verified_commit != source_commit.lower():
+            if not re.fullmatch(r"[a-f0-9]{40}", verified_commit) or (
+                source_commit is not None and verified_commit != source_commit.lower()
+            ):
                 raise ValueError("GitHub did not verify the requested source commit")
+            source_commit = verified_commit
         else:
             if source_commit is not None:
                 raise ValueError(

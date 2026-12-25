@@ -2975,3 +2975,53 @@ def test_serverless_certification_result_uri_matches_the_artifact_builder_scope(
     assert environment["DAVDEPLOY_EXECUTION_RESULT_S3_URI"].split("/", 3)[3] == (
         f"{scope}runs/{run['id']}/result.json"
     )
+
+
+def test_artifact_build_without_a_commit_packages_the_approved_branch_head(monkeypatch):
+    """The customer UI packages the branch it approved; the build pins one commit."""
+    service, db = make_service()
+    revision, connection = approved_serverless_customer_review(service, db)
+    allow_serverless_certification(monkeypatch, founder().organization_id)
+    head = "c" * 40
+    urls = []
+
+    class GitHubResponse:
+        def __init__(self, sha):
+            self.sha = sha
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"sha": self.sha}
+
+    def fake_get(url, *args, **kwargs):
+        urls.append(url)
+        return GitHubResponse(head)
+
+    monkeypatch.setattr("davdeploy.service.httpx.get", fake_get)
+    request = {
+        "content_digest": revision.content_digest,
+        "terraform_render_id": None,
+        "preflight_id": None,
+        "terraform_plan_review_id": None,
+        "expected_account_id": connection.account_id,
+        "expected_region": "us-east-1",
+        "mode": "AUTHENTICATED_SERVERLESS_CERTIFICATION",
+        "confirmation": None,
+        "serverless_operation": "build-artifact",
+    }
+    run = service.create_cloud_execution_run_for_revision(
+        operator(), revision.id, source_commit=None, **request
+    )
+    branch = revision.content["application_analysis"]["branch"]
+    assert urls[-1].endswith(f"/commits/{branch}")
+    assert run["evidence"]["execution_environment"]["DAVDEPLOY_CUSTOMER_SOURCE_COMMIT"] == head
+
+    monkeypatch.setattr(
+        "davdeploy.service.httpx.get", lambda *args, **kwargs: GitHubResponse("not-a-commit")
+    )
+    with pytest.raises(ValueError, match="did not verify"):
+        service.create_cloud_execution_run_for_revision(
+            operator(), revision.id, source_commit=None, **request
+        )
