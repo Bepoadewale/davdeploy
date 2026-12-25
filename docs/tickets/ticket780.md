@@ -1,4 +1,7 @@
-# ticket780 — run views say whether they deploy or tear down; connections offer deploy-role setup
+# ticket780: run views say whether they deploy or tear down, and connections offer the deploy-role setup
+
+PR: https://github.com/Bepoadewale/davdeploy/pull/780
+Branch: `feat/ui-run-mode-fields`
 
 ## Problem / goal
 
