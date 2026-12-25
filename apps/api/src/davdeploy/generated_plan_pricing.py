@@ -4906,6 +4906,7 @@ def _aurora_evidence_line_matches(line: dict[str, Any], description: str, quanti
 
 
 # Computed until apply when unset; AWS then uses its managed keys, which carry no key charge.
+_AWS_KMS_KEY_ARN = re.compile(r"arn:aws:kms:[a-z0-9-]+:\d{12}:key/[0-9a-f-]{36}")
 _AURORA_DEFAULT_KEY_FIELDS = ("kms_key_id", "master_user_secret_kms_key_id")
 
 
@@ -4917,15 +4918,38 @@ def _validate_aurora_cluster(
     plan_change = change["change"]
     after, unknown = plan_change.get("after"), plan_change.get("after_unknown")
     if isinstance(configured, dict) and isinstance(after, dict) and isinstance(unknown, dict):
+        before = plan_change.get("before")
+        existing = plan_change.get("actions") in (["update"], ["no-op"]) and isinstance(before, dict)
         defaulted = {
             key for key in _AURORA_DEFAULT_KEY_FIELDS
-            if key not in configured and key not in values and key not in after and unknown.get(key) is True
+            if key not in configured and (
+                # A new cluster: AWS picks its managed key at create time.
+                (key not in values and key not in after and unknown.get(key) is True)
+                # An existing one: the unchanged key AWS picked then (a key never changes in place).
+                or (existing and unknown.get(key) is not True and isinstance(after.get(key), str)
+                    and _AWS_KMS_KEY_ARN.fullmatch(after[key]) is not None
+                    and before.get(key) == after.get(key) == values.get(key))
+            )
         }
         if defaulted:
             # Price the managed-key default the configuration leaves to AWS.
             values = {**values, **dict.fromkeys(defaulted)}
             after = {**after, **dict.fromkeys(defaulted)}
             unknown = {key: value for key, value in unknown.items() if key not in defaulted}
+        if existing:
+            # How AWS reads back an existing cluster: Standard storage as "", and
+            # no global cluster as "".
+            read_back = {"storage_type": ("", "aurora"), "global_cluster_identifier": ("", None)}
+            for key, (reported, meaning) in read_back.items():
+                setting = configured.get(key)
+                # Unset, or set to exactly what the read-back means (the provider
+                # suppresses that difference).
+                means_it = key not in configured or (
+                    isinstance(setting, dict) and set(setting) == {"constant_value"}
+                    and setting["constant_value"] == meaning
+                )
+                if means_it and before.get(key) == after.get(key) == values.get(key) == reported:
+                    values, after = {**values, key: meaning}, {**after, key: meaning}
     required = (
         "engine", "engine_mode", "storage_type", "manage_master_user_password",
         "storage_encrypted", "backup_retention_period", "serverlessv2_scaling_configuration",

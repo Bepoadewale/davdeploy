@@ -3963,6 +3963,43 @@ def _aurora_plan_with_default_keys(configured_keys=None):
     return document
 
 
+def _existing_aurora_plan(configured):
+    """An applied cluster re-planned in place: AWS reads back its key ARNs and empty strings."""
+    cluster = aurora_values(enable_http_endpoint=True, serverlessv2_scaling_configuration=[{
+        "min_capacity": 0, "max_capacity": 2, "seconds_until_auto_pause": 900,
+    }], kms_key_id="arn:aws:kms:us-east-1:654654474502:key/6fc8680f-7417-42f8-ae13-16f5f88f53d9",
+        master_user_secret_kms_key_id=None, storage_type="", global_cluster_identifier="")
+    document = aurora_plan(cluster=cluster)
+    change = next(item for item in document["resource_changes"] if item["type"] == "aws_rds_cluster")
+    before = dict(cluster)
+    change["change"].update({"actions": ["update"], "before": before,
+                             "after": {**cluster, "final_snapshot_identifier": "davdeploy-x-final-b"},
+                             "after_unknown": {}})
+    document.setdefault("configuration", {}).setdefault("root_module", {})["resources"] = [
+        {"address": "aws_rds_cluster.this", "expressions": {"engine": {"constant_value": "aurora-postgresql"}, **configured}}
+    ]
+    return document
+
+
+@pytest.mark.parametrize(
+    ("configured", "complete"),
+    [
+        ({"storage_type": {"constant_value": "aurora"}}, True),
+        ({}, True),
+        ({"storage_type": {"constant_value": "aurora-iopt1"}}, False),
+        ({"kms_key_id": {"references": ["aws_kms_key.data.arn"]}}, False),
+    ],
+)
+def test_existing_aurora_cluster_is_priced_from_its_read_back_defaults(configured, complete):
+    usage = {**AURORA_USAGE, "aurora_monthly_data_api_units": {"minimum": 0, "maximum": 3_000_000}}
+    result, _ = evaluate(_existing_aurora_plan(configured), rds_usage_assumptions=usage,
+                         catalog_client=FakeRdsPriceList())
+    if complete:
+        assert result.status == PlanPricingStatus.COMPLETE, result.findings
+    else:
+        assert result.status == PlanPricingStatus.INCOMPLETE
+
+
 @pytest.mark.parametrize(
     ("configured_keys", "complete"),
     [
