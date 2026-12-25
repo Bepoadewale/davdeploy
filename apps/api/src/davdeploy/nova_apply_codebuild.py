@@ -185,6 +185,8 @@ def run_nova_apply_build(
             expected_kms_key_arn=kms_key,
             workspace_root=workspace_path,
             expected_terraform_version=PINNED_TERRAFORM_VERSION,
+            # A teardown never pushes, so it never needs the image archive.
+            restore_container_image=not _destroy_only(request.manifest),
         )
     except (NovaApplyWorkspaceError, OSError, TypeError, ValueError):
         raise NovaApplyBuildError("exact approved plan workspace could not be restored") from None

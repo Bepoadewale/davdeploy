@@ -201,6 +201,10 @@ from davdeploy.nova_plan_dispatch import NovaPlanDispatchError, NovaPlanOnlyDisp
 from davdeploy.nova_plan_role_profile import NOVA_PLAN_ROLE_PROFILE_VERSION
 from davdeploy.nova_source_artifact import (
     ArtifactBuildBinding,
+    check_bound_container_image,
+    container_image_binding,
+    container_image_evidence,
+    is_container_receipt,
     read_bound_source_artifact,
     source_artifact_document_parts,
     source_artifact_evidence,
@@ -332,9 +336,10 @@ def _nova_blueprint_context(
     revision_content = revision.content or {}
     architecture = revision_content.get("architecture") or {}
     capabilities = architecture.get("required_capabilities")
+    container_image = _bound_container_image(source_artifact_document)
     if (
         not isinstance(capabilities, list)
-        or not capabilities
+        or (not capabilities and container_image is None)
         or not all(isinstance(value, str) for value in capabilities)
     ):
         raise ValueError("the approved revision must carry its normalized workload capabilities")
@@ -375,7 +380,21 @@ def _nova_blueprint_context(
         organization_id=principal.organization_id,
         environment_id=target.get("environment_id"),
         recovery=recovery,
+        container_image=container_image,
     )
+
+
+def _bound_container_image(source_artifact_document: dict[str, Any] | None) -> Any:
+    """The verified image facts from a container build's receipt, else None."""
+    if source_artifact_document is None or not is_container_receipt(source_artifact_document.get("receipt")):
+        return None
+    return container_image_binding(
+        ArtifactBuildBinding(**source_artifact_document["binding"]), source_artifact_document["receipt"]
+    )
+
+
+def _proposal_runs_container(proposal: GeneratedDeploymentProposal) -> bool:
+    return any(resource.resource_type == "aws_ecs_express_gateway_service" for resource in proposal.resources)
 
 
 def _validate_nova_blueprint_result(
@@ -392,8 +411,16 @@ def _validate_nova_blueprint_result(
     proposal_has_lambda = any(
         resource.resource_type == "aws_lambda_function" for resource in proposal.resources
     )
+    container_document = source_artifact_document is not None and is_container_receipt(
+        source_artifact_document.get("receipt")
+    )
+    if _proposal_runs_container(proposal):
+        if not container_document or proposal_has_lambda:
+            raise ValueError("a container blueprint requires its verified container image")
+        return proposal, True
+    # The flag says the plan request carries its verified artifact document.
     if proposal_has_lambda and (
-        source_artifact_document is None or source_artifact_content is None
+        source_artifact_document is None or source_artifact_content is None or container_document
     ):
         raise ValueError("a Lambda blueprint requires its verified source artifact")
     if not proposal_has_lambda and source_artifact_document is not None:
@@ -412,7 +439,7 @@ def _nova_plan_request_payload(
     proposal: GeneratedDeploymentProposal,
     proposal_sha256: str,
     source_artifact_document: dict[str, Any] | None,
-    proposal_has_lambda: bool,
+    carries_source_artifact: bool,
 ) -> dict[str, Any]:
     payload = {
         **request_document,
@@ -439,7 +466,7 @@ def _nova_plan_request_payload(
         "proposal": proposal.model_dump(mode="json"),
         "created_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
     }
-    if proposal_has_lambda:
+    if carries_source_artifact:
         payload["source_artifact"] = source_artifact_document
     return payload
 
@@ -456,6 +483,10 @@ def _verified_source_artifact_manifest_for_result(
         resource.resource_type == "aws_lambda_function" for resource in proposal.resources
     )
     source_document = staged_input.get("source_artifact")
+    if _proposal_runs_container(proposal):
+        if "source_artifact" in manifest:
+            raise ValueError("Nova result contains Lambda source evidence for a container plan")
+        return None
     if has_lambda:
         source_parts = source_artifact_document_parts(source_document)
         if source_parts is None:
@@ -484,6 +515,40 @@ def _verified_source_artifact_manifest_for_result(
     return None
 
 
+def _verified_container_image_manifest_for_result(
+    proposal: GeneratedDeploymentProposal,
+    staged_input: dict[str, Any],
+    manifest: dict[str, Any],
+    run: GeneratedPlanRun,
+    revision: InfrastructurePlanRevision,
+    connection: CloudConnection,
+) -> dict[str, Any] | None:
+    """The approved image's identity, recomputed from the durable staged input."""
+    if not _proposal_runs_container(proposal):
+        if "container_image" in manifest:
+            raise ValueError("Nova result contains container image evidence without a service")
+        return None
+    parts = source_artifact_document_parts(staged_input.get("source_artifact"))
+    if parts is None or not is_container_receipt(parts[1]):
+        raise ValueError("durable Nova container image evidence is invalid")
+    try:
+        binding = ArtifactBuildBinding(**parts[0])
+        if (
+            binding.organization_id != run.organization_id
+            or binding.project_id != run.project_id
+            or binding.revision_id != revision.id
+            or binding.revision_sha256 != revision.content_digest
+            or binding.connection_id != connection.id
+        ):
+            raise ValueError
+        evidence = container_image_evidence(binding, parts[1])
+    except (TypeError, ValueError):
+        raise ValueError("durable Nova container image evidence is invalid") from None
+    if manifest.get("container_image") != evidence:
+        raise ValueError("Nova container image manifest differs from its staged input")
+    return evidence
+
+
 def _execution_result(run: CloudExecutionRun, evidence: dict[str, Any], result_uri: str) -> Any:
     """The runner's result document, or, for an image build, the control plane's own.
 
@@ -505,7 +570,11 @@ def _execution_result(run: CloudExecutionRun, evidence: dict[str, Any], result_u
             "plan_digest": run.content_digest,
             "connection_id": environment.get("DAVDEPLOY_CUSTOMER_CONNECTION_ID"),
             "project_id": environment.get("DAVDEPLOY_CUSTOMER_PROJECT_ID"),
-            "detail": {**receipt, "source_commit": environment.get("DAVDEPLOY_CUSTOMER_SOURCE_COMMIT")},
+            "detail": {
+                **receipt,
+                "source_repository": environment.get("DAVDEPLOY_CUSTOMER_SOURCE_REPOSITORY"),
+                "source_commit": environment.get("DAVDEPLOY_CUSTOMER_SOURCE_COMMIT"),
+            },
         }
     bucket, key = result_uri[5:].split("/", 1)
     payload = boto3.client("s3").get_object(Bucket=bucket, Key=key)["Body"].read()
@@ -3772,6 +3841,19 @@ class ProductService:
             and resource.get("resource_type") == "aws_lambda_function"
             for resource in resources
         )
+        runs_container = isinstance(resources, list) and any(
+            isinstance(resource, dict)
+            and resource.get("resource_type") == "aws_ecs_express_gateway_service"
+            for resource in resources
+        )
+        if runs_container:
+            # The plan needs only the image's verified identity; apply restores
+            # the archive itself from its exact version.
+            if not isinstance(source_document, dict) or not is_container_receipt(
+                source_document.get("receipt")
+            ):
+                raise NovaPlanDispatchError("durable Nova container image evidence is unavailable")
+            return None
         if not has_lambda:
             if source_document is not None:
                 raise NovaPlanDispatchError(
@@ -4594,9 +4676,13 @@ class ProductService:
         ).strip()
         if not bucket or not re.fullmatch(r"[0-9]{12}", bucket_owner):
             raise ValueError("the trusted customer artifact bucket owner is not configured")
+        container = is_container_revision(revision.content or {})
+        if container != is_container_receipt(receipt):
+            raise ValueError("the source-artifact build does not match the approved revision")
         expected_key = (
             f"davdeploy/customer/{connection.id}/projects/{customer_plan.project_id}/"
-            f"artifacts/{revision.content_digest}/{artifact_run.id}/lambda.zip"
+            f"artifacts/{revision.content_digest}/{artifact_run.id}/"
+            + (IMAGE_ARCHIVE_NAME if container else "lambda.zip")
         )
         expected_uri = f"s3://{bucket}/{expected_key}"
         source_commit = str(environment.get("DAVDEPLOY_CUSTOMER_SOURCE_COMMIT") or "")
@@ -4631,12 +4717,17 @@ class ProductService:
             or receipt != source_artifact_document.get("receipt")
         ):
             raise ValueError("source-artifact build changed after the request was recorded")
+        s3 = boto3.client("s3", region_name=os.getenv("AWS_REGION") or str(target["region"]))
+        if container:
+            # The image is hundreds of MiB; its bytes were verified when the build
+            # completed and are verified again where apply restores them.
+            try:
+                check_bound_container_image(s3, binding, receipt)
+            except ValueError:
+                raise ValueError("the exact container image could not be verified") from None
+            return source_artifact_document or {"binding": asdict(binding), "receipt": receipt}, b""
         try:
-            source = read_bound_source_artifact(
-                boto3.client("s3", region_name=os.getenv("AWS_REGION") or str(target["region"])),
-                binding,
-                receipt,
-            )
+            source = read_bound_source_artifact(s3, binding, receipt)
         except (BotoCoreError, ClientError, OSError, TypeError, ValueError):
             raise ValueError("the exact source artifact could not be verified") from None
         return source_artifact_document or {"binding": asdict(binding), "receipt": receipt}, source.content
@@ -4747,7 +4838,7 @@ class ProductService:
                     context=blueprint_context,
                     timeout_seconds=getattr(self.terraform_generator, "timeout_seconds", 60),
                 )
-                proposal, proposal_has_lambda = _validate_nova_blueprint_result(
+                proposal, carries_source_artifact = _validate_nova_blueprint_result(
                     generated,
                     revision_id=revision.id,
                     region=target.get("region"),
@@ -4766,7 +4857,7 @@ class ProductService:
                     proposal,
                     proposal_sha256,
                     source_artifact_document,
-                    proposal_has_lambda,
+                    carries_source_artifact,
                 )
                 expected_input_sha256 = canonical_json_digest(request_payload)
                 if lease_lost.is_set() or not self._generated_plan_run_lease_is_current(
@@ -6555,11 +6646,15 @@ class ProductService:
         source_artifact_manifest = _verified_source_artifact_manifest_for_result(
             proposal, staged_input, manifest, run, revision, connection
         )
+        container_image_manifest = _verified_container_image_manifest_for_result(
+            proposal, staged_input, manifest, run, revision, connection
+        )
         expected_manifest_version = generated_plan_manifest_version(
             has_source_artifact=source_artifact_manifest is not None,
             has_untagged_resources=bool(untagged_records),
             has_remote_state=boundary_mode == "TENANT_ISOLATED_HTTP_STATE",
             has_pricing=pricing_document is not None,
+            has_container_image=container_image_manifest is not None,
         )
         if manifest.get("manifest_version") != expected_manifest_version:
             raise ValueError("Nova result manifest version does not match its artifact binding")
@@ -6587,6 +6682,7 @@ class ProductService:
             plan_access_policy_sha256=access_policy.sha256,
             pricing=pricing,
             source_artifact=source_artifact_manifest,
+            container_image=container_image_manifest,
             **_trusted_apply_access_fields(
                 manifest.get("customer_apply_access"),
                 account_id=account_id,

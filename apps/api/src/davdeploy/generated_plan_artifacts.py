@@ -39,6 +39,7 @@ from davdeploy.nova_apply_access import (
     MAX_SESSION_POLICY_BYTES,
     NOVA_APPLY_ACCESS_POLICY_VERSION,
 )
+from davdeploy.nova_container_image_push import container_image_digest
 
 MAX_SAVED_PLAN_BYTES = 128 * 1024 * 1024
 NOVA_PLAN_OBJECT_PREFIX = "plans/nova-generated"
@@ -512,8 +513,10 @@ def source_artifact_code_hash(document: object, revision_id: str, revision_sha25
 
 def generated_plan_manifest_version(
     *, has_source_artifact: bool, has_untagged_resources: bool, has_remote_state: bool,
-    has_pricing: bool,
+    has_pricing: bool, has_container_image: bool = False,
 ) -> int:
+    if has_container_image:
+        return 24
     if has_source_artifact:
         return 23
     if has_pricing:
@@ -523,6 +526,60 @@ def generated_plan_manifest_version(
     if has_untagged_resources:
         return 19
     return 18 if has_remote_state else 17
+
+
+CONTAINER_IMAGE_EVIDENCE_FIELDS = frozenset({
+    "build_run_id", "repository", "source_commit", "revision_id", "revision_sha256", "bucket",
+    "bucket_owner", "key", "version_id", "artifact_sha256", "artifact_size_bytes", "manifest_digest",
+})
+
+
+def validate_container_image_evidence(
+    document: object, revision_id: str, revision_sha256: object, manifest_digest: object,
+) -> dict[str, Any]:
+    """The approved image archive identity, bound to its revision and the plan's digest."""
+    if not isinstance(document, dict) or set(document) != CONTAINER_IMAGE_EVIDENCE_FIELDS:
+        raise GeneratedPlanArtifactError("container image provenance is malformed")
+    size = document.get("artifact_size_bytes")
+    key = document.get("key")
+    if (
+        document.get("revision_id") != revision_id
+        or document.get("revision_sha256") != revision_sha256
+        or document.get("manifest_digest") != manifest_digest
+        or not isinstance(document.get("artifact_sha256"), str)
+        or not re.fullmatch(r"[a-f0-9]{64}", document["artifact_sha256"])
+        or not isinstance(document.get("source_commit"), str)
+        or not re.fullmatch(r"[a-f0-9]{40}", document["source_commit"])
+        or not isinstance(document.get("bucket_owner"), str)
+        or not re.fullmatch(r"[0-9]{12}", document["bucket_owner"])
+        or not isinstance(document.get("version_id"), str)
+        or document["version_id"] in {"", "null"}
+        or type(size) is not int
+        or not 0 < size <= 400 * 1024 * 1024
+        or not isinstance(key, str)
+        or not re.fullmatch(
+            r"davdeploy/customer/[A-Za-z0-9_-]{1,80}/projects/[A-Za-z0-9_-]{1,80}/artifacts/"
+            + re.escape(str(revision_sha256))
+            + "/" + re.escape(str(document.get("build_run_id"))) + "/image.tar",
+            key,
+        )
+    ):
+        raise GeneratedPlanArtifactError("container image provenance is malformed")
+    return document
+
+
+def _validated_container_image_for_proposal(
+    proposal: GeneratedDeploymentProposal,
+    plan: GeneratedTerraformPlan,
+    revision_id: str,
+    revision_sha256: str,
+) -> dict[str, Any] | None:
+    digest = container_image_digest(proposal)
+    if (digest is None) != (plan.container_image is None):
+        raise GeneratedPlanArtifactError("container image provenance is incomplete")
+    if digest is None:
+        return None
+    return validate_container_image_evidence(plan.container_image, revision_id, revision_sha256, digest)
 
 
 def _validated_source_artifact_for_proposal(
@@ -659,6 +716,9 @@ def generated_plan_manifest(
     source_artifact = _validated_source_artifact_for_proposal(
         proposal, plan, revision_id, revision_sha256
     )
+    container_image = _validated_container_image_for_proposal(
+        proposal, plan, revision_id, revision_sha256
+    )
     untagged_resources = plan.untagged_resource_ownership
     if untagged_resources and remote_state is None:
         raise GeneratedPlanArtifactError(
@@ -683,6 +743,7 @@ def generated_plan_manifest(
             has_untagged_resources=bool(untagged_resources),
             has_remote_state=remote_state is not None,
             has_pricing=pricing_document is not None,
+            has_container_image=container_image is not None,
         ),
         "tenant": {
             "organization_id": organization_id,
@@ -736,6 +797,7 @@ def generated_plan_manifest(
             "limitations": list(proposal.limitations),
         },
         **({"source_artifact": source_artifact} if source_artifact is not None else {}),
+        **({"container_image": container_image} if container_image is not None else {}),
         "summary": {
             "create_count": plan.summary.create_count,
             "update_count": plan.summary.update_count,

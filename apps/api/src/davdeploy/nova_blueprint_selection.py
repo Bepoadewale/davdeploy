@@ -29,20 +29,48 @@ from davdeploy.nova_blueprints import (
 )
 from davdeploy.terraform_generation import _generation_failure, generation_context_digest
 
-NOVA_BLUEPRINT_SELECTION_PROMPT_VERSION = "nova-blueprint-selection-v4"
+NOVA_BLUEPRINT_SELECTION_PROMPT_VERSION = "nova-blueprint-selection-v5"
 _RATIONALE_MAX = 500
 _NOSQL_BLUEPRINT = "serverless-api-data-async-v1"
 _POSTGRES_BLUEPRINT = "serverless-api-postgres-async-v1"
+_CONTAINER_BLUEPRINT = "container-web-service-v1"
 
 
 def required_blueprint(context: BlueprintContext) -> str:
-    """The database is fixed by trusted capabilities, never chosen by the model."""
+    """The packaged artifact and trusted capabilities fix the blueprint, never the model."""
+    if context.container_image is not None:
+        return _CONTAINER_BLUEPRINT
     return _POSTGRES_BLUEPRINT if "relational_data" in context.required_capabilities else _NOSQL_BLUEPRINT
+
+
+def _selection_task(expected: str) -> str:
+    if expected == _CONTAINER_BLUEPRINT:
+        return ("Decide whether the one blueprint offered fits the workload, and size it. "
+                "It runs the repository's own container image, built from its Dockerfile, as one "
+                "ECS Express service with a public HTTPS endpoint, and nothing else. Choose it "
+                "only if the application is one stateless web service that needs no managed "
+                "database, storage or queue; otherwise choose unsupported. The approved plan's "
+                "module list names every candidate the planner considered, not the modules to "
+                "build. Set memory_mb to 512 or 1024 for the container, and timeout_seconds to "
+                "the longest one HTTP request should take, a whole number from 1 to 120. "
+                "Keep rationale to one or two sentences, under 300 characters.")
+    return ("Decide whether the one blueprint offered fits the workload, and size it. "
+            "It provides a serverless HTTP API, object storage, an SQS queue and "
+            + ("PostgreSQL through the Aurora Data API" if expected == _POSTGRES_BLUEPRINT
+               else "a DynamoDB table")
+            + ". Choose it only if one Python handler serves HTTP and SQS events; "
+            "otherwise choose unsupported. The approved plan's module list names every "
+            "candidate the planner considered, not the modules to build. "
+            "Set memory_mb to one of 128, 256, 512 or 1024, and timeout_seconds to the "
+            "Lambda timeout for one request, a whole number from 1 to 120 (the plan's "
+            "usage durations are in milliseconds and are not timeouts). "
+            "Keep rationale to one or two sentences, under 300 characters.")
 
 
 class SelectionResponse(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
-    blueprint: Literal["serverless-api-data-async-v1", "serverless-api-postgres-async-v1", "unsupported"]
+    blueprint: Literal["serverless-api-data-async-v1", "serverless-api-postgres-async-v1",
+                       "container-web-service-v1", "unsupported"]
     memory_mb: Literal[128, 256, 512, 1024]
     timeout_seconds: int = Field(ge=1, le=120)
     rationale: str = Field(min_length=1, max_length=500)
@@ -97,17 +125,7 @@ def select_blueprint(
     _validate_selection_binding(approved_plan, tenant, context)
     expected = required_blueprint(context)
     document = {
-        "task": "Decide whether the one blueprint offered fits the workload, and size it. "
-                "It provides a serverless HTTP API, object storage, an SQS queue and "
-                + ("PostgreSQL through the Aurora Data API" if expected == _POSTGRES_BLUEPRINT
-                   else "a DynamoDB table")
-                + ". Choose it only if one Python handler serves HTTP and SQS events; "
-                "otherwise choose unsupported. The approved plan's module list names every "
-                "candidate the planner considered, not the modules to build. "
-                "Set memory_mb to one of 128, 256, 512 or 1024, and timeout_seconds to the "
-                "Lambda timeout for one request, a whole number from 1 to 120 (the plan's "
-                "usage durations are in milliseconds and are not timeouts). "
-                "Keep rationale to one or two sentences, under 300 characters.",
+        "task": _selection_task(expected),
         "offered_blueprint": expected,
         "approved_plan": approved_plan,
     }
@@ -149,7 +167,7 @@ def select_blueprint(
         raise _generation_failure("Workload is not supported by the available blueprint.", [response]) from None
     if selected.blueprint != expected:
         raise _generation_failure(
-            "Blueprint selection chose a database the workload did not request.", [response],
+            "Blueprint selection chose a blueprint the workload did not request.", [response],
         ) from None
     proposal = compile_blueprint(BlueprintSelection.model_validate(selected.model_dump()), context)
     return BlueprintGenerationResult(proposal=proposal, response=response)

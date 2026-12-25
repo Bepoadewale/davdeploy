@@ -18,6 +18,7 @@ from typing import Any
 
 from botocore.exceptions import BotoCoreError, ClientError
 
+from davdeploy.container_image_archive import ContainerImageArchiveError, verify_image_archive
 from davdeploy.generated_plan_artifacts import GeneratedPlanArtifactError
 from davdeploy.generated_terraform_plan import (
     PINNED_TERRAFORM_VERSION,
@@ -50,6 +51,7 @@ def prepare_nova_apply_workspace(
     workspace_root: str | Path,
     expected_terraform_version: str = PINNED_TERRAFORM_VERSION,
     expected_aws_provider_version: str | None = None,
+    restore_container_image: bool = True,
 ) -> PreparedNovaApplyWorkspace:
     """Download and verify exact artifact versions into a private directory.
 
@@ -119,6 +121,7 @@ def prepare_nova_apply_workspace(
             expected_sha256=request.execution_workspace.sha256,
         )
         _verify_source_artifact_workspace(terraform_root, request.manifest)
+        _restore_container_image(s3_client, terraform_root, request.manifest if restore_container_image else {})
         restored_plan = terraform_root / "saved.tfplan"
         if restored_plan.exists() or restored_plan.is_symlink():
             raise NovaApplyWorkspaceError("restored workspace contains an unexpected saved plan")
@@ -155,8 +158,53 @@ def prepare_nova_apply_workspace(
         )
     except NovaApplyWorkspaceError:
         raise
-    except (GeneratedPlanArtifactError, TerraformPlanExecutionError, OSError, ValueError):
+    except (GeneratedPlanArtifactError, TerraformPlanExecutionError, ContainerImageArchiveError, OSError, ValueError):
         raise NovaApplyWorkspaceError("approved Terraform artifacts could not be restored safely") from None
+
+
+def _restore_container_image(s3_client: Any, root: Path, manifest: dict[str, Any]) -> None:
+    """Put the exact approved image archive where the trusted push step reads it.
+
+    The archive is DavDeploy's own build output, at the version the plan
+    approved. Its bytes and its image manifest are both verified again here.
+    """
+    image = manifest.get("container_image")
+    if image is None:
+        return
+    if not isinstance(image, dict):
+        raise NovaApplyWorkspaceError("approved container image identity is invalid")
+    destination = root / "customer-image.tar"
+    if destination.exists() or destination.is_symlink():
+        raise NovaApplyWorkspaceError("restored workspace already contains an image archive")
+    try:
+        response = s3_client.get_object(
+            Bucket=image["bucket"], Key=image["key"], VersionId=image["version_id"],
+            ExpectedBucketOwner=image["bucket_owner"],
+        )
+    except (BotoCoreError, ClientError, KeyError, TypeError):
+        raise NovaApplyWorkspaceError("approved container image could not be read") from None
+    if response.get("VersionId") != image["version_id"] or response.get("ContentLength") != image["artifact_size_bytes"]:
+        raise NovaApplyWorkspaceError("approved container image version does not match")
+    body = response["Body"]
+    descriptor = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    with os.fdopen(descriptor, "wb") as target:
+        try:
+            for chunk in iter(lambda: body.read(1024 * 1024), b""):
+                target.write(chunk)
+        finally:
+            body.close()
+    try:
+        with destination.open("rb") as archive:
+            verified = verify_image_archive(archive)
+        if (
+            verified.archive_sha256 != image["artifact_sha256"]
+            or verified.archive_bytes != image["artifact_size_bytes"]
+            or verified.manifest_digest != image["manifest_digest"]
+        ):
+            raise NovaApplyWorkspaceError("container image archive differs from the approved identity")
+    except (NovaApplyWorkspaceError, ContainerImageArchiveError):
+        destination.unlink()
+        raise
 
 
 def _verify_source_artifact_workspace(root: Path, manifest: dict[str, Any]) -> None:
