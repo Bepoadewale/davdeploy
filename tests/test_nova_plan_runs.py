@@ -2800,6 +2800,37 @@ def test_destroy_plan_can_reverse_an_apply_that_failed_after_customer_credential
     assert db.get(GeneratedPlanRun, destroy_plan["id"]).request_document["destroys_apply_run_id"] == failed.id
 
 
+def test_destroy_plan_binds_a_partial_teardown_behind_a_retry_that_never_got_credentials():
+    """The hosted sequence: applied, a teardown cut off mid-apply, then a retry refused
+    before credentials. The cut-off teardown changed the account, so it is the one bound."""
+    service, db, _, _ = service_with_dispatcher()
+    project, _, revision = make_submitted_revision(service)
+    now = datetime.now(UTC)
+    runs = []
+    for index, (state, error_code, minutes) in enumerate(
+        [("APPLIED_UNHEALTHY", None, 0), ("RECONCILIATION_REQUIRED", "APPLY_BUILD_FAILED", 1),
+         ("RECONCILIATION_REQUIRED", "APPLY_BUILD_FAILED", 2)], start=11
+    ):
+        run = _apply_history_run(
+            project_id=project.id, revision_id=revision.id, organization_id=founder().organization_id,
+            requester_subject=founder().subject, created_at=now + timedelta(minutes=minutes), index=index,
+        )
+        run.state, run.error_code = state, error_code
+        run.codebuild_build_id = f"private-apply-project:build-{index}"
+        runs.append(run)
+    db.add_all(runs)
+    db.add(AuditEvent(
+        organization_id=founder().organization_id, actor_subject="nova-apply-broker",
+        action="nova_apply_credentials.issued", entity_type="generated_plan_apply_run",
+        entity_id=runs[1].id, detail={},
+    ))
+    db.commit()
+    destroy_plan = service.request_generated_plan_run(
+        founder(), revision.id, revision.content_digest, "partial-teardown-key-1", mode="destroy"
+    )
+    assert db.get(GeneratedPlanRun, destroy_plan["id"]).request_document["destroys_apply_run_id"] == runs[1].id
+
+
 def test_run_views_say_whether_a_request_deploys_or_tears_down():
     """The customer UI must tell a teardown from a deploy at every stage."""
     service, db, _, _ = service_with_dispatcher()
