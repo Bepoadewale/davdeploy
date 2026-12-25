@@ -208,6 +208,16 @@ def test_prepare_unprotects_the_cluster_and_refuses_a_leftover_snapshot():
                                    sleep=lambda _: None)
 
 
+def test_prepare_finishes_a_teardown_cut_off_after_the_cluster_was_deleted():
+    """The hosted case: the cluster is gone but still in state, its final snapshot kept.
+    Nothing can take a new snapshot, so the kept one is no collision."""
+    resources = blueprint_resources(relational_state(), account_id=ACCOUNT, name_suffix=SUFFIX)
+    rds = FakeRds(snapshot=True, gone=True)
+    prepare_blueprint_teardown(resources, dynamodb=FakeDynamo(), s3=FakeS3(versions=0),
+                               expected_bucket_owner=ACCOUNT, rds=rds, sleep=lambda _: None)
+    assert rds.modified == []
+
+
 def _gone_clients():
     class Gone:
         def __getattr__(self, name):
