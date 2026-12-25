@@ -187,6 +187,7 @@ Resources:
             - rds:DescribeDBClusters
             - rds:DescribeDBInstances
             - rds:DescribeDBSubnetGroups
+            - rds:DescribeGlobalClusters
             - rds:DisableHttpEndpoint
             - rds:EnableHttpEndpoint
             - rds:ListTagsForResource

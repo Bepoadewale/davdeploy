@@ -21,6 +21,7 @@ from davdeploy.nova_apply_access import (
     RDS_KEY_ACTIONS,
     RDS_SECRET_ACTIONS,
     RDS_SERVICE_NAME,
+    RDS_STAR_READ_ACTIONS,
     RELATIONAL_STAR_SCOPE_ACTIONS,
     STAR_SCOPE_ACTIONS,
     NovaApplyAccessPolicyError,
@@ -165,7 +166,8 @@ def _add_prefix_scope_targets(
         # managed-key calls RDS and Secrets Manager make as the caller.
         account = role_arn.split(":")[4]
         expanded = [
-            ("*", frozenset(EC2_READ_ACTIONS | {"logs:DescribeLogGroups", "sts:GetCallerIdentity"}), {}),
+            ("*", frozenset(EC2_READ_ACTIONS | RDS_STAR_READ_ACTIONS
+                            | {"logs:DescribeLogGroups", "sts:GetCallerIdentity"}), {}),
             (f"arn:aws:secretsmanager:{region}:{account}:secret:rds!cluster-{_KEY_PROBE}", RDS_SECRET_ACTIONS,
              {"aws:CalledVia": [RDS_SERVICE_NAME]}),
             (f"arn:aws:kms:{region}:{account}:key/{_RDS_KEY_PROBE}", RDS_KEY_ACTIONS,

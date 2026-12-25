@@ -174,7 +174,7 @@ def test_a_pass_expires_and_does_not_carry_across_scope_versions(service, monkey
     service.db.commit()
     import davdeploy.service as service_module
 
-    monkeypatch.setattr(service_module, "NOVA_APPLY_ROLE_PROFILE_VERSION", "nova-apply-role-profile.v1099")
+    monkeypatch.setattr(service_module, "NOVA_APPLY_ROLE_PROFILE_VERSION", "nova-apply-role-profile.v1199")
     assert service._permission_preflight_view(_artifact(service))["status"] == "REQUIRED"
     assert NOVA_APPLY_ACCESS_POLICY_VERSION  # the view keys on both versions
 

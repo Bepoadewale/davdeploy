@@ -265,6 +265,10 @@ def _api_resources(name: str) -> list[dict]:
     ]
 
 
+def _revision_token(revision_id: str) -> str:
+    return hashlib.sha256(revision_id.encode("utf-8")).hexdigest()[:12]
+
+
 def _postgres_resources(context: BlueprintContext, name: str) -> list[dict]:
     """Private Aurora subnet group; SQL access uses the regional Data API."""
     if context.region != "us-east-1":
@@ -298,7 +302,10 @@ def _postgres_resources(context: BlueprintContext, name: str) -> list[dict]:
             "manage_master_user_password": True, "db_subnet_group_name": subnet_group,
             "vpc_security_group_ids": [security], "storage_encrypted": True, "backup_retention_period": 7,
             "deletion_protection": True, "skip_final_snapshot": False,
-            "final_snapshot_identifier": f"{name}-final", "enable_http_endpoint": True,
+            # Per revision, so tearing down a later revision never collides with
+            # the snapshot an earlier teardown kept; an update renames it in place.
+            "final_snapshot_identifier": f"{name}-final-{_revision_token(context.revision_id)}",
+            "enable_http_endpoint": True,
             "serverlessv2_scaling_configuration": [{"min_capacity": 0, "max_capacity": 2, "seconds_until_auto_pause": 900}],
         }, outputs=[_output("id", "resource_name"),
                     {"name": "master_user_secret[0].secret_arn", "value_type": "secret_reference", "sensitive": False}]),
