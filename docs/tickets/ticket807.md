@@ -1,4 +1,4 @@
-# Ticket 807: container web service blueprint: plan, pricing and apply scope
+# ticket807: container web service blueprint: plan, pricing and apply scope
 
 ## Problem / goal
 DavDeploy deploys serverless APIs (Lambda, with DynamoDB or Aurora) but not a
