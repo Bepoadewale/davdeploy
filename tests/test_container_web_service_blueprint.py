@@ -210,3 +210,25 @@ def test_apply_access_refuses_a_container_plan_with_a_database():
             document, account_id=ACCOUNT, region="us-east-1",
             blueprint_scope=BlueprintApplyScope(name_suffix=SUFFIX, project_tag=tag(document)),
         )
+
+
+def test_the_plan_session_reads_only_the_tenants_container_resources():
+    from davdeploy.nova_plan_access import NovaPlanAccessError, build_nova_plan_access_policy
+
+    policy = build_nova_plan_access_policy(proposal(), account_id=ACCOUNT, region="us-east-1")
+    document = json.dumps(policy.document, separators=(",", ":"))
+    assert len(document) <= 2048
+    allow = policy.document["Statement"][0]
+    assert sorted(allow["Resource"])[:2] == [
+        f"arn:aws:ecr:us-east-1:{ACCOUNT}:repository/davdeploy-{SUFFIX}-app",
+        f"arn:aws:ecs:us-east-1:{ACCOUNT}:service/default/davdeploy-{SUFFIX}",
+    ]
+    assert not any(action.split(":")[1].startswith(("Create", "Delete", "Put", "Update", "Get" + "Authorization"))
+                   for statement in policy.document["Statement"] if statement["Effect"] == "Allow"
+                   for action in statement["Action"])
+
+    moved = proposal().model_copy(deep=True)
+    service = next(item for item in moved.resources if item.resource_type == "aws_ecs_express_gateway_service")
+    service.arguments["cluster"] = "production"
+    with pytest.raises(NovaPlanAccessError):
+        build_nova_plan_access_policy(moved, account_id=ACCOUNT, region="us-east-1")

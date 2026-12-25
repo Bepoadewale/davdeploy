@@ -115,12 +115,17 @@ Resources:
                   - apigateway:GET
                   - dynamodb:Describe*
                   - dynamodb:ListTagsOfResource
+                  - ec2:DescribeInternetGateways
                   - ec2:DescribeNetworkAcls
                   - ec2:DescribeRouteTables
                   - ec2:DescribeSecurityGroups
                   - ec2:DescribeSubnets
                   - ec2:DescribeVpcAttribute
                   - ec2:DescribeVpcs
+                  - ecr:DescribeRepositories
+                  - ecr:ListTagsForResource
+                  - ecs:DescribeExpressGatewayService
+                  - ecs:ListTagsForResource
                   - iam:Get*
                   - iam:List*
                   - kms:DescribeKey
@@ -169,12 +174,17 @@ Resources:
                   - apigateway:GET
                   - dynamodb:Describe*
                   - dynamodb:ListTagsOfResource
+                  - ec2:DescribeInternetGateways
                   - ec2:DescribeNetworkAcls
                   - ec2:DescribeRouteTables
                   - ec2:DescribeSecurityGroups
                   - ec2:DescribeSubnets
                   - ec2:DescribeVpcAttribute
                   - ec2:DescribeVpcs
+                  - ecr:DescribeRepositories
+                  - ecr:ListTagsForResource
+                  - ecs:DescribeExpressGatewayService
+                  - ecs:ListTagsForResource
                   - iam:Get*
                   - iam:List*
                   - kms:Decrypt

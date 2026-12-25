@@ -62,7 +62,7 @@ from davdeploy.nova_contract_generation import (
     trusted_context,
     validate_generation_context,
 )
-from davdeploy.nova_plan_access import PLAN_ACCESS_ARGUMENT_FIELDS, SUPPORTED_PLAN_RESOURCE_TYPES
+from davdeploy.nova_plan_access import MODEL_PLAN_RESOURCE_TYPES, PLAN_ACCESS_ARGUMENT_FIELDS
 
 _RESOURCE_CREDENTIAL_EXAMPLE = (
     "For `credential_value`, inspect every resource argument and remove each literal password, "
@@ -1443,7 +1443,7 @@ def _nova_terraform_tool_schema(context: dict[str, str], digest: str) -> dict[st
             },
             "resource_type": {
                 "type": "string",
-                "enum": sorted(SUPPORTED_PLAN_RESOURCE_TYPES),
+                "enum": sorted(MODEL_PLAN_RESOURCE_TYPES),
                 "description": "Allowlisted AWS Terraform resource type.",
             },
             "name": {
@@ -2321,7 +2321,7 @@ class NovaTerraformGenerationFailed(ModelGatewayUnavailable):
             access_resource_type = item.get("plan_access_resource_type")
             if (
                 isinstance(access_resource_type, str)
-                and access_resource_type in SUPPORTED_PLAN_RESOURCE_TYPES
+                and access_resource_type in MODEL_PLAN_RESOURCE_TYPES
             ):
                 sanitized["plan_access_resource_type"] = access_resource_type
             access_argument_field = item.get("plan_access_argument_field")
@@ -2448,7 +2448,7 @@ def _safe_plan_access_feedback(
         if (
             details is not None
             and issue in {"unsafe_resource_scope", "unsafe_resource_reference"}
-            and details.plan_access_resource_type in SUPPORTED_PLAN_RESOURCE_TYPES
+            and details.plan_access_resource_type in MODEL_PLAN_RESOURCE_TYPES
             and details.plan_access_argument_field in PLAN_ACCESS_ARGUMENT_FIELDS
         ):
             item["plan_access_resource_type"] = details.plan_access_resource_type
