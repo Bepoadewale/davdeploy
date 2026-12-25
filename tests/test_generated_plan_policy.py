@@ -9655,6 +9655,48 @@ def test_isolated_aurora_network_requires_new_private_resources_and_exact_bindin
     assert "isolated_aurora_network_not_new" in {finding.code for finding in findings}
 
 
+def _as_existing(document, resources, *, change_tags=True, extra_change=None):
+    """Re-plan the same network after it was applied: in place, with known read-back values."""
+    for item, planned in zip(document["resource_changes"], resources):
+        values = dict(planned["values"])
+        after = {**values, "tags": {**values.get("tags", {}), "DavDeployRevision": "b"}} if change_tags else values
+        if extra_change and item["address"] == extra_change[0]:
+            after = {**after, **extra_change[1]}
+        item["change"] = {"actions": ["update"] if after != values else ["no-op"], "before": values,
+                          "after": after, "after_unknown": {}}
+        planned["values"] = after
+
+
+def test_isolated_aurora_network_may_be_retagged_in_place_but_not_otherwise_changed():
+    """An in-place update of tags or the final snapshot name cannot widen access."""
+    document, resources = isolated_aurora_network_case()
+    # An existing VPC without IPv6 reads its netmask length back as 0.
+    resources[0]["values"]["ipv6_netmask_length"] = 0
+    _as_existing(document, resources)
+    findings = []
+    _check_vpc_topology(document, resources, findings, REGION)
+    assert not findings, findings
+    document, resources = isolated_aurora_network_case()
+    _as_existing(document, resources, change_tags=False)
+    findings = []
+    _check_vpc_topology(document, resources, findings, REGION)
+    assert not findings, findings
+    for address, change_values in (("aws_subnet.a", {"map_public_ip_on_launch": True}),
+                                   ("aws_vpc.database", {"cidr_block": "10.205.0.0/16"}),
+                                   ("aws_security_group.db", {"ingress": [{"cidr_blocks": ["0.0.0.0/0"]}]})):
+        document, resources = isolated_aurora_network_case()
+        _as_existing(document, resources, extra_change=(address, change_values))
+        findings = []
+        _check_vpc_topology(document, resources, findings, REGION)
+        assert "isolated_aurora_network_not_new" in {finding.code for finding in findings}, address
+    document, resources = isolated_aurora_network_case()
+    _as_existing(document, resources)
+    document["resource_changes"][0]["change"]["after_unknown"] = {"tags_all": True}
+    findings = []
+    _check_vpc_topology(document, resources, findings, REGION)
+    assert "isolated_aurora_network_not_new" in {finding.code for finding in findings}
+
+
 def test_isolated_aurora_network_rejects_unknown_security_rules():
     document, resources = isolated_aurora_network_case()
     document["resource_changes"][3]["change"]["after_unknown"] = {"egress": True}
@@ -9799,6 +9841,13 @@ def test_apply_plan_still_requires_a_new_role_for_a_database_secret_grant():
     role_change = next(item for item in document["resource_changes"] if item["address"] == "aws_iam_role.role")
     role_change["change"]["actions"] = ["no-op"]
     assert "iam_secret_grant_role_must_be_new" in codes(evaluate(document, proposal_value))
+    # The role an earlier apply created, re-planned in place: retagging it is fine,
+    # any other change to it is not.
+    known = {**(role_change["change"].get("after") or {}), "name": "role"}
+    for after, allowed in (({**known, "tags": {**known.get("tags", {}), "DavDeployRevision": "b"}}, True),
+                           ({**known, "assume_role_policy": "{}"}, False)):
+        role_change["change"].update({"actions": ["update"], "before": known, "after": after, "after_unknown": {}})
+        assert ("iam_secret_grant_role_must_be_new" not in codes(evaluate(document, proposal_value))) is allowed
 
 
 def test_destroy_only_plan_of_a_partial_network_skips_the_creation_shape():

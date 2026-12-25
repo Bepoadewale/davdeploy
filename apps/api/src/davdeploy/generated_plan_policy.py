@@ -2276,9 +2276,9 @@ def _check_iam(
         role_address = f"aws_iam_role.{role.name}" if role is not None else None
         role_change = role_changes.get(role_address)
         change = role_change.get("change") if isinstance(role_change, dict) else None
-        actions = change.get("actions") if isinstance(change, dict) else None
-        # Removing the grant and its role cannot widen access to the secret.
-        if actions != ["create"] and not destroy_only:
+        # Removing the grant and its role cannot widen access to the secret; nor can
+        # leaving a role this plan already manages as is, or retagging it.
+        if not _is_created_or_metadata_only(change) and not destroy_only:
             _deny(
                 findings,
                 "iam_secret_grant_role_must_be_new",
@@ -2699,13 +2699,35 @@ def _check_isolated_aurora_network(
               "The database must use exactly the planned private subnets and isolated security group.")
 
 
+# An in-place change limited to these cannot widen network, database or IAM access.
+_METADATA_ONLY_FIELDS = frozenset({"tags", "tags_all", "final_snapshot_identifier"})
+
+
+def _is_created_or_metadata_only(change: Any) -> bool:
+    """Created by this plan, or a resource it already manages left as is or changed only in metadata."""
+    if not isinstance(change, dict):
+        return False
+    actions = change.get("actions")
+    if actions == ["create"]:
+        return True
+    before, after, unknown = change.get("before"), change.get("after"), change.get("after_unknown")
+    if actions not in (["no-op"], ["update"]) or not isinstance(before, dict) or not isinstance(after, dict):
+        return False
+    if not isinstance(unknown, dict) or not _valid_unknown_tree(unknown) or any(
+        _path_contains_unknown(unknown, (key,)) for key in unknown
+    ):
+        return False
+    changed = {key for key in set(before) | set(after) if before.get(key) != after.get(key)}
+    return changed <= _METADATA_ONLY_FIELDS
+
+
 def _isolated_aurora_resource_is_new(document: dict[str, Any], resource: dict[str, Any]) -> bool:
     changes = document.get("resource_changes")
     if not isinstance(changes, list) or not isinstance(resource.get("address"), str):
         return False
     matches = [item for item in changes if isinstance(item, dict) and item.get("address") == resource["address"]]
     change = matches[0].get("change") if len(matches) == 1 else None
-    return isinstance(change, dict) and change.get("actions") == ["create"]
+    return _is_created_or_metadata_only(change)
 
 
 def _isolated_aurora_vpc_is_safe(
@@ -2735,7 +2757,10 @@ def _isolated_vpc_settings_are_safe(values: dict[str, Any], network: Any, privat
             and any(network.subnet_of(cidr) for cidr in private_ranges)
             and values.get("enable_dns_support") is True and values.get("enable_dns_hostnames") is True
             and values.get("assign_generated_ipv6_cidr_block") is not True
-            and all(values.get(key) in (None, "") for key in ("ipv6_cidr_block", "ipv6_ipam_pool_id", "ipv6_netmask_length")))
+            and all(values.get(key) in (None, "") for key in ("ipv6_cidr_block", "ipv6_ipam_pool_id"))
+            # An existing VPC without IPv6 reads its netmask length back as 0.
+            and (values.get("ipv6_netmask_length") in (None, "")
+                 or (values.get("ipv6_netmask_length") == 0 and not isinstance(values.get("ipv6_netmask_length"), bool))))
 
 
 def _isolated_aurora_subnets_are_safe(subnets: list[dict[str, Any]], network: Any, region: str) -> bool:
@@ -3635,7 +3660,7 @@ def _new_aurora_cluster_instances_are_private(
     matching = [item for item in changes if isinstance(item, dict) and item.get("address") == address]
     if len(matching) != 1 or not isinstance(matching[0].get("change"), dict):
         return False
-    if matching[0]["change"].get("actions") != ["create"]:
+    if not _is_created_or_metadata_only(matching[0]["change"]):
         return False
     configured = _configured_resources(document)
     instances = []
@@ -3658,7 +3683,7 @@ def _planned_private_aurora_instance(instance: dict[str, Any], changes: list[Any
     after = change.get("after") if isinstance(change, dict) else None
     unknown = change.get("after_unknown") if isinstance(change, dict) else None
     return (isinstance(values, dict) and values.get("publicly_accessible") is False
-            and isinstance(change, dict) and change.get("actions") == ["create"]
+            and _is_created_or_metadata_only(change)
             and isinstance(after, dict) and after.get("publicly_accessible") is False
             and isinstance(unknown, dict) and _valid_unknown_tree(unknown)
             and not _path_contains_unknown(unknown, ("publicly_accessible",)))
