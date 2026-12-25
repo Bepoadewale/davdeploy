@@ -17,7 +17,11 @@ from typing import Any
 
 from botocore.exceptions import BotoCoreError, ClientError
 
+from davdeploy.container_image_archive import MAX_IMAGE_ARCHIVE_BYTES
 from davdeploy.generated_terraform_plan import MAX_LAMBDA_ARTIFACT_BYTES, LambdaSourceArtifact
+from davdeploy.nova_container_blueprint import ContainerImageBinding
+
+_CONTAINER_IMAGE_FIELDS = {"manifest_digest", "container_port", "health_path"}
 
 
 @dataclass(frozen=True)
@@ -49,11 +53,70 @@ def source_artifact_document_parts(
     return binding, receipt
 
 
+def is_container_receipt(receipt: object) -> bool:
+    """An image build's receipt names its verified image; a Lambda build's never does."""
+    detail = receipt.get("detail") if isinstance(receipt, dict) else None
+    return isinstance(detail, dict) and "container_image" in detail
+
+
+def _artifact_key(binding: ArtifactBuildBinding, receipt: dict[str, Any]) -> str:
+    name = "image.tar" if is_container_receipt(receipt) else "lambda.zip"
+    return (f"davdeploy/customer/{binding.connection_id}/projects/{binding.project_id}/"
+            f"artifacts/{binding.revision_sha256}/{binding.run_id}/{name}")
+
+
+def container_image_binding(binding: ArtifactBuildBinding, receipt: dict[str, Any]) -> ContainerImageBinding:
+    """The image facts the control plane itself verified when the build completed."""
+    _validate_binding(binding, receipt)
+    image = receipt["detail"]["container_image"]
+    return ContainerImageBinding(
+        manifest_digest=image["manifest_digest"], container_port=image["container_port"],
+        health_path=image["health_path"],
+    )
+
+
+def container_image_evidence(binding: ArtifactBuildBinding, receipt: dict[str, Any]) -> dict[str, Any]:
+    """The exact image archive the plan approves; apply restores only this version."""
+    image = container_image_binding(binding, receipt)
+    size_bytes = receipt["detail"].get("artifact_size_bytes")
+    if type(size_bytes) is not int or not 0 < size_bytes <= MAX_IMAGE_ARCHIVE_BYTES:
+        raise ValueError("container image size evidence is invalid")
+    return {
+        "build_run_id": binding.run_id,
+        "repository": binding.repository,
+        "source_commit": binding.source_commit,
+        "revision_id": binding.revision_id,
+        "revision_sha256": binding.revision_sha256,
+        "bucket": binding.bucket,
+        "bucket_owner": binding.bucket_owner,
+        "key": _artifact_key(binding, receipt),
+        "version_id": binding.version_id,
+        "artifact_sha256": binding.artifact_sha256,
+        "artifact_size_bytes": size_bytes,
+        "manifest_digest": image.manifest_digest,
+    }
+
+
+def check_bound_container_image(s3: Any, binding: ArtifactBuildBinding, receipt: dict[str, Any]) -> None:
+    """Confirm the exact verified version still exists; apply re-verifies its bytes."""
+    evidence = container_image_evidence(binding, receipt)
+    try:
+        response = s3.head_object(Bucket=binding.bucket, Key=evidence["key"], VersionId=binding.version_id,
+                                  ExpectedBucketOwner=binding.bucket_owner)
+    except (BotoCoreError, ClientError, OSError, TypeError) as error:
+        raise ValueError("container image could not be read safely") from error
+    if (not isinstance(response, dict) or response.get("VersionId") != binding.version_id
+            or response.get("ContentLength") != evidence["artifact_size_bytes"]):
+        raise ValueError("container image version no longer matches its verified build")
+
+
 def read_bound_source_artifact(
     s3: Any, binding: ArtifactBuildBinding, receipt: dict[str, Any],
 ) -> LambdaSourceArtifact:
     """Read the exact version and verify its receipt, tenant scope and bytes."""
     _validate_binding(binding, receipt)
+    if is_container_receipt(receipt):
+        raise ValueError("a container image is not a Lambda source artifact")
     key = (f"davdeploy/customer/{binding.connection_id}/projects/{binding.project_id}/"
            f"artifacts/{binding.revision_sha256}/{binding.run_id}/lambda.zip")
     try:
@@ -96,6 +159,8 @@ def read_staged_source_artifact(
 ) -> LambdaSourceArtifact:
     """Read the exact encrypted copy staged for one Nova plan build."""
     _validate_binding(binding, receipt)
+    if is_container_receipt(receipt):
+        raise ValueError("a container image is not a Lambda source artifact")
     expected_key = f"plans/nova-generated/builds/{build_arn}/source-artifact.zip"
     if (
         not isinstance(staged_object, dict)
@@ -178,6 +243,8 @@ def source_artifact_evidence(
 ) -> dict[str, Any]:
     """Return the non-secret source identity committed into the plan manifest."""
     _validate_binding(binding, receipt)
+    if is_container_receipt(receipt):
+        raise ValueError("a container image is not a Lambda source artifact")
     detail = receipt.get("detail")
     size_bytes = detail.get("artifact_size_bytes") if isinstance(detail, dict) else None
     if type(size_bytes) is not int or not 0 < size_bytes <= MAX_LAMBDA_ARTIFACT_BYTES:
@@ -230,8 +297,7 @@ def _validate_binding(binding: ArtifactBuildBinding, receipt: dict[str, Any]) ->
         raise ValueError("source artifact scope is invalid")
     if not _valid_artifact_identity(binding):
         raise ValueError("source artifact identity is invalid")
-    key = (f"davdeploy/customer/{binding.connection_id}/projects/{binding.project_id}/"
-           f"artifacts/{binding.revision_sha256}/{binding.run_id}/lambda.zip")
+    key = _artifact_key(binding, receipt)
     expected = {
         "schema_version": "davdeploy.customer_execution_result.v1", "run_id": binding.run_id,
         "phase": "artifact-build", "status": "SUCCEEDED", "connection_id": binding.connection_id,
@@ -241,11 +307,18 @@ def _validate_binding(binding: ArtifactBuildBinding, receipt: dict[str, Any]) ->
     expected_detail = {
         "artifact_s3_uri": f"s3://{binding.bucket}/{key}", "artifact_sha256": binding.artifact_sha256,
         "artifact_version_id": binding.version_id, "source_repository": binding.repository,
-        "source_commit": binding.source_commit, "handler": "index.handler", "runtime": "python3.12",
+        "source_commit": binding.source_commit,
+        **({} if is_container_receipt(receipt) else {"handler": "index.handler", "runtime": "python3.12"}),
     }
     if (not isinstance(detail, dict) or any(receipt.get(key) != value for key, value in expected.items())
             or any(detail.get(key) != value for key, value in expected_detail.items())):
         raise ValueError("source artifact receipt does not match the durable build")
+    if is_container_receipt(receipt):
+        image = detail["container_image"]
+        if not isinstance(image, dict) or set(image) != _CONTAINER_IMAGE_FIELDS:
+            raise ValueError("container image receipt is invalid")
+        ContainerImageBinding(manifest_digest=image["manifest_digest"],
+                              container_port=image["container_port"], health_path=image["health_path"])
 
 
 def _valid_artifact_identity(binding: ArtifactBuildBinding) -> bool:

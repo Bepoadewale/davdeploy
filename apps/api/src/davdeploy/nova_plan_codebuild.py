@@ -44,6 +44,7 @@ from davdeploy.nova_apply_access import (
     NOVA_APPLY_ACCESS_POLICY_VERSION,
     NOVA_APPLY_ROLE_PROFILE_VERSION,
 )
+from davdeploy.nova_container_image_push import container_image_digest
 from davdeploy.nova_plan_access import (
     PLAN_ROLE_ACCESS_POLICY_VERSION,
     NovaPlanAccessError,
@@ -56,6 +57,8 @@ from davdeploy.nova_plan_credentials import (
 from davdeploy.nova_plan_role_profile import NOVA_PLAN_ROLE_PROFILE_VERSION
 from davdeploy.nova_source_artifact import (
     ArtifactBuildBinding,
+    container_image_evidence,
+    is_container_receipt,
     read_staged_source_artifact,
     source_artifact_document_parts,
 )
@@ -123,6 +126,8 @@ _SAFE_FAILURE_MESSAGE_CODES = {
     "CodeBuild artifact object name is invalid": "STAGED_INPUT_UNAVAILABLE",
     "bounded build-input polling configuration is invalid": "STAGED_INPUT_UNAVAILABLE",
     "verified Lambda source artifact evidence is missing": "SOURCE_ARTIFACT_UNAVAILABLE",
+    "verified container image evidence is missing": "SOURCE_ARTIFACT_UNAVAILABLE",
+    "verified container image evidence is invalid": "SOURCE_ARTIFACT_UNAVAILABLE",
     "verified source artifact binding is invalid": "SOURCE_ARTIFACT_UNAVAILABLE",
     "source artifact does not match the approved tenant revision": "SOURCE_ARTIFACT_UNAVAILABLE",
     "source artifact was supplied without a Lambda resource": "SOURCE_ARTIFACT_UNAVAILABLE",
@@ -187,7 +192,7 @@ def _read_staged_source_artifact_if_bound(
     run_id: str,
     build_arn: str,
 ) -> Any | None:
-    if binding.get("source_artifact_binding") is None:
+    if binding.get("source_artifact_binding") is None or binding.get("staged_source_artifact") is None:
         return None
     try:
         return read_staged_source_artifact(
@@ -205,6 +210,21 @@ def _read_staged_source_artifact_if_bound(
         raise NovaPlanBuildError(
             "the staged Lambda source artifact could not be verified"
         ) from None
+
+
+def _container_image_artifact(binding: dict[str, Any]) -> dict[str, Any] | None:
+    receipt = binding.get("source_artifact_receipt")
+    if binding.get("source_artifact_binding") is None or not is_container_receipt(receipt):
+        return None
+    try:
+        return container_image_evidence(binding["source_artifact_binding"], receipt)
+    except (TypeError, ValueError):
+        raise NovaPlanBuildError("verified container image evidence is invalid") from None
+
+
+def _container_image_argument(binding: dict[str, Any]) -> dict[str, Any]:
+    image = _container_image_artifact(binding)
+    return {} if image is None else {"container_image_artifact": image}
 
 
 def run_nova_plan_build(
@@ -386,6 +406,7 @@ def run_nova_plan_build(
             plan_access_policy_version=access_policy.version,
             plan_access_policy_sha256=access_policy.sha256,
             lambda_source_artifact=source_artifact,
+            **_container_image_argument(binding),
             **({"destroy": True} if binding["plan_mode"] == "destroy" else {}),
         )
     except (TerraformPlanExecutionError, OSError, TypeError, ValueError):
@@ -653,13 +674,20 @@ def _validate_source_artifact_input(
     has_lambda = any(
         resource.resource_type == "aws_lambda_function" for resource in proposal.resources
     )
-    if not has_lambda:
+    runs_container = container_image_digest(proposal) is not None
+    if runs_container:
+        # Only the image's identity is planned; no bytes are staged for the build.
+        if "staged_source_artifact" in document or not is_container_receipt(
+            (source_artifact_document_parts(source_document) or ({}, {}))[1]
+        ):
+            raise NovaPlanBuildError("verified container image evidence is missing")
+    elif not has_lambda:
         if "source_artifact" in document or "staged_source_artifact" in document:
             raise NovaPlanBuildError("source artifact was supplied without a Lambda resource")
         return None, None
     source_parts = source_artifact_document_parts(source_document)
     staged_object = document.get("staged_source_artifact")
-    if source_parts is None or not isinstance(staged_object, dict):
+    if source_parts is None or (not runs_container and not isinstance(staged_object, dict)):
         raise NovaPlanBuildError("verified Lambda source artifact evidence is missing")
     binding_document, _receipt = source_parts
     try:
@@ -779,7 +807,9 @@ def _validate_input_document(
         raise NovaPlanBuildError("durable control-plane request ID is invalid") from None
     has_source_artifact = "source_artifact" in document
     expected_root_fields = expected_fields | expected_request_fields | (
-        {"source_artifact", "staged_source_artifact"} if has_source_artifact else set()
+        ({"source_artifact", "staged_source_artifact"} if "staged_source_artifact" in document
+         else {"source_artifact"})
+        if has_source_artifact else set()
     )
     if (
         set(document) != expected_root_fields

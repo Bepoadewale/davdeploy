@@ -23,6 +23,7 @@ from davdeploy.generated_plan_artifacts import (
     canonical_json_digest,
     has_complete_pricing_evidence,
     source_artifact_code_hash,
+    validate_container_image_evidence,
 )
 from davdeploy.generated_terraform_plan import MAX_EXECUTION_WORKSPACE_BYTES
 from davdeploy.nova_apply_access import (
@@ -116,6 +117,17 @@ def _validate_manifest_source_artifact(
             )
         except GeneratedPlanArtifactError:
             raise NovaApplyContractError("approved Lambda source provenance is invalid") from None
+    image = manifest.get("container_image")
+    if (manifest.get("manifest_version") == 24) != isinstance(image, dict):
+        raise NovaApplyContractError("approved container image provenance is missing")
+    if image is not None:
+        try:
+            validate_container_image_evidence(
+                image, revision_id, digests.get("customer_revision_sha256"),
+                image.get("manifest_digest") if isinstance(image, dict) else None,
+            )
+        except GeneratedPlanArtifactError:
+            raise NovaApplyContractError("approved container image provenance is invalid") from None
 
 
 def validate_nova_apply_request(

@@ -1048,6 +1048,12 @@ resource "aws_iam_role_policy" "nova_exact_plan_apply" {
         Resource = "arn:${data.aws_partition.current.partition}:s3:::${var.nova_plan_artifact_bucket}/${local.nova_exact_plan_apply_scoped_workspace_key}"
       },
       {
+        # The approved container image archive, read by exact version and re-verified.
+        Effect   = "Allow"
+        Action   = ["s3:GetObject", "s3:GetObjectVersion"]
+        Resource = "arn:${data.aws_partition.current.partition}:s3:::${var.customer_execution_state_bucket}/davdeploy/customer/*/projects/*/artifacts/*/*/image.tar"
+      },
+      {
         Effect   = "Allow"
         Action   = ["kms:Decrypt", "kms:GenerateDataKey"]
         Resource = var.nova_plan_kms_key_arn

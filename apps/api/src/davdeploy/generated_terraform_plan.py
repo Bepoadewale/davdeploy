@@ -167,6 +167,8 @@ class GeneratedTerraformPlan:
     apply_access_policy_document: dict[str, Any] | None = None
     pricing: GeneratedPlanPricingEvidence | None = None
     source_artifact: dict[str, Any] | None = None
+    # The exact verified image archive an ECS Express plan pushes at apply.
+    container_image: dict[str, Any] | None = None
 
 
 class GeneratedTerraformPlanRunner:
@@ -218,6 +220,7 @@ class GeneratedTerraformPlanRunner:
         plan_access_policy_sha256: str = "0" * 64,
         lambda_source_artifact: LambdaSourceArtifact | None = None,
         destroy: bool = False,
+        container_image_artifact: dict[str, Any] | None = None,
     ) -> GeneratedTerraformPlan:
         """Validate and plan; never apply, destroy, or return resource values.
 
@@ -466,6 +469,7 @@ class GeneratedTerraformPlanRunner:
                 if lambda_source_artifact is not None
                 else None
             ),
+            container_image=container_image_artifact,
         )
 
     def _run(
