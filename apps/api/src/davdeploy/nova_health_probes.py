@@ -119,6 +119,13 @@ def run_blueprint_health(
     return results
 
 
+_REPEATABLE_METHODS = frozenset({"GET", "HEAD", "DELETE"})
+# Aurora Serverless v2 resumes from zero capacity in about 15 seconds.
+_WARMUP_SECONDS = 90
+_WARMUP_FIRST_DELAY_SECONDS = 5
+_WARMUP_MAX_DELAY_SECONDS = 20
+
+
 @dataclass(frozen=True)
 class _ProbeContext:
     endpoint: str
@@ -135,7 +142,18 @@ class _ProbeContext:
             headers["content-type"] = "application/json"
         if idempotent_write:
             headers["Idempotency-Key"] = self.key
-        return self.send(method, f"{self.endpoint}{path}", headers, data)
+        # A scale-to-zero dependency (an auto-paused Aurora cluster) answers 503
+        # while it resumes. Retry only calls that are safe to repeat, within a
+        # bound; a dependency still down after it is a failed check.
+        repeatable = idempotent_write or method in _REPEATABLE_METHODS
+        deadline = self.monotonic() + _WARMUP_SECONDS
+        delay = _WARMUP_FIRST_DELAY_SECONDS
+        while True:
+            status, response = self.send(method, f"{self.endpoint}{path}", headers, data)
+            if status != 503 or not repeatable or self.monotonic() + delay > deadline:
+                return status, response
+            self.sleep(delay)
+            delay = min(delay * 2, _WARMUP_MAX_DELAY_SECONDS)
 
 
 def _http_response(context: _ProbeContext, assertion: dict[str, Any]) -> str:
