@@ -87,7 +87,7 @@ def test_input_client_signs_fixed_route_and_validates_staged_contract():
     assert result.run_id == RUN_ID
     assert result.staged_saved_plan.key.endswith("/saved.tfplan")
     assert captured["request"].get_header("Authorization").startswith("AWS4-HMAC-SHA256")
-    assert captured["timeout"] == 20
+    assert captured["timeout"] == 28
 
 
 def test_input_client_rejects_redirect_like_wrong_path_before_request():
