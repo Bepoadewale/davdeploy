@@ -2742,3 +2742,28 @@ def test_destroy_plan_needs_an_earlier_completed_apply_and_is_a_distinct_request
     assert destroy_plan["id"] != apply_plan["id"]
     assert db.get(GeneratedPlanRun, destroy_plan["id"]).request_document["plan_mode"] == "destroy"
     assert "plan_mode" not in db.get(GeneratedPlanRun, apply_plan["id"]).request_document
+
+
+def test_artifact_from_a_retried_plan_request_resolves_to_that_request():
+    service, db, _generator, _dispatcher = service_with_dispatcher()
+    first = _history_run(
+        project_id="project", revision_id="revision", organization_id="org-1",
+        requester_subject="user", created_at=datetime.now(UTC), index=1,
+    )
+    retried = _history_run(
+        project_id="project", revision_id="revision", organization_id="org-1",
+        requester_subject="user", created_at=datetime.now(UTC), index=2,
+    )
+    first.runner_run_id = first.id
+    retried.runner_run_id = str(uuid.uuid4())  # an explicit retry's new runner id
+    db.add_all([first, retried])
+    db.commit()
+
+    def artifact(run_id, organization_id="org-1"):
+        return GeneratedPlanArtifact(run_id=run_id, organization_id=organization_id)
+
+    assert service._artifact_source_run(artifact(first.id)).id == first.id
+    assert service._artifact_source_run(artifact(retried.runner_run_id)).id == retried.id
+    assert service._artifact_source_run(artifact(retried.runner_run_id, "org-2")) is None
+    assert service._artifact_source_run(artifact(str(uuid.uuid4()))) is None
+    db.close()
