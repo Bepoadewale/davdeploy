@@ -914,20 +914,21 @@ def test_state_bootstrap_binds_exact_plan_apply_to_active_approved_build(monkeyp
         assert event.entity_type == "generated_plan_apply_run"
         assert event.entity_id == apply_run_id
 
-        expiration = datetime.now(UTC) + timedelta(minutes=15)
-
         class FakeSts:
             def __init__(self):
                 self.calls = []
+                self.expire_at = None
 
             def assume_role(self, **kwargs):
                 self.calls.append(kwargs)
+                # Like STS: the session lasts exactly what the broker asked for.
+                self.expiration = self.expire_at or datetime.now(UTC) + timedelta(seconds=kwargs["DurationSeconds"])
                 return {
                     "Credentials": {
                         "AccessKeyId": "ASIAABCDEFGHIJKLMNOP",
                         "SecretAccessKey": "S" * 40,
                         "SessionToken": "temporary-session-token-value",
-                        "Expiration": expiration,
+                        "Expiration": self.expiration,
                     }
                 }
 
@@ -997,7 +998,7 @@ def test_state_bootstrap_binds_exact_plan_apply_to_active_approved_build(monkeyp
                 "access_key_id": "ASIAABCDEFGHIJKLMNOP",
                 "secret_access_key": "S" * 40,
                 "session_token": "temporary-session-token-value",
-                "expires_at": expiration.isoformat(),
+                "expires_at": fake_sts.expiration.isoformat(),
             },
         }
         issued = _validate_apply_credentials(
@@ -1057,7 +1058,7 @@ def test_state_bootstrap_binds_exact_plan_apply_to_active_approved_build(monkeyp
         assert db.query(AuditEvent).filter_by(action="nova_apply_credentials.issued").count() == 1
 
         FakeSession.identity_account = account_id
-        expiration = datetime.now(UTC) - timedelta(minutes=1)
+        fake_sts.expire_at = datetime.now(UTC) - timedelta(minutes=1)
         expired_credentials = client.post(
             "/api/v1/nova-apply/credentials",
             headers={"x-davdeploy-bootstrap-principal": assumed_apply_role},
