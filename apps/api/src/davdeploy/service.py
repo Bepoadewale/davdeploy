@@ -1407,9 +1407,13 @@ class ProductService:
         target = content.get("target") or {}
         application = content.get("application_analysis") or {}
         policy = content.get("policy_findings") or {}
+        project = self.db.get(Project, plan.project_id)
         return {
             "id": revision.id,
             "plan_id": plan.id,
+            "project_id": plan.project_id,
+            "project_name": project.name if project else None,
+            "created_at": revision.created_at.isoformat() if revision.created_at else None,
             "title": plan.title,
             "revision": revision.revision_number,
             "state": revision.state,
