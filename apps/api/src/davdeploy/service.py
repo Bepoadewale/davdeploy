@@ -11,7 +11,6 @@ import uuid
 from collections.abc import Mapping
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlencode
 
@@ -93,7 +92,6 @@ from davdeploy.generated_provider_validation import (
     validate_provider_schema_format_version,
 )
 from davdeploy.generated_terraform_plan import (
-    PINNED_AWS_PROVIDER_VERSION,
     PINNED_TERRAFORM_VERSION,
     GeneratedTerraformPlan,
 )
@@ -216,6 +214,7 @@ from davdeploy.terraform_generation import (
     ProposalValidationFeedback,
     generation_context_digest,
 )
+from davdeploy.terraform_provider_pins import aws_provider_pin_for
 from davdeploy.terraform_state import terraform_state_scope_digest
 from davdeploy.universal_execution import (
     compile_universal_execution_plan,
@@ -6322,15 +6321,13 @@ class ProductService:
         if not isinstance(manifest, dict):
             raise TypeError("Nova result manifest is invalid")
         toolchain = manifest.get("toolchain")
-        lockfile_path = Path(__file__).with_name("terraform-provider.lock.hcl")
-        if lockfile_path.is_symlink() or not lockfile_path.is_file():
-            raise ValueError("trusted Terraform provider lockfile is unavailable")
-        lockfile_sha256 = hashlib.sha256(lockfile_path.read_bytes()).hexdigest()
+        # The proposal decides its provider; the result must use exactly that pin.
+        pin = aws_provider_pin_for(resource.resource_type for resource in proposal.resources)
         if (
             not isinstance(toolchain, dict)
             or toolchain.get("terraform_version") != PINNED_TERRAFORM_VERSION
-            or toolchain.get("aws_provider_version") != PINNED_AWS_PROVIDER_VERSION
-            or toolchain.get("provider_lockfile_sha256") != lockfile_sha256
+            or toolchain.get("aws_provider_version") != pin.version
+            or toolchain.get("provider_lockfile_sha256") != pin.lockfile_sha256
             or not isinstance(toolchain.get("provider_schema_sha256"), str)
             or not re.fullmatch(r"[a-f0-9]{64}", toolchain["provider_schema_sha256"])
         ):
