@@ -12,7 +12,7 @@ During the hosted certification of PR #781, a re-planned deploy was planned
 `generated_plan_apply_runs.source_plan_run_id` is a foreign key to
 `generated_plan_runs.id`, but the apply run stores `artifact.run_id`: the
 runner id that names the saved plan. That is the request id only on a
-request's first attempt. After an explicit retry (since #7xx) or a re-plan
+request's first attempt. After an explicit retry (`retry_generated_plan_run`) or a re-plan
 (#781), it is a new runner id, so PostgreSQL rejects the insert. SQLite tests
 do not enforce foreign keys, so nothing caught it. Any retried plan could
 never have been applied.
