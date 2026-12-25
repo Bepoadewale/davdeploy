@@ -723,10 +723,13 @@ def _evaluate(
     _check_region(document, expected_region)
     resources = _planned_resources(document)
     # A destroy-only plan keeps nothing, so its inventory is what it deletes.
-    inventory = _destroyed_resources(document, resources) or resources
-    _check_proposal_inventory(inventory, document, proposal, findings)
+    destroyed = _destroyed_resources(document, resources)
+    inventory = destroyed or resources
+    _check_proposal_inventory(
+        inventory, document, proposal, findings, destroy_only=bool(destroyed)
+    )
     _validate_untagged_resource_ownership(
-        untagged_resource_ownership, inventory, proposal, findings
+        untagged_resource_ownership, inventory, proposal, findings, destroy_only=bool(destroyed)
     )
     _check_resource_ownership(
         document, resources, ownership_scope, findings, untagged_resource_ownership
@@ -950,6 +953,8 @@ def _validate_untagged_resource_ownership(
     resources: tuple[dict[str, Any], ...],
     proposal: GeneratedDeploymentProposal,
     findings: list[PlanPolicyFinding],
+    *,
+    destroy_only: bool = False,
 ) -> None:
     if not isinstance(records, tuple) or len(records) > 2_000:
         raise GeneratedPlanPolicyError("untaggable resource ownership records are invalid")
@@ -970,6 +975,14 @@ def _validate_untagged_resource_ownership(
             and isinstance(record.resource_type, str)
             else ""
         )
+        if (
+            destroy_only
+            and isinstance(record, UntaggedResourceOwnershipRecord)
+            and record.address not in planned_addresses
+            and proposal_addresses.get(record.address) == record.resource_type
+        ):
+            # Already removed by an interrupted teardown: nothing left to own.
+            continue
         if (
             not isinstance(record, UntaggedResourceOwnershipRecord)
             or record.resource_type not in UNTAGGABLE_RESOURCE_TYPES_WITH_STATE_OWNERSHIP
@@ -1443,11 +1456,15 @@ def _check_proposal_inventory(
     document: dict[str, Any],
     proposal: GeneratedDeploymentProposal,
     findings: list[PlanPolicyFinding],
+    *,
+    destroy_only: bool = False,
 ) -> None:
     expected = {f"{item.resource_type}.{item.name}" for item in proposal.resources}
     expected.add(TRUSTED_GUARD_ADDRESS)
     actual = {item.get("address") for item in resources}
-    if actual != expected:
+    # A destroy removes what remains of the approved resources: after an
+    # interrupted teardown that is a subset, never anything outside it.
+    if (not actual <= expected) if destroy_only else actual != expected:
         findings.append(
             PlanPolicyFinding(
                 "plan_resource_inventory_mismatch",

@@ -9676,7 +9676,58 @@ def test_destroy_only_plan_must_delete_exactly_the_prior_state():
     document["resource_changes"].pop()
     assert codes(evaluate(document)) == {"plan_policy_input_invalid"}
 
-    partial = destroy_only_plan()
-    partial["prior_state"]["values"]["root_module"]["resources"].pop(0)
-    partial["resource_changes"].pop(0)
-    assert "plan_resource_inventory_mismatch" in codes(evaluate(partial))
+
+
+def test_destroy_after_an_interrupted_teardown_may_remove_a_subset_of_the_proposal():
+    remaining = destroy_only_plan()
+    remaining["prior_state"]["values"]["root_module"]["resources"].pop(0)
+    remaining["resource_changes"].pop(0)
+    assert codes(evaluate(remaining)) == {"destructive_change_requires_review"}
+
+    foreign = destroy_only_plan()
+    extra = resource("aws_s3_bucket.other", "aws_s3_bucket", {"bucket": "other-bucket"})
+    foreign["prior_state"]["values"]["root_module"]["resources"].append(extra)
+    foreign["resource_changes"].append(change("aws_s3_bucket.other", "aws_s3_bucket", actions=("delete",)))
+    assert "plan_resource_inventory_mismatch" in codes(evaluate(foreign))
+
+
+def test_destroy_ignores_ownership_records_of_resources_already_removed():
+    def evaluate_with_records(document, *records):
+        return evaluate_generated_plan_policy(
+            document,
+            proposal(),
+            expected_account_id=ACCOUNT,
+            expected_region=REGION,
+            ownership_scope=ownership_scope(),
+            trusted_configuration={
+                "data": {"aws_caller_identity": {"trusted": {}}},
+                "resource": {"terraform_data": {"account_guard": {"lifecycle": {"precondition": {
+                    "condition": '${data.aws_caller_identity.trusted.account_id == "' + ACCOUNT + '"}'
+                }}}}},
+            },
+            untagged_resource_ownership=tuple(
+                UntaggedResourceOwnershipRecord(address=address, resource_type=kind)
+                for address, kind in records
+            ),
+        )
+
+    gone = ("aws_s3_bucket_public_access_block.public_access", "aws_s3_bucket_public_access_block")
+    document = destroy_only_plan()
+    document["prior_state"]["values"]["root_module"]["resources"] = [
+        item for item in document["prior_state"]["values"]["root_module"]["resources"]
+        if item["address"] != gone[0]
+    ]
+    document["resource_changes"] = [
+        item for item in document["resource_changes"] if item["address"] != gone[0]
+    ]
+    assert "resource_ownership_record_invalid" not in codes(evaluate_with_records(document, gone))
+    # A record outside the approved proposal is still refused.
+    outside = ("aws_s3_bucket_public_access_block.other", "aws_s3_bucket_public_access_block")
+    assert "resource_ownership_record_invalid" in codes(evaluate_with_records(document, outside))
+    # A plan that keeps resources still needs every record to name a planned one.
+    assert "resource_ownership_record_invalid" in codes(evaluate_with_records(
+        plan(resources=[
+            item for item in plan()["planned_values"]["root_module"]["resources"]
+            if item["address"] != gone[0]
+        ]), gone,
+    ))
