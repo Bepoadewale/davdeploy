@@ -236,6 +236,8 @@ NOVA_APPLY_WORKER_LEASE_SECONDS = 900
 NOVA_PLAN_WORKER_HEARTBEAT_SECONDS = 30
 NOVA_PLAN_MAX_EXPLICIT_RETRIES = 3
 NOVA_PLAN_MAX_REPLANS = 20
+ADMIN_PLAN_QUEUE_LIMIT = 200
+ADMIN_PLAN_QUEUE_BATCH = 10
 NOVA_PLAN_UNCERTAIN_ERROR_CODES = frozenset(
     {
         "DISPATCH_UNCERTAIN",
@@ -1255,7 +1257,7 @@ class ProductService:
             visible.append(InfrastructurePlan.creator_subject == principal.subject)
 
         query = (
-            select(InfrastructurePlanRevision, InfrastructurePlan)
+            select(InfrastructurePlanRevision.id)
             .join(
                 InfrastructurePlan,
                 InfrastructurePlan.id == InfrastructurePlanRevision.infrastructure_plan_id,
@@ -1288,16 +1290,16 @@ class ProductService:
                 )
             )
 
-        selected = list(
-            self.db.execute(
+        selected_ids = list(
+            self.db.scalars(
                 query.order_by(
                     InfrastructurePlanRevision.created_at.desc(),
                     InfrastructurePlanRevision.id.desc(),
                 ).limit(limit + 1)
             )
         )
-        has_more = len(selected) > limit
-        page = selected[:limit]
+        has_more = len(selected_ids) > limit
+        page = self._revisions_with_plans(principal.organization_id, selected_ids[:limit])
         return {
             "project_id": project.id,
             "items": [
@@ -1351,17 +1353,47 @@ class ProductService:
         self, principal: Principal, state: InfrastructurePlanState | None
     ) -> list[tuple[InfrastructurePlanRevision, InfrastructurePlan]]:
         statement = (
-            select(InfrastructurePlanRevision, InfrastructurePlan)
-            .join(
-                InfrastructurePlan,
-                InfrastructurePlan.id == InfrastructurePlanRevision.infrastructure_plan_id,
-            )
+            select(InfrastructurePlanRevision.id)
             .where(InfrastructurePlanRevision.organization_id == principal.organization_id)
-            .order_by(InfrastructurePlanRevision.created_at.desc())
+            .order_by(
+                InfrastructurePlanRevision.created_at.desc(), InfrastructurePlanRevision.id.desc()
+            )
+            .limit(ADMIN_PLAN_QUEUE_LIMIT)
         )
         if state:
             statement = statement.where(InfrastructurePlanRevision.state == state)
-        return list(self.db.execute(statement).all())
+        return self._revisions_with_plans(
+            principal.organization_id, list(self.db.scalars(statement))
+        )
+
+    def _revisions_with_plans(
+        self, organization_id: str, revision_ids: list[str]
+    ) -> list[tuple[InfrastructurePlanRevision, InfrastructurePlan]]:
+        """Load revisions with their plans in id order, a few full rows per query.
+
+        The hosted Aurora Data API refuses any single result over 1 MiB, and
+        every revision carries its whole plan document.
+        """
+        rows: list[tuple[InfrastructurePlanRevision, InfrastructurePlan]] = []
+        for start in range(0, len(revision_ids), ADMIN_PLAN_QUEUE_BATCH):
+            batch = revision_ids[start : start + ADMIN_PLAN_QUEUE_BATCH]
+            loaded = {
+                revision.id: (revision, plan)
+                for revision, plan in self.db.execute(
+                    select(InfrastructurePlanRevision, InfrastructurePlan)
+                    .join(
+                        InfrastructurePlan,
+                        InfrastructurePlan.id
+                        == InfrastructurePlanRevision.infrastructure_plan_id,
+                    )
+                    .where(
+                        InfrastructurePlanRevision.organization_id == organization_id,
+                        InfrastructurePlanRevision.id.in_(batch),
+                    )
+                ).all()
+            }
+            rows.extend(loaded[revision_id] for revision_id in batch if revision_id in loaded)
+        return rows
 
     def _admin_plan_queue_item(
         self, revision: InfrastructurePlanRevision, plan: InfrastructurePlan
