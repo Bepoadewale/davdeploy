@@ -992,6 +992,7 @@ def list_cloud_connections(
             "plan_role_setup_state": item.plan_role_setup_state,
             "plan_role_policy_status": service.plan_role_policy_status(item),
             "plan_role_setup_available": service.plan_role_setup_available(item),
+            "apply_role_setup_available": service.apply_role_setup_available(item),
         }
         for item in service.cloud_connections(principal)
     ]

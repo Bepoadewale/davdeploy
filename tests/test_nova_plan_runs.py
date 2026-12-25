@@ -1962,6 +1962,8 @@ def test_plan_history_is_stable_paginated_and_uses_safe_status_projection():
         "revision_id",
         "revision_sha256",
         "proposal_sha256",
+        "plan_mode",
+        "destroys_apply_run_id",
         "state",
         "artifact_id",
         "created_at",
@@ -2170,6 +2172,7 @@ def test_apply_run_history_is_paginated_tenant_scoped_and_safe():
         "revision_number",
         "source_plan_run_id",
         "artifact_id",
+        "plan_mode",
         "state",
         "created_at",
         "started_at",
@@ -2761,6 +2764,50 @@ def test_destroy_plan_needs_an_earlier_completed_apply_and_is_a_distinct_request
     )
     assert again["id"] != destroy_plan["id"]
     assert db.get(GeneratedPlanRun, again["id"]).request_document["destroys_apply_run_id"] == newer.id
+
+
+def test_run_views_say_whether_a_request_deploys_or_tears_down():
+    """The customer UI must tell a teardown from a deploy at every stage."""
+    service, db, _, _ = service_with_dispatcher()
+    project, _, revision = make_submitted_revision(service)
+    applied = _apply_history_run(
+        project_id=project.id, revision_id=revision.id, organization_id=founder().organization_id,
+        requester_subject=founder().subject, created_at=datetime.now(UTC), index=1,
+    )
+    applied.state = "APPLIED_HEALTHY"
+    db.add(applied)
+    db.commit()
+    apply_plan = service.request_generated_plan_run(
+        founder(), revision.id, revision.content_digest, "mode-view-key-0001"
+    )
+    destroy_plan = service.request_generated_plan_run(
+        founder(), revision.id, revision.content_digest, "mode-view-key-0002", mode="destroy"
+    )
+    assert (apply_plan["plan_mode"], apply_plan["destroys_apply_run_id"]) == ("apply", None)
+    assert (destroy_plan["plan_mode"], destroy_plan["destroys_apply_run_id"]) == ("destroy", applied.id)
+    assert service.generated_plan_run_detail(founder(), destroy_plan["id"])["plan_mode"] == "destroy"
+
+    # An apply run takes the mode of its plan request, found by request id or,
+    # after a retry, by the request's runner id.
+    applied.source_plan_run_id = apply_plan["id"]
+    teardown = _apply_history_run(
+        project_id=project.id, revision_id=revision.id, organization_id=founder().organization_id,
+        requester_subject=founder().subject, created_at=datetime.now(UTC) + timedelta(minutes=1), index=3,
+    )
+    retried_runner_id = str(uuid.uuid4())
+    db.get(GeneratedPlanRun, destroy_plan["id"]).runner_run_id = retried_runner_id
+    teardown.source_plan_run_id = retried_runner_id
+    unknown = _apply_history_run(
+        project_id=project.id, revision_id=revision.id, organization_id=founder().organization_id,
+        requester_subject=founder().subject, created_at=datetime.now(UTC) - timedelta(minutes=1), index=5,
+    )
+    db.add_all([teardown, unknown])
+    db.commit()
+    assert service.generated_plan_apply_run_detail(founder(), teardown.id)["plan_mode"] == "destroy"
+    assert service.generated_plan_apply_run_detail(founder(), applied.id)["plan_mode"] == "apply"
+    history = service.generated_plan_apply_run_history(founder(), project.id, limit=10)
+    modes = {item["id"]: item["plan_mode"] for item in history["items"]}
+    assert modes == {teardown.id: "destroy", applied.id: "apply", unknown.id: "apply"}
 
 
 def test_artifact_from_a_retried_plan_request_resolves_to_that_request():

@@ -343,6 +343,57 @@ def test_plan_role_setup_availability_requires_a_ready_discovery_only_connection
     assert service.plan_role_setup_available(connection) is False
 
 
+def test_apply_role_setup_availability_requires_a_verified_plan_role(monkeypatch):
+    monkeypatch.setenv("DAVDEPLOY_NOVA_APPLY_ROLE_SETUP_ENABLED", "true")
+    monkeypatch.setenv(
+        "DAVDEPLOY_NOVA_APPLY_BROKER_ROLE_ARN",
+        "arn:aws:iam::654654474502:role/davdeploy-apply-broker",
+    )
+    monkeypatch.setenv(
+        "DAVDEPLOY_NOVA_APPLY_ROLE_TEMPLATE_URL",
+        "https://example.invalid/customer-nova-apply-role.yaml",
+    )
+    service, _ = make_service()
+    connection = service.create_cloud_connection(
+        founder(), "Customer account", "aws", "byoc_role_contract"
+    )
+    connection.account_id = "123456789012"
+    connection.discovery_role_arn = "arn:aws:iam::123456789012:role/davdeployDiscovery-connection"
+    connection.external_id_secret_ref = "secret-reference"
+    connection.setup_state = "VERIFIED"
+    service.db.commit()
+
+    def listed():
+        return next(
+            entry
+            for entry in list_cloud_connections(founder(), service)
+            if entry["id"] == connection.id
+        )["apply_role_setup_available"]
+
+    assert listed() is False
+    connection.plan_role_arn = f"arn:aws:iam::123456789012:role/davdeployPlan-{connection.id}"
+    connection.plan_role_setup_state = "VERIFIED"
+    assert service.apply_role_setup_available(connection) is False
+    connection.plan_role_setup_state = "PROFILE_VERIFIED"
+    service.db.commit()
+    assert listed() is True
+
+    connection.plan_role_arn = "arn:aws:iam::123456789012:role/davdeployPlan-other"
+    assert service.apply_role_setup_available(connection) is False
+    connection.plan_role_arn = f"arn:aws:iam::123456789012:role/davdeployPlan-{connection.id}"
+    connection.execution_role_arn = "arn:aws:iam::123456789012:role/davdeployExecution-connection"
+    assert service.apply_role_setup_available(connection) is False
+    connection.execution_role_arn = None
+    monkeypatch.delenv("DAVDEPLOY_NOVA_APPLY_ROLE_TEMPLATE_URL")
+    assert service.apply_role_setup_available(connection) is False
+    monkeypatch.setenv(
+        "DAVDEPLOY_NOVA_APPLY_ROLE_TEMPLATE_URL",
+        "https://example.invalid/customer-nova-apply-role.yaml",
+    )
+    monkeypatch.setenv("DAVDEPLOY_NOVA_APPLY_ROLE_SETUP_ENABLED", "false")
+    assert service.apply_role_setup_available(connection) is False
+
+
 def signed_fixture_webhook(service, event: str, delivery_id: str, payload: dict):
     return service.github_app.receive_webhook(
         event=event,
