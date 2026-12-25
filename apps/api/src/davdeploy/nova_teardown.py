@@ -113,7 +113,10 @@ def prepare_blueprint_teardown(
     """Turn off deletion protection and empty versioned buckets. Safe to repeat."""
     if resources.clusters and rds is None:
         raise NovaTeardownError("the Aurora cluster cannot be prepared without an RDS client")
-    for snapshot in resources.final_snapshots:
+    # A teardown cut off after its cluster was deleted leaves that cluster in
+    # state; with no live cluster there is no new final snapshot to collide.
+    live_clusters = [cluster for cluster in resources.clusters if _cluster_exists(rds, cluster)]
+    for snapshot in resources.final_snapshots if live_clusters else ():
         # A snapshot left by an earlier teardown would make this one fail midway.
         try:
             rds.describe_db_cluster_snapshots(DBClusterSnapshotIdentifier=snapshot)
@@ -122,7 +125,7 @@ def prepare_blueprint_teardown(
                 raise
         else:
             raise NovaTeardownError("a final snapshot from an earlier teardown already exists")
-    for cluster in resources.clusters:
+    for cluster in live_clusters:
         _unprotect_cluster(rds, cluster, sleep)
     for table in resources.tables:
         try:
@@ -135,6 +138,16 @@ def prepare_blueprint_teardown(
     for bucket in resources.buckets:
         deleted += _empty_versioned_bucket(s3, bucket, expected_bucket_owner)
     return {"tables_unprotected": len(resources.tables), "object_versions_deleted": deleted}
+
+
+def _cluster_exists(rds: Any, cluster: str) -> bool:
+    try:
+        rds.describe_db_clusters(DBClusterIdentifier=cluster)
+    except ClientError as error:
+        if error.response.get("Error", {}).get("Code") == "DBClusterNotFoundFault":
+            return False
+        raise
+    return True
 
 
 def _unprotect_cluster(rds: Any, cluster: str, sleep: Callable[[float], None]) -> None:
