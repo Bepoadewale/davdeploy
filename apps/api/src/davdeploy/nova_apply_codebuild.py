@@ -574,16 +574,22 @@ def _destroy_only(manifest: dict[str, Any]) -> bool:
 def _teardown_suffix(request: NovaApplyRequest) -> str:
     """The tenant suffix bound into the approved session policy (never read from state)."""
     policy = (request.manifest.get("customer_apply_access") or {}).get("session_policy") or {}
-    pattern = re.compile(rf"arn:aws:s3:::davdeploy-{request.target_account_id}-([a-f0-9]{{20}})\*")
+    account = request.target_account_id
+    patterns = (
+        # The data blueprints' bucket, or the container blueprint's ECS service.
+        re.compile(rf"arn:aws:s3:::davdeploy-{account}-([a-f0-9]{{20}})\*"),
+        re.compile(rf"arn:aws:ecs:[a-z0-9-]+:{account}:service\*/default/davdeploy-([a-f0-9]{{20}})\*"),
+    )
     found = set()
     for statement in policy.get("Statement") or ():
         if not isinstance(statement, dict) or statement.get("Effect") != "Allow":
             continue
         resources = statement.get("Resource")
         for resource in resources if isinstance(resources, list) else [resources]:
-            match = pattern.fullmatch(resource) if isinstance(resource, str) else None
-            if match:
-                found.add(match.group(1))
+            for pattern in patterns:
+                match = pattern.fullmatch(resource) if isinstance(resource, str) else None
+                if match:
+                    found.add(match.group(1))
     if len(found) == 1:
         return found.pop()
     raise NovaApplyBuildError("approved destroy plan has no tenant-scoped apply session")
