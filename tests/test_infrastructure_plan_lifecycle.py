@@ -507,7 +507,7 @@ def test_submitted_revision_cannot_be_regenerated_from_constraint_edits():
             {"monthly_budget_usd": 250},
         )
     except ValueError as error:
-        assert "draft or rejected" in str(error)
+        assert "draft, rejected or approved" in str(error)
     else:
         raise AssertionError("submitted plan accepted a constraint revision")
 

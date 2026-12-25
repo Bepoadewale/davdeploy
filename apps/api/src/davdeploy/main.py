@@ -765,6 +765,18 @@ def create_api_credential(
         translate(error)
 
 
+@app.get("/api/v1/api-credentials")
+def list_api_credentials(
+    principal: Principal = Depends(verify_token),
+    service: ProductService = Depends(product_service),
+):
+    """List the workspace's API credentials without any secret material."""
+    try:
+        return service.api_credentials(principal)
+    except (PermissionError, ValueError) as error:
+        translate(error)
+
+
 @app.delete("/api/v1/api-credentials/{credential_id}", status_code=204)
 def revoke_api_credential(
     credential_id: str,
@@ -1650,6 +1662,21 @@ def retry_generated_plan_run(
     REQUESTS.labels("generated_plan_runs.retry").inc()
     try:
         return service.retry_generated_plan_run(principal, run_id, idempotency_key)
+    except (PermissionError, ValueError, KeyError, NovaPlanDispatchError) as error:
+        translate(error)
+
+
+@app.post("/api/v1/generated-plan-runs/{run_id}/replan", status_code=202)
+def replan_generated_plan_run(
+    run_id: str,
+    idempotency_key: str = Header(alias="Idempotency-Key", min_length=16, max_length=200),
+    principal: Principal = Depends(verify_token),
+    service: ProductService = Depends(product_service),
+):
+    """Make a fresh plan for a request whose plan expired or whose deployment was torn down."""
+    REQUESTS.labels("generated_plan_runs.replan").inc()
+    try:
+        return service.replan_generated_plan_run(principal, run_id, idempotency_key)
     except (PermissionError, ValueError, KeyError, NovaPlanDispatchError) as error:
         translate(error)
 

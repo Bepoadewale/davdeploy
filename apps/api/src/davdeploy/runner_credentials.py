@@ -68,7 +68,7 @@ from davdeploy.nova_apply_contract import NovaApplyContractError, validate_nova_
 from davdeploy.nova_plan_access import NovaPlanAccessError, build_nova_plan_access_policy
 from davdeploy.nova_plan_codebuild import NovaPlanBuildError, _validate_input_document
 from davdeploy.nova_plan_dispatch import NovaPlanDispatchError, NovaPlanOnlyDispatcher
-from davdeploy.service import plan_hash
+from davdeploy.service import plan_hash, revision_is_current
 from davdeploy.terraform_state import (
     credential_matches,
     issue_terraform_state_credential,
@@ -244,7 +244,7 @@ def _require_current_approved_apply_run(
     expiry = artifact.expires_at
     if expiry.tzinfo is None:
         expiry = expiry.replace(tzinfo=UTC)
-    if latest is None or latest.id != revision.id or expiry <= datetime.now(UTC):
+    if latest is None or not revision_is_current(db, revision) or expiry <= datetime.now(UTC):
         raise HTTPException(403, "Approved plan is stale or expired")
     revision_content = revision.content if isinstance(revision.content, dict) else {}
     target = revision_content.get("target") or {}
@@ -606,7 +606,7 @@ def issue_nova_plan_role_credentials(
         or revision.content_digest != plan_hash(revision.content or {})
         or revision.state not in {"SUBMITTED", "APPROVED"}
         or latest is None
-        or latest.id != revision.id
+        or not revision_is_current(db, revision)
         or plan.organization_id != run.organization_id
         or plan.project_id != run.project_id
         or connection.organization_id != run.organization_id

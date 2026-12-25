@@ -1,0 +1,178 @@
+"""Changing, redeploying and tearing down a deployed customer plan."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from davdeploy.domain import InfrastructurePlanDecision
+from davdeploy.models import AuditEvent, GeneratedPlanArtifact, GeneratedPlanRun
+from davdeploy.service import revision_is_current
+from sqlalchemy import select
+from test_generated_plan_review import make_submitted_revision
+from test_nova_plan_runs import _apply_history_run, service_with_dispatcher
+from test_product import founder, workspace_admin
+
+
+def _ready_with_artifact(service, db, revision, key, *, expires_in, mode="apply"):
+    view = service.request_generated_plan_run(
+        founder(), revision.id, revision.content_digest, key, mode=mode
+    )
+    run = db.get(GeneratedPlanRun, view["id"])
+    artifact = GeneratedPlanArtifact(
+        organization_id=run.organization_id, project_id=run.project_id,
+        revision_id=revision.id, run_id=run.runner_run_id, target_account_id="123456789012",
+        region="us-east-1", terraform_version="1.14.7", aws_provider_version="5.100.0",
+        provider_lockfile_sha256="1" * 64, proposal_sha256="2" * 64, context_sha256="3" * 64,
+        configuration_sha256="4" * 64, saved_plan_sha256="5" * 64, policy_sha256="6" * 64,
+        manifest_sha256="7" * 64, manifest={}, policy_version="v1",
+        policy_verdict="REVIEW_REQUIRED", artifact_bucket="b", artifact_key=f"k-{key}",
+        artifact_version_id="v", artifact_size_bytes=1, created_by_subject=founder().subject,
+        created_at=datetime.now(UTC) - timedelta(days=1),
+        expires_at=datetime.now(UTC) + expires_in,
+    )
+    db.add(artifact)
+    db.flush()
+    run.state = "PLAN_READY_REVIEW_ONLY"
+    run.result_metadata = {"artifact_id": artifact.id}
+    db.commit()
+    return run, artifact
+
+
+def _apply(db, project, revision, artifact, *, state, minutes, index):
+    record = _apply_history_run(
+        project_id=project.id, revision_id=revision.id,
+        organization_id=founder().organization_id, requester_subject=founder().subject,
+        created_at=datetime.now(UTC) + timedelta(minutes=minutes), index=index,
+    )
+    record.state = state
+    if artifact is not None:
+        record.artifact_id = artifact.id
+    db.add(record)
+    db.commit()
+    return record
+
+
+def test_an_expired_plan_is_planned_again_under_the_same_request():
+    service, db, _, _ = service_with_dispatcher()
+    _, _, revision = make_submitted_revision(service)
+    run, _ = _ready_with_artifact(service, db, revision, "expired-key-000001", expires_in=-timedelta(hours=1))
+    first_runner = run.runner_run_id
+
+    replanned = service.replan_generated_plan_run(founder(), run.id, "replan-key-00000001")
+    assert replanned["id"] == run.id
+    assert replanned["state"] == "QUEUED"
+    assert db.get(GeneratedPlanRun, run.id).runner_run_id != first_runner
+    event = db.scalar(select(AuditEvent).where(AuditEvent.action == "generated_plan_run.replan_requested"))
+    assert event.detail["reason"] == "PLAN_EXPIRED"
+    # Replaying the same key does not start another attempt.
+    assert service.replan_generated_plan_run(founder(), run.id, "replan-key-00000001")["id"] == run.id
+    with pytest.raises(ValueError, match="only a ready plan"):
+        service.replan_generated_plan_run(founder(), run.id, "replan-key-00000002")
+
+
+def test_a_plan_that_still_applies_is_not_planned_again():
+    service, db, _, _ = service_with_dispatcher()
+    _, _, revision = make_submitted_revision(service)
+    run, _ = _ready_with_artifact(service, db, revision, "live-plan-key-0001", expires_in=timedelta(days=5))
+    with pytest.raises(ValueError, match="still applies"):
+        service.replan_generated_plan_run(founder(), run.id, "replan-key-00000003")
+    with pytest.raises(ValueError, match="Idempotency-Key"):
+        service.replan_generated_plan_run(founder(), run.id, "short")
+
+
+def test_a_deploy_is_planned_again_after_its_deployment_is_torn_down():
+    service, db, _, _ = service_with_dispatcher()
+    project, _, revision = make_submitted_revision(service)
+    run, artifact = _ready_with_artifact(service, db, revision, "deploy-key-000001", expires_in=timedelta(days=5))
+    _apply(db, project, revision, artifact, state="APPLIED_HEALTHY", minutes=-30, index=1)
+    assert service._replan_reason(run) is None  # deployed and still standing
+
+    teardown = _apply(db, project, revision, None, state="DESTROYED_VERIFIED", minutes=-5, index=2)
+    assert service._replan_reason(run) == "DEPLOYMENT_TORN_DOWN"
+    service.replan_generated_plan_run(founder(), run.id, "replan-key-00000004")
+    assert db.get(GeneratedPlanRun, run.id).state == "QUEUED"
+
+    # An unfinished teardown does not unlock a fresh deploy plan.
+    teardown.state = "TEARDOWN_INCOMPLETE"
+    db.commit()
+    run.state = "PLAN_READY_REVIEW_ONLY"
+    db.commit()
+    assert service._replan_reason(run) is None
+
+
+def test_a_teardown_plan_is_not_replanned_because_its_deployment_is_gone():
+    service, db, _, _ = service_with_dispatcher()
+    project, _, revision = make_submitted_revision(service)
+    _apply(db, project, revision, None, state="APPLIED_HEALTHY", minutes=-60, index=1)
+    run, artifact = _ready_with_artifact(
+        service, db, revision, "destroy-key-00001", expires_in=timedelta(days=5), mode="destroy"
+    )
+    _apply(db, project, revision, artifact, state="DESTROYED_VERIFIED", minutes=-1, index=2)
+    assert service._replan_reason(run) is None
+
+
+def test_an_approved_plan_can_be_revised_and_keeps_governing_until_the_new_revision_is_approved():
+    service, db, _, _ = service_with_dispatcher()
+    project, _, revision = make_submitted_revision(service)
+    service.decide_infrastructure_plan(
+        workspace_admin(), revision.id, InfrastructurePlanDecision.APPROVED, revision.content_digest
+    )
+    deployed = _apply(db, project, revision, None, state="APPLIED_HEALTHY", minutes=-10, index=1)
+
+    change = service.revise_infrastructure_plan_constraints(
+        founder(), revision.infrastructure_plan_id, {"monthly_budget_usd": 250}
+    )
+    assert change.revision_number == revision.revision_number + 1
+    assert revision_is_current(db, revision) and revision_is_current(db, change)
+
+    # While the change waits, the live deployment can still be torn down.
+    teardown = service.request_generated_plan_run(
+        founder(), revision.id, revision.content_digest, "governing-key-0001", mode="destroy"
+    )
+    assert db.get(GeneratedPlanRun, teardown["id"]).request_document["destroys_apply_run_id"] == deployed.id
+
+    service.submit_infrastructure_plan(founder(), change.id)
+    service.decide_infrastructure_plan(
+        workspace_admin(), change.id, InfrastructurePlanDecision.APPROVED, change.content_digest
+    )
+    db.refresh(revision)
+    assert not revision_is_current(db, revision)
+    with pytest.raises(ValueError, match="stale"):
+        service.request_generated_plan_run(
+            founder(), revision.id, revision.content_digest, "governing-key-0002", mode="destroy"
+        )
+    # The approved change updates the same deployment, so its teardown reverses it.
+    update_teardown = service.request_generated_plan_run(
+        founder(), change.id, change.content_digest, "governing-key-0003", mode="destroy"
+    )
+    assert (
+        db.get(GeneratedPlanRun, update_teardown["id"]).request_document["destroys_apply_run_id"]
+        == deployed.id
+    )
+
+
+def test_a_submitted_revision_still_cannot_be_revised():
+    service, _, _, _ = service_with_dispatcher()
+    _, _, revision = make_submitted_revision(service)
+    with pytest.raises(ValueError, match="draft, rejected or approved"):
+        service.revise_infrastructure_plan_constraints(
+            founder(), revision.infrastructure_plan_id, {"monthly_budget_usd": 250}
+        )
+
+
+def test_api_credentials_are_listed_without_secrets_and_show_revocation():
+    service, _, _, _ = service_with_dispatcher()
+    created = service.create_api_credential(workspace_admin(), "CI", ["read"])
+    kept = service.create_api_credential(workspace_admin(), "Deploys", ["read", "plans:write"])
+    service.revoke_api_credential(workspace_admin(), created["id"])
+    listed = {item["id"]: item for item in service.api_credentials(workspace_admin())}
+    assert set(listed) >= {created["id"], kept["id"]}
+    assert listed[created["id"]]["revoked_at"] is not None
+    assert listed[kept["id"]] == {
+        "id": kept["id"], "name": "Deploys", "scopes": ["plans:write", "read"],
+        "created_at": listed[kept["id"]]["created_at"], "revoked_at": None,
+    }
+    assert all("token" not in item and "token_digest" not in item for item in listed.values())
+    with pytest.raises(PermissionError):
+        service.api_credentials(founder())
