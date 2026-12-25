@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import Any
 
 NOVA_APPLY_ACCESS_POLICY_VERSION = "nova-apply-plan-scope.v12"
-NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v12"
+NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v13"
 APPLY_ROLE_POLICY_NAME = "davdeployNovaApplyBoundedExecution"
 APPLY_ROLE_ACCESS_TAG = "nova-apply-bounded-v1"
 MAX_SESSION_POLICY_BYTES = 2048
@@ -645,11 +645,19 @@ def build_nova_apply_container_policy(role_arn: str) -> dict[str, Any]:
                 "Condition": {"Null": {"aws:RequestTag/DavDeployProject": "true"}},
             },
             {
-                # A route table only in a tagged VPC; every other change only on tagged resources.
+                # Every change only on tagged resources.
                 "Effect": "Deny",
-                "Action": sorted(EC2_PUBLIC_OWNED_ACTIONS | {"ec2:CreateRouteTable"}),
+                "Action": sorted(EC2_PUBLIC_OWNED_ACTIONS),
                 "Resource": ["arn:aws:ec2:*:*:internet-gateway/*", "arn:aws:ec2:*:*:route-table/*",
                              "arn:aws:ec2:*:*:subnet/*", "arn:aws:ec2:*:*:vpc/*"],
+                "Condition": {"Null": {tag: "true"}},
+            },
+            {
+                # A route table only in a tagged VPC. The new table itself has no
+                # resource tags yet; the request-tag deny above binds it.
+                "Effect": "Deny",
+                "Action": "ec2:CreateRouteTable",
+                "Resource": "arn:aws:ec2:*:*:vpc/*",
                 "Condition": {"Null": {tag: "true"}},
             },
         ],
@@ -1405,8 +1413,18 @@ def container_simulation_targets(
         ("route-table", {"ec2:CreateRouteTable", "ec2:CreateRoute", "ec2:DeleteRoute", "ec2:AssociateRouteTable",
                          "ec2:DisassociateRouteTable", "ec2:DeleteRouteTable"}),
     ):
-        targets.append((f"arn:aws:ec2:{region}:{account}:{kind}/{kind}-{_PROBE}", frozenset(actions), dict(tags)))
+        arn = f"arn:aws:ec2:{region}:{account}:{kind}/{kind}-{_PROBE}"
+        # The resource a create makes has no tags yet: only the request carries them.
+        creates = {action for action in actions if action == _EC2_CREATES_BY_KIND[kind]}
+        targets.append((arn, frozenset(actions - creates), dict(tags)))
+        targets.append((arn, frozenset(creates), {"aws:RequestTag/DavDeployProject": tag}))
     return targets
+
+
+_EC2_CREATES_BY_KIND = {
+    "vpc": "ec2:CreateVpc", "subnet": "ec2:CreateSubnet", "internet-gateway": "ec2:CreateInternetGateway",
+    "route-table": "ec2:CreateRouteTable",
+}
 
 
 def blueprint_simulation_targets(

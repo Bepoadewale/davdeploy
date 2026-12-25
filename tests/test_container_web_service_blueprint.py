@@ -232,3 +232,25 @@ def test_the_plan_session_reads_only_the_tenants_container_resources():
     service.arguments["cluster"] = "production"
     with pytest.raises(NovaPlanAccessError):
         build_nova_plan_access_policy(moved, account_id=ACCOUNT, region="us-east-1")
+
+
+def test_a_create_is_probed_as_aws_evaluates_it_with_only_request_tags():
+    """Apply run 3ba5bc91 was denied CreateRouteTable: the new table has no resource tags yet."""
+    from davdeploy.nova_apply_access import (
+        _container_scope_policy,
+        build_nova_apply_container_policy,
+        container_simulation_targets,
+    )
+
+    role = f"arn:aws:iam::{ACCOUNT}:role/davdeployNovaApply-3964addb-9f00-4c87-b829-2c3cd3b0b48c"
+    scope = BlueprintApplyScope(name_suffix=SUFFIX, project_tag="sha256:" + "b" * 64, container=True)
+    session = _container_scope_policy(account_id=ACCOUNT, region="us-east-1", scope=scope)
+    probes = container_simulation_targets(session, role_arn=role)
+    assert probes is not None
+    creates = [(arn, context) for arn, actions, context in probes if "ec2:CreateRouteTable" in actions]
+    assert any(arn.endswith("route-table/route-table-probe") and "aws:ResourceTag/DavDeployProject" not in context
+               for arn, context in creates)
+    denies = [statement for statement in build_nova_apply_container_policy(role)["Statement"]
+              if statement["Effect"] == "Deny" and "ec2:CreateRouteTable" in statement["Action"]
+              and "aws:ResourceTag/DavDeployProject" in statement["Condition"]["Null"]]
+    assert [statement["Resource"] for statement in denies] == ["arn:aws:ec2:*:*:vpc/*"]
