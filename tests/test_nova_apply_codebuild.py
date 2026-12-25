@@ -460,3 +460,17 @@ def test_apply_window_bounds_agree_from_broker_to_runner():
     assert _td(seconds=runner_credentials.NOVA_APPLY_SESSION_SECONDS) <= nova_apply_clients.MAX_APPLY_CREDENTIAL_TTL
     assert (_td(seconds=runner_credentials.TERRAFORM_STATE_CREDENTIAL_SECONDS)
             <= nova_terraform_state_client.MAX_CREDENTIAL_TTL)
+
+
+def test_container_teardown_reads_its_tenant_suffix_from_the_service_scope():
+    """Teardown run 991ea9ec stopped here: the container scope has no tenant bucket."""
+    from davdeploy.nova_apply_access import BlueprintApplyScope, blueprint_apply_access_policy
+    from davdeploy.nova_apply_codebuild import _teardown_suffix
+
+    request = _request()
+    approved = blueprint_apply_access_policy(
+        account_id=request.target_account_id, region=request.region,
+        scope=BlueprintApplyScope(name_suffix="d" * 20, project_tag="sha256:" + "c" * 64, container=True),
+    ).document
+    request.manifest["customer_apply_access"] = {"session_policy": approved}
+    assert _teardown_suffix(request) == "d" * 20
