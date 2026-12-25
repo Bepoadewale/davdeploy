@@ -2614,6 +2614,7 @@ class ProductService:
             "plan_access_policy_version": PLAN_ROLE_ACCESS_POLICY_VERSION,
             "plan_role_profile_version": NOVA_PLAN_ROLE_PROFILE_VERSION,
         }
+        self._bind_source_build(principal, revision, customer_plan.project_id, request_document)
         self._bind_plan_mode(principal, revision.id, request_document, mode)
         request_sha256 = canonical_json_digest(request_document)
         idempotency_sha256 = hashlib.sha256(idempotency_key.encode("utf-8")).hexdigest()
@@ -4597,6 +4598,48 @@ class ProductService:
         self.db.commit()
         return True
 
+    def _bind_source_build(
+        self,
+        principal: Principal,
+        revision: InfrastructurePlanRevision,
+        project_id: str,
+        request_document: dict[str, Any],
+    ) -> None:
+        """A new package of the source (a new commit) is a new plan request, planned from that build."""
+        source_build = self._source_artifact_build(principal, revision, project_id)
+        if source_build is not None:
+            request_document["source_artifact_run_id"] = source_build.id
+
+    def _source_artifact_build(
+        self,
+        principal: Principal,
+        revision: InfrastructurePlanRevision,
+        project_id: str,
+        *,
+        run_id: str | None = None,
+    ) -> CloudExecutionRun | None:
+        """This revision's newest successful packaging run, or the one named."""
+        candidates = self.db.scalars(
+            select(CloudExecutionRun)
+            .where(
+                CloudExecutionRun.organization_id == principal.organization_id,
+                CloudExecutionRun.project_id == project_id,
+                CloudExecutionRun.revision_id == revision.id,
+                CloudExecutionRun.content_digest == revision.content_digest,
+                CloudExecutionRun.profile == "aws-serverless-api",
+                CloudExecutionRun.mode == "AUTHENTICATED_SERVERLESS_CERTIFICATION",
+                CloudExecutionRun.state == "ARTIFACT_READY",
+                *([CloudExecutionRun.id == run_id] if run_id is not None else []),
+            )
+            .order_by(CloudExecutionRun.created_at.desc())
+            .limit(20)
+        )
+        return next(
+            (candidate for candidate in candidates
+             if (candidate.command or {}).get("operation") == "build-artifact"),
+            None,
+        )
+
     def _verified_nova_source_artifact(
         self,
         principal: Principal,
@@ -4605,6 +4648,7 @@ class ProductService:
         connection: CloudConnection,
         target: dict[str, Any],
         source_artifact_document: dict[str, Any] | None = None,
+        expected_run_id: str | None = None,
     ) -> tuple[dict[str, Any], bytes]:
         """Resolve the exact successful artifact build for this immutable revision."""
         expected_binding = None
@@ -4620,32 +4664,9 @@ class ProductService:
                 expected_binding = ArtifactBuildBinding(**source_artifact_document["binding"])
             except (TypeError, ValueError):
                 raise ValueError("durable source-artifact request binding is invalid") from None
-        candidates = self.db.scalars(
-            select(CloudExecutionRun)
-            .where(
-                CloudExecutionRun.organization_id == principal.organization_id,
-                CloudExecutionRun.project_id == customer_plan.project_id,
-                CloudExecutionRun.revision_id == revision.id,
-                CloudExecutionRun.content_digest == revision.content_digest,
-                CloudExecutionRun.profile == "aws-serverless-api",
-                CloudExecutionRun.mode == "AUTHENTICATED_SERVERLESS_CERTIFICATION",
-                CloudExecutionRun.state == "ARTIFACT_READY",
-                *(
-                    [CloudExecutionRun.id == expected_binding.run_id]
-                    if expected_binding is not None
-                    else []
-                ),
-            )
-            .order_by(CloudExecutionRun.created_at.desc())
-            .limit(20)
-        )
-        artifact_run = next(
-            (
-                candidate
-                for candidate in candidates
-                if (candidate.command or {}).get("operation") == "build-artifact"
-            ),
-            None,
+        bound_run_id = expected_binding.run_id if expected_binding is not None else expected_run_id
+        artifact_run = self._source_artifact_build(
+            principal, revision, customer_plan.project_id, run_id=bound_run_id
         )
         if artifact_run is None:
             raise ValueError(
@@ -4816,6 +4837,7 @@ class ProductService:
                         customer_plan,
                         connection,
                         target,
+                        expected_run_id=request_document.get("source_artifact_run_id"),
                     )
                 )
                 blueprint_context = _nova_blueprint_context(
