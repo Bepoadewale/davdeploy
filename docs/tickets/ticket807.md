@@ -1,5 +1,8 @@
 # ticket807: container web service blueprint: plan, pricing and apply scope
 
+PR: https://github.com/Bepoadewale/davdeploy/pull/807
+Branch: `feat/container-web-service-blueprint`
+
 ## Problem / goal
 DavDeploy deploys serverless APIs (Lambda, with DynamoDB or Aurora) but not a
 customer's own container. Customers with a Dockerfile (an `aws-app-runner` or
