@@ -536,3 +536,20 @@ def test_role_ceiling_requires_the_ownership_tag_on_every_ec2_change():
     secret = next(s for s in statements if "secretsmanager:CreateSecret" in str(s.get("Action")))
     assert secret["Resource"].endswith(":secret:rds!cluster-*")
     assert secret["Condition"] == {"ForAnyValue:StringEquals": {"aws:CalledVia": "rds.amazonaws.com"}}
+
+
+def test_ec2_request_tag_denies_never_cover_the_parent_vpc_of_a_subnet_or_security_group():
+    # Live failure: CreateSubnet and CreateSecurityGroup also authorize against the
+    # parent VPC, where aws:RequestTag is absent, so a "*" Null deny blocked them.
+    from davdeploy.nova_apply_access import build_nova_apply_role_policy
+
+    role = "arn:aws:iam::654654474502:role/davdeployNovaApply-3964addb-9f00-4c87-b829-2c3cd3b0b48c"
+    for statement in build_nova_apply_role_policy(role)["Statement"]:
+        null = (statement.get("Condition") or {}).get("Null", {})
+        if statement["Effect"] != "Deny" or "aws:RequestTag/DavDeployProject" not in null:
+            continue
+        actions = {statement["Action"]} if isinstance(statement["Action"], str) else set(statement["Action"])
+        resources = [statement["Resource"]] if isinstance(statement["Resource"], str) else statement["Resource"]
+        assert "*" not in resources
+        if actions & {"ec2:CreateSubnet", "ec2:CreateSecurityGroup"}:
+            assert not any(resource.endswith(":vpc/*") for resource in resources)

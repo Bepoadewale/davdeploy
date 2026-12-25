@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import Any
 
 NOVA_APPLY_ACCESS_POLICY_VERSION = "nova-apply-plan-scope.v10"
-NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v9"
+NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v10"
 APPLY_ROLE_POLICY_NAME = "davdeployNovaApplyBoundedExecution"
 APPLY_ROLE_ACCESS_TAG = "nova-apply-bounded-v1"
 MAX_SESSION_POLICY_BYTES = 2048
@@ -511,11 +511,20 @@ def build_nova_apply_role_policy(role_arn: str) -> dict[str, Any]:
 def _ec2_ownership_denies() -> list[dict[str, Any]]:
     """EC2 changes only on DavDeploy-tagged resources; the session pins the tag's value."""
     tag = "aws:ResourceTag/DavDeployProject"
+    # Request tags are in context only for the resource being created, never
+    # for the parent VPC that CreateSubnet and CreateSecurityGroup also authorize
+    # against, so each request-tag Deny names only its created resource type.
     return [
         {
             "Effect": "Deny",
-            "Action": sorted(EC2_CREATE_ACTIONS),
-            "Resource": "*",
+            "Action": "ec2:CreateVpc",
+            "Resource": "arn:aws:ec2:*:*:vpc/*",
+            "Condition": {"Null": {"aws:RequestTag/DavDeployProject": "true"}},
+        },
+        {
+            "Effect": "Deny",
+            "Action": ["ec2:CreateSecurityGroup", "ec2:CreateSubnet"],
+            "Resource": ["arn:aws:ec2:*:*:security-group/*", "arn:aws:ec2:*:*:subnet/*"],
             "Condition": {"Null": {"aws:RequestTag/DavDeployProject": "true"}},
         },
         {
@@ -1223,6 +1232,7 @@ def blueprint_simulation_targets(
     return targets
 
 
+_PARENT_PROBE = "parent-probe"
 _RDS_TAG_ACTIONS = frozenset({"rds:AddTagsToResource", "rds:ListTagsForResource", "rds:RemoveTagsFromResource"})
 # Each RDS and EC2 action authorizes against its own resource types only.
 _RDS_PROBE_KINDS = {
@@ -1243,9 +1253,7 @@ _RDS_PROBE_KINDS = {
 }
 _EC2_TAG_ACTIONS = frozenset({"ec2:CreateTags", "ec2:DeleteTags"})
 _EC2_PROBE_KINDS = {
-    "vpc": _EC2_TAG_ACTIONS | {
-        "ec2:CreateSecurityGroup", "ec2:CreateSubnet", "ec2:CreateVpc", "ec2:DeleteVpc", "ec2:ModifyVpcAttribute",
-    },
+    "vpc": _EC2_TAG_ACTIONS | {"ec2:CreateVpc", "ec2:DeleteVpc", "ec2:ModifyVpcAttribute"},
     "subnet": _EC2_TAG_ACTIONS | {"ec2:CreateSubnet", "ec2:DeleteSubnet", "ec2:ModifySubnetAttribute"},
     "security-group": _EC2_TAG_ACTIONS | {
         "ec2:CreateSecurityGroup", "ec2:DeleteSecurityGroup",
@@ -1259,9 +1267,15 @@ def _tag_bound_probes(
 ) -> list[tuple[str, frozenset[str], dict[str, str]]]:
     """Probe ARNs for one tenant pattern (EC2 and API Gateway need several)."""
     if service == "ec2":
-        # One tagged probe per EC2 resource kind the blueprint creates.
-        return [(resource.replace("*", f"{kind}/{_PROBE}"), actions & kind_actions, context)
-                for kind, kind_actions in _EC2_PROBE_KINDS.items()]
+        # One tagged probe per EC2 resource kind the blueprint creates, and the
+        # parent VPC of a subnet or security group, which carries no request tags.
+        parent = {key: value for key, value in context.items() if not key.startswith("aws:RequestTag/")}
+        return [
+            *[(resource.replace("*", f"{kind}/{_PROBE}"), actions & kind_actions, context)
+              for kind, kind_actions in _EC2_PROBE_KINDS.items()],
+            (resource.replace("*", f"vpc/{_PARENT_PROBE}"),
+             actions & {"ec2:CreateSecurityGroup", "ec2:CreateSubnet"}, parent),
+        ]
     if service == "rds":
         # "...:*:davdeploy-<suffix>-*": one tenant-named probe per RDS resource type.
         return [(resource.replace(":*:", f":{kind}:", 1).removesuffix("*") + _PROBE, actions & kind_actions, context)

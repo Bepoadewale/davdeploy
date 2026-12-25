@@ -337,11 +337,18 @@ Resources:
                 - rds.*.amazonaws.com
                 - secretsmanager.*.amazonaws.com
           - Effect: Deny
+            Action: ec2:CreateVpc
+            Resource: arn:aws:ec2:*:*:vpc/*
+            Condition:
+              'Null':
+                aws:RequestTag/DavDeployProject: 'true'
+          - Effect: Deny
             Action:
             - ec2:CreateSecurityGroup
             - ec2:CreateSubnet
-            - ec2:CreateVpc
-            Resource: '*'
+            Resource:
+            - arn:aws:ec2:*:*:security-group/*
+            - arn:aws:ec2:*:*:subnet/*
             Condition:
               'Null':
                 aws:RequestTag/DavDeployProject: 'true'
