@@ -106,7 +106,7 @@ def test_exact_plan_role_profile_verifies_and_returns_only_a_digest():
 
     assert result.account_id == ACCOUNT
     assert result.role_arn == ROLE_ARN
-    assert result.version == "nova-plan-role-profile.v2"
+    assert result.version == "nova-plan-role-profile.v3"
     assert len(result.sha256) == 64
     assert EXTERNAL_ID not in result.sha256
 

@@ -115,6 +115,8 @@ Resources:
                   - apigateway:GET
                   - dynamodb:Describe*
                   - dynamodb:ListTagsOfResource
+                  - ec2:DescribeNetworkAcls
+                  - ec2:DescribeRouteTables
                   - ec2:DescribeSecurityGroups
                   - ec2:DescribeSubnets
                   - ec2:DescribeVpcAttribute
@@ -129,6 +131,7 @@ Resources:
                   - rds:DescribeDBClusters
                   - rds:DescribeDBInstances
                   - rds:DescribeDBSubnetGroups
+                  - rds:DescribeGlobalClusters
                   - rds:ListTagsForResource
                   - s3:GetAccelerateConfiguration
                   - s3:GetBucket*
@@ -166,6 +169,8 @@ Resources:
                   - apigateway:GET
                   - dynamodb:Describe*
                   - dynamodb:ListTagsOfResource
+                  - ec2:DescribeNetworkAcls
+                  - ec2:DescribeRouteTables
                   - ec2:DescribeSecurityGroups
                   - ec2:DescribeSubnets
                   - ec2:DescribeVpcAttribute
@@ -181,6 +186,7 @@ Resources:
                   - rds:DescribeDBClusters
                   - rds:DescribeDBInstances
                   - rds:DescribeDBSubnetGroups
+                  - rds:DescribeGlobalClusters
                   - rds:ListTagsForResource
                   - s3:GetAccelerateConfiguration
                   - s3:GetBucket*

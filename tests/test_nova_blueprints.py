@@ -175,7 +175,7 @@ def test_postgres_blueprint_preserves_relational_secret_and_network_bindings():
     scope = next(item for item in statements if "NotResource" in item)
     assert "Condition" not in scope
     # The blueprint's SQS mapping keeps its get of a deleted mapping exempt.
-    assert scope["NotAction"] == ["ec2:*", "sts:*", "lambda:GetEventSourceMapping"]
+    assert scope["NotAction"] == ["ec2:*", "sts:*", "lambda:GetEventSourceMapping", "rds:DescribeGlobalClusters"]
     assert "s3:GetBucketPolicy" not in scope["NotAction"]
     assert "arn:aws:s3:::unrelated-bucket" not in scope["NotResource"]
     assert any(item.get("Action") == "ec2:*" and item.get("Condition") == {

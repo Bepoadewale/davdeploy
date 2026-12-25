@@ -15,7 +15,9 @@ from dataclasses import dataclass
 
 from davdeploy.generated_deployment_contract import GeneratedDeploymentProposal, GeneratedResource
 
-PLAN_ROLE_ACCESS_POLICY_VERSION = "nova-plan-read-v1.6"
+PLAN_ROLE_ACCESS_POLICY_VERSION = "nova-plan-read-v1.7"
+# Refreshing an Aurora cluster lists global clusters with no resource ARN.
+PLAN_RDS_UNSCOPED_READS = ("rds:DescribeGlobalClusters",)
 _MAPPING_GET = "lambda:GetEventSourceMapping"
 
 # EC2's Describe APIs in this set do not support resource-level authorization.
@@ -23,6 +25,9 @@ _MAPPING_GET = "lambda:GetEventSourceMapping"
 # for a proposal that actually contains the supported private-network types.
 # The per-run session policy constrains these reads to the trusted region.
 PLAN_NETWORK_METADATA_ACTIONS = (
+    # Refreshing a VPC reads its default network ACL and main route table.
+    "ec2:DescribeNetworkAcls",
+    "ec2:DescribeRouteTables",
     "ec2:DescribeSecurityGroups",
     "ec2:DescribeSubnets",
     "ec2:DescribeVpcAttribute",
@@ -55,6 +60,7 @@ PLAN_ROLE_READ_ACTIONS = (
     "rds:DescribeDBClusters",
     "rds:DescribeDBInstances",
     "rds:DescribeDBSubnetGroups",
+    "rds:DescribeGlobalClusters",
     "rds:ListTagsForResource",
     "s3:GetAccelerateConfiguration",
     "s3:GetBucket*",
@@ -367,6 +373,15 @@ def _policy_bytes(statements: list[dict[str, object]]) -> int:
     return len(json.dumps(document, sort_keys=True, separators=(",", ":")).encode())
 
 
+def _unscoped_reads(proposal_families: set[str]) -> list[str]:
+    """Reads with no resource ARN that a proposal's refresh needs."""
+    return list(PLAN_RDS_UNSCOPED_READS) if "rds-cluster" in proposal_families else []
+
+
+def _unscoped_read_allows(actions: list[str]) -> list[dict[str, object]]:
+    return [{"Effect": "Allow", "Action": actions, "Resource": "*"}] if actions else []
+
+
 def _fit_session_policy(
     statements: list[dict[str, object]],
     scoped_resources: list[str],
@@ -386,7 +401,8 @@ def _fit_session_policy(
         # and GetCallerIdentity; these short patterns only avoid denying their
         # "*" resource while keeping every other action explicitly denied.
         scope_deny["NotAction"] = [
-            "ec2:*", "sts:*", *(item for item in scope_deny["NotAction"] if item == _MAPPING_GET)
+            "ec2:*", "sts:*",
+            *(item for item in scope_deny["NotAction"] if item == _MAPPING_GET or item in PLAN_RDS_UNSCOPED_READS),
         ]
         scope_deny.pop("Condition", None)
         statements.append({
@@ -399,6 +415,17 @@ def _fit_session_policy(
         for item in statements:
             if item.get("Effect") == "Allow" and item.get("Resource") == scoped_resources:
                 item["Resource"] = "*"
+    if _policy_bytes(statements) > 2048 and has_network_resources:
+        # The role's own policy lists only the exact EC2 metadata reads, and a
+        # session never exceeds its role, so one pattern admits the same reads.
+        for item in statements:
+            not_action = item.get("NotAction")
+            if item.get("Effect") == "Deny" and "Resource" in item and "NotResource" not in item \
+                    and isinstance(not_action, list) and set(PLAN_NETWORK_METADATA_ACTIONS) <= set(not_action):
+                item["NotAction"] = sorted(
+                    {action for action in not_action if action not in PLAN_NETWORK_METADATA_ACTIONS}
+                    | {"ec2:Describe*"}
+                )
     if _policy_bytes(statements) > 2048 and scoped_resources:
         # Same effect, fewer bytes: the session's NotAction deny enumerates
         # exactly the allowed reads, and its resource and region denies still
@@ -850,6 +877,8 @@ def build_nova_plan_access_policy(
         or (action.startswith("s3:") and "s3" in proposal_families)
         or (action.startswith("sqs:") and "sqs" in proposal_families)
     }
+    proposal_scoped_actions -= set(PLAN_RDS_UNSCOPED_READS)
+    unscoped_reads = _unscoped_reads(proposal_families)
     if not scoped_resources:
         proposal_scoped_actions.clear()
     if scoped_resources:
@@ -860,6 +889,7 @@ def build_nova_plan_access_policy(
     session_read_actions = set(proposal_scoped_actions)
     if has_network_resources:
         session_read_actions.update(PLAN_NETWORK_METADATA_ACTIONS)
+    session_read_actions.update(unscoped_reads)
 
     if scoped_resources:
         statements.append(
@@ -880,6 +910,7 @@ def build_nova_plan_access_policy(
                 "Condition": {"StringEquals": {"ec2:Region": region}},
             }
         )
+    statements.extend(_unscoped_read_allows(unscoped_reads))
     # This explicit deny keeps the session read-only even if a customer edits
     # the role's identity policy or adds a resource-based grant.
     statements.append(
@@ -902,7 +933,11 @@ def build_nova_plan_access_policy(
                 # With network resources, the region condition deliberately
                 # applies to EC2 actions too: in-region reads pass this deny,
                 # while out-of-region reads are explicitly denied.
-                "NotAction": ["sts:GetCallerIdentity", *([_MAPPING_GET] if mapping_functions else [])],
+                "NotAction": [
+                    "sts:GetCallerIdentity",
+                    *([_MAPPING_GET] if mapping_functions else []),
+                    *unscoped_reads,
+                ],
                 "NotResource": scoped_resources,
                 **(
                     {"Condition": {"StringNotEquals": {"ec2:Region": region}}}
