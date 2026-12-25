@@ -1967,6 +1967,7 @@ def test_plan_history_is_stable_paginated_and_uses_safe_status_projection():
         "state",
         "artifact_id",
         "created_at",
+        "updated_at",
         "started_at",
         "finished_at",
         "error_code",

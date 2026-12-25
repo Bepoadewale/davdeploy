@@ -235,6 +235,7 @@ NOVA_PLAN_PREPARATION_LEASE_SECONDS = 180
 NOVA_APPLY_WORKER_LEASE_SECONDS = 900
 NOVA_PLAN_WORKER_HEARTBEAT_SECONDS = 30
 NOVA_PLAN_MAX_EXPLICIT_RETRIES = 3
+NOVA_PLAN_MAX_REPLANS = 20
 NOVA_PLAN_UNCERTAIN_ERROR_CODES = frozenset(
     {
         "DISPATCH_UNCERTAIN",
@@ -596,6 +597,47 @@ def _safe_plan_result_check(error: Exception) -> str:
     return message if _SAFE_RESULT_CHECK.fullmatch(message) else "unclassified"
 
 
+def revision_is_current(db: Session, revision: InfrastructurePlanRevision) -> bool:
+    """Whether a customer revision still governs its plan.
+
+    The newest revision governs, and so does the newest approved one until a
+    newer revision is approved: a draft change to a deployed plan must not
+    strand the live deployment, which stays plannable (for example, for a
+    teardown) under its approved revision.
+    """
+    newest = db.scalar(
+        select(InfrastructurePlanRevision.id)
+        .where(
+            InfrastructurePlanRevision.infrastructure_plan_id == revision.infrastructure_plan_id,
+            InfrastructurePlanRevision.organization_id == revision.organization_id,
+        )
+        .order_by(InfrastructurePlanRevision.revision_number.desc())
+        .limit(1)
+    )
+    if newest == revision.id:
+        return True
+    if revision.state != InfrastructurePlanState.APPROVED:
+        return False
+    newest_approved = db.scalar(
+        select(InfrastructurePlanRevision.id)
+        .where(
+            InfrastructurePlanRevision.infrastructure_plan_id == revision.infrastructure_plan_id,
+            InfrastructurePlanRevision.organization_id == revision.organization_id,
+            InfrastructurePlanRevision.state == InfrastructurePlanState.APPROVED,
+        )
+        .order_by(InfrastructurePlanRevision.revision_number.desc())
+        .limit(1)
+    )
+    return newest_approved == revision.id
+
+
+def _aware(value: datetime | None) -> datetime | None:
+    """Treat a stored naive timestamp as UTC."""
+    if value is None:
+        return None
+    return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+
+
 class ProductService:
     def __init__(
         self,
@@ -887,6 +929,25 @@ class ProductService:
             "token": raw_token,
             "created_at": credential.created_at,
         }
+
+    def api_credentials(self, principal: Principal) -> list[dict[str, Any]]:
+        """The workspace's API credentials, newest first; never their secrets."""
+        self._require_workspace_admin(principal)
+        credentials = self.db.scalars(
+            select(ApiCredential)
+            .where(ApiCredential.organization_id == principal.organization_id)
+            .order_by(ApiCredential.created_at.desc(), ApiCredential.id.desc())
+        )
+        return [
+            {
+                "id": credential.id,
+                "name": credential.name,
+                "scopes": list((credential.scopes or {}).get("items", [])),
+                "created_at": credential.created_at.isoformat() if credential.created_at else None,
+                "revoked_at": credential.revoked_at.isoformat() if credential.revoked_at else None,
+            }
+            for credential in credentials
+        ]
 
     def revoke_api_credential(self, principal: Principal, credential_id: str) -> None:
         self._require_workspace_admin(principal)
@@ -1408,8 +1469,9 @@ class ProductService:
         if not previous or previous.state not in {
             InfrastructurePlanState.DRAFT,
             InfrastructurePlanState.REJECTED,
+            InfrastructurePlanState.APPROVED,
         }:
-            raise ValueError("a revision can be created only from a draft or rejected plan")
+            raise ValueError("a revision can be created only from a draft, rejected or approved plan")
         revision = self._new_infrastructure_plan_revision(
             plan, principal, content, previous.revision_number + 1
         )
@@ -1447,8 +1509,9 @@ class ProductService:
         if previous.state not in {
             InfrastructurePlanState.DRAFT,
             InfrastructurePlanState.REJECTED,
+            InfrastructurePlanState.APPROVED,
         }:
-            raise ValueError("a revision can be created only from a draft or rejected plan")
+            raise ValueError("a revision can be created only from a draft, rejected or approved plan")
         updated = self._content_with_constraint_updates(previous.content, constraints)
         revision = self.revise_infrastructure_plan(principal, plan_id, updated)
         self.audit(
@@ -2324,7 +2387,7 @@ class ProductService:
             .order_by(InfrastructurePlanRevision.revision_number.desc())
             .limit(1)
         )
-        if not latest or latest.id != revision.id:
+        if not latest or not revision_is_current(self.db, revision):
             raise ValueError("Nova plan request refers to a stale customer revision")
         if revision.state == InfrastructurePlanState.APPROVED:
             decision = self.db.scalar(
@@ -2542,7 +2605,152 @@ class ProductService:
             )
         if len(retry_events) >= NOVA_PLAN_MAX_EXPLICIT_RETRIES:
             raise ValueError("Nova plan retry limit reached")
+        return self._requeue_generated_plan_run(
+            principal,
+            run,
+            retry_key_sha256,
+            expected_state="FAILED",
+            action="generated_plan_run.retry_requested",
+            attempt_number=len(retry_events) + 1,
+        )
 
+    def replan_generated_plan_run(
+        self, principal: Principal, run_id: str, idempotency_key: str
+    ) -> dict[str, Any]:
+        """Create a fresh saved plan for a ready request whose plan no longer applies.
+
+        Two cases only: its plan expired without being applied, or (for a
+        deploy) the plan's deployment has since been torn down and verified
+        gone, so the earlier plan no longer matches the Terraform state. The
+        request is unchanged; the fresh plan needs its own review, preflight
+        and approval.
+        """
+        if not re.fullmatch(r"[A-Za-z0-9._:-]{16,200}", idempotency_key):
+            raise ValueError("Idempotency-Key must contain 16-200 safe characters")
+        run = self.db.scalar(
+            select(GeneratedPlanRun)
+            .where(
+                GeneratedPlanRun.id == run_id,
+                GeneratedPlanRun.organization_id == principal.organization_id,
+            )
+            .execution_options(populate_existing=True)
+        )
+        if not run:
+            raise PermissionError("generated plan request not found in this organization")
+        if (
+            not self._is_workspace_administrator(principal)
+            and run.requester_subject != principal.subject
+        ):
+            raise PermissionError("generated plan request is not visible to this user")
+        action = "generated_plan_run.replan_requested"
+        key_sha256 = hashlib.sha256(idempotency_key.encode("utf-8")).hexdigest()
+        events = self._generated_plan_run_retry_events(principal.organization_id, run.id, action)
+        if any((event.detail or {}).get("idempotency_key_sha256") == key_sha256 for event in events):
+            if run.state == "QUEUED":
+                self._wake_generated_plan_run(run)
+            return self.generated_plan_run_detail(principal, run.id)
+        if self._generated_plan_run_for_idempotency_key(principal.organization_id, key_sha256):
+            raise ValueError("Idempotency-Key was already used for another request")
+        if run.state != "PLAN_READY_REVIEW_ONLY":
+            raise ValueError("only a ready plan can be planned again")
+        reason = self._replan_reason(run)
+        if reason is None:
+            raise ValueError(
+                "this plan still applies; review, approve or apply it instead of planning again"
+            )
+        if len(events) >= NOVA_PLAN_MAX_REPLANS:
+            raise ValueError("Nova re-plan limit reached for this request")
+        return self._requeue_generated_plan_run(
+            principal,
+            run,
+            key_sha256,
+            expected_state="PLAN_READY_REVIEW_ONLY",
+            action=action,
+            attempt_number=len(events) + 1,
+            detail={"reason": reason},
+        )
+
+    def _replan_reason(self, run: GeneratedPlanRun) -> str | None:
+        """Why a ready plan must be made again, or None while it still applies."""
+        revision = self.db.get(InfrastructurePlanRevision, run.revision_id)
+        if revision is None or revision.organization_id != run.organization_id:
+            return None
+        if not revision_is_current(self.db, revision):
+            return None
+        metadata = run.result_metadata if isinstance(run.result_metadata, dict) else {}
+        artifact = (
+            self.db.get(GeneratedPlanArtifact, metadata["artifact_id"])
+            if isinstance(metadata.get("artifact_id"), str)
+            else None
+        )
+        if artifact is None or artifact.organization_id != run.organization_id:
+            return None
+        applied = self.db.scalar(
+            select(GeneratedPlanApplyRun).where(
+                GeneratedPlanApplyRun.organization_id == run.organization_id,
+                GeneratedPlanApplyRun.artifact_id == artifact.id,
+            )
+        )
+        expires_at = artifact.expires_at
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=UTC)
+        if applied is None and expires_at <= datetime.now(UTC):
+            return "PLAN_EXPIRED"
+        if self._plan_mode_fields(run)["plan_mode"] != "apply":
+            return None
+        latest_operation = self._latest_plan_apply_run(
+            run.organization_id, revision.infrastructure_plan_id
+        )
+        if latest_operation is None or latest_operation.state != "DESTROYED_VERIFIED":
+            return None
+        torn_down_at = _aware(latest_operation.created_at)
+        planned_at = _aware(artifact.created_at)
+        if planned_at is None or torn_down_at is None or planned_at >= torn_down_at:
+            return None
+        if applied is not None and _aware(applied.created_at) >= torn_down_at:
+            return None
+        return "DEPLOYMENT_TORN_DOWN"
+
+    def _latest_plan_apply_run(
+        self, organization_id: str, infrastructure_plan_id: str, *, state_like: str | None = None
+    ) -> GeneratedPlanApplyRun | None:
+        """The newest apply run of any revision of one customer plan."""
+        query = (
+            select(GeneratedPlanApplyRun)
+            .join(
+                InfrastructurePlanRevision,
+                InfrastructurePlanRevision.id == GeneratedPlanApplyRun.revision_id,
+            )
+            .where(
+                GeneratedPlanApplyRun.organization_id == organization_id,
+                InfrastructurePlanRevision.organization_id == organization_id,
+                InfrastructurePlanRevision.infrastructure_plan_id == infrastructure_plan_id,
+            )
+        )
+        if state_like is not None:
+            query = query.where(GeneratedPlanApplyRun.state.like(state_like))
+        return self.db.scalar(
+            query.order_by(
+                GeneratedPlanApplyRun.created_at.desc(), GeneratedPlanApplyRun.id.desc()
+            ).limit(1)
+        )
+
+    def _requeue_generated_plan_run(
+        self,
+        principal: Principal,
+        run: GeneratedPlanRun,
+        retry_key_sha256: str,
+        *,
+        expected_state: str,
+        action: str,
+        attempt_number: int,
+        detail: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Give one plan request a new runner attempt under its unchanged request.
+
+        The new runner id yields a new saved plan; earlier artifacts stay bound to
+        their own runner ids and are never applied through this request again.
+        """
         now = datetime.now(UTC)
         runner_run_id = str(uuid.uuid4())
         previous = {
@@ -2564,7 +2772,7 @@ class ProductService:
                 .where(
                     GeneratedPlanRun.id == run.id,
                     GeneratedPlanRun.organization_id == principal.organization_id,
-                    GeneratedPlanRun.state == "FAILED",
+                    GeneratedPlanRun.state == expected_state,
                 )
                 .values(
                     state="QUEUED",
@@ -2590,24 +2798,27 @@ class ProductService:
             )
             if requeued.rowcount != 1:
                 self.db.rollback()
-                raise ValueError("plan request is no longer in a confirmed failed state")
+                raise ValueError("plan request changed state; refresh and try again")
             self.audit(
                 principal,
-                "generated_plan_run.retry_requested",
+                action,
                 "generated_plan_run",
                 run.id,
                 {
                     "idempotency_key_sha256": retry_key_sha256,
                     "request_sha256": run.request_sha256,
-                    "retry_number": len(retry_events) + 1,
+                    "retry_number": attempt_number,
                     "previous": previous,
                     "state": "QUEUED",
+                    **(detail or {}),
                 },
             )
             self.db.commit()
         except IntegrityError:
             self.db.rollback()
-            retry_events = self._generated_plan_run_retry_events(principal.organization_id, run.id)
+            retry_events = self._generated_plan_run_retry_events(
+                principal.organization_id, run.id, action
+            )
             if any(
                 (event.detail or {}).get("idempotency_key_sha256") == retry_key_sha256
                 for event in retry_events
@@ -2633,14 +2844,17 @@ class ProductService:
         return self.generated_plan_run_detail(principal, run.id)
 
     def _generated_plan_run_retry_events(
-        self, organization_id: str, run_id: str
+        self,
+        organization_id: str,
+        run_id: str,
+        action: str = "generated_plan_run.retry_requested",
     ) -> list[AuditEvent]:
         return list(
             self.db.scalars(
                 select(AuditEvent)
                 .where(
                     AuditEvent.organization_id == organization_id,
-                    AuditEvent.action == "generated_plan_run.retry_requested",
+                    AuditEvent.action == action,
                     AuditEvent.entity_type == "generated_plan_run",
                     AuditEvent.entity_id == run_id,
                 )
@@ -2669,28 +2883,29 @@ class ProductService:
     ) -> None:
         """Bind ``plan_mode`` only when destroying, so apply-plan digests are unchanged.
 
-        A destroy plan needs an earlier protected apply of this exact revision.
-        It binds the latest one, the apply it reverses, so destroying again
-        after a newer apply is a new request rather than the earlier destroy.
+        A destroy plan needs an earlier protected apply of this customer plan,
+        from this or an earlier revision: the plan's current revision governs
+        its one deployment. It binds the newest one, the apply it reverses, so
+        destroying again after a newer apply is a new request.
         """
         if mode == "apply":
             return
         if mode != "destroy":
             raise ValueError("plan mode must be apply or destroy")
-        applied = self.db.scalar(
-            select(GeneratedPlanApplyRun.id)
-            .where(
-                GeneratedPlanApplyRun.organization_id == principal.organization_id,
-                GeneratedPlanApplyRun.revision_id == revision_id,
-                GeneratedPlanApplyRun.state.like("APPLIED_%"),
+        revision = self.db.get(InfrastructurePlanRevision, revision_id)
+        applied = (
+            self._latest_plan_apply_run(
+                principal.organization_id,
+                revision.infrastructure_plan_id,
+                state_like="APPLIED_%",
             )
-            .order_by(GeneratedPlanApplyRun.created_at.desc(), GeneratedPlanApplyRun.id.desc())
-            .limit(1)
+            if revision is not None
+            else None
         )
         if applied is None:
-            raise ValueError("a destroy plan needs an earlier completed apply of this revision")
+            raise ValueError("a destroy plan needs an earlier completed apply of this plan")
         request_document["plan_mode"] = "destroy"
-        request_document["destroys_apply_run_id"] = applied
+        request_document["destroys_apply_run_id"] = applied.id
 
     def _generated_plan_run_for_idempotency_key(
         self, organization_id: str, idempotency_key_sha256: str
@@ -3731,7 +3946,7 @@ class ProductService:
                 or revision.state
                 not in {InfrastructurePlanState.SUBMITTED, InfrastructurePlanState.APPROVED}
                 or not latest
-                or latest.id != revision.id
+                or not revision_is_current(self.db, revision)
                 or revision.content_digest != run.revision_sha256
                 or plan_hash(revision.content) != run.revision_sha256
                 or connection.provider != "aws"
@@ -5516,6 +5731,7 @@ class ProductService:
                 else None
             ),
             "created_at": run.created_at.isoformat() if run.created_at else None,
+            "updated_at": run.updated_at.isoformat() if run.updated_at else None,
             "started_at": run.started_at.isoformat() if run.started_at else None,
             "finished_at": run.finished_at.isoformat() if run.finished_at else None,
             "error_code": run.error_code,
@@ -5879,7 +6095,7 @@ class ProductService:
             or revision.state
             not in {InfrastructurePlanState.SUBMITTED, InfrastructurePlanState.APPROVED}
             or not latest
-            or latest.id != revision.id
+            or not revision_is_current(self.db, revision)
             or revision.content_digest != run.revision_sha256
             or revision.content_digest != plan_hash(revision_content)
         ):
@@ -6382,7 +6598,7 @@ class ProductService:
             .order_by(InfrastructurePlanRevision.revision_number.desc())
             .limit(1)
         )
-        if not latest or latest.id != revision.id:
+        if not latest or not revision_is_current(self.db, revision):
             raise ValueError("generated Terraform plan is stale because a newer revision exists")
         if revision.content_digest != plan_hash(revision.content):
             raise ValueError("customer revision failed integrity verification")
@@ -7071,7 +7287,7 @@ class ProductService:
             .order_by(InfrastructurePlanRevision.revision_number.desc())
             .limit(1)
         )
-        if not latest or latest.id != revision.id:
+        if not latest or not revision_is_current(self.db, revision):
             raise ValueError("generated plan is stale because a newer revision exists")
         cloud_target = (revision.content or {}).get("target") or {}
         connection = self.db.get(CloudConnection, cloud_target.get("connection_id"))

@@ -1902,6 +1902,42 @@
       }
     },
     "/api/v1/api-credentials": {
+      "get": {
+        "description": "List the workspace's API credentials without any secret material.",
+        "operationId": "list_api_credentials_api_v1_api_credentials_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": true,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Api Credentials"
+      },
       "post": {
         "operationId": "create_api_credential_api_v1_api_credentials_post",
         "parameters": [
@@ -5304,6 +5340,64 @@
           }
         },
         "summary": "Reconcile Generated Plan Input"
+      }
+    },
+    "/api/v1/generated-plan-runs/{run_id}/replan": {
+      "post": {
+        "description": "Make a fresh plan for a request whose plan expired or whose deployment was torn down.",
+        "operationId": "replan_generated_plan_run_api_v1_generated_plan_runs__run_id__replan_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 16,
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": true,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Replan Generated Plan Run"
       }
     },
     "/api/v1/generated-plan-runs/{run_id}/retry": {
