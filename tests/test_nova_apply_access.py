@@ -32,7 +32,7 @@ def policy(*changes: dict):
 def test_apply_scope_binds_supported_create_to_exact_bucket_and_operations():
     result = policy(change("aws_s3_bucket", ["create"], after={"bucket": "pilot-data"}))
 
-    assert result.version == "nova-apply-plan-scope.v9"
+    assert result.version == "nova-apply-plan-scope.v10"
     assert result.version == NOVA_APPLY_ACCESS_POLICY_VERSION
     allows = [
         statement
@@ -304,7 +304,7 @@ def _blueprint_plan(suffix="a" * 20, account="123456789012"):
         ("aws_dynamodb_table", {"name": f"{prefix}-table"}),
         ("aws_sqs_queue", {"name": f"{prefix}-queue"}),
         ("aws_iam_role", {"name": f"{prefix}-role"}),
-        ("aws_iam_role_policy", {"name": f"{prefix}-runtime"}),
+        ("aws_iam_role_policy", {"name": f"{prefix}-runtime", "role": f"{prefix}-runtime"}),
         ("aws_cloudwatch_log_group", {"name": f"/aws/lambda/{prefix}-api"}),
         ("aws_lambda_function", {"function_name": f"{prefix}-api"}),
         ("aws_lambda_permission", {"function_name": f"{prefix}-api"}),
@@ -400,6 +400,12 @@ def test_role_ceiling_allows_only_the_api_gateway_service_linked_role_create():
         "Action": "iam:CreateServiceLinkedRole",
         "Resource": "arn:aws:iam::654654474502:role/aws-service-role/ops.apigateway.amazonaws.com/AWSServiceRoleForAPIGateway",
         "Condition": {"StringEquals": {"iam:AWSServiceName": "ops.apigateway.amazonaws.com"}},
+    }, {
+        # Aurora (the PostgreSQL blueprint) creates the RDS service-linked role on first use.
+        "Effect": "Allow",
+        "Action": "iam:CreateServiceLinkedRole",
+        "Resource": "arn:aws:iam::654654474502:role/aws-service-role/rds.amazonaws.com/AWSServiceRoleForRDS",
+        "Condition": {"StringEquals": {"iam:AWSServiceName": "rds.amazonaws.com"}},
     }]
 
 
@@ -432,8 +438,101 @@ def test_role_ceiling_bounds_stage_tagging_and_the_dynamodb_managed_key():
             "StringLike": {"kms:ViaService": "lambda.*.amazonaws.com"},
             "ForAnyValue:StringEquals": {"kms:ResourceAliases": "alias/aws/lambda"},
         },
+    }, {
+        # Encrypted Aurora storage and its managed secret: only as RDS or Secrets Manager calls.
+        "Effect": "Allow",
+        "Action": ["kms:CreateGrant", "kms:Decrypt", "kms:DescribeKey", "kms:GenerateDataKey"],
+        "Resource": "*",
+        "Condition": {"StringLike": {"kms:ViaService": ["rds.*.amazonaws.com", "secretsmanager.*.amazonaws.com"]}},
     }]
     deny = statements[-1]
     assert deny["Effect"] == "Deny"
     assert {"kms:CreateGrant", "kms:DescribeKey"} <= set(deny["NotAction"])
     assert not {"kms:ScheduleKeyDeletion", "kms:PutKeyPolicy", "kms:ReEncryptFrom"} & set(deny["NotAction"])
+
+
+def _relational_plan(*, sg_tag=None, extra=()):
+    suffix, tag = "c" * 20, "sha256:" + "d" * 64
+    prefix = f"davdeploy-{suffix}"
+    tags = {"DavDeployProject": tag, "DavDeployManagedBy": "davdeploy"}
+    rows = [
+        ("aws_vpc", {"cidr_block": "10.204.0.0/16", "tags": tags}),
+        ("aws_subnet", {"cidr_block": "10.204.1.0/24", "tags": tags}),
+        ("aws_security_group", {"name": f"{prefix}-database", "tags": sg_tag or tags}),
+        ("aws_db_subnet_group", {"name": f"{prefix}-database"}),
+        ("aws_rds_cluster", {"cluster_identifier": f"{prefix}-database"}),
+        ("aws_rds_cluster_instance", {"identifier": f"{prefix}-writer"}),
+        ("aws_iam_role", {"name": f"{prefix}-runtime"}),
+        ("aws_iam_role_policy", {"name": "database_secret_access", "role": f"{prefix}-runtime"}),
+        ("aws_lambda_function", {"function_name": f"{prefix}-api"}),
+        *extra,
+    ]
+    document = {"resource_changes": [
+        {"address": f"{kind}.r{i}", "mode": "managed", "type": kind,
+         "change": {"actions": ["create"], "before": None, "after": values}}
+        for i, (kind, values) in enumerate(rows)
+    ]}
+    return document, suffix, tag
+
+
+def test_relational_blueprint_plan_gets_the_rds_and_tagged_ec2_scope():
+    import json as _json
+
+    from davdeploy.nova_apply_access import (
+        MAX_SESSION_POLICY_BYTES,
+        BlueprintApplyScope,
+        build_nova_apply_access_policy,
+    )
+
+    document, suffix, tag = _relational_plan()
+    result = build_nova_apply_access_policy(
+        document, account_id=ACCOUNT, region="us-east-1",
+        blueprint_scope=BlueprintApplyScope(name_suffix=suffix, project_tag=tag),
+    )
+    statements = result.document["Statement"]
+    services = statements[0]
+    assert "rds:*" in services["Action"] and "dynamodb:*" not in services["Action"]
+    assert f"arn:aws:rds:us-east-1:{ACCOUNT}:*:davdeploy-{suffix}-*" in services["Resource"]
+    tagged = next(s for s in statements if s.get("Action") == ["apigateway:*", "ec2:*"])
+    assert tagged["Condition"] == {"StringEqualsIfExists": {
+        "aws:RequestTag/DavDeployProject": tag, "aws:ResourceTag/DavDeployProject": tag,
+    }}
+    encoded = _json.dumps(result.document, sort_keys=True, separators=(",", ":")).encode()
+    assert len(encoded) <= MAX_SESSION_POLICY_BYTES
+
+
+@pytest.mark.parametrize("mutation", ["foreign_tag", "with_table"])
+def test_relational_blueprint_plan_rejects_foreign_or_mixed_resources(mutation):
+    from davdeploy.nova_apply_access import (
+        BlueprintApplyScope,
+        NovaApplyAccessPolicyError,
+        build_nova_apply_access_policy,
+    )
+
+    if mutation == "foreign_tag":
+        document, suffix, tag = _relational_plan(sg_tag={"DavDeployProject": "sha256:" + "e" * 64})
+    else:
+        document, suffix, tag = _relational_plan(
+            extra=[("aws_dynamodb_table", {"name": f"davdeploy-{'c' * 20}-records"})]
+        )
+    with pytest.raises(NovaApplyAccessPolicyError):
+        build_nova_apply_access_policy(
+            document, account_id=ACCOUNT, region="us-east-1",
+            blueprint_scope=BlueprintApplyScope(name_suffix=suffix, project_tag=tag),
+        )
+
+
+def test_role_ceiling_requires_the_ownership_tag_on_every_ec2_change():
+    from davdeploy.nova_apply_access import build_nova_apply_role_policy
+
+    role = "arn:aws:iam::654654474502:role/davdeployNovaApply-3964addb-9f00-4c87-b829-2c3cd3b0b48c"
+    statements = build_nova_apply_role_policy(role)["Statement"]
+    denies = [s for s in statements if s["Effect"] == "Deny" and "Condition" in s
+              and any(str(a).startswith("ec2:") for a in ([s["Action"]] if isinstance(s["Action"], str) else s["Action"]))]
+    covered = {a for s in denies for a in ([s["Action"]] if isinstance(s["Action"], str) else s["Action"])}
+    assert {"ec2:CreateVpc", "ec2:CreateSubnet", "ec2:CreateSecurityGroup", "ec2:DeleteVpc",
+            "ec2:DeleteSubnet", "ec2:DeleteSecurityGroup", "ec2:CreateTags"} <= covered
+    assert not any("ec2:Authorize" in str(s.get("Action")) for s in statements)
+    secret = next(s for s in statements if "secretsmanager:CreateSecret" in str(s.get("Action")))
+    assert secret["Resource"].endswith(":secret:rds!cluster-*")
+    assert secret["Condition"] == {"ForAnyValue:StringEquals": {"aws:CalledVia": "rds.amazonaws.com"}}

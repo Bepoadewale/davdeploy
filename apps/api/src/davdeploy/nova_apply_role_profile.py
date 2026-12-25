@@ -14,9 +14,14 @@ from davdeploy.nova_apply_access import (
     APPLY_ROLE_POLICY_NAME,
     DYNAMODB_KEY_ACTIONS,
     DYNAMODB_MANAGED_KEY_ALIAS,
+    EC2_READ_ACTIONS,
     LAMBDA_KEY_ACTIONS,
     LAMBDA_MANAGED_KEY_ALIAS,
     NOVA_APPLY_ROLE_PROFILE_VERSION,
+    RDS_KEY_ACTIONS,
+    RDS_SECRET_ACTIONS,
+    RDS_SERVICE_NAME,
+    RELATIONAL_STAR_SCOPE_ACTIONS,
     STAR_SCOPE_ACTIONS,
     NovaApplyAccessPolicyError,
     blueprint_simulation_targets,
@@ -149,6 +154,28 @@ def _add_prefix_scope_targets(
             (f"arn:aws:kms:{region}:{account}:key/{_DIRECT_KEY_PROBE}", frozenset({"kms:DescribeKey"}),
              {"kms:ResourceAliases": [DYNAMODB_MANAGED_KEY_ALIAS]}),
         ]
+    if (
+        expanded is None
+        and statement.get("Action") == RELATIONAL_STAR_SCOPE_ACTIONS
+        and statement.get("Resource") == "*"
+        and not statement.get("Condition")
+        and region is not None
+    ):
+        # The PostgreSQL blueprint's "*" reads, and the managed-secret and
+        # managed-key calls RDS and Secrets Manager make as the caller.
+        account = role_arn.split(":")[4]
+        expanded = [
+            ("*", frozenset(EC2_READ_ACTIONS | {"logs:DescribeLogGroups", "sts:GetCallerIdentity"}), {}),
+            (f"arn:aws:secretsmanager:{region}:{account}:secret:rds!cluster-{_KEY_PROBE}", RDS_SECRET_ACTIONS,
+             {"aws:CalledVia": [RDS_SERVICE_NAME]}),
+            (f"arn:aws:kms:{region}:{account}:key/{_RDS_KEY_PROBE}", RDS_KEY_ACTIONS,
+             {"kms:ViaService": f"rds.{region}.amazonaws.com"}),
+            (f"arn:aws:kms:{region}:{account}:key/{_SECRET_KEY_PROBE}", RDS_KEY_ACTIONS,
+             {"kms:ViaService": f"secretsmanager.{region}.amazonaws.com"}),
+            (f"arn:aws:kms:{region}:{account}:key/{_LAMBDA_KEY_PROBE}", LAMBDA_KEY_ACTIONS,
+             {"kms:ViaService": f"lambda.{region}.amazonaws.com",
+              "kms:ResourceAliases": [LAMBDA_MANAGED_KEY_ALIAS]}),
+        ]
     if expanded is None:
         return False
     for resource, concrete, context in expanded:
@@ -160,6 +187,8 @@ def _add_prefix_scope_targets(
 _KEY_PROBE = "00000000-0000-4000-8000-000000000000"
 _DIRECT_KEY_PROBE = "00000000-0000-4000-8000-000000000001"
 _LAMBDA_KEY_PROBE = "00000000-0000-4000-8000-000000000002"
+_RDS_KEY_PROBE = "00000000-0000-4000-8000-000000000003"
+_SECRET_KEY_PROBE = "00000000-0000-4000-8000-000000000004"
 
 
 def _session_region(statements: list[Any]) -> str | None:

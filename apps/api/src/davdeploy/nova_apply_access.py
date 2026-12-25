@@ -8,8 +8,8 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-NOVA_APPLY_ACCESS_POLICY_VERSION = "nova-apply-plan-scope.v9"
-NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v8"
+NOVA_APPLY_ACCESS_POLICY_VERSION = "nova-apply-plan-scope.v10"
+NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v9"
 APPLY_ROLE_POLICY_NAME = "davdeployNovaApplyBoundedExecution"
 APPLY_ROLE_ACCESS_TAG = "nova-apply-bounded-v1"
 MAX_SESSION_POLICY_BYTES = 2048
@@ -271,6 +271,93 @@ CREATE_SERVICE_LINKED_ROLE = "iam:CreateServiceLinkedRole"
 # by the session's regional deny to this account and region.
 STAR_SCOPE_ACTIONS = ["kms:*", "logs:DescribeLogGroups", "sts:GetCallerIdentity"]
 
+# The PostgreSQL blueprint (serverless-api-postgres-async-v1) adds a private
+# Aurora cluster in its own VPC. RDS names carry the tenant prefix; EC2 IDs are
+# provider-assigned, so EC2 is bound by the DavDeployProject ownership tag: the
+# role ceiling requires the tag on every EC2 change and the session pins its value.
+_RDS_ACTIONS = frozenset(
+    {
+        "rds:AddTagsToResource",
+        "rds:CreateDBCluster",
+        "rds:CreateDBClusterSnapshot",
+        "rds:CreateDBInstance",
+        "rds:CreateDBSubnetGroup",
+        "rds:DeleteDBCluster",
+        "rds:DeleteDBInstance",
+        "rds:DeleteDBSubnetGroup",
+        "rds:DescribeDBClusterSnapshots",
+        "rds:DescribeDBClusters",
+        "rds:DescribeDBInstances",
+        "rds:DescribeDBSubnetGroups",
+        "rds:DisableHttpEndpoint",
+        "rds:EnableHttpEndpoint",
+        "rds:ListTagsForResource",
+        "rds:ModifyDBCluster",
+        "rds:ModifyDBInstance",
+        "rds:ModifyDBSubnetGroup",
+        "rds:RemoveTagsFromResource",
+    }
+)
+EC2_READ_ACTIONS = frozenset(
+    {
+        "ec2:DescribeAccountAttributes",
+        "ec2:DescribeAvailabilityZones",
+        "ec2:DescribeNetworkAcls",
+        "ec2:DescribeNetworkInterfaces",
+        "ec2:DescribeRouteTables",
+        "ec2:DescribeSecurityGroupRules",
+        "ec2:DescribeSecurityGroups",
+        "ec2:DescribeSubnets",
+        "ec2:DescribeTags",
+        "ec2:DescribeVpcAttribute",
+        "ec2:DescribeVpcs",
+    }
+)
+EC2_CREATE_ACTIONS = frozenset({"ec2:CreateSecurityGroup", "ec2:CreateSubnet", "ec2:CreateVpc"})
+# No Authorize*: the blueprint's database security group has no ingress or egress.
+EC2_OWNED_ACTIONS = frozenset(
+    {
+        "ec2:DeleteSecurityGroup",
+        "ec2:DeleteSubnet",
+        "ec2:DeleteTags",
+        "ec2:DeleteVpc",
+        "ec2:ModifySubnetAttribute",
+        "ec2:ModifyVpcAttribute",
+        "ec2:RevokeSecurityGroupEgress",
+        "ec2:RevokeSecurityGroupIngress",
+    }
+)
+_EC2_ACTIONS = EC2_READ_ACTIONS | EC2_CREATE_ACTIONS | EC2_OWNED_ACTIONS | {"ec2:CreateTags"}
+# RDS creates, rotates and deletes the cluster's managed master-user secret on
+# the caller's behalf; the caller can never touch such a secret directly.
+RDS_SECRET_ACTIONS = frozenset(
+    {
+        "secretsmanager:CreateSecret",
+        "secretsmanager:DeleteSecret",
+        "secretsmanager:DescribeSecret",
+        "secretsmanager:RotateSecret",
+        "secretsmanager:TagResource",
+        "secretsmanager:UntagResource",
+    }
+)
+RDS_SECRET_PATTERN = "secret:rds!cluster-*"
+# Encrypted Aurora storage and the managed secret use the AWS managed keys,
+# which RDS and Secrets Manager call as the caller.
+RDS_KEY_ACTIONS = frozenset({"kms:CreateGrant", "kms:Decrypt", "kms:DescribeKey", "kms:GenerateDataKey"})
+RDS_KEY_VIA_SERVICES = ("rds.*.amazonaws.com", "secretsmanager.*.amazonaws.com")
+RDS_SERVICE_NAME = "rds.amazonaws.com"
+_ROLE_ACTIONS_BY_SERVICE["rds"] = set(_RDS_ACTIONS)
+_ROLE_ACTIONS_BY_SERVICE["ec2"] = set(_EC2_ACTIONS)
+# The relational session's "*" statement: reads AWS evaluates only against "*",
+# and the managed-secret and managed-key calls the ceiling binds to RDS.
+RELATIONAL_STAR_SCOPE_ACTIONS = [
+    "ec2:Describe*", "kms:*", "logs:DescribeLogGroups", "secretsmanager:*", "sts:GetCallerIdentity",
+]
+
+
+def rds_service_linked_role_arn(account_id: str) -> str:
+    return f"arn:aws:iam::{account_id}:role/aws-service-role/{RDS_SERVICE_NAME}/AWSServiceRoleForRDS"
+
 
 def apigateway_service_linked_role_arn(account_id: str) -> str:
     return f"arn:aws:iam::{account_id}:role/aws-service-role/{APIGATEWAY_SERVICE_NAME}/AWSServiceRoleForAPIGateway"
@@ -282,7 +369,7 @@ _ROLE_ALLOWED_ACTIONS = frozenset(
     for action in service_actions
 ) | frozenset(APPLY_ROLE_INSPECTION_ACTIONS) | _IAM_ROLE_ACTIONS | {
     "sts:GetCallerIdentity", CREATE_SERVICE_LINKED_ROLE
-} | DYNAMODB_KEY_ACTIONS | LAMBDA_KEY_ACTIONS
+} | DYNAMODB_KEY_ACTIONS | LAMBDA_KEY_ACTIONS | RDS_SECRET_ACTIONS | RDS_KEY_ACTIONS
 _APPLY_ROLE_ARN = re.compile(
     r"arn:aws:iam::(?P<account>\d{12}):role/davdeployNovaApply-(?P<connection>[A-Za-z0-9-]{8,40})"
 )
@@ -385,15 +472,73 @@ def build_nova_apply_role_policy(role_arn: str) -> dict[str, Any]:
                     "ForAnyValue:StringEquals": {"kms:ResourceAliases": LAMBDA_MANAGED_KEY_ALIAS},
                 },
             },
+            {
+                "Effect": "Allow",
+                "Action": CREATE_SERVICE_LINKED_ROLE,
+                "Resource": rds_service_linked_role_arn(account_id),
+                "Condition": {"StringEquals": {"iam:AWSServiceName": RDS_SERVICE_NAME}},
+            },
+            {
+                "Effect": "Allow",
+                "Action": sorted(RDS_SECRET_ACTIONS),
+                "Resource": f"arn:aws:secretsmanager:*:{account_id}:{RDS_SECRET_PATTERN}",
+                "Condition": {"ForAnyValue:StringEquals": {"aws:CalledVia": RDS_SERVICE_NAME}},
+            },
+            {
+                "Effect": "Allow",
+                "Action": sorted(RDS_KEY_ACTIONS),
+                "Resource": "*",
+                "Condition": {"StringLike": {"kms:ViaService": list(RDS_KEY_VIA_SERVICES)}},
+            },
+            *_ec2_ownership_denies(),
             {"Effect": "Allow", "Action": "sts:GetCallerIdentity", "Resource": "*"},
             {
+                # RDS and EC2 have no resource-based policies, so their wildcard
+                # here cannot widen access past the explicit allows above (and
+                # keeps the ceiling inside IAM's inline policy size limit).
                 "Effect": "Deny",
-                "NotAction": sorted(_ROLE_ALLOWED_ACTIONS),
+                "NotAction": sorted(
+                    {action for action in _ROLE_ALLOWED_ACTIONS if action.split(":", 1)[0] not in {"ec2", "rds"}}
+                    | {"ec2:*", "rds:*"}
+                ),
                 "Resource": "*",
             },
         ]
     )
     return {"Version": "2012-10-17", "Statement": statements}
+
+
+def _ec2_ownership_denies() -> list[dict[str, Any]]:
+    """EC2 changes only on DavDeploy-tagged resources; the session pins the tag's value."""
+    tag = "aws:ResourceTag/DavDeployProject"
+    return [
+        {
+            "Effect": "Deny",
+            "Action": sorted(EC2_CREATE_ACTIONS),
+            "Resource": "*",
+            "Condition": {"Null": {"aws:RequestTag/DavDeployProject": "true"}},
+        },
+        {
+            "Effect": "Deny",
+            "Action": sorted(EC2_OWNED_ACTIONS),
+            "Resource": "*",
+            "Condition": {"Null": {tag: "true"}},
+        },
+        {
+            # A subnet or security group may be created only in a tagged VPC.
+            "Effect": "Deny",
+            "Action": ["ec2:CreateSecurityGroup", "ec2:CreateSubnet"],
+            "Resource": "arn:aws:ec2:*:*:vpc/*",
+            "Condition": {"Null": {tag: "true"}},
+        },
+        {
+            # Tags go only on tagged resources, or on a resource as it is created.
+            "Effect": "Deny",
+            "Action": "ec2:CreateTags",
+            "Resource": "*",
+            "Condition": {"Null": {tag: "true", "ec2:CreateAction": "true"}},
+        },
+    ]
 
 
 def build_nova_apply_role_inspection_policy(role_arn: str) -> dict[str, Any]:
@@ -520,11 +665,13 @@ class BlueprintApplyScope:
 
     name_suffix: str
     project_tag: str
+    # The PostgreSQL blueprint's scope: RDS, its VPC and its managed secret.
+    relational: bool = False
 
     def __post_init__(self) -> None:
         if not re.fullmatch(r"[a-f0-9]{20}", self.name_suffix or "") or not re.fullmatch(
             r"sha256:[a-f0-9]{64}", self.project_tag or ""
-        ):
+        ) or not isinstance(self.relational, bool):
             raise NovaApplyAccessPolicyError("blueprint apply scope is invalid")
 
 
@@ -542,6 +689,18 @@ _BLUEPRINT_ONLY_TYPES = frozenset(
         "aws_lambda_permission",
     }
 )
+RELATIONAL_BLUEPRINT_TYPES = frozenset(
+    {
+        "aws_db_subnet_group",
+        "aws_rds_cluster",
+        "aws_rds_cluster_instance",
+        "aws_security_group",
+        "aws_subnet",
+        "aws_vpc",
+    }
+)
+# EC2 resources have provider-assigned IDs; each must carry the tenant's tag.
+_TAG_BOUND_TYPES = frozenset({"aws_security_group", "aws_subnet", "aws_vpc"})
 # Planned identity field per type; a None prefix means the value is the exact bucket.
 _BLUEPRINT_NAME_FIELDS: dict[str, tuple[str, str | None]] = {
     "aws_sqs_queue": ("name", ""),
@@ -552,20 +711,34 @@ _BLUEPRINT_NAME_FIELDS: dict[str, tuple[str, str | None]] = {
     "aws_lambda_permission": ("function_name", ""),
     "aws_cloudwatch_log_group": ("name", "/aws/lambda/"),
     "aws_apigatewayv2_api": ("name", ""),
+    "aws_db_subnet_group": ("name", ""),
+    "aws_rds_cluster": ("cluster_identifier", ""),
+    "aws_rds_cluster_instance": ("identifier", ""),
+    "aws_security_group": ("name", ""),
 }
 
 
 def _blueprint_change_in_scope(
-    resource_type: str, values: dict[str, Any], *, prefix: str, bucket: str
+    resource_type: str, values: dict[str, Any], *, prefix: str, bucket: str, project_tag: str = ""
 ) -> bool:
     if resource_type == "terraform_data":
         return True  # Terraform-internal; makes no AWS call.
+    if resource_type in _TAG_BOUND_TYPES:
+        tags = values.get("tags")
+        if not isinstance(tags, dict) or tags.get("DavDeployProject") != project_tag:
+            return False
+        if resource_type in {"aws_vpc", "aws_subnet"}:
+            return True
     if resource_type in _RESOURCE_PROFILES and _RESOURCE_PROFILES[resource_type][0] == "s3":
         # A bucket setting references its bucket, which is unknown until apply;
         # the session policy still confines every S3 call to the tenant bucket.
         return values.get("bucket") == bucket or (
             resource_type != "aws_s3_bucket" and values.get("bucket") is None
         )
+    if resource_type == "aws_iam_role_policy":
+        # An inline policy lives on its role; the session reaches only tenant roles.
+        role = values.get("role")
+        return isinstance(role, str) and role.startswith(f"{prefix}-") and _exact_name(role) is not None
     if resource_type in _BLUEPRINT_NAME_FIELDS:
         field, path = _BLUEPRINT_NAME_FIELDS[resource_type]
         name = values.get(field)
@@ -601,6 +774,21 @@ def _blueprint_scope_policy(
             f"arn:{partition}:sqs:{region}:{account_id}:{prefix}-*",
         ]
     )
+    if scope.relational:
+        # No DynamoDB table; the tenant's RDS names instead. The STS size limit
+        # leaves room only for the broader service-linked-role pattern, which
+        # the role ceiling narrows to the API Gateway and RDS roles.
+        service_linked_roles = f"arn:{partition}:iam::{account_id}:role/aws-service-role/*"
+        named = sorted(
+            [
+                f"arn:{partition}:rds:{region}:{account_id}:*:{prefix}-*",
+                f"arn:{partition}:iam::{account_id}:role/{prefix}-*",
+                service_linked_roles,
+                function,
+                f"arn:{partition}:logs:{region}:{account_id}:log-group:/aws/lambda/{prefix}-*",
+                f"arn:{partition}:sqs:{region}:{account_id}:{prefix}-*",
+            ]
+        )
     bucket = f"arn:{partition}:s3:::davdeploy-{account_id}-{scope.name_suffix}"
     # One pattern for the bucket and its objects ("*" also matches "/...").
     # The 20-hex tenant suffix ends the name, so it names this tenant's bucket.
@@ -611,6 +799,22 @@ def _blueprint_scope_policy(
         f"arn:{partition}:apigateway:{region}::/apis/*",
         f"arn:{partition}:apigateway:{region}::/tags/*",
     ]
+    tagged_actions: str | list[str] = "apigateway:*"
+    star_actions = STAR_SCOPE_ACTIONS
+    exempt_star_reads = ["logs:DescribeLogGroups"]
+    if scope.relational:
+        # "/apis*" covers both API patterns; EC2 shares the tag-pinned statement.
+        apis = [
+            f"arn:{partition}:apigateway:{region}::/apis*",
+            f"arn:{partition}:apigateway:{region}::/tags/*",
+            f"arn:{partition}:ec2:{region}:{account_id}:*",
+        ]
+        tagged_actions = ["apigateway:*", "ec2:*"]
+        star_actions = RELATIONAL_STAR_SCOPE_ACTIONS
+        exempt_star_reads = ["ec2:Describe*", "logs:DescribeLogGroups"]
+    service_actions = ["dynamodb:*", "iam:*", "lambda:*", "logs:*", "s3:*", "sqs:*"]
+    if scope.relational:
+        service_actions = ["iam:*", "lambda:*", "logs:*", "rds:*", "s3:*", "sqs:*"]
     return {
         "Version": "2012-10-17",
         "Statement": [
@@ -618,7 +822,7 @@ def _blueprint_scope_policy(
                 # Each service's actions match only its own ARNs, so one list
                 # (the tenant bucket included) grants exactly the per-service scopes.
                 "Effect": "Allow",
-                "Action": ["dynamodb:*", "iam:*", "lambda:*", "logs:*", "s3:*", "sqs:*"],
+                "Action": service_actions,
                 "Resource": sorted([*named, bucket_and_objects]),
             },
             {
@@ -633,10 +837,10 @@ def _blueprint_scope_policy(
             # DescribeLogGroups and GetCallerIdentity authorize only against "*";
             # the role ceiling limits the key actions to managed-key calls via
             # DynamoDB and Lambda.
-            {"Effect": "Allow", "Action": STAR_SCOPE_ACTIONS, "Resource": "*"},
+            {"Effect": "Allow", "Action": star_actions, "Resource": "*"},
             {
                 "Effect": "Allow",
-                "Action": "apigateway:*",
+                "Action": tagged_actions,
                 "Resource": apis,
                 "Condition": {
                     "StringEqualsIfExists": {
@@ -656,10 +860,10 @@ def _blueprint_scope_policy(
                 # These act only on "*". The mapping create stays bound to this
                 # account, region and prefix by its lambda:FunctionArn condition;
                 # the other two are read-only identity and log-group listing.
-                "NotAction": [
+                "NotAction": sorted([
                     EVENT_SOURCE_MAPPING_CREATE, EVENT_SOURCE_MAPPING_GET,
-                    "logs:DescribeLogGroups", "sts:GetCallerIdentity",
-                ],
+                    *exempt_star_reads, "sts:GetCallerIdentity",
+                ]),
                 "NotResource": sorted(
                     [
                         f"arn:{partition}:*:{region}:{account_id}:*",
@@ -686,7 +890,17 @@ def _build_blueprint_apply_access_policy(
     """Bound a vetted blueprint plan to its tenant's name prefix (ADR-015 option 1)."""
     prefix = f"davdeploy-{scope.name_suffix}"
     bucket = f"davdeploy-{account_id}-{scope.name_suffix}"
-    supported = set(_RESOURCE_PROFILES) | _BLUEPRINT_ONLY_TYPES | {"terraform_data"}
+    relational = any(
+        item["type"] in RELATIONAL_BLUEPRINT_TYPES and _MUTATING_ACTIONS.intersection(item["change"]["actions"])
+        for item in changes
+    )
+    if relational:
+        scope = BlueprintApplyScope(name_suffix=scope.name_suffix, project_tag=scope.project_tag, relational=True)
+    supported = set(_RESOURCE_PROFILES) | _BLUEPRINT_ONLY_TYPES | {"terraform_data"} | (
+        RELATIONAL_BLUEPRINT_TYPES if relational else frozenset()
+    )
+    if relational and any(item["type"] == "aws_dynamodb_table" for item in changes):
+        raise NovaApplyAccessPolicyError("saved plan mixes the relational and key-value blueprints")
     mutating = 0
     for item in changes:
         resource_type, actions = item["type"], item["change"]["actions"]
@@ -701,7 +915,7 @@ def _build_blueprint_apply_access_policy(
             if values is None:
                 continue
             if not isinstance(values, dict) or not _blueprint_change_in_scope(
-                resource_type, values, prefix=prefix, bucket=bucket
+                resource_type, values, prefix=prefix, bucket=bucket, project_tag=scope.project_tag
             ):
                 raise NovaApplyAccessPolicyError("saved plan changes a resource outside its tenant prefix")
         mutating += 1
@@ -770,7 +984,7 @@ def _validate_target(account_id: object, region: object) -> None:
 
 def _needs_blueprint_scope(changes: list[Any]) -> bool:
     return any(
-        isinstance(item, dict) and item.get("type") in _BLUEPRINT_ONLY_TYPES
+        isinstance(item, dict) and item.get("type") in _BLUEPRINT_ONLY_TYPES | RELATIONAL_BLUEPRINT_TYPES
         and _MUTATING_ACTIONS.intersection((item.get("change") or {}).get("actions") or ())
         for item in changes
     )
@@ -961,7 +1175,9 @@ def blueprint_simulation_targets(
         # DescribeLogGroups authorizes only against log-group:* (its own statement).
         ("logs", r"arn:aws:logs:[a-z0-9-]+:\d{12}:log-group:/aws/lambda/davdeploy-[a-f0-9]{20}-\*",
          _LOGS_ACTIONS - {"logs:DescribeLogGroups"}),
-        ("apigateway", r"arn:aws:apigateway:[a-z0-9-]+::/(?:apis|apis/\*|tags/\*)", _APIGATEWAY_ACTIONS),
+        ("apigateway", r"arn:aws:apigateway:[a-z0-9-]+::/(?:apis|apis/\*|apis\*|tags/\*)", _APIGATEWAY_ACTIONS),
+        ("rds", r"arn:aws:rds:[a-z0-9-]+:\d{12}:\*:davdeploy-[a-f0-9]{20}-\*", _RDS_ACTIONS),
+        ("ec2", r"arn:aws:ec2:[a-z0-9-]+:\d{12}:\*", EC2_CREATE_ACTIONS | EC2_OWNED_ACTIONS | {"ec2:CreateTags"}),
     ]
     targets: list[tuple[str, frozenset[str], dict[str, str]]] = []
     for resource in resources:
@@ -971,11 +1187,14 @@ def blueprint_simulation_targets(
             None,
         )
         if kind is None and "iam" in services and isinstance(resource, str) and re.fullmatch(
-            r"arn:aws:iam::\d{12}:role/aws-service-role/ops\.apigateway\*", resource
+            r"arn:aws:iam::\d{12}:role/aws-service-role/(?:ops\.apigateway)?\*", resource
         ):
-            # Probe the exact service-linked role the ceiling allows.
+            # Probe the exact service-linked roles the ceiling allows.
             targets.append((apigateway_service_linked_role_arn(account), frozenset({CREATE_SERVICE_LINKED_ROLE}),
                             {"iam:AWSServiceName": APIGATEWAY_SERVICE_NAME}))
+            if resource.endswith("/aws-service-role/*"):
+                targets.append((rds_service_linked_role_arn(account), frozenset({CREATE_SERVICE_LINKED_ROLE}),
+                                {"iam:AWSServiceName": RDS_SERVICE_NAME}))
             continue
         if kind is None and resource == "*" and services == {"lambda"} and isinstance(function_pattern, str):
             # The "*" entry exists only for the mapping create (see the policy builder).
@@ -992,7 +1211,7 @@ def blueprint_simulation_targets(
             if not isinstance(function_pattern, str):
                 return None
             context = {"lambda:FunctionArn": function_pattern.replace("*", _PROBE)}
-        elif service == "apigateway":
+        elif service in {"apigateway", "ec2"}:
             context = {key: value for key, value in tag_values.items() if isinstance(value, str)}
         elif service == "s3":
             # The bucket-and-objects pattern needs one bucket and one object probe.
@@ -1000,10 +1219,63 @@ def blueprint_simulation_targets(
             targets.append((bucket, concrete_actions - _S3_OBJECT_ACTIONS, {"aws:ResourceAccount": account}))
             targets.append((f"{bucket}/{_PROBE}", _S3_OBJECT_ACTIONS, {"aws:ResourceAccount": account}))
             continue
-        targets.append((resource.replace("*", _PROBE), concrete_actions, context))
-        if service == "apigateway" and resource.endswith("/apis/*"):
-            targets.append((resource.replace("*", f"{_PROBE}/stages"), _APIGATEWAY_TAG_ACTIONS, context))
+        targets.extend(_tag_bound_probes(service, resource, concrete_actions, context))
     return targets
+
+
+_RDS_TAG_ACTIONS = frozenset({"rds:AddTagsToResource", "rds:ListTagsForResource", "rds:RemoveTagsFromResource"})
+# Each RDS and EC2 action authorizes against its own resource types only.
+_RDS_PROBE_KINDS = {
+    "cluster": _RDS_TAG_ACTIONS | {
+        "rds:CreateDBCluster", "rds:CreateDBClusterSnapshot", "rds:CreateDBInstance", "rds:DeleteDBCluster",
+        "rds:DescribeDBClusters", "rds:DisableHttpEndpoint", "rds:EnableHttpEndpoint", "rds:ModifyDBCluster",
+    },
+    "db": _RDS_TAG_ACTIONS | {
+        "rds:CreateDBInstance", "rds:DeleteDBInstance", "rds:DescribeDBInstances", "rds:ModifyDBInstance",
+    },
+    "subgrp": _RDS_TAG_ACTIONS | {
+        "rds:CreateDBCluster", "rds:CreateDBSubnetGroup", "rds:DeleteDBSubnetGroup",
+        "rds:DescribeDBSubnetGroups", "rds:ModifyDBSubnetGroup",
+    },
+    "cluster-snapshot": _RDS_TAG_ACTIONS | {
+        "rds:CreateDBClusterSnapshot", "rds:DeleteDBCluster", "rds:DescribeDBClusterSnapshots",
+    },
+}
+_EC2_TAG_ACTIONS = frozenset({"ec2:CreateTags", "ec2:DeleteTags"})
+_EC2_PROBE_KINDS = {
+    "vpc": _EC2_TAG_ACTIONS | {
+        "ec2:CreateSecurityGroup", "ec2:CreateSubnet", "ec2:CreateVpc", "ec2:DeleteVpc", "ec2:ModifyVpcAttribute",
+    },
+    "subnet": _EC2_TAG_ACTIONS | {"ec2:CreateSubnet", "ec2:DeleteSubnet", "ec2:ModifySubnetAttribute"},
+    "security-group": _EC2_TAG_ACTIONS | {
+        "ec2:CreateSecurityGroup", "ec2:DeleteSecurityGroup",
+        "ec2:RevokeSecurityGroupEgress", "ec2:RevokeSecurityGroupIngress",
+    },
+}
+
+
+def _tag_bound_probes(
+    service: str, resource: str, actions: frozenset[str], context: dict[str, str]
+) -> list[tuple[str, frozenset[str], dict[str, str]]]:
+    """Probe ARNs for one tenant pattern (EC2 and API Gateway need several)."""
+    if service == "ec2":
+        # One tagged probe per EC2 resource kind the blueprint creates.
+        return [(resource.replace("*", f"{kind}/{_PROBE}"), actions & kind_actions, context)
+                for kind, kind_actions in _EC2_PROBE_KINDS.items()]
+    if service == "rds":
+        # "...:*:davdeploy-<suffix>-*": one tenant-named probe per RDS resource type.
+        return [(resource.replace(":*:", f":{kind}:", 1).removesuffix("*") + _PROBE, actions & kind_actions, context)
+                for kind, kind_actions in _RDS_PROBE_KINDS.items()]
+    if service == "apigateway" and resource.endswith("/apis*"):
+        return [
+            (resource.replace("*", ""), actions, context),
+            (resource.replace("*", f"/{_PROBE}"), actions, context),
+            (resource.replace("*", f"/{_PROBE}/stages"), _APIGATEWAY_TAG_ACTIONS, context),
+        ]
+    probes = [(resource.replace("*", _PROBE), actions, context)]
+    if service == "apigateway" and resource.endswith("/apis/*"):
+        probes.append((resource.replace("*", f"{_PROBE}/stages"), _APIGATEWAY_TAG_ACTIONS, context))
+    return probes
 
 
 def build_nova_workload_boundary_policy(account_id: str) -> dict[str, Any]:
@@ -1077,7 +1349,8 @@ def blueprint_health_session_policy(
     statements = apply_session_policy.get("Statement") if isinstance(apply_session_policy, dict) else None
     apigateway = [
         item for item in statements or []
-        if isinstance(item, dict) and item.get("Effect") == "Allow" and item.get("Action") == "apigateway:*"
+        if isinstance(item, dict) and item.get("Effect") == "Allow"
+        and item.get("Action") in ("apigateway:*", ["apigateway:*", "ec2:*"])
     ]
     if len(apigateway) != 1 or not isinstance(api_id, str) or not _API_ID.fullmatch(api_id):
         raise NovaApplyAccessPolicyError("health probe scope cannot be derived from the approved apply scope")
@@ -1088,7 +1361,7 @@ def blueprint_health_session_policy(
         match.group(2)
         for resource in (resources if isinstance(resources, list) else [])
         if isinstance(resource, str)
-        for match in [re.fullmatch(r"arn:(aws(?:-[a-z]+)*):apigateway:([a-z0-9-]+)::/apis", resource)]
+        for match in [re.fullmatch(r"arn:(aws(?:-[a-z]+)*):apigateway:([a-z0-9-]+)::/apis\*?", resource)]
         if match
     }
     if not isinstance(project_tag, str) or not project_tag or len(regions) != 1 or not re.fullmatch(r"\d{12}", account_id):

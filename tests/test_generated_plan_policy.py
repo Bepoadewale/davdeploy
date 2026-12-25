@@ -7714,7 +7714,7 @@ def test_only_exact_compiled_rds_secret_grant_avoids_generic_secret_read_denial(
     assert "iam_secret_grant_role_must_be_new" in {item.code for item in findings}
 
 
-def rds_managed_secret_lambda_proposal():
+def rds_managed_secret_lambda_proposal(extra_variables=None):
     role = {
         "kind": "resource_reference",
         "resource_id": "role",
@@ -7776,7 +7776,10 @@ def rds_managed_secret_lambda_proposal():
                     "name": "api",
                     "arguments": {
                         **lambda_function_values(role=role),
-                        "environment": [{"variables": {"DATABASE_SECRET_ARN": secret}}],
+                        "environment": [{"variables": {
+                            "DATABASE_SECRET_ARN": secret,
+                            **(extra_variables(role) if extra_variables else {}),
+                        }}],
                     },
                     "rationale": "Reads its database credential.",
                 },
@@ -7902,6 +7905,41 @@ def test_full_plan_evaluator_rejects_unbound_lambda_unknowns(mutation):
         ]
     else:
         unknown["environment"][0]["variables"]["UNRELATED_TOKEN"] = True
+
+    result = evaluate(document, proposal_value)
+
+    assert "lambda_configuration_unknown" in codes(result)
+
+
+def _whole_variables_map_unknown(document):
+    """The AWS provider marks the whole map unknown when one value is unknown."""
+    lambda_change = next(
+        item for item in document["resource_changes"] if item["address"] == "aws_lambda_function.api"
+    )["change"]
+    lambda_change["after_unknown"]["environment"] = [{"variables": True}]
+    lambda_change["after"]["environment"] = [{}]
+    planned = next(
+        item for item in document["planned_values"]["root_module"]["resources"]
+        if item["address"] == "aws_lambda_function.api"
+    )
+    planned["values"]["environment"] = [{}]
+
+
+def test_full_plan_evaluator_accepts_a_wholly_unknown_map_beside_literal_variables():
+    proposal_value = rds_managed_secret_lambda_proposal(lambda _role: {"STAGE": "prod"})
+    document = rds_managed_secret_lambda_plan(proposal_value)
+    _whole_variables_map_unknown(document)
+
+    result = evaluate(document, proposal_value)
+
+    assert "lambda_configuration_unknown" not in codes(result)
+    assert "policy_critical_value_unknown" not in codes(result)
+
+
+def test_full_plan_evaluator_rejects_a_wholly_unknown_map_hiding_another_reference():
+    proposal_value = rds_managed_secret_lambda_proposal(lambda role: {"ROLE_ARN": role})
+    document = rds_managed_secret_lambda_plan(proposal_value)
+    _whole_variables_map_unknown(document)
 
     result = evaluate(document, proposal_value)
 

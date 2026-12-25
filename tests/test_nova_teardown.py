@@ -121,3 +121,116 @@ def test_verification_reports_destroyed_or_the_survivors():
     report = verify_blueprint_teardown(resources, expected_bucket_owner=ACCOUNT, **clients)
     assert report["status"] == "TEARDOWN_INCOMPLETE"
     assert {(s["kind"], s["code"]) for s in report["survivors"]} == {("table", "STILL_PRESENT"), ("role", "UNVERIFIED")}
+
+
+def relational_state(snapshot_prefix=PREFIX):
+    tags = {"DavDeployManagedBy": "davdeploy"}
+    return state(
+        ("aws_rds_cluster", {"cluster_identifier": f"{PREFIX}-database", "skip_final_snapshot": False,
+                             "final_snapshot_identifier": f"{snapshot_prefix}-final"}),
+        ("aws_rds_cluster_instance", {"identifier": f"{PREFIX}-writer"}),
+        ("aws_db_subnet_group", {"name": f"{PREFIX}-database"}),
+        ("aws_vpc", {"id": "vpc-0123456789abcdef0", "tags_all": tags}),
+        ("aws_subnet", {"id": "subnet-0123456789abcdef0", "tags_all": tags}),
+        ("aws_security_group", {"id": "sg-0123456789abcdef0", "name": f"{PREFIX}-database", "tags_all": tags}),
+    )
+
+
+class FakeRds:
+    def __init__(self, *, protected=True, snapshot=False, gone=False):
+        self.protected, self.snapshot, self.gone, self.modified = protected, snapshot, gone, []
+
+    def describe_db_clusters(self, *, DBClusterIdentifier):
+        if self.gone:
+            raise ClientError("DBClusterNotFoundFault")
+        return {"DBClusters": [{"DeletionProtection": self.protected}]}
+
+    def modify_db_cluster(self, **kwargs):
+        self.modified.append(kwargs)
+        self.protected = False
+
+    def describe_db_cluster_snapshots(self, *, DBClusterSnapshotIdentifier):
+        if not self.snapshot:
+            raise ClientError("DBClusterSnapshotNotFoundFault")
+        return {"DBClusterSnapshots": [{}]}
+
+    def describe_db_instances(self, **_):
+        raise ClientError("DBInstanceNotFound")
+
+    def describe_db_subnet_groups(self, **_):
+        raise ClientError("DBSubnetGroupNotFoundFault")
+
+
+class FakeEc2:
+    def __init__(self, survivors=()):
+        self.survivors = set(survivors)
+
+    def _probe(self, kind, code):
+        if kind in self.survivors:
+            return {}
+        raise ClientError(code)
+
+    def describe_vpcs(self, **_):
+        return self._probe("vpc", "InvalidVpcID.NotFound")
+
+    def describe_subnets(self, **_):
+        return self._probe("subnet", "InvalidSubnetID.NotFound")
+
+    def describe_security_groups(self, **_):
+        return self._probe("security_group", "InvalidGroup.NotFound")
+
+
+def test_relational_resources_are_collected_with_their_final_snapshot():
+    resources = blueprint_resources(relational_state(), account_id=ACCOUNT, name_suffix=SUFFIX)
+    assert resources.clusters == (f"{PREFIX}-database",)
+    assert resources.vpcs == ("vpc-0123456789abcdef0",) and resources.security_groups == ("sg-0123456789abcdef0",)
+    assert resources.final_snapshots == (f"{PREFIX}-final",)
+
+
+def test_relational_state_refuses_untagged_network_or_foreign_snapshot():
+    with pytest.raises(NovaTeardownError):
+        blueprint_resources(relational_state("davdeploy-other"), account_id=ACCOUNT, name_suffix=SUFFIX)
+    untagged = state(("aws_vpc", {"id": "vpc-0123456789abcdef0", "tags_all": {}}))
+    with pytest.raises(NovaTeardownError):
+        blueprint_resources(untagged, account_id=ACCOUNT, name_suffix=SUFFIX)
+
+
+def test_prepare_unprotects_the_cluster_and_refuses_a_leftover_snapshot():
+    resources = blueprint_resources(relational_state(), account_id=ACCOUNT, name_suffix=SUFFIX)
+    rds = FakeRds()
+    prepare_blueprint_teardown(resources, dynamodb=FakeDynamo(), s3=FakeS3(versions=0),
+                               expected_bucket_owner=ACCOUNT, rds=rds, sleep=lambda _: None)
+    assert rds.modified == [{"DBClusterIdentifier": f"{PREFIX}-database", "DeletionProtection": False,
+                             "ApplyImmediately": True}]
+    with pytest.raises(NovaTeardownError):
+        prepare_blueprint_teardown(resources, dynamodb=FakeDynamo(), s3=FakeS3(versions=0),
+                                   expected_bucket_owner=ACCOUNT, rds=FakeRds(snapshot=True),
+                                   sleep=lambda _: None)
+
+
+def _gone_clients():
+    class Gone:
+        def __getattr__(self, name):
+            def call(**_):
+                raise ClientError({"get_queue_url": "AWS.SimpleQueueService.NonExistentQueue",
+                                   "get_function": "ResourceNotFoundException",
+                                   "get_role": "NoSuchEntity"}.get(name, "ResourceNotFoundException"))
+            return call
+    return Gone()
+
+
+@pytest.mark.parametrize("ec2_survivors, snapshot, status", [
+    ((), True, "DESTROYED_VERIFIED"),
+    (("vpc",), True, "TEARDOWN_INCOMPLETE"),
+    ((), False, "TEARDOWN_INCOMPLETE"),
+])
+def test_relational_verification_checks_network_and_keeps_the_snapshot(ec2_survivors, snapshot, status):
+    resources = blueprint_resources(relational_state(), account_id=ACCOUNT, name_suffix=SUFFIX)
+    result = verify_blueprint_teardown(
+        resources, dynamodb=FakeDynamo(gone=True), s3=FakeS3(gone=True), sqs=_gone_clients(),
+        lambda_client=_gone_clients(), iam=_gone_clients(), expected_bucket_owner=ACCOUNT,
+        rds=FakeRds(gone=True, snapshot=snapshot), ec2=FakeEc2(ec2_survivors),
+    )
+    assert result["status"] == status
+    if snapshot:
+        assert result["retained"] == [{"kind": "final_snapshot", "name": f"{PREFIX}-final", "code": "RETAINED"}]

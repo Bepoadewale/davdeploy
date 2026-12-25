@@ -2,7 +2,8 @@
 
 ``terraform destroy`` alone cannot remove a blueprint:
 
-- the DynamoDB table has deletion protection enabled, and
+- the DynamoDB table (key-value blueprint) or the Aurora cluster (PostgreSQL
+  blueprint) has deletion protection enabled, and
 - the uploads bucket is versioned with ``force_destroy = false``, so health
   probes and real uploads leave object versions and delete markers behind.
 
@@ -10,11 +11,16 @@
 tenant-scoped credentials and only for resources inside the tenant's trusted
 names. The saved destroy plan then runs as usual, and
 :func:`verify_blueprint_teardown` confirms every recorded resource is gone.
+
+The Aurora cluster is deleted with a final snapshot (the plan policy requires
+one); the snapshot is the customer's backup, so it is reported as retained
+rather than as a survivor.
 """
 
 from __future__ import annotations
 
 import re
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -35,6 +41,13 @@ class BlueprintResources:
     queues: tuple[str, ...]
     functions: tuple[str, ...]
     roles: tuple[str, ...]
+    clusters: tuple[str, ...] = ()
+    instances: tuple[str, ...] = ()
+    subnet_groups: tuple[str, ...] = ()
+    security_groups: tuple[str, ...] = ()
+    vpcs: tuple[str, ...] = ()
+    subnets: tuple[str, ...] = ()
+    final_snapshots: tuple[str, ...] = ()
 
 
 def blueprint_resources(
@@ -45,22 +58,45 @@ def blueprint_resources(
         raise NovaTeardownError("teardown scope is invalid")
     prefix = f"davdeploy-{name_suffix}-"
     bucket_name = f"davdeploy-{account_id}-{name_suffix}"
-    found: dict[str, list[str]] = {"tables": [], "buckets": [], "queues": [], "functions": [], "roles": []}
+    found: dict[str, list[str]] = {key: [] for key in BlueprintResources.__dataclass_fields__}
     fields = {
         "aws_dynamodb_table": ("tables", "name"),
         "aws_s3_bucket": ("buckets", "bucket"),
         "aws_sqs_queue": ("queues", "name"),
         "aws_lambda_function": ("functions", "function_name"),
         "aws_iam_role": ("roles", "name"),
+        "aws_rds_cluster": ("clusters", "cluster_identifier"),
+        "aws_rds_cluster_instance": ("instances", "identifier"),
+        "aws_db_subnet_group": ("subnet_groups", "name"),
     }
+    # EC2 resources are recorded by ID; they must carry DavDeploy's management tag.
+    by_id = {"aws_security_group": "security_groups", "aws_vpc": "vpcs", "aws_subnet": "subnets"}
     module = (state.get("values") or {}).get("root_module") or {}
     for resource in module.get("resources") or ():
         if not isinstance(resource, dict) or resource.get("mode") != "managed":
             continue
+        values = resource.get("values") or {}
+        if resource.get("type") in by_id:
+            identifier = values.get("id")
+            tags = values.get("tags_all") or values.get("tags") or {}
+            if not isinstance(identifier, str) or not re.fullmatch(r"(?:vpc|subnet|sg)-[a-f0-9]{8,17}", identifier) or (
+                not isinstance(tags, dict) or tags.get("DavDeployManagedBy") != "davdeploy"
+            ):
+                raise NovaTeardownError("applied state holds a resource outside the tenant scope")
+            if resource["type"] == "aws_security_group" and not str(values.get("name", "")).startswith(prefix):
+                raise NovaTeardownError("applied state holds a resource outside the tenant scope")
+            found[by_id[resource["type"]]].append(identifier)
+            continue
         kind = fields.get(str(resource.get("type")))
         if kind is None:
             continue
-        name = (resource.get("values") or {}).get(kind[1])
+        if resource.get("type") == "aws_rds_cluster":
+            snapshot = values.get("final_snapshot_identifier")
+            if values.get("skip_final_snapshot") is False:
+                if not isinstance(snapshot, str) or not snapshot.startswith(prefix):
+                    raise NovaTeardownError("applied state holds a resource outside the tenant scope")
+                found["final_snapshots"].append(snapshot)
+        name = values.get(kind[1])
         expected = name == bucket_name if kind[0] == "buckets" else (
             isinstance(name, str) and name.startswith(prefix)
         )
@@ -71,9 +107,23 @@ def blueprint_resources(
 
 
 def prepare_blueprint_teardown(
-    resources: BlueprintResources, *, dynamodb: Any, s3: Any, expected_bucket_owner: str
+    resources: BlueprintResources, *, dynamodb: Any, s3: Any, expected_bucket_owner: str,
+    rds: Any = None, sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, int]:
     """Turn off deletion protection and empty versioned buckets. Safe to repeat."""
+    if resources.clusters and rds is None:
+        raise NovaTeardownError("the Aurora cluster cannot be prepared without an RDS client")
+    for snapshot in resources.final_snapshots:
+        # A snapshot left by an earlier teardown would make this one fail midway.
+        try:
+            rds.describe_db_cluster_snapshots(DBClusterSnapshotIdentifier=snapshot)
+        except ClientError as error:
+            if error.response.get("Error", {}).get("Code") != "DBClusterSnapshotNotFoundFault":
+                raise
+        else:
+            raise NovaTeardownError("a final snapshot from an earlier teardown already exists")
+    for cluster in resources.clusters:
+        _unprotect_cluster(rds, cluster, sleep)
     for table in resources.tables:
         try:
             described = dynamodb.describe_table(TableName=table)["Table"]
@@ -85,6 +135,22 @@ def prepare_blueprint_teardown(
     for bucket in resources.buckets:
         deleted += _empty_versioned_bucket(s3, bucket, expected_bucket_owner)
     return {"tables_unprotected": len(resources.tables), "object_versions_deleted": deleted}
+
+
+def _unprotect_cluster(rds: Any, cluster: str, sleep: Callable[[float], None]) -> None:
+    for attempt in range(30):
+        try:
+            described = rds.describe_db_clusters(DBClusterIdentifier=cluster)["DBClusters"][0]
+        except ClientError as error:
+            if error.response.get("Error", {}).get("Code") == "DBClusterNotFoundFault":
+                return
+            raise
+        if not described.get("DeletionProtection"):
+            return
+        if attempt == 0:
+            rds.modify_db_cluster(DBClusterIdentifier=cluster, DeletionProtection=False, ApplyImmediately=True)
+        sleep(10)
+    raise NovaTeardownError("Aurora cluster deletion protection could not be turned off")
 
 
 def _empty_versioned_bucket(s3: Any, bucket: str, owner: str) -> int:
@@ -119,6 +185,8 @@ def verify_blueprint_teardown(
     lambda_client: Any,
     iam: Any,
     expected_bucket_owner: str,
+    rds: Any = None,
+    ec2: Any = None,
 ) -> dict[str, Any]:
     """Confirm every recorded resource is absent; report the survivors, never raise for them."""
     checks: list[tuple[str, str, Callable[[], Any], tuple[str, ...]]] = [
@@ -131,6 +199,18 @@ def verify_blueprint_teardown(
         *[("function", name, lambda n=name: lambda_client.get_function(FunctionName=n),
            ("ResourceNotFoundException",)) for name in resources.functions],
         *[("role", name, lambda n=name: iam.get_role(RoleName=n), ("NoSuchEntity",)) for name in resources.roles],
+        *[("database_cluster", name, lambda n=name: rds.describe_db_clusters(DBClusterIdentifier=n),
+           ("DBClusterNotFoundFault",)) for name in resources.clusters],
+        *[("database_instance", name, lambda n=name: rds.describe_db_instances(DBInstanceIdentifier=n),
+           ("DBInstanceNotFound", "DBInstanceNotFoundFault")) for name in resources.instances],
+        *[("database_subnet_group", name, lambda n=name: rds.describe_db_subnet_groups(DBSubnetGroupName=n),
+           ("DBSubnetGroupNotFoundFault",)) for name in resources.subnet_groups],
+        *[("security_group", name, lambda n=name: ec2.describe_security_groups(GroupIds=[n]),
+           ("InvalidGroup.NotFound", "InvalidGroupId.NotFound")) for name in resources.security_groups],
+        *[("subnet", name, lambda n=name: ec2.describe_subnets(SubnetIds=[n]),
+           ("InvalidSubnetID.NotFound",)) for name in resources.subnets],
+        *[("vpc", name, lambda n=name: ec2.describe_vpcs(VpcIds=[n]),
+           ("InvalidVpcID.NotFound",)) for name in resources.vpcs],
     ]
     survivors: list[dict[str, str]] = []
     for kind, name, probe, absent_codes in checks:
@@ -145,8 +225,18 @@ def verify_blueprint_teardown(
             survivors.append({"kind": kind, "name": name, "code": "UNVERIFIED"})
             continue
         survivors.append({"kind": kind, "name": name, "code": "STILL_PRESENT"})
+    retained: list[dict[str, str]] = []
+    for snapshot in resources.final_snapshots:
+        try:
+            rds.describe_db_cluster_snapshots(DBClusterSnapshotIdentifier=snapshot)
+        except (ClientError, BotoCoreError):
+            # The final snapshot is the customer's last backup: its absence is a failure.
+            survivors.append({"kind": "final_snapshot", "name": snapshot, "code": "NOT_RETAINED"})
+            continue
+        retained.append({"kind": "final_snapshot", "name": snapshot, "code": "RETAINED"})
     return {
         "status": "DESTROYED_VERIFIED" if not survivors else "TEARDOWN_INCOMPLETE",
         "checked": len(checks),
         "survivors": survivors,
+        **({"retained": retained} if retained else {}),
     }

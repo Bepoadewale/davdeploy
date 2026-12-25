@@ -110,6 +110,32 @@ Resources:
             Resource: '*'
           - Effect: Allow
             Action:
+            - ec2:CreateSecurityGroup
+            - ec2:CreateSubnet
+            - ec2:CreateTags
+            - ec2:CreateVpc
+            - ec2:DeleteSecurityGroup
+            - ec2:DeleteSubnet
+            - ec2:DeleteTags
+            - ec2:DeleteVpc
+            - ec2:DescribeAccountAttributes
+            - ec2:DescribeAvailabilityZones
+            - ec2:DescribeNetworkAcls
+            - ec2:DescribeNetworkInterfaces
+            - ec2:DescribeRouteTables
+            - ec2:DescribeSecurityGroupRules
+            - ec2:DescribeSecurityGroups
+            - ec2:DescribeSubnets
+            - ec2:DescribeTags
+            - ec2:DescribeVpcAttribute
+            - ec2:DescribeVpcs
+            - ec2:ModifySubnetAttribute
+            - ec2:ModifyVpcAttribute
+            - ec2:RevokeSecurityGroupEgress
+            - ec2:RevokeSecurityGroupIngress
+            Resource: '*'
+          - Effect: Allow
+            Action:
             - execute-api:Invoke
             Resource: '*'
           - Effect: Allow
@@ -146,6 +172,28 @@ Resources:
             - logs:TagResource
             - logs:UntagLogGroup
             - logs:UntagResource
+            Resource: '*'
+          - Effect: Allow
+            Action:
+            - rds:AddTagsToResource
+            - rds:CreateDBCluster
+            - rds:CreateDBClusterSnapshot
+            - rds:CreateDBInstance
+            - rds:CreateDBSubnetGroup
+            - rds:DeleteDBCluster
+            - rds:DeleteDBInstance
+            - rds:DeleteDBSubnetGroup
+            - rds:DescribeDBClusterSnapshots
+            - rds:DescribeDBClusters
+            - rds:DescribeDBInstances
+            - rds:DescribeDBSubnetGroups
+            - rds:DisableHttpEndpoint
+            - rds:EnableHttpEndpoint
+            - rds:ListTagsForResource
+            - rds:ModifyDBCluster
+            - rds:ModifyDBInstance
+            - rds:ModifyDBSubnetGroup
+            - rds:RemoveTagsFromResource
             Resource: '*'
           - Effect: Allow
             Action:
@@ -259,6 +307,74 @@ Resources:
               ForAnyValue:StringEquals:
                 kms:ResourceAliases: alias/aws/lambda
           - Effect: Allow
+            Action: iam:CreateServiceLinkedRole
+            Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/aws-service-role/rds.amazonaws.com/AWSServiceRoleForRDS"
+            Condition:
+              StringEquals:
+                iam:AWSServiceName: rds.amazonaws.com
+          - Effect: Allow
+            Action:
+            - secretsmanager:CreateSecret
+            - secretsmanager:DeleteSecret
+            - secretsmanager:DescribeSecret
+            - secretsmanager:RotateSecret
+            - secretsmanager:TagResource
+            - secretsmanager:UntagResource
+            Resource: !Sub "arn:${AWS::Partition}:secretsmanager:*:${AWS::AccountId}:secret:rds!cluster-*"
+            Condition:
+              ForAnyValue:StringEquals:
+                aws:CalledVia: rds.amazonaws.com
+          - Effect: Allow
+            Action:
+            - kms:CreateGrant
+            - kms:Decrypt
+            - kms:DescribeKey
+            - kms:GenerateDataKey
+            Resource: '*'
+            Condition:
+              StringLike:
+                kms:ViaService:
+                - rds.*.amazonaws.com
+                - secretsmanager.*.amazonaws.com
+          - Effect: Deny
+            Action:
+            - ec2:CreateSecurityGroup
+            - ec2:CreateSubnet
+            - ec2:CreateVpc
+            Resource: '*'
+            Condition:
+              'Null':
+                aws:RequestTag/DavDeployProject: 'true'
+          - Effect: Deny
+            Action:
+            - ec2:DeleteSecurityGroup
+            - ec2:DeleteSubnet
+            - ec2:DeleteTags
+            - ec2:DeleteVpc
+            - ec2:ModifySubnetAttribute
+            - ec2:ModifyVpcAttribute
+            - ec2:RevokeSecurityGroupEgress
+            - ec2:RevokeSecurityGroupIngress
+            Resource: '*'
+            Condition:
+              'Null':
+                aws:ResourceTag/DavDeployProject: 'true'
+          - Effect: Deny
+            Action:
+            - ec2:CreateSecurityGroup
+            - ec2:CreateSubnet
+            Resource: arn:aws:ec2:*:*:vpc/*
+            Condition:
+              'Null':
+                aws:ResourceTag/DavDeployProject: 'true'
+          - Effect: Deny
+            Action: ec2:CreateTags
+            Resource: '*'
+            Condition:
+              'Null':
+                aws:ResourceTag/DavDeployProject: 'true'
+                ec2:CreateAction: 'true'
+          - Effect: Allow
             Action: sts:GetCallerIdentity
             Resource: '*'
           - Effect: Deny
@@ -280,6 +396,7 @@ Resources:
             - dynamodb:UntagResource
             - dynamodb:UpdateContinuousBackups
             - dynamodb:UpdateTable
+            - ec2:*
             - execute-api:Invoke
             - iam:CreateRole
             - iam:CreateServiceLinkedRole
@@ -299,6 +416,7 @@ Resources:
             - kms:Decrypt
             - kms:DescribeKey
             - kms:Encrypt
+            - kms:GenerateDataKey
             - lambda:AddPermission
             - lambda:CreateEventSourceMapping
             - lambda:CreateFunction
@@ -328,6 +446,7 @@ Resources:
             - logs:TagResource
             - logs:UntagLogGroup
             - logs:UntagResource
+            - rds:*
             - s3:CreateBucket
             - s3:DeleteBucket
             - s3:DeleteBucketPolicy
@@ -361,6 +480,12 @@ Resources:
             - s3:PutBucketVersioning
             - s3:PutEncryptionConfiguration
             - s3:PutLifecycleConfiguration
+            - secretsmanager:CreateSecret
+            - secretsmanager:DeleteSecret
+            - secretsmanager:DescribeSecret
+            - secretsmanager:RotateSecret
+            - secretsmanager:TagResource
+            - secretsmanager:UntagResource
             - sqs:CreateQueue
             - sqs:DeleteQueue
             - sqs:GetQueueAttributes
