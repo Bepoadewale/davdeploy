@@ -290,6 +290,14 @@ def _require_current_approved_apply_run(
     return source_run, revision
 
 
+# The longest an apply build needs either credential: the customer role's
+# MaxSessionDuration (3600) caps the session, and the runner refuses to start a
+# mutation unless both outlast its bounded apply.
+NOVA_APPLY_SESSION_SECONDS = 3600
+NOVA_HEALTH_SESSION_SECONDS = 900
+TERRAFORM_STATE_CREDENTIAL_SECONDS = 3600
+
+
 @router.post("/api/v1/terraform-state/credentials", include_in_schema=False)
 def issue_terraform_state_credentials(
     body: TerraformStateCredentialRequest,
@@ -423,7 +431,7 @@ def issue_terraform_state_credentials(
                 raise HTTPException(503, "Terraform state identity could not be reserved") from None
 
     issued, password_digest = issue_terraform_state_credential()
-    expires_at = datetime.now(UTC) + timedelta(minutes=25)
+    expires_at = datetime.now(UTC) + timedelta(seconds=TERRAFORM_STATE_CREDENTIAL_SECONDS)
     build_arn = builds[0].get("arn")
     if not isinstance(principal_arn, str) or len(principal_arn) > 160:
         raise HTTPException(403, "Authenticated CodeBuild identity cannot be recorded safely")
@@ -906,7 +914,8 @@ def issue_nova_apply_credentials(
             RoleArn=role_arn,
             RoleSessionName=role_session_name,
             ExternalId=external_id,
-            DurationSeconds=900,
+            # The apply session spans the whole bounded apply; gate 5 needs minutes.
+            DurationSeconds=NOVA_HEALTH_SESSION_SECONDS if body.purpose == "health" else NOVA_APPLY_SESSION_SECONDS,
             Policy=assumed_policy,
         )
         credentials = assumed.get("Credentials") if isinstance(assumed, dict) else None

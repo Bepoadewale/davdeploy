@@ -33,7 +33,8 @@ from davdeploy.nova_apply_contract import (
 
 MAX_INPUT_RESPONSE_BYTES = 1_000_000
 MAX_CREDENTIAL_RESPONSE_BYTES = 64 * 1024
-MAX_APPLY_CREDENTIAL_TTL = timedelta(minutes=15)
+# The broker issues an hour (the role's MaxSessionDuration); a minute of clock skew.
+MAX_APPLY_CREDENTIAL_TTL = timedelta(minutes=61)
 INPUT_PATH = "/api/v1/nova-apply/input"
 CREDENTIAL_PATH = "/api/v1/nova-apply/credentials"
 

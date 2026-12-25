@@ -107,7 +107,7 @@ def test_fixed_runner_initializes_tenant_state_and_applies_only_saved_plan(monke
         access_key_id="ASIA" + "B" * 16,
         secret_access_key="S" * 40,
         session_token="temporary-session-token-long-enough",
-        expires_at=datetime.now(UTC) + timedelta(minutes=14),
+        expires_at=datetime.now(UTC) + timedelta(minutes=50),
     )
     state = request.manifest["remote_state"]
     backend = TerraformHTTPBackend(
@@ -118,7 +118,7 @@ def test_fixed_runner_initializes_tenant_state_and_applies_only_saved_plan(monke
         unlock_address="https://api.davdeploy.tech/api/v1/terraform-state/" + state["state_id"] + "/unlock",
         username="state-username-1234567890",
         password="state-password-1234567890-abcdefghijklmnopqrstuv",
-        expires_at=datetime.now(UTC) + timedelta(minutes=20),
+        expires_at=datetime.now(UTC) + timedelta(minutes=55),
     )
     monkeypatch.setattr(worker.boto3, "Session", lambda **_kwargs: type("Session", (), {"get_credentials": lambda self: Credentials()})())
     monkeypatch.setattr(worker, "_trusted_terraform_binary", lambda: "/tmp/terraform")
@@ -200,7 +200,7 @@ def test_nonzero_saved_plan_apply_requires_reconciliation(monkeypatch, tmp_path)
         unlock_address="https://api.davdeploy.tech/api/v1/terraform-state/" + state["state_id"] + "/unlock",
         username="state-username-1234567890",
         password="state-password-1234567890-abcdefghijklmnopqrstuv",
-        expires_at=datetime.now(UTC) + timedelta(minutes=20),
+        expires_at=datetime.now(UTC) + timedelta(minutes=55),
     )
     applied_credentials = NovaApplyRoleCredentials(
         role_arn=f"arn:aws:iam::{request.target_account_id}:role/davdeployNovaApply-connection-1",
@@ -211,7 +211,7 @@ def test_nonzero_saved_plan_apply_requires_reconciliation(monkeypatch, tmp_path)
         access_key_id="ASIA" + "B" * 16,
         secret_access_key="S" * 40,
         session_token="temporary-session-token-long-enough",
-        expires_at=datetime.now(UTC) + timedelta(minutes=14),
+        expires_at=datetime.now(UTC) + timedelta(minutes=50),
     )
     monkeypatch.setattr(worker.boto3, "Session", lambda **_kwargs: type("Session", (), {"get_credentials": lambda self: Credentials()})())
     monkeypatch.setattr(worker, "_trusted_terraform_binary", lambda: "/tmp/terraform")
@@ -263,7 +263,7 @@ def test_runner_refuses_to_apply_when_credentials_cannot_cover_full_timeout(monk
         unlock_address="https://api.davdeploy.tech/api/v1/terraform-state/" + state["state_id"] + "/unlock",
         username="state-username-1234567890",
         password="state-password-1234567890-abcdefghijklmnopqrstuv",
-        expires_at=datetime.now(UTC) + timedelta(minutes=20),
+        expires_at=datetime.now(UTC) + timedelta(minutes=55),
     )
     short_lived_credentials = NovaApplyRoleCredentials(
         role_arn=f"arn:aws:iam::{request.target_account_id}:role/davdeployNovaApply-connection-1",
@@ -440,3 +440,23 @@ def test_teardown_outcome_accepts_the_relational_record_the_runner_writes():
         "survivors": [{"kind": "vpc", "name": "davdeploy-not-an-id", "code": "STILL_PRESENT"}]})
     assert not _valid_teardown_outcome("TEARDOWN_INCOMPLETE", {"status": "TEARDOWN_INCOMPLETE", "checked": 10,
         "survivors": [{"kind": "table", "name": "davdeploy-a-records", "code": "NOT_RETAINED"}]})
+
+
+def test_apply_window_bounds_agree_from_broker_to_runner():
+    """An Aurora apply runs most of an hour: every credential must outlast the bound."""
+    from datetime import timedelta as _td
+
+    from davdeploy import nova_apply_clients, nova_terraform_state_client, runner_credentials
+    from davdeploy.nova_apply_codebuild import APPLY_TIMEOUT_SECONDS
+
+    # Long enough for an Aurora writer and cluster to delete (over 12 minutes on AWS).
+    assert APPLY_TIMEOUT_SECONDS >= 30 * 60
+    # The runner refuses to start unless both credentials cover the bound plus 30 s.
+    window = _td(seconds=APPLY_TIMEOUT_SECONDS + 30)
+    assert _td(seconds=runner_credentials.NOVA_APPLY_SESSION_SECONDS) > window
+    assert _td(seconds=runner_credentials.TERRAFORM_STATE_CREDENTIAL_SECONDS) > window
+    # Each client accepts what its broker issues, and the role's MaxSessionDuration caps it.
+    assert runner_credentials.NOVA_APPLY_SESSION_SECONDS <= 3600
+    assert _td(seconds=runner_credentials.NOVA_APPLY_SESSION_SECONDS) <= nova_apply_clients.MAX_APPLY_CREDENTIAL_TTL
+    assert (_td(seconds=runner_credentials.TERRAFORM_STATE_CREDENTIAL_SECONDS)
+            <= nova_terraform_state_client.MAX_CREDENTIAL_TTL)
