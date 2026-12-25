@@ -136,3 +136,55 @@ def test_endpoint_comes_from_the_single_stage_in_the_target_region():
                   _state("https://abcde12345.execute-api.eu-west-1.amazonaws.com")):
         with pytest.raises(NovaHealthProbeError):
             blueprint_endpoint(state, region="us-east-1")
+
+
+class PausedDatabase(FakeWorkload):
+    """The hosted case: an auto-paused Aurora cluster answers 503 until it resumes."""
+
+    def __init__(self, clock, resumes_after, *, health_needs_database=True):
+        super().__init__()
+        self.clock, self.resumes_after, self.health_needs_database = clock, resumes_after, health_needs_database
+
+    def __call__(self, method, url, headers, body):
+        path = url[len(ENDPOINT):]
+        touches_database = path.startswith(("/records", "/jobs")) or (path == "/health" and self.health_needs_database)
+        if touches_database and self.clock.now < self.resumes_after:
+            self.calls.append((method, path))
+            return 503, {"error": "workload dependency is unavailable"}
+        return super().__call__(method, url, headers, body)
+
+
+def _run_with(clock, workload):
+    return run_blueprint_health(
+        ASSERTIONS, endpoint=ENDPOINT, send=workload, run_id="run-1",
+        sleep=clock.sleep, monotonic=clock.monotonic,
+    )
+
+
+def test_probes_wait_out_a_resuming_database_but_not_a_dependency_that_stays_down():
+    clock = Clock()
+    resuming = PausedDatabase(clock, resumes_after=20)
+    assert [r.code for r in _run_with(clock, resuming)] == ["PASSED"] * 4
+    # Every retried write reused the probe's idempotency key: one record, one job.
+    assert len(resuming.jobs) == 1 and not resuming.records
+    clock = Clock()
+    down = PausedDatabase(clock, resumes_after=10_000)
+    codes = [r.code for r in _run_with(clock, down)]
+    assert codes == ["HTTP_503", "WRITE_HTTP_503", "PASSED", "ENQUEUE_HTTP_503"]
+    # Each check gave up within its warm-up bound.
+    assert clock.now <= 3 * 90
+
+
+def test_a_non_repeatable_write_is_never_retried():
+    from davdeploy.nova_health_probes import _ProbeContext
+
+    clock = Clock()
+    calls = []
+
+    def send(method, url, headers, body):
+        calls.append(method)
+        return 503, {}
+
+    context = _ProbeContext(ENDPOINT, send, "key", clock.sleep, clock.monotonic)
+    assert context.call("POST", "/records", {"x": 1})[0] == 503
+    assert calls == ["POST"]
