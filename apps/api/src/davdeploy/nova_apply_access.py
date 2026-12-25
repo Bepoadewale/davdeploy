@@ -505,12 +505,13 @@ def build_nova_apply_role_policy(role_arn: str) -> dict[str, Any]:
                 # here cannot widen access past the explicit allows above (and
                 # keeps the ceiling inside IAM's inline policy size limit).
                 "Effect": "Deny",
-                # "ec*:*" is EC2 plus the container blueprint's ECS and ECR, whose
-                # ceiling is the attached managed policy (CONTAINER_POLICY_PREFIX),
-                # as are its own two reads; the inline policy is at IAM's size limit.
+                # The container blueprint's ECS and ECR ceiling is the attached
+                # managed policy (CONTAINER_POLICY_PREFIX), as are its own two
+                # reads; the inline policy is at IAM's size limit. (IAM refuses a
+                # wildcard in the service prefix, so the three are listed.)
                 "NotAction": sorted(
                     {action for action in _ROLE_ALLOWED_ACTIONS if action.split(":", 1)[0] not in {"ec2", "rds"}}
-                    | {"ec*:*", "iam:GetPolicy*", "rds:*"}
+                    | {"ec2:*", "ecr:*", "ecs:*", "iam:GetPolicy*", "rds:*"}
                 ),
                 "Resource": "*",
             },

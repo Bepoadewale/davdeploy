@@ -561,7 +561,9 @@ Resources:
             - dynamodb:UntagResource
             - dynamodb:UpdateContinuousBackups
             - dynamodb:UpdateTable
-            - ec*:*
+            - ec2:*
+            - ecr:*
+            - ecs:*
             - execute-api:Invoke
             - iam:CreateRole
             - iam:CreateServiceLinkedRole
