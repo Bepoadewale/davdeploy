@@ -415,3 +415,28 @@ def test_teardown_outcome_must_agree_with_status_and_shape():
     assert not _valid_teardown_outcome("DESTROYED_VERIFIED", partial)
     assert not _valid_teardown_outcome("TEARDOWN_INCOMPLETE", {**partial, "survivors": [{**partial["survivors"][0], "name": "x"}]})
     assert not _valid_teardown_outcome("DESTROYED_VERIFIED", {**done, "checked": 0})
+
+
+def test_teardown_outcome_accepts_the_relational_record_the_runner_writes():
+    from davdeploy.nova_apply_dispatch import _valid_teardown_outcome
+
+    snapshot = {"kind": "final_snapshot", "name": "davdeploy-c17534630b5dfcafebe9-final", "code": "RETAINED"}
+    # The exact shape of the hosted PostgreSQL teardown record.
+    done = {"status": "DESTROYED_VERIFIED", "checked": 10, "survivors": [], "retained": [snapshot]}
+    assert _valid_teardown_outcome("DESTROYED_VERIFIED", done)
+    assert not _valid_teardown_outcome("DESTROYED_VERIFIED", {**done, "retained": []})
+    assert not _valid_teardown_outcome("DESTROYED_VERIFIED", {**done, "retained": [{**snapshot, "kind": "table"}]})
+    assert not _valid_teardown_outcome("DESTROYED_VERIFIED", {**done, "extra": 1})
+    lost = {"kind": "final_snapshot", "name": snapshot["name"], "code": "NOT_RETAINED"}
+    assert _valid_teardown_outcome(
+        "TEARDOWN_INCOMPLETE", {"status": "TEARDOWN_INCOMPLETE", "checked": 10, "survivors": [lost]})
+    assert not _valid_teardown_outcome("DESTROYED_VERIFIED", {**done, "survivors": [lost]})
+    for kind, name in (("security_group", "sg-0123456789abcdef0"), ("subnet", "subnet-0123abcd"),
+                       ("vpc", "vpc-0123456789abcdef0"), ("database_cluster", "davdeploy-c1-database")):
+        partial = {"status": "TEARDOWN_INCOMPLETE", "checked": 10,
+                   "survivors": [{"kind": kind, "name": name, "code": "STILL_PRESENT"}]}
+        assert _valid_teardown_outcome("TEARDOWN_INCOMPLETE", partial)
+    assert not _valid_teardown_outcome("TEARDOWN_INCOMPLETE", {"status": "TEARDOWN_INCOMPLETE", "checked": 10,
+        "survivors": [{"kind": "vpc", "name": "davdeploy-not-an-id", "code": "STILL_PRESENT"}]})
+    assert not _valid_teardown_outcome("TEARDOWN_INCOMPLETE", {"status": "TEARDOWN_INCOMPLETE", "checked": 10,
+        "survivors": [{"kind": "table", "name": "davdeploy-a-records", "code": "NOT_RETAINED"}]})

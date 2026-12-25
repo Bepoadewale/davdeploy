@@ -498,26 +498,50 @@ def _valid_health_outcome(status: object, health: object) -> bool:
     } and (health.get("status") == "HEALTHY") == healthy
 
 
+_TEARDOWN_NAMED_KINDS = frozenset({
+    "table", "bucket", "queue", "function", "role",
+    "database_cluster", "database_instance", "database_subnet_group", "final_snapshot",
+})
+# Network resources are recorded by their AWS-assigned ID, not a tenant name.
+_TEARDOWN_ID_PREFIXES = {"security_group": "sg", "subnet": "subnet", "vpc": "vpc"}
+
+
+def _valid_teardown_item(item: object, codes: frozenset[str]) -> bool:
+    if not isinstance(item, dict) or set(item) != {"kind", "name", "code"} or item.get("code") not in codes:
+        return False
+    kind, name = item.get("kind"), str(item.get("name"))
+    if kind in _TEARDOWN_ID_PREFIXES:
+        return re.fullmatch(rf"{_TEARDOWN_ID_PREFIXES[kind]}-[0-9a-f]{{8,17}}", name) is not None
+    return kind in _TEARDOWN_NAMED_KINDS and re.fullmatch(r"davdeploy-[a-z0-9-]{1,80}", name) is not None
+
+
 def _valid_teardown_outcome(status: object, teardown: object) -> bool:
-    """The gate 6 record must be well formed and agree with the execution status."""
-    if not isinstance(teardown, dict) or set(teardown) != {"status", "checked", "survivors"}:
+    """The gate 6 record must be well formed and agree with the execution status.
+
+    ``retained`` lists the final snapshots teardown kept on purpose; a missing
+    one is a ``NOT_RETAINED`` survivor, so it never reads as destroyed.
+    """
+    if not isinstance(teardown, dict) or not (
+        {"status", "checked", "survivors"} <= set(teardown) <= {"status", "checked", "survivors", "retained"}
+    ):
         return False
     survivors = teardown.get("survivors")
+    retained = teardown.get("retained", [])
     checked = teardown.get("checked")
     if (
         not isinstance(survivors, list)
+        or not isinstance(retained, list)
+        or ("retained" in teardown and not retained)
         or not isinstance(checked, int)
         or isinstance(checked, bool)
         or not 0 < checked <= 64
-        or len(survivors) > checked
-        or any(
-            not isinstance(item, dict)
-            or set(item) != {"kind", "name", "code"}
-            or item.get("kind") not in {"table", "bucket", "queue", "function", "role"}
-            or item.get("code") not in {"STILL_PRESENT", "UNVERIFIED"}
-            or not re.fullmatch(r"davdeploy-[a-z0-9-]{1,80}", str(item.get("name")))
-            for item in survivors
-        )
+        or len(survivors) + len(retained) > 2 * checked
+        or not all(_valid_teardown_item(item, frozenset({"STILL_PRESENT", "UNVERIFIED", "NOT_RETAINED"}))
+                   for item in survivors)
+        or any(item.get("code") == "NOT_RETAINED" and item.get("kind") != "final_snapshot"
+               for item in survivors if isinstance(item, dict))
+        or not all(_valid_teardown_item(item, frozenset({"RETAINED"})) and item.get("kind") == "final_snapshot"
+                   for item in retained)
     ):
         return False
     expected = "DESTROYED_VERIFIED" if not survivors else "TEARDOWN_INCOMPLETE"
