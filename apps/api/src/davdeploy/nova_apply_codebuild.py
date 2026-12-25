@@ -70,7 +70,10 @@ from davdeploy.nova_terraform_state_client import (
 
 RUN_ID_ENV = "DAVDEPLOY_NOVA_APPLY_RUN_ID"
 MAX_RESULT_BYTES = 64 * 1024
-APPLY_TIMEOUT_SECONDS = 720
+# An Aurora writer and cluster take well over ten minutes to delete (and close
+# to that to create); the brokered customer and state credentials last an hour,
+# so this bound leaves room for init before it and the gate after it.
+APPLY_TIMEOUT_SECONDS = 2700
 
 
 class NovaApplyBuildError(RuntimeError):

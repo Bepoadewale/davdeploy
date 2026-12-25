@@ -1014,7 +1014,7 @@ def test_state_bootstrap_binds_exact_plan_apply_to_active_approved_build(monkeyp
                 "RoleArn": f"arn:aws:iam::{account_id}:role/davdeployNovaApply-{connection_id}",
                 "RoleSessionName": f"davdeploy-nova-apply-{apply_run_id}",
                 "ExternalId": "customer-external-id",
-                "DurationSeconds": 900,
+                "DurationSeconds": 3600,
                 "Policy": json.dumps(
                     apply_access.document, sort_keys=True, separators=(",", ":")
                 ),

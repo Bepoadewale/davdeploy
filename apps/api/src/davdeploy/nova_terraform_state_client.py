@@ -19,7 +19,8 @@ from botocore.awsrequest import AWSRequest
 from davdeploy.credential_contracts import TERRAFORM_STATE_CREDENTIAL_FIELDS
 
 MAX_BOOTSTRAP_RESPONSE_BYTES = 64 * 1024
-MAX_CREDENTIAL_TTL = timedelta(minutes=30)
+# Issued for an hour so it outlasts the bounded apply; a minute of clock skew.
+MAX_CREDENTIAL_TTL = timedelta(minutes=61)
 
 
 class _RejectRedirects(HTTPRedirectHandler):
