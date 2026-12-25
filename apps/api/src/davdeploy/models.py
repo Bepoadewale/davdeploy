@@ -1016,9 +1016,10 @@ class GeneratedPlanApplyRun(Base):
     revision_id: Mapped[str] = mapped_column(
         ForeignKey("infrastructure_plan_revisions.id"), index=True
     )
-    source_plan_run_id: Mapped[str] = mapped_column(
-        ForeignKey("generated_plan_runs.id"), index=True
-    )
+    # The plan request's runner id: the request id, or after a retry or re-plan
+    # the new attempt's runner id that names its saved plan. Not a foreign key,
+    # because a runner id is not a request id.
+    source_plan_run_id: Mapped[str] = mapped_column(String(36), index=True)
     artifact_id: Mapped[str] = mapped_column(
         ForeignKey("generated_plan_artifacts.id"), unique=True, index=True
     )

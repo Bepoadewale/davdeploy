@@ -197,3 +197,16 @@ def test_revision_view_says_which_revision_governs_the_deployment():
     )
     assert service.infrastructure_plan_revision_detail(founder(), revision.id)["governs_deployment"] is False
     assert service.infrastructure_plan_revision_detail(founder(), change.id)["governs_deployment"] is True
+
+
+def test_an_apply_run_can_record_a_retried_or_replanned_runner_id():
+    """After a retry or re-plan the saved plan is named by a runner id, not the request id.
+
+    PostgreSQL enforced a foreign key from the apply run to the plan request
+    id, so applying such a plan failed with a server error. The column is a
+    plain runner id now; readers resolve it by request id or runner id.
+    """
+    from davdeploy.models import GeneratedPlanApplyRun as ApplyRun
+
+    column = ApplyRun.__table__.c.source_plan_run_id
+    assert not column.foreign_keys
