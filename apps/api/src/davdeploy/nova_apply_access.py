@@ -8,7 +8,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-NOVA_APPLY_ACCESS_POLICY_VERSION = "nova-apply-plan-scope.v8"
+NOVA_APPLY_ACCESS_POLICY_VERSION = "nova-apply-plan-scope.v9"
 NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v8"
 APPLY_ROLE_POLICY_NAME = "davdeployNovaApplyBoundedExecution"
 APPLY_ROLE_ACCESS_TAG = "nova-apply-bounded-v1"
@@ -197,6 +197,11 @@ _LAMBDA_FUNCTION_ACTIONS = frozenset(
 # it against "*", so it is granted (and simulated) separately, bound only by
 # its lambda:FunctionArn condition.
 EVENT_SOURCE_MAPPING_CREATE = "lambda:CreateEventSourceMapping"
+# Terraform polls a mapping it deleted until it is gone. Lambda authorizes a
+# get of a mapping that no longer exists against "*" (an existing mapping is
+# authorized against its own ARN, with lambda:FunctionArn), so the get also
+# needs "*" to see ResourceNotFound instead of AccessDenied. Checked live.
+EVENT_SOURCE_MAPPING_GET = "lambda:GetEventSourceMapping"
 _LAMBDA_EVENT_SOURCE_ACTIONS = frozenset(
     {
         "lambda:DeleteEventSourceMapping",
@@ -651,7 +656,10 @@ def _blueprint_scope_policy(
                 # These act only on "*". The mapping create stays bound to this
                 # account, region and prefix by its lambda:FunctionArn condition;
                 # the other two are read-only identity and log-group listing.
-                "NotAction": [EVENT_SOURCE_MAPPING_CREATE, "logs:DescribeLogGroups", "sts:GetCallerIdentity"],
+                "NotAction": [
+                    EVENT_SOURCE_MAPPING_CREATE, EVENT_SOURCE_MAPPING_GET,
+                    "logs:DescribeLogGroups", "sts:GetCallerIdentity",
+                ],
                 "NotResource": sorted(
                     [
                         f"arn:{partition}:*:{region}:{account_id}:*",
@@ -971,7 +979,7 @@ def blueprint_simulation_targets(
             continue
         if kind is None and resource == "*" and services == {"lambda"} and isinstance(function_pattern, str):
             # The "*" entry exists only for the mapping create (see the policy builder).
-            targets.append(("*", frozenset({EVENT_SOURCE_MAPPING_CREATE}),
+            targets.append(("*", frozenset({EVENT_SOURCE_MAPPING_CREATE, EVENT_SOURCE_MAPPING_GET}),
                             {"lambda:FunctionArn": function_pattern.replace("*", _PROBE)}))
             continue
         if kind is None:
