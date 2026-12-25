@@ -25,7 +25,8 @@ def _digest(data: bytes) -> str:
 
 def _archive(*, platform=None, config=None, extra=(), tamper=False, manifests=1, layer_type=LAYER):
     layer = gzip.compress(b"layer-contents")
-    config_bytes = json.dumps(config or {"architecture": "amd64", "os": "linux"}).encode()
+    config_bytes = json.dumps(config or {"architecture": "amd64", "os": "linux",
+                                         "config": {"ExposedPorts": {"8000/tcp": {}}}}).encode()
     manifest = json.dumps({
         "schemaVersion": 2, "mediaType": OCI_MANIFEST,
         "config": {"mediaType": OCI_CONFIG, "digest": _digest(config_bytes), "size": len(config_bytes)},
@@ -128,3 +129,25 @@ def test_push_refuses_an_archive_that_is_not_the_approved_image(tmp_path: Path):
     path.write_bytes(data)
     with pytest.raises(ContainerImageArchiveError, match="approved image"):
         push_image_archive(path, ecr=FakeEcr(), repository="repo", expected_manifest_digest="sha256:" + "0" * 64)
+
+
+def test_the_image_config_names_the_port_and_health_path():
+    verified = verify_image_archive(io.BytesIO(_archive()[0]))
+    assert (verified.container_port, verified.health_path) == (8000, "/healthz")
+
+    labelled = _archive(config={"architecture": "amd64", "os": "linux", "config": {
+        "ExposedPorts": {"3000/tcp": {}}, "Labels": {"tech.davdeploy.health-path": "/status/ready"}}})
+    verified = verify_image_archive(io.BytesIO(labelled[0]))
+    assert (verified.container_port, verified.health_path) == (3000, "/status/ready")
+
+
+@pytest.mark.parametrize("runtime", [
+    {},
+    {"ExposedPorts": {"8000/tcp": {}, "9000/tcp": {}}},
+    {"ExposedPorts": {"53/udp": {}}},
+    {"ExposedPorts": {"8000/tcp": {}}, "Labels": {"tech.davdeploy.health-path": "healthz; rm -rf /"}},
+])
+def test_an_image_without_one_tcp_port_or_with_a_bad_health_path_is_refused(runtime):
+    archive = _archive(config={"architecture": "amd64", "os": "linux", "config": runtime})
+    with pytest.raises(ContainerImageArchiveError):
+        verify_image_archive(io.BytesIO(archive[0]))

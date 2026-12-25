@@ -719,6 +719,133 @@ resource "aws_codebuild_project" "customer_executor" {
   tags = merge(local.common_tags, { Purpose = "bounded-customer-terraform-execution" })
 }
 
+# Customer container images build here and nowhere else. Docker needs a
+# privileged build, so the project's role can only write its own logs: the
+# Dockerfile cannot reach any DavDeploy or customer credential. The control
+# plane hands it the source and one presigned upload URL for the run's own
+# image key, and verifies the uploaded archive itself (nova_container_image_build.py).
+locals {
+  container_image_build_project_name = "${local.name}-container-image-build"
+}
+
+resource "aws_cloudwatch_log_group" "container_image_build" {
+  name              = "/aws/codebuild/${local.container_image_build_project_name}"
+  retention_in_days = 14
+  tags              = merge(local.common_tags, { Purpose = "isolated-container-image-build" })
+}
+
+resource "aws_iam_role" "container_image_build" {
+  name = local.container_image_build_project_name
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Principal = { Service = "codebuild.amazonaws.com" }
+      Action    = "sts:AssumeRole"
+      Condition = {
+        StringEquals = { "aws:SourceAccount" = data.aws_caller_identity.current.account_id }
+        ArnEquals = {
+          "aws:SourceArn" = "arn:${data.aws_partition.current.partition}:codebuild:${var.region}:${data.aws_caller_identity.current.account_id}:project/${local.container_image_build_project_name}"
+        }
+      }
+    }]
+  })
+  tags = merge(local.common_tags, { Purpose = "isolated-container-image-build" })
+}
+
+resource "aws_iam_role_policy" "container_image_build" {
+  name = "isolated-container-image-build-logs"
+  role = aws_iam_role.container_image_build.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = ["logs:CreateLogStream", "logs:PutLogEvents"]
+      Resource = "${aws_cloudwatch_log_group.container_image_build.arn}:*"
+    }]
+  })
+}
+
+resource "aws_codebuild_project" "container_image_build" {
+  name           = local.container_image_build_project_name
+  description    = "Builds one customer Dockerfile into an OCI archive; holds no credentials."
+  service_role   = aws_iam_role.container_image_build.arn
+  build_timeout  = 30
+  queued_timeout = 30
+
+  artifacts { type = "NO_ARTIFACTS" }
+
+  environment {
+    compute_type                = "BUILD_GENERAL1_MEDIUM"
+    image                       = "aws/codebuild/standard:7.0"
+    type                        = "LINUX_CONTAINER"
+    privileged_mode             = true
+    image_pull_credentials_type = "CODEBUILD"
+  }
+
+  logs_config {
+    cloudwatch_logs { group_name = aws_cloudwatch_log_group.container_image_build.name }
+  }
+
+  source {
+    type      = "NO_SOURCE"
+    buildspec = <<-EOT
+      version: 0.2
+      env:
+        shell: bash
+      phases:
+        build:
+          commands:
+            - |
+              set -euo pipefail
+              [[ "$DAVDEPLOY_SOURCE_REPOSITORY" =~ ^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]
+              [[ "$DAVDEPLOY_SOURCE_COMMIT" =~ ^[a-f0-9]{40}$ ]]
+              [[ "$DAVDEPLOY_IMAGE_UPLOAD_URL" =~ ^https://[a-z0-9.-]+\.s3(\.[a-z0-9-]+)?\.amazonaws\.com/ ]]
+              [[ "$DAVDEPLOY_IMAGE_MAX_BYTES" =~ ^[0-9]+$ ]]
+              git init -q /tmp/source
+              git -C /tmp/source remote add origin "$DAVDEPLOY_SOURCE_REPOSITORY"
+              git -C /tmp/source fetch -q --depth 1 origin "$DAVDEPLOY_SOURCE_COMMIT"
+              git -C /tmp/source -c advice.detachedHead=false checkout -q FETCH_HEAD
+              test "$(git -C /tmp/source rev-parse HEAD)" = "$DAVDEPLOY_SOURCE_COMMIT"
+              test -f /tmp/source/Dockerfile && test ! -L /tmp/source/Dockerfile
+              docker buildx create --name davdeploy --driver docker-container --driver-opt image=public.ecr.aws/vend/moby/buildkit:buildx-stable-1 --use >/dev/null
+              docker buildx build --platform linux/amd64 --provenance=false --sbom=false --output type=oci,dest=/tmp/image.tar /tmp/source
+              test "$(stat -c %s /tmp/image.tar)" -le "$DAVDEPLOY_IMAGE_MAX_BYTES"
+              curl -fsS --retry 3 -X PUT --upload-file /tmp/image.tar "$DAVDEPLOY_IMAGE_UPLOAD_URL"
+              echo "uploaded $(sha256sum /tmp/image.tar | cut -c1-64)"
+    EOT
+  }
+
+  tags = merge(local.common_tags, { Purpose = "isolated-container-image-build" })
+}
+
+resource "aws_iam_role_policy" "api_container_image_build" {
+  name = "container-image-build"
+  role = aws_iam_role.api.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect   = "Allow"
+        Action   = ["codebuild:BatchGetBuilds", "codebuild:StartBuild"]
+        Resource = aws_codebuild_project.container_image_build.arn
+      },
+      {
+        # PutObject only signs the builder's one upload URL; the reads verify it.
+        Effect   = "Allow"
+        Action   = ["s3:GetObject", "s3:GetObjectVersion", "s3:PutObject"]
+        Resource = "arn:${data.aws_partition.current.partition}:s3:::${var.customer_execution_state_bucket}/davdeploy/customer/*/projects/*/artifacts/*/*/image.tar"
+      },
+      {
+        Effect    = "Allow"
+        Action    = ["s3:ListBucketVersions"]
+        Resource  = "arn:${data.aws_partition.current.partition}:s3:::${var.customer_execution_state_bucket}"
+        Condition = { StringLike = { "s3:prefix" = ["davdeploy/customer/*/projects/*/artifacts/*/*/image.tar"] } }
+      },
+    ]
+  })
+}
+
 resource "aws_iam_role" "nova_plan_only" {
   count = var.enable_nova_plan_only_runner ? 1 : 0
 
@@ -1577,6 +1704,7 @@ locals {
       DAVDEPLOY_NOVA_PLAN_CREDENTIAL_BROKER_ENABLED        = tostring(var.enable_nova_plan_credential_broker)
       DAVDEPLOY_RUNTIME_CONFIG_PARAMETER                   = aws_ssm_parameter.runtime_config.name
       DAVDEPLOY_CUSTOMER_EXECUTOR_PROJECT                  = aws_codebuild_project.customer_executor.name
+      DAVDEPLOY_CONTAINER_IMAGE_BUILD_PROJECT              = aws_codebuild_project.container_image_build.name
       DAVDEPLOY_CLOUD_EXECUTION_BACKEND                    = "codebuild"
       DAVDEPLOY_CLOUD_EXECUTION_COMMAND_ENABLED            = tostring(var.enable_customer_cloud_execution)
       DAVDEPLOY_ENABLE_APP_RUNNER_EXECUTION                = tostring(var.enable_customer_cloud_execution)
@@ -2081,7 +2209,7 @@ resource "aws_cloudwatch_event_rule" "customer_executor_completion" {
   event_pattern = jsonencode({
     source        = ["aws.codebuild"]
     "detail-type" = ["CodeBuild Build State Change"]
-    detail        = { "project-name" = [aws_codebuild_project.customer_executor.name] }
+    detail        = { "project-name" = [aws_codebuild_project.customer_executor.name, aws_codebuild_project.container_image_build.name] }
   })
   tags = local.common_tags
 }

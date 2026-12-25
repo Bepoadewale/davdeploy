@@ -1,0 +1,144 @@
+"""The isolated container image build: its inputs, dispatch and trusted verification."""
+
+from __future__ import annotations
+
+import io
+
+import pytest
+from davdeploy.cloud_execution import CodeBuildCloudExecutionAdapter
+from davdeploy.nova_container_image_build import (
+    ContainerImageBuildError,
+    image_artifact_key,
+    image_build_overrides,
+    start_image_build,
+    verify_built_image,
+)
+from test_container_image_archive import _archive
+
+DIGEST = "a" * 64
+KEY = image_artifact_key("conn-1", "project-1", DIGEST, "run-1")
+REPOSITORY = "https://github.com/example/service"
+COMMIT = "b" * 40
+
+
+class FakeS3:
+    def __init__(self, data: bytes, versions=("v1",), markers=()):
+        self.data, self.versions, self.markers = data, versions, markers
+        self.presigned: list[dict] = []
+
+    def generate_presigned_url(self, operation, Params, ExpiresIn):
+        self.presigned.append({"operation": operation, **Params, "expires": ExpiresIn})
+        return f"https://{Params['Bucket']}.s3.amazonaws.com/{Params['Key']}?X-Amz-Signature=abc"
+
+    def list_object_versions(self, Bucket, Prefix, MaxKeys):
+        return {
+            "Versions": [{"Key": Prefix, "VersionId": version} for version in self.versions],
+            "DeleteMarkers": [{"Key": Prefix} for _ in self.markers],
+        }
+
+    def get_object(self, Bucket, Key, VersionId):
+        return {"VersionId": VersionId, "ContentLength": len(self.data), "Body": io.BytesIO(self.data)}
+
+
+def environment(**overrides) -> dict:
+    values = {
+        "TF_STATE_BUCKET": "state-bucket",
+        "DAVDEPLOY_SERVERLESS_ARTIFACT_S3_URI": f"s3://state-bucket/{KEY}",
+        "DAVDEPLOY_CUSTOMER_CONNECTION_ID": "conn-1",
+        "DAVDEPLOY_CUSTOMER_PROJECT_ID": "project-1",
+        "DAVDEPLOY_CUSTOMER_PLAN_DIGEST": DIGEST,
+        "DAVDEPLOY_EXECUTION_RUN_ID": "run-1",
+        "DAVDEPLOY_CUSTOMER_SOURCE_REPOSITORY": REPOSITORY,
+        "DAVDEPLOY_CUSTOMER_SOURCE_COMMIT": COMMIT,
+        "DAVDEPLOY_EXECUTION_OPERATION": "build-artifact",
+        "DAVDEPLOY_ARTIFACT_KIND": "container-image",
+    }
+    values.update(overrides)
+    return values
+
+
+def test_the_builder_gets_only_its_source_and_one_upload_url_for_its_own_key():
+    s3 = FakeS3(b"")
+    overrides = image_build_overrides(s3, bucket="state-bucket", key=KEY, repository=REPOSITORY, commit=COMMIT)
+
+    names = {item["name"] for item in overrides}
+    assert names == {"DAVDEPLOY_SOURCE_REPOSITORY", "DAVDEPLOY_SOURCE_COMMIT", "DAVDEPLOY_IMAGE_UPLOAD_URL",
+                     "DAVDEPLOY_IMAGE_MAX_BYTES"}
+    assert s3.presigned == [{"operation": "put_object", "Bucket": "state-bucket", "Key": KEY, "expires": 7200}]
+    assert KEY.endswith(f"/artifacts/{DIGEST}/run-1/image.tar")
+
+
+@pytest.mark.parametrize("repository,commit", [
+    ("https://gitlab.com/example/service", COMMIT),
+    (REPOSITORY, "main"),
+    (REPOSITORY + "/../other", COMMIT),
+])
+def test_the_builder_refuses_any_other_source(repository, commit):
+    with pytest.raises(ContainerImageBuildError):
+        image_build_overrides(FakeS3(b""), bucket="b", key=KEY, repository=repository, commit=commit)
+
+
+def test_a_build_outside_its_run_scope_does_not_start(monkeypatch):
+    monkeypatch.setenv("DAVDEPLOY_CONTAINER_IMAGE_BUILD_PROJECT", "davdeploy-container-image-build")
+    other = image_artifact_key("conn-1", "project-1", DIGEST, "run-2")
+    with pytest.raises(ContainerImageBuildError, match="outside its run scope"):
+        start_image_build(object(), FakeS3(b""), environment(DAVDEPLOY_SERVERLESS_ARTIFACT_S3_URI=f"s3://state-bucket/{other}"))
+
+
+def test_the_executor_sends_a_container_packaging_run_to_the_image_builder(monkeypatch):
+    monkeypatch.setenv("DAVDEPLOY_CONTAINER_IMAGE_BUILD_PROJECT", "davdeploy-container-image-build")
+    started: list[dict] = []
+
+    class FakeCodeBuild:
+        def start_build(self, **request):
+            started.append(request)
+            return {"build": {"id": "davdeploy-container-image-build:1", "arn": "arn:build"}}
+
+    adapter = CodeBuildCloudExecutionAdapter(project_name="davdeploy-customer-executor", client=FakeCodeBuild())
+    monkeypatch.setattr("davdeploy.cloud_execution.boto3.client", lambda name: FakeS3(b""))
+    build = adapter._start(environment(), overrides=[{"name": "DAVDEPLOY_CUSTOMER_EXECUTION_ROLE_ARN", "value": "x"}])
+
+    assert build["id"] == "davdeploy-container-image-build:1"
+    assert started[0]["projectName"] == "davdeploy-container-image-build"
+    assert "DAVDEPLOY_CUSTOMER_EXECUTION_ROLE_ARN" not in {item["name"] for item in started[0]["environmentVariablesOverride"]}
+
+    with pytest.raises(ValueError, match="only packaging"):
+        adapter._start(environment(DAVDEPLOY_EXECUTION_OPERATION="plan"), overrides=[])
+
+
+def test_the_uploaded_image_is_verified_and_its_runtime_recorded():
+    data, manifest, _layer, _config = _archive()
+    receipt = verify_built_image(FakeS3(data), bucket="state-bucket", key=KEY)
+
+    assert receipt["artifact_version_id"] == "v1"
+    assert receipt["artifact_size_bytes"] == len(data)
+    assert receipt["container_image"] == {"manifest_digest": manifest, "container_port": 8000, "health_path": "/healthz"}
+
+
+@pytest.mark.parametrize("s3", [
+    FakeS3(_archive()[0], versions=("v1", "v2")),
+    FakeS3(_archive()[0], versions=()),
+    FakeS3(_archive()[0], markers=("m",)),
+    FakeS3(_archive()[0], versions=("null",)),
+    FakeS3(_archive(tamper=True)[0]),
+    FakeS3(b""),
+])
+def test_an_ambiguous_replaced_or_malformed_upload_is_refused(s3):
+    with pytest.raises(ContainerImageBuildError):
+        verify_built_image(s3, bucket="state-bucket", key=KEY)
+
+
+def test_the_completion_writes_the_result_from_its_own_verification(monkeypatch):
+    from types import SimpleNamespace
+
+    from davdeploy.service import _execution_result
+
+    data, manifest, _layer, _config = _archive()
+    monkeypatch.setattr("davdeploy.service.boto3.client", lambda name: FakeS3(data))
+    run = SimpleNamespace(id="run-1", content_digest=DIGEST)
+    result = _execution_result(run, {"execution_environment": environment()}, "s3://state-bucket/ignored.json")
+
+    assert result["phase"] == "artifact-build" and result["status"] == "SUCCEEDED"
+    assert result["detail"]["artifact_s3_uri"] == f"s3://state-bucket/{KEY}"
+    assert result["detail"]["source_commit"] == COMMIT
+    assert result["detail"]["container_image"]["manifest_digest"] == manifest

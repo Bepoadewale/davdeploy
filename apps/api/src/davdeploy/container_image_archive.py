@@ -30,6 +30,10 @@ LAYER_MEDIA_TYPES = frozenset({
     "application/vnd.oci.image.layer.v1.tar+gzip",
     "application/vnd.oci.image.layer.v1.tar+zstd",
 })
+# A customer names the health path with this label; otherwise DavDeploy probes /healthz.
+HEALTH_PATH_LABEL = "tech.davdeploy.health-path"
+DEFAULT_HEALTH_PATH = "/healthz"
+_HEALTH_PATH_RE = re.compile(r"/[A-Za-z0-9._~/-]{0,127}\Z")
 _UPLOAD_PART_BYTES = 8 * 1024 * 1024
 _UPLOAD_ATTEMPTS = 4
 
@@ -46,6 +50,9 @@ class VerifiedContainerImage:
     archive_sha256: str
     archive_bytes: int
     image_bytes: int
+    # What the service runs on, read from the image config.
+    container_port: int
+    health_path: str
 
 
 def _fail(message: str) -> ContainerImageArchiveError:
@@ -172,6 +179,21 @@ def _image_manifest(scan: _ArchiveScan) -> tuple[str, dict[str, Any]]:
     return manifest_digest, manifest
 
 
+def _runtime_settings(config: dict[str, Any]) -> tuple[int, str]:
+    """The one TCP port the image exposes and the path its health check probes."""
+    runtime = config.get("config") if isinstance(config.get("config"), dict) else {}
+    ports = runtime.get("ExposedPorts")
+    names = list(ports) if isinstance(ports, dict) else []
+    match = re.fullmatch(r"([0-9]{1,5})/tcp", names[0]) if len(names) == 1 else None
+    if match is None or not 1 <= int(match[1]) <= 65535:
+        raise _fail("image must EXPOSE exactly one TCP port")
+    labels = runtime.get("Labels") if isinstance(runtime.get("Labels"), dict) else {}
+    path = labels.get(HEALTH_PATH_LABEL, DEFAULT_HEALTH_PATH)
+    if not isinstance(path, str) or not _HEALTH_PATH_RE.fullmatch(path):
+        raise _fail("image health-path label is invalid")
+    return int(match[1]), path
+
+
 def verify_image_archive(stream: IO[bytes], *, max_bytes: int = MAX_IMAGE_ARCHIVE_BYTES) -> VerifiedContainerImage:
     """Stream the archive once, hashing every blob, then check the one image it holds."""
     reader = _HashingReader(stream, max_bytes)
@@ -189,6 +211,7 @@ def verify_image_archive(stream: IO[bytes], *, max_bytes: int = MAX_IMAGE_ARCHIV
     config = _json(config_bytes, "config") if config_bytes is not None else {}
     if config.get("architecture") != "amd64" or config.get("os") != "linux":
         raise _fail("image must be built for linux/amd64")
+    port, health_path = _runtime_settings(config)
     return VerifiedContainerImage(
         manifest_digest=manifest_digest,
         config_digest=config_digest,
@@ -196,6 +219,8 @@ def verify_image_archive(stream: IO[bytes], *, max_bytes: int = MAX_IMAGE_ARCHIV
         archive_sha256=reader.sha256.hexdigest(),
         archive_bytes=reader.count,
         image_bytes=config_size + sum(size for _digest, size in layer_descriptors),
+        container_port=port,
+        health_path=health_path,
     )
 
 

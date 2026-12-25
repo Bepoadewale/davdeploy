@@ -187,6 +187,9 @@ from davdeploy.nova_blueprint_selection import (
     select_blueprint,
 )
 from davdeploy.nova_blueprints import BlueprintContext, blueprint_name_suffix
+from davdeploy.nova_container_blueprint import is_container_revision
+from davdeploy.nova_container_image_build import ARTIFACT_KIND as CONTAINER_IMAGE_ARTIFACT_KIND
+from davdeploy.nova_container_image_build import IMAGE_ARCHIVE_NAME, verify_built_image
 from davdeploy.nova_plan_access import (
     PLAN_ACCESS_ARGUMENT_FIELDS,
     PLAN_ROLE_ACCESS_POLICY_VERSION,
@@ -481,6 +484,34 @@ def _verified_source_artifact_manifest_for_result(
     return None
 
 
+def _execution_result(run: CloudExecutionRun, evidence: dict[str, Any], result_uri: str) -> Any:
+    """The runner's result document, or, for an image build, the control plane's own.
+
+    The image builder reports nothing that is trusted: its one uploaded object
+    is verified here and the result is written from that verification.
+    """
+    environment = evidence.get("execution_environment")
+    if isinstance(environment, dict) and environment.get("DAVDEPLOY_ARTIFACT_KIND") == CONTAINER_IMAGE_ARTIFACT_KIND:
+        uri = str(environment.get("DAVDEPLOY_SERVERLESS_ARTIFACT_S3_URI") or "")
+        if not uri.startswith("s3://"):
+            raise ValueError("image artifact URI is missing")
+        bucket, key = uri[5:].split("/", 1)
+        receipt = verify_built_image(boto3.client("s3"), bucket=bucket, key=key)
+        return {
+            "schema_version": "davdeploy.customer_execution_result.v1",
+            "run_id": run.id,
+            "status": "SUCCEEDED",
+            "phase": "artifact-build",
+            "plan_digest": run.content_digest,
+            "connection_id": environment.get("DAVDEPLOY_CUSTOMER_CONNECTION_ID"),
+            "project_id": environment.get("DAVDEPLOY_CUSTOMER_PROJECT_ID"),
+            "detail": {**receipt, "source_commit": environment.get("DAVDEPLOY_CUSTOMER_SOURCE_COMMIT")},
+        }
+    bucket, key = result_uri[5:].split("/", 1)
+    payload = boto3.client("s3").get_object(Bucket=bucket, Key=key)["Body"].read()
+    return json.loads(payload.decode("utf-8"))
+
+
 def _check_serverless_certification_connection(connection: CloudConnection, operation: str) -> None:
     """Infrastructure phases need the customer execution role; packaging does not.
 
@@ -505,6 +536,8 @@ def _check_serverless_certification_modules(content: dict[str, Any], operation: 
     """
     module_payload = (content.get("architecture") or {}).get("modules") or []
     module_ids = [module.get("identifier") for module in module_payload if isinstance(module, dict)]
+    if operation == "build-artifact" and is_container_revision(content):
+        return  # a container image is built from the repository's Dockerfile
     if operation == "build-artifact":
         if "aws-serverless-api" not in module_ids:
             raise ValueError("a source-artifact build requires a Lambda API module")
@@ -9636,7 +9669,10 @@ class ProductService:
         ):
             raise ValueError("stale serverless certification request: approved digest changed")
         content = revision.content
-        if (content.get("summary") or {}).get("selected_profile") != "aws-lambda-api":
+        container = is_container_revision(content)
+        if (content.get("summary") or {}).get("selected_profile") != "aws-lambda-api" and not (
+            container and operation == "build-artifact"
+        ):
             raise ValueError("serverless certification requires an approved Lambda API plan")
         _check_serverless_certification_modules(content, operation)
         connection_id = str((content.get("target") or {}).get("connection_id") or "")
@@ -9895,7 +9931,9 @@ class ProductService:
         self.db.add(run)
         self.db.flush()
         if operation == "build-artifact":
-            artifact_uri = f"{prefix}artifacts/{content_digest}/{run.id}/lambda.zip"
+            artifact_uri = f"{prefix}artifacts/{content_digest}/{run.id}/" + (
+                IMAGE_ARCHIVE_NAME if container else "lambda.zip"
+            )
         if operation in {"plan", "destroy-plan"}:
             saved_plan_uri = f"{digest_prefix}{plan_kind}/{run.id}.tfplan"
         environment = {
@@ -9921,6 +9959,9 @@ class ProductService:
             "DAVDEPLOY_CUSTOMER_SOURCE_REPOSITORY": repository_url,
             "DAVDEPLOY_CUSTOMER_SOURCE_COMMIT": source_commit.lower(),
         }
+        if container:
+            # The isolated image builder runs this, not the customer executor.
+            environment["DAVDEPLOY_ARTIFACT_KIND"] = CONTAINER_IMAGE_ARTIFACT_KIND
         run.evidence = {
             "result_s3_uri": environment["DAVDEPLOY_EXECUTION_RESULT_S3_URI"],
             "execution_environment": environment,
@@ -11685,9 +11726,7 @@ class ProductService:
             try:
                 if not result_uri.startswith("s3://"):
                     raise ValueError("runner result artifact URI is missing")
-                bucket, key = result_uri[5:].split("/", 1)
-                payload = boto3.client("s3").get_object(Bucket=bucket, Key=key)["Body"].read()
-                artifact = json.loads(payload.decode("utf-8"))
+                artifact = _execution_result(run, evidence, result_uri)
                 if (
                     not isinstance(artifact, dict)
                     or artifact.get("run_id") != run.id
