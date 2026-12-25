@@ -897,6 +897,8 @@ def issue_nova_apply_credentials(
         raise HTTPException(403, "Approved-plan apply permission scope is unavailable")
 
     approved_policy_sha256 = policy_sha256
+    # The apply session spans the whole bounded apply; gate 5 needs minutes.
+    session_seconds = NOVA_HEALTH_SESSION_SECONDS if body.purpose == "health" else NOVA_APPLY_SESSION_SECONDS
     role_session_name, assumed_policy, policy_version, policy_sha256 = _credential_session(
         body, apply_run.runner_run_id, session_policy, encoded_session_policy, artifact.target_account_id,
         policy_version, policy_sha256,
@@ -914,8 +916,7 @@ def issue_nova_apply_credentials(
             RoleArn=role_arn,
             RoleSessionName=role_session_name,
             ExternalId=external_id,
-            # The apply session spans the whole bounded apply; gate 5 needs minutes.
-            DurationSeconds=NOVA_HEALTH_SESSION_SECONDS if body.purpose == "health" else NOVA_APPLY_SESSION_SECONDS,
+            DurationSeconds=session_seconds,
             Policy=assumed_policy,
         )
         credentials = assumed.get("Credentials") if isinstance(assumed, dict) else None
@@ -948,7 +949,8 @@ def issue_nova_apply_credentials(
         or not isinstance(expiration, datetime)
         or expiration.tzinfo is None
         or expiration <= now
-        or expiration > now + timedelta(minutes=15, seconds=30)
+        # Never longer than the broker asked for (30 s of clock skew).
+        or expiration > now + timedelta(seconds=session_seconds + 30)
     ):
         raise HTTPException(403, "Customer execution role identity did not match the approved target")
     try:
