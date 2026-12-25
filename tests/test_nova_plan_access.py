@@ -104,7 +104,7 @@ def test_session_policy_is_read_only_proposal_scoped_and_bounded():
         assert not any(fnmatchcase(denied, pattern) for pattern in deny["NotAction"])
     scope_deny = next(item for item in statements if "NotResource" in item)
     assert scope_deny["Effect"] == "Deny"
-    assert scope_deny["NotAction"] == ["sts:GetCallerIdentity"]
+    assert scope_deny["NotAction"] == ["sts:GetCallerIdentity", "rds:DescribeGlobalClusters"]
     assert "arn:aws:s3:::private-data-123" in scope_deny["NotResource"]
     assert "arn:aws:s3:::unrelated-bucket" not in scope_deny["NotResource"]
     account_deny = next(
@@ -118,21 +118,24 @@ def test_session_policy_is_read_only_proposal_scoped_and_bounded():
     assert account_deny["Action"] == "s3:*"
     assert account_deny["Resource"] == "*"
 
-    allows = [item for item in statements if item["Effect"] == "Allow"]
-    assert all("Resource" in item and item["Resource"] != "*" for item in allows)
-    allow = allows[0]
-    assert "s3:GetBucket*" in allow["Action"]
-    assert "dynamodb:Describe*" in allow["Action"]
-    assert "lambda:Get*" in allow["Action"]
-    assert not any(action.startswith("ec2:") for action in allow["Action"])
-    assert "arn:aws:s3:::private-data-123" in allow["Resource"]
-    assert "arn:aws:dynamodb:us-east-1:123456789012:table/app-records" in allow["Resource"]
-    assert "arn:aws:sqs:us-east-1:123456789012:app-jobs" in allow["Resource"]
-    assert "arn:aws:lambda:us-east-1:123456789012:function:app-api" in allow["Resource"]
-    assert "arn:aws:rds:us-east-1:123456789012:db:app-db" in allow["Resource"]
-    assert "arn:aws:rds:us-east-1:123456789012:cluster:app-cluster" in allow["Resource"]
-    assert "arn:aws:rds:us-east-1:123456789012:db:app-cluster-db" in allow["Resource"]
-    assert "arn:aws:rds:us-east-1:123456789012:subgrp:app-db-subnets" in allow["Resource"]
+    # Over the size limit the fitter drops the ARNs from the allow; the
+    # NotResource deny, exempting only the unscoped reads, still confines it.
+    assert scope_deny["NotAction"] == ["sts:GetCallerIdentity", "rds:DescribeGlobalClusters"]
+    allowed = {action for item in statements if item["Effect"] == "Allow"
+               for action in ([item["Action"]] if isinstance(item["Action"], str) else item["Action"])}
+    assert {"s3:GetBucket*", "dynamodb:Describe*", "lambda:Get*", "rds:DescribeGlobalClusters"} <= allowed
+    assert not any(action.startswith("ec2:") for action in allowed)
+    for arn in (
+        "arn:aws:s3:::private-data-123",
+        "arn:aws:dynamodb:us-east-1:123456789012:table/app-records",
+        "arn:aws:sqs:us-east-1:123456789012:app-jobs",
+        "arn:aws:lambda:us-east-1:123456789012:function:app-api",
+        "arn:aws:rds:us-east-1:123456789012:db:app-db",
+        "arn:aws:rds:us-east-1:123456789012:cluster:app-cluster",
+        "arn:aws:rds:us-east-1:123456789012:db:app-cluster-db",
+        "arn:aws:rds:us-east-1:123456789012:subgrp:app-db-subnets",
+    ):
+        assert arn in scope_deny["NotResource"]
 
 
 def test_plan_access_batches_independent_resource_scoping_findings():

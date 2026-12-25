@@ -14,7 +14,7 @@ from davdeploy.nova_plan_access import (
     plan_role_decrypt_statements,
 )
 
-NOVA_PLAN_ROLE_PROFILE_VERSION = "nova-plan-role-profile.v2"
+NOVA_PLAN_ROLE_PROFILE_VERSION = "nova-plan-role-profile.v3"
 PLAN_ROLE_POLICY_NAME = "davdeployNovaPlanReadOnlyProfile"
 PLAN_ROLE_ACCESS_TAG = "nova-plan-only-read-v1"
 
