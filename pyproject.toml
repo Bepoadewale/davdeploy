@@ -49,7 +49,7 @@ where = ["apps/api/src"]
 include = ["davdeploy*"]
 
 [tool.setuptools.package-data]
-davdeploy = ["terraform-provider.lock.hcl"]
+davdeploy = ["terraform-provider.lock.hcl", "terraform-provider-v6.lock.hcl"]
 
 [tool.pytest.ini_options]
 pythonpath = ["apps/api/src"]

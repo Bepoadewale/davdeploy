@@ -26,15 +26,15 @@ from davdeploy.nova_apply_workspace import (
     _verify_source_artifact_workspace,
     prepare_nova_apply_workspace,
 )
+from davdeploy.terraform_provider_pins import AWS_PROVIDER_V5
 from test_nova_apply_contract import _request_document
 
 ACCOUNT_ID = "654654474502"
 BUCKET = "davdeploy-plans-654654474502"
 KMS_KEY = f"arn:aws:kms:us-east-1:{ACCOUNT_ID}:key/11111111-2222-3333-4444-555555555555"
 PLAN_BYTES = b"exact terraform saved plan"
-LOCKFILE_BYTES = (
-    f'test lockfile with aws provider version "{PINNED_AWS_PROVIDER_VERSION}"\n'.encode()
-)
+# Apply trusts only a checked-in pin's exact lockfile.
+LOCKFILE_BYTES = AWS_PROVIDER_V5.lockfile_path.read_bytes()
 
 
 class S3ArtifactFixture:

@@ -20,12 +20,12 @@ from botocore.exceptions import BotoCoreError, ClientError
 
 from davdeploy.generated_plan_artifacts import GeneratedPlanArtifactError
 from davdeploy.generated_terraform_plan import (
-    PINNED_AWS_PROVIDER_VERSION,
     PINNED_TERRAFORM_VERSION,
     TerraformPlanExecutionError,
     extract_execution_workspace_bundle,
 )
 from davdeploy.nova_apply_contract import NovaApplyRequest
+from davdeploy.terraform_provider_pins import trusted_aws_provider_pin
 
 
 class NovaApplyWorkspaceError(RuntimeError):
@@ -49,9 +49,13 @@ def prepare_nova_apply_workspace(
     expected_kms_key_arn: str,
     workspace_root: str | Path,
     expected_terraform_version: str = PINNED_TERRAFORM_VERSION,
-    expected_aws_provider_version: str = PINNED_AWS_PROVIDER_VERSION,
+    expected_aws_provider_version: str | None = None,
 ) -> PreparedNovaApplyWorkspace:
-    """Download and verify exact artifact versions into a private directory."""
+    """Download and verify exact artifact versions into a private directory.
+
+    With no expected provider version, the approved toolchain may name any
+    trusted pin, and its lockfile must be exactly that pin's checked-in file.
+    """
     if not isinstance(request, NovaApplyRequest):
         raise NovaApplyWorkspaceError("Nova apply request was not validated")
     if request.staged_saved_plan is None or request.staged_execution_workspace is None:
@@ -129,9 +133,16 @@ def prepare_nova_apply_workspace(
             raise NovaApplyWorkspaceError("approved toolchain binding is unavailable")
         provider_lockfile = terraform_root / ".terraform.lock.hcl"
         lockfile_sha256 = _sha256_file(provider_lockfile)
+        provider_version = toolchain.get("aws_provider_version")
+        if expected_aws_provider_version is None:
+            try:
+                trusted_aws_provider_pin(provider_version, lockfile_sha256)
+            except ValueError:
+                raise NovaApplyWorkspaceError("restored Terraform provider is not a trusted pin") from None
+            expected_aws_provider_version = str(provider_version)
         if (
             toolchain.get("terraform_version") != expected_terraform_version
-            or toolchain.get("aws_provider_version") != expected_aws_provider_version
+            or provider_version != expected_aws_provider_version
             or toolchain.get("provider_lockfile_sha256") != lockfile_sha256
         ):
             raise NovaApplyWorkspaceError("restored Terraform toolchain does not match approval")

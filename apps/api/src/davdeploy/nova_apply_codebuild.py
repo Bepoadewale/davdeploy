@@ -23,7 +23,6 @@ from botocore.credentials import Credentials
 from botocore.exceptions import BotoCoreError, ClientError
 
 from davdeploy.generated_terraform_plan import (
-    PINNED_AWS_PROVIDER_VERSION,
     PINNED_TERRAFORM_VERSION,
 )
 from davdeploy.nova_apply_access import (
@@ -186,7 +185,6 @@ def run_nova_apply_build(
             expected_kms_key_arn=kms_key,
             workspace_root=workspace_path,
             expected_terraform_version=PINNED_TERRAFORM_VERSION,
-            expected_aws_provider_version=PINNED_AWS_PROVIDER_VERSION,
         )
     except (NovaApplyWorkspaceError, OSError, TypeError, ValueError):
         raise NovaApplyBuildError("exact approved plan workspace could not be restored") from None

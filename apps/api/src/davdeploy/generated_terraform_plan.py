@@ -59,10 +59,12 @@ from davdeploy.nova_apply_access import (
 )
 from davdeploy.nova_blueprints import blueprint_name_suffix
 from davdeploy.nova_terraform_state_client import TerraformHTTPBackend
+from davdeploy.terraform_provider_pins import AWS_PROVIDER_V5, aws_provider_pin_for
 from davdeploy.terraform_state import TerraformStateError, terraform_state_scope_digest
 
 PINNED_TERRAFORM_VERSION = "1.14.7"
-PINNED_AWS_PROVIDER_VERSION = "5.100.0"
+# The default pin; a proposal may need a newer one (see terraform_provider_pins).
+PINNED_AWS_PROVIDER_VERSION = AWS_PROVIDER_V5.version
 MAX_EXECUTION_WORKSPACE_BYTES = 512 * 1024 * 1024
 MAX_EXECUTION_WORKSPACE_ENTRIES = 10_000
 _BUNDLE_EXCLUDED_PROVIDER_DIRECTORY = ".terraform/providers"
@@ -259,9 +261,13 @@ class GeneratedTerraformPlanRunner:
                     "remote-state scope does not match trusted tenant identity"
                 )
 
-        lockfile_bytes = self._read_lockfile()
+        pin = aws_provider_pin_for(resource.resource_type for resource in proposal.resources)
+        # The runner's own lockfile serves the default pin; a newer pin always
+        # uses its checked-in lockfile.
+        lockfile_bytes = self._read_lockfile() if pin is AWS_PROVIDER_V5 else self._read_lockfile(pin.lockfile_path)
+        expected_provider = self.expected_aws_provider_version if pin is AWS_PROVIDER_V5 else pin.version
         lockfile_version = self._provider_version(lockfile_bytes.decode("utf-8"))
-        if lockfile_version != self.expected_aws_provider_version:
+        if lockfile_version != expected_provider:
             raise TerraformPlanExecutionError("AWS provider lockfile version does not match pin")
         lockfile_digest = hashlib.sha256(lockfile_bytes).hexdigest()
         proposal_bytes = json.dumps(
@@ -280,7 +286,8 @@ class GeneratedTerraformPlanRunner:
             raise TerraformPlanExecutionError("saved plan path already exists")
 
         config = self._trusted_configuration(
-            proposal, region, expected_account_id, self.expected_terraform_version
+            proposal, region, expected_account_id, self.expected_terraform_version,
+            provider_constraint=pin.constraint,
         )
         if remote_state is not None:
             config["terraform"]["backend"] = {"http": remote_state.backend_configuration()}
@@ -496,12 +503,14 @@ class GeneratedTerraformPlanRunner:
         region: str,
         expected_account_id: str,
         terraform_version: str,
+        *,
+        provider_constraint: str = AWS_PROVIDER_V5.constraint,
     ) -> dict[str, Any]:
         generated = {
             "terraform": {
                 "required_version": f"= {terraform_version}",
                 "required_providers": {
-                    "aws": {"source": "hashicorp/aws", "version": "~> 5.0"}
+                    "aws": {"source": "hashicorp/aws", "version": provider_constraint}
                 },
             },
             "provider": {"aws": {"region": region}},
@@ -524,8 +533,8 @@ class GeneratedTerraformPlanRunner:
         }
         return generated
 
-    def _read_lockfile(self) -> bytes:
-        path = self.provider_lockfile
+    def _read_lockfile(self, path: Path | None = None) -> bytes:
+        path = path or self.provider_lockfile
         if path.is_symlink() or not path.is_file():
             raise TerraformPlanExecutionError("trusted Terraform provider lockfile is unavailable")
         return path.read_bytes()

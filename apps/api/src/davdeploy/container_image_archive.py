@@ -1,0 +1,285 @@
+"""Verify and push one single-platform OCI image archive.
+
+The archive comes from an untrusted customer build. Every entry, size and
+digest is checked before its manifest digest is trusted, and the push uploads
+the verified manifest bytes unchanged, so the customer's registry records the
+exact digest the approved plan names.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import tarfile
+from collections.abc import Iterator
+from dataclasses import dataclass
+from pathlib import Path
+from typing import IO, Any
+
+MAX_IMAGE_ARCHIVE_BYTES = 400 * 1024 * 1024
+MAX_IMAGE_LAYERS = 64
+_MAX_METADATA_BYTES = 256 * 1024
+_BLOB_RE = re.compile(r"blobs/sha256/([a-f0-9]{64})\Z")
+DIGEST_RE = re.compile(r"sha256:[a-f0-9]{64}\Z")
+OCI_INDEX = "application/vnd.oci.image.index.v1+json"
+OCI_MANIFEST = "application/vnd.oci.image.manifest.v1+json"
+OCI_CONFIG = "application/vnd.oci.image.config.v1+json"
+LAYER_MEDIA_TYPES = frozenset({
+    "application/vnd.oci.image.layer.v1.tar",
+    "application/vnd.oci.image.layer.v1.tar+gzip",
+    "application/vnd.oci.image.layer.v1.tar+zstd",
+})
+_UPLOAD_PART_BYTES = 8 * 1024 * 1024
+_UPLOAD_ATTEMPTS = 4
+
+
+class ContainerImageArchiveError(ValueError):
+    """The image archive is malformed, oversized or does not match its digests."""
+
+
+@dataclass(frozen=True)
+class VerifiedContainerImage:
+    manifest_digest: str
+    config_digest: str
+    layer_digests: tuple[str, ...]
+    archive_sha256: str
+    archive_bytes: int
+    image_bytes: int
+
+
+def _fail(message: str) -> ContainerImageArchiveError:
+    return ContainerImageArchiveError(message)
+
+
+def _json(data: bytes, what: str) -> dict[str, Any]:
+    try:
+        value = json.loads(data)
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise _fail(f"image {what} is not valid JSON") from None
+    if not isinstance(value, dict):
+        raise _fail(f"image {what} is not a JSON object")
+    return value
+
+
+def _descriptor(value: Any, media_types: frozenset[str] | set[str], what: str) -> tuple[str, int]:
+    if (not isinstance(value, dict) or value.get("mediaType") not in media_types
+            or not isinstance(value.get("digest"), str) or not DIGEST_RE.fullmatch(value["digest"])
+            or not isinstance(value.get("size"), int) or isinstance(value.get("size"), bool)
+            or value["size"] < 0):
+        raise _fail(f"image {what} descriptor is invalid")
+    return value["digest"], value["size"]
+
+
+class _HashingReader:
+    """Count and hash the raw archive bytes while tarfile streams through them."""
+
+    def __init__(self, stream: IO[bytes], limit: int) -> None:
+        self._stream, self._limit = stream, limit
+        self.sha256, self.count = hashlib.sha256(), 0
+
+    def read(self, size: int = -1) -> bytes:
+        data = self._stream.read(size)
+        self.count += len(data)
+        if self.count > self._limit:
+            raise _fail("image archive exceeds the size limit")
+        self.sha256.update(data)
+        return data
+
+
+def _members(archive: tarfile.TarFile) -> Iterator[tuple[str, tarfile.TarInfo]]:
+    seen: set[str] = set()
+    for member in archive:
+        name = member.name.removeprefix("./")
+        if member.isdir() and name.rstrip("/") in {"", "blobs", "blobs/sha256"}:
+            continue
+        if not member.isfile() or name in seen:
+            raise _fail("image archive contains an unsupported or duplicate entry")
+        if name not in {"oci-layout", "index.json"} and not _BLOB_RE.fullmatch(name):
+            raise _fail("image archive contains an unexpected entry")
+        seen.add(name)
+        yield name, member
+
+
+@dataclass
+class _ArchiveScan:
+    blobs: dict[str, int]
+    small: dict[str, bytes]
+    layout: bytes | None = None
+    index: bytes | None = None
+
+
+def _hash_blob(handle: IO[bytes], name: str) -> tuple[str, bytes | None]:
+    digest, kept = hashlib.sha256(), bytearray()
+    while chunk := handle.read(1024 * 1024):
+        digest.update(chunk)
+        if len(kept) <= _MAX_METADATA_BYTES:
+            kept.extend(chunk)
+    match = _BLOB_RE.fullmatch(name)
+    if match is None or digest.hexdigest() != match[1]:
+        raise _fail("image archive blob does not match its digest")
+    return f"sha256:{match[1]}", bytes(kept) if len(kept) <= _MAX_METADATA_BYTES else None
+
+
+def _scan_archive(reader: _HashingReader) -> _ArchiveScan:
+    scan = _ArchiveScan(blobs={}, small={})
+    try:
+        with tarfile.open(fileobj=reader, mode="r|") as archive:  # type: ignore[arg-type]
+            for name, member in _members(archive):
+                handle = archive.extractfile(member)
+                if handle is None:
+                    raise _fail("image archive entry is unreadable")
+                if name in {"oci-layout", "index.json"}:
+                    data = handle.read(_MAX_METADATA_BYTES + 1)
+                    if len(data) > _MAX_METADATA_BYTES:
+                        raise _fail("image archive metadata is too large")
+                    if name == "oci-layout":
+                        scan.layout = data
+                    else:
+                        scan.index = data
+                    continue
+                digest, kept = _hash_blob(handle, name)
+                scan.blobs[digest] = member.size
+                if kept is not None:
+                    scan.small[digest] = kept
+            # Drain the end-of-archive padding into the archive hash.
+            while reader.read(1024 * 1024):
+                pass
+    except tarfile.TarError:
+        raise _fail("image archive is not a valid tar archive") from None
+    return scan
+
+
+def _image_manifest(scan: _ArchiveScan) -> tuple[str, dict[str, Any]]:
+    if scan.layout is None or scan.index is None:
+        raise _fail("image archive is missing its OCI layout or index")
+    if _json(scan.layout, "layout").get("imageLayoutVersion") != "1.0.0":
+        raise _fail("image archive layout version is unsupported")
+    index_document = _json(scan.index, "index")
+    manifests = index_document.get("manifests")
+    if index_document.get("schemaVersion") != 2 or not isinstance(manifests, list) or len(manifests) != 1:
+        raise _fail("image archive must hold exactly one image manifest")
+    manifest_digest, manifest_size = _descriptor(manifests[0], {OCI_MANIFEST}, "manifest")
+    platform = manifests[0].get("platform")
+    if platform is not None and platform != {"architecture": "amd64", "os": "linux"}:
+        raise _fail("image must be built for linux/amd64")
+    manifest_bytes = scan.small.get(manifest_digest)
+    if manifest_bytes is None or len(manifest_bytes) != manifest_size:
+        raise _fail("image manifest is missing or has the wrong size")
+    manifest = _json(manifest_bytes, "manifest")
+    if manifest.get("schemaVersion") != 2 or manifest.get("mediaType") != OCI_MANIFEST:
+        raise _fail("image manifest is not an OCI image manifest")
+    return manifest_digest, manifest
+
+
+def verify_image_archive(stream: IO[bytes], *, max_bytes: int = MAX_IMAGE_ARCHIVE_BYTES) -> VerifiedContainerImage:
+    """Stream the archive once, hashing every blob, then check the one image it holds."""
+    reader = _HashingReader(stream, max_bytes)
+    scan = _scan_archive(reader)
+    manifest_digest, manifest = _image_manifest(scan)
+    config_digest, config_size = _descriptor(manifest.get("config"), {OCI_CONFIG}, "config")
+    layers = manifest.get("layers")
+    if not isinstance(layers, list) or not 0 < len(layers) <= MAX_IMAGE_LAYERS:
+        raise _fail("image layer count is unsupported")
+    layer_descriptors = [_descriptor(layer, LAYER_MEDIA_TYPES, "layer") for layer in layers]
+    for digest, size in ((config_digest, config_size), *layer_descriptors):
+        if scan.blobs.get(digest) != size:
+            raise _fail("image archive is missing a blob or a blob has the wrong size")
+    config_bytes = scan.small.get(config_digest)
+    config = _json(config_bytes, "config") if config_bytes is not None else {}
+    if config.get("architecture") != "amd64" or config.get("os") != "linux":
+        raise _fail("image must be built for linux/amd64")
+    return VerifiedContainerImage(
+        manifest_digest=manifest_digest,
+        config_digest=config_digest,
+        layer_digests=tuple(digest for digest, _size in layer_descriptors),
+        archive_sha256=reader.sha256.hexdigest(),
+        archive_bytes=reader.count,
+        image_bytes=config_size + sum(size for _digest, size in layer_descriptors),
+    )
+
+
+def _blob(archive: tarfile.TarFile, digest: str) -> bytes:
+    try:
+        handle = archive.extractfile(f"blobs/sha256/{digest.removeprefix('sha256:')}")
+    except KeyError:
+        handle = None
+    data = handle.read() if handle is not None else b""
+    if f"sha256:{hashlib.sha256(data).hexdigest()}" != digest:
+        raise _fail("image archive blob does not match its digest")
+    return data
+
+
+def _upload_part(ecr: Any, repository: str, upload_id: str, start: int, part: bytes) -> None:
+    """Retry one part: a dropped connection must not fail the whole apply."""
+    for attempt in range(_UPLOAD_ATTEMPTS):
+        try:
+            ecr.upload_layer_part(repositoryName=repository, uploadId=upload_id, partFirstByte=start,
+                                  partLastByte=start + len(part) - 1, layerPartBlob=part)
+            return
+        except Exception as error:
+            if attempt == _UPLOAD_ATTEMPTS - 1 or not _retryable(error):
+                raise
+
+
+def _retryable(error: Exception) -> bool:
+    from botocore.exceptions import ClientError, HTTPClientError
+    from botocore.exceptions import ConnectionError as BotoConnectionError
+
+    if isinstance(error, (BotoConnectionError, HTTPClientError)):
+        return True
+    return isinstance(error, ClientError) and error.response.get("Error", {}).get("Code") in {
+        "ThrottlingException", "ServiceUnavailableException", "InternalServerError",
+    }
+
+
+def push_image_archive(path: Path, *, ecr: Any, repository: str, expected_manifest_digest: str) -> str:
+    """Upload the verified image to one ECR repository through the layer APIs."""
+    with path.open("rb") as stream:
+        verified = verify_image_archive(stream)
+    if verified.manifest_digest != expected_manifest_digest:
+        raise _fail("image archive is not the approved image")
+    with tarfile.open(path) as archive:
+        manifest_bytes = _blob(archive, verified.manifest_digest)
+        blobs = [verified.config_digest, *verified.layer_digests]
+        present = ecr.batch_check_layer_availability(repositoryName=repository, layerDigests=blobs)
+        available = {item.get("layerDigest") for item in present.get("layers", [])
+                     if item.get("layerAvailability") == "AVAILABLE"}
+        for digest in dict.fromkeys(blobs):
+            if digest in available:
+                continue
+            data = _blob(archive, digest)
+            upload_id = ecr.initiate_layer_upload(repositoryName=repository)["uploadId"]
+            for start in range(0, len(data), _UPLOAD_PART_BYTES):
+                part = data[start:start + _UPLOAD_PART_BYTES]
+                _upload_part(ecr, repository, upload_id, start, part)
+            completed = ecr.complete_layer_upload(repositoryName=repository, uploadId=upload_id,
+                                                  layerDigests=[digest])
+            if completed.get("layerDigest") != digest:
+                raise _fail("the registry stored a layer under a different digest")
+    try:
+        stored = ecr.put_image(repositoryName=repository, imageManifest=manifest_bytes.decode("utf-8"),
+                               imageManifestMediaType=OCI_MANIFEST,
+                               imageDigest=verified.manifest_digest)["image"]["imageId"]["imageDigest"]
+    except ecr.exceptions.ImageAlreadyExistsException:
+        stored = verified.manifest_digest
+    if stored != verified.manifest_digest:
+        raise _fail("the registry stored the image under a different digest")
+    return stored
+
+
+def main(argv: list[str]) -> int:
+    """Entry point for the plan's image-push step: archive, repository, digest."""
+    import boto3
+    from botocore.config import Config
+
+    archive, repository, digest = argv
+    ecr = boto3.client("ecr", config=Config(retries={"max_attempts": 8, "mode": "adaptive"}))
+    push_image_archive(Path(archive), ecr=ecr, repository=repository, expected_manifest_digest=digest)
+    return 0
+
+
+if __name__ == "__main__":
+    import sys
+
+    raise SystemExit(main(sys.argv[1:]))
