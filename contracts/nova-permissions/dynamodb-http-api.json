@@ -1,8 +1,12 @@
 {
   "contract_version": 1,
   "shape": "dynamodb-http-api",
-  "source": "CloudTrail 2026-12-24T22:41:00Z..2026-12-24T22:43:30Z; CloudTrail davdeploy-nova-apply-6dfbcb9a-7efe-43ea-94ca-8b621d5e1506 2026-12-24T21:21:00Z..2026-12-24T21:23:30Z",
+  "source": "CloudTrail 2026-12-24T22:41:00Z..2026-12-24T22:43:30Z; CloudTrail davdeploy-nova-apply-0dfb38a8-cda0-4ca6-9c5a-20ca396e41b0 2026-12-25T00:38:00Z..2026-12-25T00:42:00Z; CloudTrail davdeploy-nova-apply-4a2892ae-e438-4fdd-b246-9fc8ae8e0888 2026-12-25T01:27:00Z..2026-12-25T01:30:00Z; CloudTrail davdeploy-nova-apply-6dfbcb9a-7efe-43ea-94ca-8b621d5e1506 2026-12-24T21:21:00Z..2026-12-24T21:23:30Z",
   "calls": [
+    {
+      "action": "apigateway:DELETE",
+      "via": "caller"
+    },
     {
       "action": "apigateway:GET",
       "via": "caller"
@@ -13,6 +17,10 @@
     },
     {
       "action": "dynamodb:CreateTable",
+      "via": "caller"
+    },
+    {
+      "action": "dynamodb:DeleteTable",
       "via": "caller"
     },
     {
@@ -36,12 +44,24 @@
       "via": "caller"
     },
     {
+      "action": "dynamodb:UpdateTable",
+      "via": "caller"
+    },
+    {
       "action": "iam:CreateRole",
       "via": "caller"
     },
     {
       "action": "iam:CreateServiceLinkedRole",
       "via": "apigateway.amazonaws.com"
+    },
+    {
+      "action": "iam:DeleteRole",
+      "via": "caller"
+    },
+    {
+      "action": "iam:DeleteRolePolicy",
+      "via": "caller"
     },
     {
       "action": "iam:GetRole",
@@ -53,6 +73,10 @@
     },
     {
       "action": "iam:ListAttachedRolePolicies",
+      "via": "caller"
+    },
+    {
+      "action": "iam:ListInstanceProfilesForRole",
       "via": "caller"
     },
     {
@@ -100,6 +124,14 @@
       "via": "caller"
     },
     {
+      "action": "lambda:DeleteEventSourceMapping",
+      "via": "caller"
+    },
+    {
+      "action": "lambda:DeleteFunction",
+      "via": "caller"
+    },
+    {
       "action": "lambda:GetEventSourceMapping",
       "via": "caller"
     },
@@ -124,7 +156,15 @@
       "via": "caller"
     },
     {
+      "action": "lambda:RemovePermission",
+      "via": "caller"
+    },
+    {
       "action": "logs:CreateLogGroup",
+      "via": "caller"
+    },
+    {
+      "action": "logs:DeleteLogGroup",
       "via": "caller"
     },
     {
@@ -141,6 +181,14 @@
     },
     {
       "action": "s3:CreateBucket",
+      "via": "caller"
+    },
+    {
+      "action": "s3:DeleteBucket",
+      "via": "caller"
+    },
+    {
+      "action": "s3:DeleteBucketPolicy",
       "via": "caller"
     },
     {
@@ -229,6 +277,10 @@
     },
     {
       "action": "sqs:CreateQueue",
+      "via": "caller"
+    },
+    {
+      "action": "sqs:DeleteQueue",
       "via": "caller"
     },
     {

@@ -115,6 +115,8 @@ def test_contract_files_are_validated(tmp_path):
 
 @pytest.mark.parametrize(("event_name", "action"), [
     ("GetBucketEncryption", "s3:GetEncryptionConfiguration"),
+    ("DeleteBucketOwnershipControls", "s3:PutBucketOwnershipControls"),
+    ("DeleteBucketPublicAccessBlock", "s3:PutBucketPublicAccessBlock"),
     ("PutBucketEncryption", "s3:PutEncryptionConfiguration"),
     ("GetBucketLifecycle", "s3:GetLifecycleConfiguration"),
     ("GetBucketReplication", "s3:GetReplicationConfiguration"),
