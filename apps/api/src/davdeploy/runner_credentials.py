@@ -13,6 +13,7 @@ import os
 import re
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import boto3
 from botocore.exceptions import BotoCoreError, ClientError
@@ -770,6 +771,25 @@ def _credential_session(
             NOVA_APPLY_HEALTH_POLICY_VERSION, health_sha256)
 
 
+def _verify_apply_role_profile(
+    body: NovaApplyCredentialRequest, *, connection_id: str, role_arn: str, external_id: str,
+    account_id: str, region: str, session_policy: dict,
+) -> Any:
+    """The apply session gets the role's full profile check before it is issued.
+
+    A gate 5 session cannot exceed its own policy (invoke and read one API),
+    whatever the role allows, so it skips the profile's throttled IAM
+    simulations, which can outlast the client and the gateway; its identity
+    and the API's tenant tag are still confirmed.
+    """
+    if body.purpose == "health":
+        return None
+    role_profile = StsAwsDiscovery().verify_apply_role(connection_id, role_arn, external_id, region, session_policy)
+    if role_profile.account_id != account_id or role_profile.role_arn != role_arn:
+        raise PermissionError("customer apply role profile identity changed")
+    return role_profile
+
+
 def _require_tenant_api(
     body: NovaApplyCredentialRequest, session: boto3.Session, region: str, apply_session_policy: dict
 ) -> None:
@@ -907,11 +927,10 @@ def issue_nova_apply_credentials(
         external_id = configured_connection_secret_store().get_external_id(
             connection.external_id_secret_ref
         )
-        role_profile = StsAwsDiscovery().verify_apply_role(
-            connection.id, role_arn, external_id, artifact.region, session_policy
+        role_profile = _verify_apply_role_profile(
+            body, connection_id=connection.id, role_arn=role_arn, external_id=external_id,
+            account_id=artifact.target_account_id, region=artifact.region, session_policy=session_policy,
         )
-        if role_profile.account_id != artifact.target_account_id or role_profile.role_arn != role_arn:
-            raise PermissionError("customer apply role profile identity changed")
         assumed = boto3.client("sts").assume_role(
             RoleArn=role_arn,
             RoleSessionName=role_session_name,
@@ -978,8 +997,9 @@ def issue_nova_apply_credentials(
                 "account_id": artifact.target_account_id,
                 "region": artifact.region,
                 "execution_role_arn": role_arn,
-                "role_profile_version": role_profile.version,
-                "role_profile_sha256": role_profile.sha256,
+                # A gate 5 session runs no profile check (see _verify_apply_role_profile).
+                "role_profile_version": role_profile.version if role_profile else None,
+                "role_profile_sha256": role_profile.sha256 if role_profile else None,
                 "apply_session_policy_sha256": approved_policy_sha256,
                 "purpose": body.purpose,
                 **({"health_session_policy_sha256": policy_sha256, "api_id": body.api_id}

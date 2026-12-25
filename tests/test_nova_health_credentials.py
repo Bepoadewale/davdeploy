@@ -97,3 +97,25 @@ def test_broker_confirms_the_api_is_the_tenants_with_the_health_session_itself()
                    ClientError({"Error": {"Code": "AccessDeniedException"}}, "GetApi")):
         with pytest.raises(ValueError):
             runner_credentials._require_tenant_api(health, _Session(answer), "us-east-1", approved())
+
+
+def test_only_the_apply_session_runs_the_role_profile_simulations(monkeypatch):
+    calls = []
+
+    class Discovery:
+        def verify_apply_role(self, connection_id, role_arn, external_id, region, session_policy):
+            calls.append(role_arn)
+            return type("Profile", (), {"account_id": ACCOUNT, "role_arn": role_arn})()
+
+    monkeypatch.setattr(runner_credentials, "StsAwsDiscovery", Discovery)
+    role = f"arn:aws:iam::{ACCOUNT}:role/davdeployNovaApply-connection-1"
+    kwargs = {"connection_id": "connection-1", "role_arn": role, "external_id": "x", "account_id": ACCOUNT,
+              "region": "us-east-1", "session_policy": approved()}
+    health = NovaApplyCredentialRequest(run_id="0" * 36, purpose="health", api_id="abcde12345")
+    runner_credentials._verify_apply_role_profile(health, **kwargs)
+    assert calls == []
+    runner_credentials._verify_apply_role_profile(NovaApplyCredentialRequest(run_id="0" * 36), **kwargs)
+    assert calls == [role]
+    with pytest.raises(PermissionError):
+        runner_credentials._verify_apply_role_profile(
+            NovaApplyCredentialRequest(run_id="0" * 36), **{**kwargs, "account_id": "999999999999"})

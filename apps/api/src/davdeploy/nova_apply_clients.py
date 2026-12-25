@@ -209,7 +209,9 @@ def _signed_post(
         method=prepared.method,
     )
     try:
-        with opener(request, timeout=20) as response:
+        # Just under API Gateway's 30 s integration limit: the broker may take
+        # most of it, and a client that gives up first discards issued credentials.
+        with opener(request, timeout=28) as response:
             if response.status != 200:
                 raise NovaApplyApiError(
                     f"Nova apply API request was rejected (HTTP {int(response.status)})"
