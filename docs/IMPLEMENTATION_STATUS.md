@@ -1,5 +1,52 @@
 # Implementation Status
 
+## 25 December 2026 — `serverless-api-postgres-async-v1` certified hosted
+
+Deployed source: PR #804 merge `329346f` (after #788–#804). On the approved
+fitness-backend PostgreSQL plan (account 654654474502, us-east-1), one
+hosted run completed the full lifecycle through the customer API:
+
+1. **Deploy.** Plan request `54dfafc5-c791-49f3-91a3-4a56d9655db4` was
+   re-planned after a verified teardown (`DEPLOYMENT_TORN_DOWN`): 27 creates,
+   pricing COMPLETE ($0.40–$194.36 a month), and preflight PASSED. These
+   included the isolated VPC, two private subnets, the security group, the
+   subnet group, the Aurora Serverless v2 cluster (managed secret, Data API)
+   and its writer. Apply `70aaf79a-5c0c-49e6-9e79-ac40830af188` ended
+   `APPLIED_HEALTHY`: HTTP, database round trip, storage round trip and event
+   processing all passed.
+2. **In-place update.** Revision `1f2d727d-50ff-4e2f-948f-2e99958074ef`
+   (budget 375 → 400 USD) planned 16 metadata-only updates (tags, and the
+   revision-specific `final_snapshot_identifier`), with no creates, deletes
+   or replacements. Apply `9bdcab90-9540-463e-ba3d-ff5c405bc891` ended
+   `APPLIED_HEALTHY` against a cluster that had auto-paused.
+3. **Teardown.** Destroy plan `d4bd9fb5-da7d-429f-bf1e-a9eaf2ad8a6f` bound
+   the update's apply and planned 27 deletes. Apply
+   `8a678fa5-eabc-4a31-9838-8fbdfc8c4794` ended `DESTROYED_VERIFIED`: 12
+   checks, no survivors, and the final snapshot
+   `davdeploy-c17534630b5dfcafebe9-final-58e6a5e4771d` kept.
+
+The two earlier updates, `0aacb752-05d2-4526-b38b-dc82498d47a9` and
+`c5045175-8cfb-44e2-bfb3-dde15adf5c93`, applied but ended
+`APPLIED_UNHEALTHY` for reasons in gate 5 itself, both since fixed:
+
+- The probes met a paused cluster (#803).
+- The health credentials outlasted the client while the role simulations ran (#804).
+
+The live runs found and fixed these:
+
+- **Access, apply role v9–v11:** RDS, EC2, Secrets Manager and KMS scopes (#788); EC2 request-tag denies that also covered the parent VPC (#791); `DescribeGlobalClusters` (#794). Plan role: Aurora and VPC refresh reads (#795).
+- **Policy and pricing:** Lambda-variable unknowns (#788); the managed-key default (#790); destroy-only shapes (#793); metadata-only in-place updates and read-back values (#802).
+- **Lifecycle:**
+  - The destroy binding of a partial apply (#792, #800).
+  - The relational teardown record (#796).
+  - The relational health broker statement (#797).
+  - An apply window that covers an Aurora create or delete (#798, #799).
+  - Finishing a teardown after its cluster is gone (#801).
+  - A per-revision final snapshot name (#794).
+
+Three final snapshots remain in the account by design. They are the
+customer's last backups, one per teardown that removed a cluster.
+
 ## 25 December 2026 — redeploy, in-place update and teardown certified hosted
 
 Deployed source: PR #783 merge `4baf9d8` (after #780–#783). On the approved
