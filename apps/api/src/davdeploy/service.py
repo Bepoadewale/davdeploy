@@ -10503,7 +10503,11 @@ class ProductService:
                     or artifact.organization_id != run.organization_id
                     or artifact.project_id != run.project_id
                     or artifact.revision_id != run.revision_id
-                    or artifact.run_id != run.source_plan_run_id
+                    or run.source_plan_run_id
+                    not in {
+                        getattr(self._artifact_source_run(artifact), "id", None),
+                        artifact.run_id,
+                    }
                     or canonical_json_digest(request_document) != run.request_sha256
                     or request_document.get("manifest_sha256") != run.manifest_sha256
                     or request_document.get("artifact_id") != run.artifact_id

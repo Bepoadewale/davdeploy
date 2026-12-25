@@ -191,7 +191,10 @@ def _require_current_approved_apply_run(
         or source_run.organization_id != apply_run.organization_id
         or source_run.project_id != apply_run.project_id
         or source_run.revision_id != apply_run.revision_id
-        or artifact.run_id != apply_run.source_plan_run_id
+        # Either id names the same request (apply runs recorded before the
+        # runner-id binding hold the request id); the artifact carries the
+        # runner id its stored objects were written under.
+        or artifact.run_id not in {source_run.id, source_run.runner_run_id}
         or artifact.organization_id != apply_run.organization_id
         or artifact.project_id != apply_run.project_id
         or artifact.revision_id != apply_run.revision_id
@@ -1174,6 +1177,8 @@ def get_nova_apply_input(
             s3_client=boto3.client("s3", region_name=artifact.region),
             expected_bucket_owner=artifact_owner,
             expected_kms_key_arn=kms_key_arn,
+            # The approved objects carry the runner id they were written under.
+            source_object_run_id=artifact.run_id,
         )
         contract_document["staged_saved_plan"] = staged_plan.model_dump(mode="json")
         contract_document["staged_execution_workspace"] = staged_workspace.model_dump(mode="json")

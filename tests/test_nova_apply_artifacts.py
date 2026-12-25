@@ -134,3 +134,38 @@ def test_staging_rejects_wrong_source_object_metadata():
             expected_bucket_owner=ACCOUNT,
             expected_kms_key_arn=KMS_KEY,
         )
+
+
+def test_staging_reads_objects_written_under_a_retried_plan_runner_id():
+    import pytest
+    from davdeploy.nova_apply_artifacts import NovaApplyArtifactError
+
+    document = _request_document()
+    request = validate_nova_apply_request(
+        document,
+        expected_run_id=document["run_id"],
+        expected_codebuild_project=document["codebuild_project"],
+        expected_codebuild_build_arn=document["codebuild_build_arn"],
+        expected_artifact_bucket=BUCKET,
+    )
+    s3 = FakeS3(request)
+    runner_id = "2b9c4c1e-7f3a-4d55-9a61-0c2f6e8d4b17"
+    for source in (request.saved_plan, request.execution_workspace):
+        s3.objects[(source.bucket, source.key, source.version_id)]["Metadata"][
+            "davdeploy-run-id"
+        ] = runner_id
+
+    with pytest.raises(NovaApplyArtifactError, match="source artifact metadata"):
+        stage_nova_apply_artifacts(
+            request, s3_client=s3, expected_bucket_owner=ACCOUNT, expected_kms_key_arn=KMS_KEY
+        )
+    plan, _ = stage_nova_apply_artifacts(
+        request,
+        s3_client=s3,
+        expected_bucket_owner=ACCOUNT,
+        expected_kms_key_arn=KMS_KEY,
+        source_object_run_id=runner_id,
+    )
+    staged = s3.objects[(plan.bucket, plan.key, plan.version_id)]["Metadata"]
+    # The staged copy still names the apply's recorded source run.
+    assert staged["davdeploy-source-run-id"] == request.tenant.source_plan_run_id
