@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 import threading
 import time
 from collections.abc import Generator
@@ -208,7 +209,7 @@ def run_migrations(target: Engine | None = None) -> None:
             _install_generated_plan_immutability(connection)
             # create_all uses current model metadata, so new databases already include
             # every column through the latest schema version.
-            connection.execute(text("INSERT INTO schema_migrations(version) VALUES (37)"))
+            connection.execute(text("INSERT INTO schema_migrations(version) VALUES (38)"))
             return
         if version < 2:
             connection.execute(
@@ -573,7 +574,41 @@ def run_migrations(target: Engine | None = None) -> None:
             version = 36
         # 37: generated_plan_permission_preflights (#758).
         version = _create_missing_tables(connection, version, 37)
+        # 38: an apply run records its plan's runner id, which after a retry or
+        # re-plan is not a plan request id: drop that foreign key.
+        version = _drop_foreign_key_migration(
+            connection, version, 38, "generated_plan_apply_runs", "source_plan_run_id"
+        )
         _install_generated_plan_immutability(connection)
+
+
+def _drop_foreign_key(connection, table: str, column: str) -> None:
+    """Drop the single-column foreign key on one column, whatever its name (PostgreSQL)."""
+    if connection.dialect.name != "postgresql":
+        return  # SQLite tables are created from the current models.
+    names = connection.execute(
+        text(
+            "SELECT c.conname FROM pg_constraint c "
+            "JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = ANY(c.conkey) "
+            "WHERE c.contype = 'f' AND c.conrelid = CAST(:table AS regclass) "
+            "AND a.attname = :column AND cardinality(c.conkey) = 1"
+        ),
+        {"table": table, "column": column},
+    ).scalars().all()
+    for name in names:
+        if not re.fullmatch(r"[A-Za-z0-9_]{1,63}", name):
+            raise RuntimeError("unexpected foreign key name")
+        connection.execute(text(f'ALTER TABLE {table} DROP CONSTRAINT IF EXISTS "{name}"'))
+
+
+def _drop_foreign_key_migration(
+    connection, version: int, target: int, table: str, column: str
+) -> int:
+    if version >= target:
+        return version
+    _drop_foreign_key(connection, table, column)
+    connection.execute(text(f"INSERT INTO schema_migrations(version) VALUES ({int(target)})"))
+    return target
 
 
 def _create_missing_tables(connection, version: int, target: int) -> int:
