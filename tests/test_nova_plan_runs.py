@@ -2158,9 +2158,7 @@ def test_apply_run_history_is_paginated_tenant_scoped_and_safe():
     all_runs = service.generated_plan_apply_run_history(administrator, project.id, limit=10)
 
     ordered_owner_runs = sorted(runs, key=lambda run: (run.created_at, run.id), reverse=True)
-    assert [item["id"] for item in first["items"]] == [
-        run.id for run in ordered_owner_runs[:2]
-    ]
+    assert [item["id"] for item in first["items"]] == [run.id for run in ordered_owner_runs[:2]]
     assert [item["id"] for item in second["items"]] == [run.id for run in ordered_owner_runs[2:]]
     assert second["next_cursor"] is None
     assert len(all_runs["items"]) == 4
@@ -2189,7 +2187,8 @@ def test_apply_run_history_is_paginated_tenant_scoped_and_safe():
 
     collaborator = Principal("another-project-member", founder().organization_id, "member")
     assert [
-        item["id"] for item in service.generated_plan_apply_run_history(collaborator, project.id)["items"]
+        item["id"]
+        for item in service.generated_plan_apply_run_history(collaborator, project.id)["items"]
     ] == [collaborator_run.id]
     with pytest.raises(PermissionError, match="cursor is not visible"):
         service.generated_plan_apply_run_history(collaborator, project.id, cursor=runs[0].id)
@@ -2516,7 +2515,9 @@ def test_plan_credential_broker_rejects_wrong_codebuild_attempt_before_assuming_
         "client",
         lambda _name: client_calls.append(_name) or SimpleNamespace(),
     )
-    monkeypatch.setattr(runner_credentials, "configured_connection_secret_store", lambda: SimpleNamespace())
+    monkeypatch.setattr(
+        runner_credentials, "configured_connection_secret_store", lambda: SimpleNamespace()
+    )
     app.dependency_overrides[api_main.session] = lambda: db
     try:
         with TestClient(app) as client:
@@ -2617,22 +2618,40 @@ def test_apply_dispatch_retry_requeues_only_runs_without_a_recorded_build(monkey
     if admin.role != "administrator":
         admin = dataclasses.replace(admin, role="administrator")
     run = _apply_history_run(
-        project_id=project.id, revision_id=revision.id, organization_id=admin.organization_id,
-        requester_subject=admin.subject, created_at=datetime(2026, 1, 1, tzinfo=UTC), index=7,
+        project_id=project.id,
+        revision_id=revision.id,
+        organization_id=admin.organization_id,
+        requester_subject=admin.subject,
+        created_at=datetime(2026, 1, 1, tzinfo=UTC),
+        index=7,
     )
-    run.state, run.error_code, run.finished_at = "RECONCILIATION_REQUIRED", "APPLY_BUILD_OUTCOME_UNCERTAIN", datetime.now(UTC)
+    run.state, run.error_code, run.finished_at = (
+        "RECONCILIATION_REQUIRED",
+        "APPLY_BUILD_OUTCOME_UNCERTAIN",
+        datetime.now(UTC),
+    )
     db.add(run)
     db.commit()
     real_get = db.get
-    artifact = SimpleNamespace(expires_at=(datetime.now(UTC) + timedelta(hours=1)).replace(tzinfo=None))
-    monkeypatch.setattr(db, "get", lambda model, key: artifact if model is GeneratedPlanArtifact else real_get(model, key))
+    artifact = SimpleNamespace(
+        expires_at=(datetime.now(UTC) + timedelta(hours=1)).replace(tzinfo=None)
+    )
+    monkeypatch.setattr(
+        db,
+        "get",
+        lambda model, key: artifact if model is GeneratedPlanArtifact else real_get(model, key),
+    )
     monkeypatch.setenv("DAVDEPLOY_NOVA_EXACT_PLAN_APPLY_RUNNER_READY", "true")
     woken = []
     monkeypatch.setattr(service, "_wake_worker", lambda kind, run_id: woken.append((kind, run_id)))
-    monkeypatch.setattr(service, "generated_plan_apply_run_detail", lambda _p, run_id: {"id": run_id})
+    monkeypatch.setattr(
+        service, "generated_plan_apply_run_detail", lambda _p, run_id: {"id": run_id}
+    )
 
     with pytest.raises(PermissionError):
-        service.retry_generated_plan_apply_dispatch(dataclasses.replace(admin, role="operator"), run.id)
+        service.retry_generated_plan_apply_dispatch(
+            dataclasses.replace(admin, role="operator"), run.id
+        )
 
     assert service.retry_generated_plan_apply_dispatch(admin, run.id) == {"id": run.id}
     db.expire_all()
@@ -2644,13 +2663,18 @@ def test_apply_dispatch_retry_requeues_only_runs_without_a_recorded_build(monkey
     with pytest.raises(ValueError):
         service.retry_generated_plan_apply_dispatch(admin, run.id)
     stored.state, stored.error_code, stored.codebuild_build_id = (
-        "RECONCILIATION_REQUIRED", "APPLY_BUILD_OUTCOME_UNCERTAIN", "private-apply-project:build-1")
+        "RECONCILIATION_REQUIRED",
+        "APPLY_BUILD_OUTCOME_UNCERTAIN",
+        "private-apply-project:build-1",
+    )
     db.commit()
     with pytest.raises(ValueError, match="recorded no build"):
         service.retry_generated_plan_apply_dispatch(admin, run.id)
 
 
-def test_apply_retry_after_a_failed_build_requires_that_no_customer_credentials_were_issued(monkeypatch):
+def test_apply_retry_after_a_failed_build_requires_that_no_customer_credentials_were_issued(
+    monkeypatch,
+):
     import dataclasses
 
     from davdeploy.models import AuditEvent, GeneratedPlanArtifact
@@ -2660,19 +2684,31 @@ def test_apply_retry_after_a_failed_build_requires_that_no_customer_credentials_
     admin = dataclasses.replace(founder(), role="administrator")
     real_get = db.get
     artifact = SimpleNamespace(expires_at=datetime.now(UTC) + timedelta(hours=1))
-    monkeypatch.setattr(db, "get", lambda model, key: artifact if model is GeneratedPlanArtifact else real_get(model, key))
+    monkeypatch.setattr(
+        db,
+        "get",
+        lambda model, key: artifact if model is GeneratedPlanArtifact else real_get(model, key),
+    )
     monkeypatch.setenv("DAVDEPLOY_NOVA_EXACT_PLAN_APPLY_RUNNER_READY", "true")
     monkeypatch.setattr(service, "_wake_worker", lambda *_: None)
-    monkeypatch.setattr(service, "generated_plan_apply_run_detail", lambda _p, run_id: {"id": run_id})
+    monkeypatch.setattr(
+        service, "generated_plan_apply_run_detail", lambda _p, run_id: {"id": run_id}
+    )
 
     def failed_run(index):
         run = _apply_history_run(
-            project_id=project.id, revision_id=revision.id, organization_id=admin.organization_id,
-            requester_subject=admin.subject, created_at=datetime(2026, 1, 1, tzinfo=UTC), index=index,
+            project_id=project.id,
+            revision_id=revision.id,
+            organization_id=admin.organization_id,
+            requester_subject=admin.subject,
+            created_at=datetime(2026, 1, 1, tzinfo=UTC),
+            index=index,
         )
         run.state, run.error_code = "RECONCILIATION_REQUIRED", "APPLY_BUILD_FAILED"
         run.codebuild_build_id = f"private-apply-project:build-{index}"
-        run.codebuild_build_arn = f"arn:aws:codebuild:us-east-1:111111111111:build/{run.codebuild_build_id}"
+        run.codebuild_build_arn = (
+            f"arn:aws:codebuild:us-east-1:111111111111:build/{run.codebuild_build_id}"
+        )
         db.add(run)
         db.commit()
         return run
@@ -2684,15 +2720,23 @@ def test_apply_retry_after_a_failed_build_requires_that_no_customer_credentials_
     stored = real_get(GeneratedPlanApplyRun, clean.id)
     assert stored.state == "QUEUED"
     assert stored.codebuild_build_id is None and stored.codebuild_build_arn is None
-    assert stored.runner_run_id != old_runner and str(uuid.UUID(stored.runner_run_id)) == stored.runner_run_id
+    assert (
+        stored.runner_run_id != old_runner
+        and str(uuid.UUID(stored.runner_run_id)) == stored.runner_run_id
+    )
     assert stored.codebuild_idempotency_token != old_token
 
     touched = failed_run(12)
-    db.add(AuditEvent(
-        organization_id=admin.organization_id, actor_subject="arn:aws:sts::1:assumed-role/x/y",
-        action="nova_apply_credentials.issued", entity_type="generated_plan_apply_run",
-        entity_id=touched.id, detail={},
-    ))
+    db.add(
+        AuditEvent(
+            organization_id=admin.organization_id,
+            actor_subject="arn:aws:sts::1:assumed-role/x/y",
+            action="nova_apply_credentials.issued",
+            entity_type="generated_plan_apply_run",
+            entity_id=touched.id,
+            detail={},
+        )
+    )
     db.commit()
     with pytest.raises(ValueError, match="before customer credentials"):
         service.retry_generated_plan_apply_dispatch(admin, touched.id)
@@ -2704,9 +2748,13 @@ def test_plan_request_binds_the_apply_scope_version_so_a_bump_needs_a_fresh_plan
 
     service, db, _, _ = service_with_dispatcher()
     _, _, revision = make_submitted_revision(service)
-    first = service.request_generated_plan_run(founder(), revision.id, revision.content_digest, "scope-version-key-0001")
+    first = service.request_generated_plan_run(
+        founder(), revision.id, revision.content_digest, "scope-version-key-0001"
+    )
     stored = db.get(GeneratedPlanRun, first["id"])
-    assert stored.request_document["apply_access_policy_version"] == NOVA_APPLY_ACCESS_POLICY_VERSION
+    assert (
+        stored.request_document["apply_access_policy_version"] == NOVA_APPLY_ACCESS_POLICY_VERSION
+    )
     from davdeploy.nova_apply_access import NOVA_APPLY_ROLE_PROFILE_VERSION
 
     assert stored.request_document["apply_role_profile_version"] == NOVA_APPLY_ROLE_PROFILE_VERSION
@@ -2715,7 +2763,9 @@ def test_plan_request_binds_the_apply_scope_version_so_a_bump_needs_a_fresh_plan
 
     assert stored.request_document["plan_access_policy_version"] == PLAN_ROLE_ACCESS_POLICY_VERSION
     assert stored.request_document["plan_role_profile_version"] == NOVA_PLAN_ROLE_PROFILE_VERSION
-    again = service.request_generated_plan_run(founder(), revision.id, revision.content_digest, "scope-version-key-0002")
+    again = service.request_generated_plan_run(
+        founder(), revision.id, revision.content_digest, "scope-version-key-0002"
+    )
     assert again["id"] == first["id"]
 
 
@@ -2731,8 +2781,12 @@ def test_destroy_plan_needs_an_earlier_completed_apply_and_is_a_distinct_request
             founder(), revision.id, revision.content_digest, "destroy-plan-key-0002", mode="import"
         )
     applied = _apply_history_run(
-        project_id=project.id, revision_id=revision.id, organization_id=founder().organization_id,
-        requester_subject=founder().subject, created_at=datetime.now(UTC), index=1,
+        project_id=project.id,
+        revision_id=revision.id,
+        organization_id=founder().organization_id,
+        requester_subject=founder().subject,
+        created_at=datetime.now(UTC),
+        index=1,
     )
     applied.state = "APPLIED_HEALTHY"
     db.add(applied)
@@ -2748,14 +2802,21 @@ def test_destroy_plan_needs_an_earlier_completed_apply_and_is_a_distinct_request
     assert destroy_request["plan_mode"] == "destroy"
     assert destroy_request["destroys_apply_run_id"] == applied.id
     assert "plan_mode" not in db.get(GeneratedPlanRun, apply_plan["id"]).request_document
-    assert service.request_generated_plan_run(
-        founder(), revision.id, revision.content_digest, "destroy-plan-key-0005", mode="destroy"
-    )["id"] == destroy_plan["id"]
+    assert (
+        service.request_generated_plan_run(
+            founder(), revision.id, revision.content_digest, "destroy-plan-key-0005", mode="destroy"
+        )["id"]
+        == destroy_plan["id"]
+    )
 
     # After a newer apply, destroying again is a new request for that apply.
     newer = _apply_history_run(
-        project_id=project.id, revision_id=revision.id, organization_id=founder().organization_id,
-        requester_subject=founder().subject, created_at=datetime.now(UTC) + timedelta(minutes=5), index=2,
+        project_id=project.id,
+        revision_id=revision.id,
+        organization_id=founder().organization_id,
+        requester_subject=founder().subject,
+        created_at=datetime.now(UTC) + timedelta(minutes=5),
+        index=2,
     )
     newer.state = "APPLIED_HEALTHY"
     db.add(newer)
@@ -2764,40 +2825,62 @@ def test_destroy_plan_needs_an_earlier_completed_apply_and_is_a_distinct_request
         founder(), revision.id, revision.content_digest, "destroy-plan-key-0006", mode="destroy"
     )
     assert again["id"] != destroy_plan["id"]
-    assert db.get(GeneratedPlanRun, again["id"]).request_document["destroys_apply_run_id"] == newer.id
+    assert (
+        db.get(GeneratedPlanRun, again["id"]).request_document["destroys_apply_run_id"] == newer.id
+    )
 
 
 @pytest.mark.parametrize("credentials_issued", [True, False])
-def test_destroy_plan_can_reverse_an_apply_that_failed_after_customer_credentials(credentials_issued):
+def test_destroy_plan_can_reverse_an_apply_that_failed_after_customer_credentials(
+    credentials_issued,
+):
     """A partial apply leaves resources that cannot be re-applied (no longer new),
     so it must be removable; one that failed before credentials changed nothing."""
     service, db, _, _ = service_with_dispatcher()
     project, _, revision = make_submitted_revision(service)
     failed = _apply_history_run(
-        project_id=project.id, revision_id=revision.id, organization_id=founder().organization_id,
-        requester_subject=founder().subject, created_at=datetime.now(UTC), index=7,
+        project_id=project.id,
+        revision_id=revision.id,
+        organization_id=founder().organization_id,
+        requester_subject=founder().subject,
+        created_at=datetime.now(UTC),
+        index=7,
     )
     failed.state, failed.error_code, failed.codebuild_build_id = (
-        "RECONCILIATION_REQUIRED", "APPLY_BUILD_FAILED", "private-apply-project:build-7",
+        "RECONCILIATION_REQUIRED",
+        "APPLY_BUILD_FAILED",
+        "private-apply-project:build-7",
     )
     db.add(failed)
     if credentials_issued:
-        db.add(AuditEvent(
-            organization_id=founder().organization_id, actor_subject="nova-apply-broker",
-            action="nova_apply_credentials.issued", entity_type="generated_plan_apply_run",
-            entity_id=failed.id, detail={},
-        ))
+        db.add(
+            AuditEvent(
+                organization_id=founder().organization_id,
+                actor_subject="nova-apply-broker",
+                action="nova_apply_credentials.issued",
+                entity_type="generated_plan_apply_run",
+                entity_id=failed.id,
+                detail={},
+            )
+        )
     db.commit()
     if not credentials_issued:
         with pytest.raises(ValueError, match="earlier completed apply"):
             service.request_generated_plan_run(
-                founder(), revision.id, revision.content_digest, "partial-destroy-key-1", mode="destroy"
+                founder(),
+                revision.id,
+                revision.content_digest,
+                "partial-destroy-key-1",
+                mode="destroy",
             )
         return
     destroy_plan = service.request_generated_plan_run(
         founder(), revision.id, revision.content_digest, "partial-destroy-key-1", mode="destroy"
     )
-    assert db.get(GeneratedPlanRun, destroy_plan["id"]).request_document["destroys_apply_run_id"] == failed.id
+    assert (
+        db.get(GeneratedPlanRun, destroy_plan["id"]).request_document["destroys_apply_run_id"]
+        == failed.id
+    )
 
 
 def test_destroy_plan_binds_a_partial_teardown_behind_a_retry_that_never_got_credentials():
@@ -2808,27 +2891,43 @@ def test_destroy_plan_binds_a_partial_teardown_behind_a_retry_that_never_got_cre
     now = datetime.now(UTC)
     runs = []
     for index, (state, error_code, minutes) in enumerate(
-        [("APPLIED_UNHEALTHY", None, 0), ("RECONCILIATION_REQUIRED", "APPLY_BUILD_FAILED", 1),
-         ("RECONCILIATION_REQUIRED", "APPLY_BUILD_FAILED", 2)], start=11
+        [
+            ("APPLIED_UNHEALTHY", None, 0),
+            ("RECONCILIATION_REQUIRED", "APPLY_BUILD_FAILED", 1),
+            ("RECONCILIATION_REQUIRED", "APPLY_BUILD_FAILED", 2),
+        ],
+        start=11,
     ):
         run = _apply_history_run(
-            project_id=project.id, revision_id=revision.id, organization_id=founder().organization_id,
-            requester_subject=founder().subject, created_at=now + timedelta(minutes=minutes), index=index,
+            project_id=project.id,
+            revision_id=revision.id,
+            organization_id=founder().organization_id,
+            requester_subject=founder().subject,
+            created_at=now + timedelta(minutes=minutes),
+            index=index,
         )
         run.state, run.error_code = state, error_code
         run.codebuild_build_id = f"private-apply-project:build-{index}"
         runs.append(run)
     db.add_all(runs)
-    db.add(AuditEvent(
-        organization_id=founder().organization_id, actor_subject="nova-apply-broker",
-        action="nova_apply_credentials.issued", entity_type="generated_plan_apply_run",
-        entity_id=runs[1].id, detail={},
-    ))
+    db.add(
+        AuditEvent(
+            organization_id=founder().organization_id,
+            actor_subject="nova-apply-broker",
+            action="nova_apply_credentials.issued",
+            entity_type="generated_plan_apply_run",
+            entity_id=runs[1].id,
+            detail={},
+        )
+    )
     db.commit()
     destroy_plan = service.request_generated_plan_run(
         founder(), revision.id, revision.content_digest, "partial-teardown-key-1", mode="destroy"
     )
-    assert db.get(GeneratedPlanRun, destroy_plan["id"]).request_document["destroys_apply_run_id"] == runs[1].id
+    assert (
+        db.get(GeneratedPlanRun, destroy_plan["id"]).request_document["destroys_apply_run_id"]
+        == runs[1].id
+    )
 
 
 def test_run_views_say_whether_a_request_deploys_or_tears_down():
@@ -2836,8 +2935,12 @@ def test_run_views_say_whether_a_request_deploys_or_tears_down():
     service, db, _, _ = service_with_dispatcher()
     project, _, revision = make_submitted_revision(service)
     applied = _apply_history_run(
-        project_id=project.id, revision_id=revision.id, organization_id=founder().organization_id,
-        requester_subject=founder().subject, created_at=datetime.now(UTC), index=1,
+        project_id=project.id,
+        revision_id=revision.id,
+        organization_id=founder().organization_id,
+        requester_subject=founder().subject,
+        created_at=datetime.now(UTC),
+        index=1,
     )
     applied.state = "APPLIED_HEALTHY"
     db.add(applied)
@@ -2849,22 +2952,35 @@ def test_run_views_say_whether_a_request_deploys_or_tears_down():
         founder(), revision.id, revision.content_digest, "mode-view-key-0002", mode="destroy"
     )
     assert (apply_plan["plan_mode"], apply_plan["destroys_apply_run_id"]) == ("apply", None)
-    assert (destroy_plan["plan_mode"], destroy_plan["destroys_apply_run_id"]) == ("destroy", applied.id)
-    assert service.generated_plan_run_detail(founder(), destroy_plan["id"])["plan_mode"] == "destroy"
+    assert (destroy_plan["plan_mode"], destroy_plan["destroys_apply_run_id"]) == (
+        "destroy",
+        applied.id,
+    )
+    assert (
+        service.generated_plan_run_detail(founder(), destroy_plan["id"])["plan_mode"] == "destroy"
+    )
 
     # An apply run takes the mode of its plan request, found by request id or,
     # after a retry, by the request's runner id.
     applied.source_plan_run_id = apply_plan["id"]
     teardown = _apply_history_run(
-        project_id=project.id, revision_id=revision.id, organization_id=founder().organization_id,
-        requester_subject=founder().subject, created_at=datetime.now(UTC) + timedelta(minutes=1), index=3,
+        project_id=project.id,
+        revision_id=revision.id,
+        organization_id=founder().organization_id,
+        requester_subject=founder().subject,
+        created_at=datetime.now(UTC) + timedelta(minutes=1),
+        index=3,
     )
     retried_runner_id = str(uuid.uuid4())
     db.get(GeneratedPlanRun, destroy_plan["id"]).runner_run_id = retried_runner_id
     teardown.source_plan_run_id = retried_runner_id
     unknown = _apply_history_run(
-        project_id=project.id, revision_id=revision.id, organization_id=founder().organization_id,
-        requester_subject=founder().subject, created_at=datetime.now(UTC) - timedelta(minutes=1), index=5,
+        project_id=project.id,
+        revision_id=revision.id,
+        organization_id=founder().organization_id,
+        requester_subject=founder().subject,
+        created_at=datetime.now(UTC) - timedelta(minutes=1),
+        index=5,
     )
     db.add_all([teardown, unknown])
     db.commit()
@@ -2878,12 +2994,20 @@ def test_run_views_say_whether_a_request_deploys_or_tears_down():
 def test_artifact_from_a_retried_plan_request_resolves_to_that_request():
     service, db, _generator, _dispatcher = service_with_dispatcher()
     first = _history_run(
-        project_id="project", revision_id="revision", organization_id="org-1",
-        requester_subject="user", created_at=datetime.now(UTC), index=1,
+        project_id="project",
+        revision_id="revision",
+        organization_id="org-1",
+        requester_subject="user",
+        created_at=datetime.now(UTC),
+        index=1,
     )
     retried = _history_run(
-        project_id="project", revision_id="revision", organization_id="org-1",
-        requester_subject="user", created_at=datetime.now(UTC), index=2,
+        project_id="project",
+        revision_id="revision",
+        organization_id="org-1",
+        requester_subject="user",
+        created_at=datetime.now(UTC),
+        index=2,
     )
     first.runner_run_id = first.id
     retried.runner_run_id = str(uuid.uuid4())  # an explicit retry's new runner id
@@ -2898,3 +3022,38 @@ def test_artifact_from_a_retried_plan_request_resolves_to_that_request():
     assert service._artifact_source_run(artifact(retried.runner_run_id, "org-2")) is None
     assert service._artifact_source_run(artifact(str(uuid.uuid4()))) is None
     db.close()
+
+
+def test_a_new_source_package_is_a_new_plan_request_bound_to_that_build():
+    """Update run on fitness-backend 5950ff8 reused the earlier plan: the request did not name the build."""
+    service, db, _generator, _dispatcher = service_with_dispatcher()
+    _, _, revision = make_submitted_revision(service)
+    service._wake_worker = lambda *_args: None
+    builds = iter([SimpleNamespace(id=str(uuid.uuid4())), SimpleNamespace(id=str(uuid.uuid4()))])
+    current = {"build": next(builds)}
+    service._source_artifact_build = lambda *_args, **_kwargs: current["build"]
+
+    first = service.request_generated_plan_run(
+        founder(), revision.id, revision.content_digest, "nova-plan-build-one-0001"
+    )
+    same = service.request_generated_plan_run(
+        founder(), revision.id, revision.content_digest, "nova-plan-build-one-0002"
+    )
+    current["build"] = next(builds)
+    second = service.request_generated_plan_run(
+        founder(), revision.id, revision.content_digest, "nova-plan-build-two-0001"
+    )
+
+    assert first["id"] == same["id"] != second["id"]
+    stored = db.get(GeneratedPlanRun, second["id"])
+    assert stored.request_document["source_artifact_run_id"] == current["build"].id
+
+
+def test_runner_refuses_a_malformed_bound_source_build():
+    from davdeploy.nova_plan_codebuild import NovaPlanBuildError, _bound_source_build
+
+    build = str(uuid.uuid4())
+    assert _bound_source_build({"source_artifact_run_id": build}) == {"source_artifact_run_id"}
+    assert _bound_source_build({}) == set()
+    with pytest.raises(NovaPlanBuildError):
+        _bound_source_build({"source_artifact_run_id": build.upper()})

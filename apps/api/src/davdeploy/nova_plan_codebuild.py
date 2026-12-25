@@ -755,6 +755,20 @@ def _bound_plan_mode(request_document: object) -> set[str]:
     return {"plan_mode", "destroys_apply_run_id"}
 
 
+def _bound_source_build(request_document: object) -> set[str]:
+    """A plan request names the packaging run it plans, so a new package is a new plan."""
+    if not isinstance(request_document, dict) or "source_artifact_run_id" not in request_document:
+        return set()
+    value = request_document.get("source_artifact_run_id")
+    try:
+        canonical = str(uuid.UUID(value)) if isinstance(value, str) else None
+    except ValueError:
+        canonical = None
+    if canonical != value:
+        raise NovaPlanBuildError("durable plan request binding is invalid")
+    return {"source_artifact_run_id"}
+
+
 def _validate_input_document(
     document: dict[str, Any],
     run_id: str,
@@ -797,7 +811,9 @@ def _validate_input_document(
     }
     expected_request_fields = expected_request_fields | _bound_permission_versions(
         document.get("request_document")
-    ) | _bound_plan_mode(document.get("request_document"))
+    ) | _bound_plan_mode(document.get("request_document")) | _bound_source_build(
+        document.get("request_document")
+    )
     request_document = document.get("request_document")
     request_sha256 = document.get("request_sha256")
     control_plane_run_id = document.get("control_plane_run_id")
@@ -887,6 +903,9 @@ def _validate_input_document(
         revision_sha256=revision_sha256,
         environment=environment,
     )
+    bound_build = document.get("source_artifact_run_id")
+    if bound_build is not None and (source_artifact_binding is None or source_artifact_binding.run_id != bound_build):
+        raise NovaPlanBuildError("source artifact does not match the approved tenant revision")
     try:
         pricing_context = TrustedPlanPricingContext.from_persisted_revision(
             revision, expected_sha256=revision_sha256
