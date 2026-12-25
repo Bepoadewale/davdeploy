@@ -2740,8 +2740,27 @@ def test_destroy_plan_needs_an_earlier_completed_apply_and_is_a_distinct_request
         founder(), revision.id, revision.content_digest, "destroy-plan-key-0004", mode="destroy"
     )
     assert destroy_plan["id"] != apply_plan["id"]
-    assert db.get(GeneratedPlanRun, destroy_plan["id"]).request_document["plan_mode"] == "destroy"
+    destroy_request = db.get(GeneratedPlanRun, destroy_plan["id"]).request_document
+    assert destroy_request["plan_mode"] == "destroy"
+    assert destroy_request["destroys_apply_run_id"] == applied.id
     assert "plan_mode" not in db.get(GeneratedPlanRun, apply_plan["id"]).request_document
+    assert service.request_generated_plan_run(
+        founder(), revision.id, revision.content_digest, "destroy-plan-key-0005", mode="destroy"
+    )["id"] == destroy_plan["id"]
+
+    # After a newer apply, destroying again is a new request for that apply.
+    newer = _apply_history_run(
+        project_id=project.id, revision_id=revision.id, organization_id=founder().organization_id,
+        requester_subject=founder().subject, created_at=datetime.now(UTC) + timedelta(minutes=5), index=2,
+    )
+    newer.state = "APPLIED_HEALTHY"
+    db.add(newer)
+    db.commit()
+    again = service.request_generated_plan_run(
+        founder(), revision.id, revision.content_digest, "destroy-plan-key-0006", mode="destroy"
+    )
+    assert again["id"] != destroy_plan["id"]
+    assert db.get(GeneratedPlanRun, again["id"]).request_document["destroys_apply_run_id"] == newer.id
 
 
 def test_artifact_from_a_retried_plan_request_resolves_to_that_request():

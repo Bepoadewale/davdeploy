@@ -1345,19 +1345,33 @@ def test_destroy_plan_mode_is_bound_and_reaches_terraform_as_destroy():
         "DAVDEPLOY_CUSTOMER_EXECUTION_STATE_BUCKET": "customer-execution-state",
     }
 
-    def bound(mode):
+    reversed_apply = "0b5f3c2e-9d41-4a7e-8c11-3f6b2a9d7e04"
+
+    def bound(mode, **extra):
         document = make_lambda_input_document()
-        request = dict(document["request_document"], plan_mode=mode)
-        document.update(request_document=request, request_sha256=canonical_json_digest(request), plan_mode=mode)
+        request = dict(document["request_document"], plan_mode=mode, **extra)
+        document.update(
+            request_document=request, request_sha256=canonical_json_digest(request), plan_mode=mode, **extra
+        )
         return document
 
-    binding = codebuild_runner._validate_input_document(bound("destroy"), RUN_ID, PROJECT, build_arn, environment=environment)
+    def validate(document):
+        return codebuild_runner._validate_input_document(
+            document, RUN_ID, PROJECT, build_arn, environment=environment
+        )
+
+    binding = validate(bound("destroy", destroys_apply_run_id=reversed_apply))
     assert binding["plan_mode"] == "destroy"
-    assert codebuild_runner._validate_input_document(
-        make_lambda_input_document(), RUN_ID, PROJECT, build_arn, environment=environment
-    )["plan_mode"] == "apply"
-    with pytest.raises(codebuild_runner.NovaPlanBuildError, match="binding is invalid"):
-        codebuild_runner._validate_input_document(bound("apply"), RUN_ID, PROJECT, build_arn, environment=environment)
+    assert validate(make_lambda_input_document())["plan_mode"] == "apply"
+    # A destroy names the apply it reverses; nothing else may carry either field.
+    for invalid in (
+        bound("apply", destroys_apply_run_id=reversed_apply),
+        bound("destroy"),
+        bound("destroy", destroys_apply_run_id="not-a-run"),
+        bound("destroy", destroys_apply_run_id=reversed_apply.upper()),
+    ):
+        with pytest.raises(codebuild_runner.NovaPlanBuildError, match="binding is invalid"):
+            validate(invalid)
 
     assert _plan_arguments(Path("p"), remote_state=True, destroy=True)[-1] == "-destroy"
     assert "-destroy" not in _plan_arguments(Path("p"), remote_state=True, destroy=False)

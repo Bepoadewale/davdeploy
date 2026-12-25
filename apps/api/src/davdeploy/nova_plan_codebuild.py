@@ -712,12 +712,19 @@ def _bound_permission_versions(request_document: object) -> set[str]:
 
 
 def _bound_plan_mode(request_document: object) -> set[str]:
-    """``plan_mode`` is bound only for destroy plans; any other value is refused."""
-    if not isinstance(request_document, dict) or "plan_mode" not in request_document:
+    """``plan_mode`` is bound only for destroy plans, with the apply it reverses."""
+    if not isinstance(request_document, dict) or not (
+        {"plan_mode", "destroys_apply_run_id"} & set(request_document)
+    ):
         return set()
-    if request_document["plan_mode"] != "destroy":
+    reversed_apply = request_document.get("destroys_apply_run_id")
+    try:
+        canonical = str(uuid.UUID(reversed_apply)) if isinstance(reversed_apply, str) else None
+    except ValueError:
+        canonical = None
+    if request_document.get("plan_mode") != "destroy" or canonical != reversed_apply:
         raise NovaPlanBuildError("durable plan request binding is invalid")
-    return {"plan_mode"}
+    return {"plan_mode", "destroys_apply_run_id"}
 
 
 def _validate_input_document(
