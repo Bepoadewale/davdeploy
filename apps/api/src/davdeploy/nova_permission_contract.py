@@ -56,6 +56,8 @@ class ObservedCall:
 # S3 CloudTrail event names that differ from the IAM action AWS authorizes.
 _S3_EVENT_ACTIONS = {
     "DeleteBucketEncryption": "s3:PutEncryptionConfiguration",
+    "DeleteBucketOwnershipControls": "s3:PutBucketOwnershipControls",
+    "DeleteBucketPublicAccessBlock": "s3:PutBucketPublicAccessBlock",
     "DeleteBucketLifecycle": "s3:PutLifecycleConfiguration",
     "DeleteBucketReplication": "s3:PutReplicationConfiguration",
     "GetBucketEncryption": "s3:GetEncryptionConfiguration",
