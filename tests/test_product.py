@@ -442,7 +442,16 @@ def test_private_beta_workspace_controls_are_durable_and_tenant_scoped():
     assert exported["state"] == "READY"
 
 
-def test_workspace_roles_and_provider_neutral_subscription_controls():
+def test_workspace_administrators_cannot_grant_themselves_a_subscription(monkeypatch):
+    service, _ = make_service()
+    monkeypatch.delenv("DAVDEPLOY_SUBSCRIPTION_WRITES_ENABLED", raising=False)
+    with pytest.raises(PermissionError, match="managed by DavDeploy billing"):
+        service.set_subscription(operator(), "team", "ACTIVE", {"plans_created": 500})
+    assert service.subscription(founder())["state"] == "TRIAL"
+
+
+def test_workspace_roles_and_provider_neutral_subscription_controls(monkeypatch):
+    monkeypatch.setenv("DAVDEPLOY_SUBSCRIPTION_WRITES_ENABLED", "true")
     service, _ = make_service()
     updated = service.change_workspace_member_role(operator(), "user-founder", "operator")
     assert updated["role"] == "operator"

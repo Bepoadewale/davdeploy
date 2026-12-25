@@ -880,6 +880,12 @@ class ProductService:
         self, principal: Principal, plan_name: str, state: str, limits: dict[str, int]
     ) -> dict[str, Any]:
         self._require_workspace_admin(principal)
+        # A workspace must not grant itself a plan or limits. Writes are open
+        # only where a deployment says so (local fixtures, a billing adapter).
+        if os.getenv("DAVDEPLOY_SUBSCRIPTION_WRITES_ENABLED", "false").lower() != "true":
+            raise PermissionError(
+                "subscriptions are managed by DavDeploy billing, not by workspace administrators"
+            )
         subscription = self.db.scalar(
             select(WorkspaceSubscription).where(
                 WorkspaceSubscription.organization_id == principal.organization_id
