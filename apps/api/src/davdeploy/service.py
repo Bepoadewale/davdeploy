@@ -440,8 +440,13 @@ def _bound_container_image(source_artifact_document: dict[str, Any] | None) -> A
     )
 
 
+# Resource types that run the verified container image: the ECS Express service,
+# or the virtual machine's launch template.
+_IMAGE_RUNNER_TYPES = frozenset({"aws_ecs_express_gateway_service", "aws_launch_template"})
+
+
 def _proposal_runs_container(proposal: GeneratedDeploymentProposal) -> bool:
-    return any(resource.resource_type == "aws_ecs_express_gateway_service" for resource in proposal.resources)
+    return any(resource.resource_type in _IMAGE_RUNNER_TYPES for resource in proposal.resources)
 
 
 def _validate_nova_blueprint_result(
@@ -4127,7 +4132,7 @@ class ProductService:
         )
         runs_container = isinstance(resources, list) and any(
             isinstance(resource, dict)
-            and resource.get("resource_type") == "aws_ecs_express_gateway_service"
+            and resource.get("resource_type") in _IMAGE_RUNNER_TYPES
             for resource in resources
         )
         if runs_container:
