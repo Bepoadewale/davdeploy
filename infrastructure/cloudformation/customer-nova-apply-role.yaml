@@ -129,6 +129,8 @@ Resources:
           Action:
           - ec2:AssociateRouteTable
           - ec2:AttachInternetGateway
+          - ec2:AuthorizeSecurityGroupEgress
+          - ec2:AuthorizeSecurityGroupIngress
           - ec2:CreateInternetGateway
           - ec2:CreateRoute
           - ec2:CreateRouteTable
@@ -175,6 +177,8 @@ Resources:
           Action:
           - ec2:AssociateRouteTable
           - ec2:AttachInternetGateway
+          - ec2:AuthorizeSecurityGroupEgress
+          - ec2:AuthorizeSecurityGroupIngress
           - ec2:CreateRoute
           - ec2:DeleteInternetGateway
           - ec2:DeleteRoute
@@ -185,6 +189,7 @@ Resources:
           Resource:
           - arn:aws:ec2:*:*:internet-gateway/*
           - arn:aws:ec2:*:*:route-table/*
+          - arn:aws:ec2:*:*:security-group/*
           - arn:aws:ec2:*:*:subnet/*
           - arn:aws:ec2:*:*:vpc/*
           Condition:

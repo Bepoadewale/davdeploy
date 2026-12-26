@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import Any
 
 NOVA_APPLY_ACCESS_POLICY_VERSION = "nova-apply-plan-scope.v13"
-NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v15"
+NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v16"
 APPLY_ROLE_POLICY_NAME = "davdeployNovaApplyBoundedExecution"
 APPLY_ROLE_ACCESS_TAG = "nova-apply-bounded-v1"
 MAX_SESSION_POLICY_BYTES = 2048
@@ -587,7 +587,7 @@ ECR_ACTIONS = frozenset({
 # The public VPC: an internet gateway and a route table, both tag-bound.
 EC2_PUBLIC_CREATE_ACTIONS = frozenset({"ec2:CreateInternetGateway", "ec2:CreateRouteTable"})
 EC2_PUBLIC_OWNED_ACTIONS = frozenset({
-    "ec2:AssociateRouteTable", "ec2:AttachInternetGateway", "ec2:CreateRoute", "ec2:DeleteInternetGateway",
+    "ec2:AssociateRouteTable", "ec2:AuthorizeSecurityGroupEgress", "ec2:AuthorizeSecurityGroupIngress", "ec2:AttachInternetGateway", "ec2:CreateRoute", "ec2:DeleteInternetGateway",
     "ec2:DeleteRoute", "ec2:DeleteRouteTable", "ec2:DetachInternetGateway", "ec2:DisassociateRouteTable",
     "ec2:ReplaceRoute",
 })
@@ -669,10 +669,13 @@ def build_nova_apply_container_policy(role_arn: str) -> dict[str, Any]:
                 "Condition": {"Null": {"aws:RequestTag/DavDeployProject": "true"}},
             },
             {
-                # Every change only on tagged resources.
+                # Every change only on tagged resources. A security group rule
+                # (the container database's ingress, the worker's egress) is
+                # authorized only on a tagged group; the new rule has no tags yet.
                 "Effect": "Deny",
                 "Action": sorted(EC2_PUBLIC_OWNED_ACTIONS),
                 "Resource": ["arn:aws:ec2:*:*:internet-gateway/*", "arn:aws:ec2:*:*:route-table/*",
+                             "arn:aws:ec2:*:*:security-group/*",
                              "arn:aws:ec2:*:*:subnet/*", "arn:aws:ec2:*:*:vpc/*"],
                 "Condition": {"Null": {tag: "true"}},
             },
@@ -1568,6 +1571,9 @@ def container_simulation_targets(
         targets.append((rds_service_linked_role_arn(account), frozenset({CREATE_SERVICE_LINKED_ROLE}),
                         {"iam:AWSServiceName": RDS_SERVICE_NAME}))
         targets.append(("*", frozenset(RDS_STAR_READ_ACTIONS), {}))
+        targets.append((f"arn:aws:ec2:{region}:{account}:security-group/security-group-{_PROBE}",
+                        frozenset({"ec2:AuthorizeSecurityGroupEgress", "ec2:AuthorizeSecurityGroupIngress"}),
+                        dict(tags)))
     for kind, actions in (
         ("vpc", {"ec2:CreateVpc", "ec2:DeleteVpc", "ec2:ModifyVpcAttribute", "ec2:CreateTags",
                  "ec2:AttachInternetGateway", "ec2:CreateRouteTable", "ec2:CreateSubnet"}),
