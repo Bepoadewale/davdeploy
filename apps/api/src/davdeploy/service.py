@@ -340,6 +340,7 @@ def _nova_blueprint_context(
     customer_plan: InfrastructurePlan,
     target: dict[str, Any],
     source_artifact_document: dict[str, Any] | None,
+    plan_run_id: str | None = None,
 ) -> BlueprintContext:
     revision_content = revision.content or {}
     architecture = revision_content.get("architecture") or {}
@@ -391,6 +392,7 @@ def _nova_blueprint_context(
         recovery=recovery,
         container_image=container_image,
         static_site=static_site,
+        plan_run_id=plan_run_id,
     )
 
 
@@ -4941,6 +4943,7 @@ class ProductService:
                     customer_plan,
                     target,
                     source_artifact_document,
+                    plan_run_id=run.id,
                 )
                 generated = self.nova_blueprint_selector(
                     gateway=getattr(self.terraform_generator, "gateway", None),
