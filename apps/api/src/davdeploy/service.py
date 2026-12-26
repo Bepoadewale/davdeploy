@@ -762,6 +762,10 @@ def _trusted_blueprint_flags(proposal: GeneratedDeploymentProposal) -> dict[str,
             "container_database": container and database}
 
 
+# A finished apply that failed for good; its plan can be made again from the current state.
+_FAILED_APPLY_STATES = frozenset({"RECONCILIATION_REQUIRED", "FAILED"})
+_REPLANNABLE_APPLY_ERRORS = frozenset({"APPLY_BUILD_FAILED"})
+
 _RETRYABLE_APPLY_DISPATCH_ERRORS = frozenset({"APPLY_BUILD_OUTCOME_UNCERTAIN", "APPLY_DISPATCH_LEASE_EXPIRED"})
 
 def as_aware_utc(value: datetime) -> datetime:
@@ -2954,6 +2958,13 @@ class ProductService:
             expires_at = expires_at.replace(tzinfo=UTC)
         if applied is None and expires_at <= datetime.now(UTC):
             return "PLAN_EXPIRED"
+        if applied is not None and applied.state in _FAILED_APPLY_STATES and applied.error_code in (
+            _REPLANNABLE_APPLY_ERRORS
+        ) and self._newest_apply_for_revision(run.organization_id, revision.id) is applied:
+            # A saved plan applies once. After its apply failed, the account
+            # holds whatever that apply created; only a fresh plan of the
+            # current state (reviewed and approved again) can continue.
+            return "APPLY_FAILED"
         if self._plan_mode_fields(run)["plan_mode"] != "apply":
             return None
         latest_operation = self._latest_plan_apply_run(
@@ -2968,6 +2979,17 @@ class ProductService:
         if applied is not None and _aware(applied.created_at) >= torn_down_at:
             return None
         return "DEPLOYMENT_TORN_DOWN"
+
+    def _newest_apply_for_revision(self, organization_id: str, revision_id: str) -> GeneratedPlanApplyRun | None:
+        return self.db.scalar(
+            select(GeneratedPlanApplyRun)
+            .where(
+                GeneratedPlanApplyRun.organization_id == organization_id,
+                GeneratedPlanApplyRun.revision_id == revision_id,
+            )
+            .order_by(GeneratedPlanApplyRun.created_at.desc(), GeneratedPlanApplyRun.id.desc())
+            .limit(1)
+        )
 
     def _newest_reversible_apply_run(
         self, organization_id: str, infrastructure_plan_id: str

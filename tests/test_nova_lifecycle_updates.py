@@ -122,6 +122,49 @@ def test_a_deploy_is_planned_again_after_its_deployment_is_torn_down():
     assert service._replan_reason(run) is None
 
 
+@pytest.mark.parametrize("mode", ["apply", "destroy"])
+def test_a_plan_whose_own_apply_failed_is_planned_again_from_the_current_state(mode):
+    service, db, _, _ = service_with_dispatcher()
+    project, _, revision = make_submitted_revision(service)
+    if mode == "destroy":  # a teardown plan follows a completed deploy
+        _apply(db, project, revision, None, state="APPLIED_HEALTHY", minutes=-60, index=0)
+    run, artifact = _ready_with_artifact(
+        service, db, revision, f"failed-{mode}-key-01", expires_in=timedelta(days=5), mode=mode)
+    failed = _apply(db, project, revision, artifact, state="RECONCILIATION_REQUIRED", minutes=-5, index=1)
+    failed.error_code = "APPLY_BUILD_FAILED"
+    db.commit()
+    assert service._replan_reason(run) == "APPLY_FAILED"
+    service.replan_generated_plan_run(founder(), run.id, f"replan-{mode}-failed-0001")
+    assert db.get(GeneratedPlanRun, run.id).state == "QUEUED"
+    event = db.scalar(select(AuditEvent).where(AuditEvent.action == "generated_plan_run.replan_requested"))
+    assert event.detail["reason"] == "APPLY_FAILED"
+
+
+@pytest.mark.parametrize("state,error", [
+    ("BUILD_STARTED", None),  # still running
+    ("RECONCILIATION_REQUIRED", "APPLY_BUILD_OUTCOME_UNCERTAIN"),  # retry the dispatch instead
+    ("APPLIED_HEALTHY", None),
+])
+def test_a_plan_whose_apply_did_not_fail_for_good_is_not_planned_again(state, error):
+    service, db, _, _ = service_with_dispatcher()
+    project, _, revision = make_submitted_revision(service)
+    run, artifact = _ready_with_artifact(service, db, revision, "not-failed-key-001", expires_in=timedelta(days=5))
+    record = _apply(db, project, revision, artifact, state=state, minutes=-5, index=1)
+    record.error_code = error
+    db.commit()
+    assert service._replan_reason(run) is None
+
+
+def test_a_failed_apply_unlocks_its_plan_only_while_it_is_the_newest_apply():
+    service, db, _, _ = service_with_dispatcher()
+    project, _, revision = make_submitted_revision(service)
+    run, artifact = _ready_with_artifact(service, db, revision, "older-fail-key-001", expires_in=timedelta(days=5))
+    failed = _apply(db, project, revision, artifact, state="RECONCILIATION_REQUIRED", minutes=-30, index=1)
+    failed.error_code = "APPLY_BUILD_FAILED"
+    _apply(db, project, revision, None, state="APPLIED_HEALTHY", minutes=-5, index=2)
+    assert service._replan_reason(run) is None
+
+
 def test_a_teardown_plan_is_not_replanned_because_its_deployment_is_gone():
     service, db, _, _ = service_with_dispatcher()
     project, _, revision = make_submitted_revision(service)
