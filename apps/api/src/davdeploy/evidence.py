@@ -23,7 +23,7 @@ class FixturePricingCatalog:
         "aws-app-runner": (65, 180),
         "aws-ecs-fargate": (120, 310),
         "aws-eks-governed": (950, 1450),
-        "aws-gpu-inference": (780, 1650),
+        "aws-gpu-inference": (390, 480),
     }
 
     def quote(self, profile: str, region: str) -> CostEvidence:

@@ -404,3 +404,16 @@ def test_the_prompt_asks_to_self_host_a_model(prompt, hosted):
     from davdeploy.intent import _self_hosted_model
 
     assert bool(_self_hosted_model(prompt)) is hosted
+
+
+@pytest.mark.parametrize("budget", [1000, 600])
+def test_a_self_hosted_gpu_model_selects_gpu_inference(budget):
+    # One g4dn.xlarge with its disk, address, CloudFront and logs is about $390-480 a month,
+    # and the planner keeps $50 for monitoring.
+    assert selected(workload_type="ai_api", model_requirements=SELF_HOSTED, requires_gpu=True,
+                    monthly_budget_usd=budget) == "aws-gpu-inference"
+
+
+def test_a_gpu_is_not_chosen_without_a_gpu_requirement():
+    assert selected(workload_type="ai_api", model_requirements=SELF_HOSTED, monthly_budget_usd=3000) \
+        != "aws-gpu-inference"

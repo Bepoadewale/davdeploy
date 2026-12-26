@@ -23,6 +23,9 @@ from davdeploy.nova_vm_blueprint import (
     ALL_VIEWER_EXCEPT_HOST_POLICY_ID,
     CACHING_DISABLED_POLICY_ID,
     CLOUDFRONT_ORIGIN_PREFIX_LISTS,
+    GPU_IMAGE_PARAMETER,
+    GPU_INSTANCE_TYPE,
+    GPU_ROOT_VOLUME_GB,
     VM_ADDRESSES,
     VM_HTTP_PORT,
     VM_IMAGE_PARAMETER,
@@ -33,6 +36,7 @@ from davdeploy.nova_vm_blueprint import (
     VM_VPC_CIDR,
     vm_launch,
     vm_log_group,
+    vm_runs_gpu,
     vm_user_data,
 )
 
@@ -61,6 +65,12 @@ DEFAULT_VM_USAGE = {
     "monthly_log_ingestion_gb": {"minimum": 0, "maximum": 5},
     "monthly_log_storage_gb_month": {"minimum": 0, "maximum": 5},
 }
+
+
+def vm_usage(root_volume_gb: int) -> dict[str, dict[str, int]]:
+    """The usage bounds, with the root volume the plan's template sets (checked by policy)."""
+    return {**DEFAULT_VM_USAGE,
+            "monthly_root_volume_gb_month": {"minimum": root_volume_gb, "maximum": root_volume_gb}}
 
 
 def is_vm_blueprint_plan(resources: tuple[dict[str, Any], ...]) -> bool:
@@ -190,6 +200,10 @@ class _Checker:
         values = self.values(TEMPLATE_ADDRESS)
         description = values.get("description")
         launch = vm_launch(description)
+        gpu = vm_runs_gpu(description)
+        # The GPU host is not burstable: it has no credit setting.
+        image, volume, credits = ((GPU_IMAGE_PARAMETER, GPU_ROOT_VOLUME_GB, None) if gpu
+                                  else (VM_IMAGE_PARAMETER, VM_ROOT_VOLUME_GB, "standard"))
         disk = _one(_one(values.get("block_device_mappings")).get("ebs"))
         interface = _one(values.get("network_interfaces"))
         options = _one(values.get("metadata_options"))
@@ -197,15 +211,16 @@ class _Checker:
         if (launch is None or launch[1] != self.region or launch[3] != vm_log_group(name)
                 or launch[0].split("/", 1)[1].split("@", 1)[0] != f"{name}-app"
                 or values.get("name") != f"{name}-vm"
-                or values.get("image_id") != f"resolve:ssm:{VM_IMAGE_PARAMETER}"
+                or values.get("image_id") != f"resolve:ssm:{image}"
                 or values.get("user_data") not in (None, "") or values.get("key_name") not in (None, "")
-                or _one(values.get("credit_specification")).get("cpu_credits") != "standard"
+                or _one(values.get("credit_specification")).get("cpu_credits") != credits
+                or (gpu and values.get("credit_specification") not in (None, []))
                 or not isinstance(profile.get("name"), str) or _PROFILE_RE.fullmatch(profile["name"]) is None
                 or profile.get("arn") not in (None, "")
                 or not _metadata_is_imdsv2_only(options)
                 or len(values.get("block_device_mappings") or []) != 1
                 or _one(values.get("block_device_mappings")).get("device_name") != "/dev/xvda"
-                or disk.get("volume_size") != VM_ROOT_VOLUME_GB or disk.get("volume_type") != "gp3"
+                or disk.get("volume_size") != volume or disk.get("volume_type") != "gp3"
                 or disk.get("encrypted") != "true" or disk.get("delete_on_termination") != "true"
                 or disk.get("snapshot_id") not in (None, "") or disk.get("kms_key_id") not in (None, "")
                 or interface.get("device_index") != 0 or interface.get("associate_public_ip_address") != "true"
@@ -224,7 +239,8 @@ class _Checker:
         values = self.values(INSTANCE_ADDRESS)
         options = _one(values.get("metadata_options"))
         launch = _one(values.get("launch_template"))
-        if (values.get("instance_type") not in set(VM_SIZES.values())
+        sizes = {GPU_INSTANCE_TYPE} if vm_runs_gpu(description) else set(VM_SIZES.values())
+        if (values.get("instance_type") not in sizes
                 or description is None or values.get("user_data_base64") != vm_user_data(description)
                 or values.get("user_data_replace_on_change") is not True
                 or launch.get("version") != "$Latest"

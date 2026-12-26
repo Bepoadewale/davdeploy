@@ -50,17 +50,22 @@ from davdeploy.generated_plan_static_site_policy import (
     DEFAULT_STATIC_SITE_S3_USAGE,
     static_site_shape_valid,
 )
-from davdeploy.generated_plan_vm_policy import (
-    DEFAULT_VM_USAGE,
-    vm_blueprint_shape_valid,
-)
 from davdeploy.generated_plan_vm_policy import EDGE_ADDRESS as VM_EDGE_ADDRESS
 from davdeploy.generated_plan_vm_policy import INSTANCE_ADDRESS as VM_INSTANCE_ADDRESS
 from davdeploy.generated_plan_vm_policy import LOGS_ADDRESS as VM_LOGS_ADDRESS
 from davdeploy.generated_plan_vm_policy import TEMPLATE_ADDRESS as VM_TEMPLATE_ADDRESS
+from davdeploy.generated_plan_vm_policy import (
+    vm_blueprint_shape_valid,
+    vm_usage,
+)
 from davdeploy.nova_container_blueprint import is_container_revision
 from davdeploy.nova_static_site_blueprint import is_static_site_revision
-from davdeploy.nova_vm_blueprint import is_vm_revision
+from davdeploy.nova_vm_blueprint import (
+    GPU_INSTANCE_TYPE,
+    GPU_ROOT_VOLUME_GB,
+    VM_ROOT_VOLUME_GB,
+    is_vm_revision,
+)
 
 
 class PlanPricingStatus(StrEnum):
@@ -1141,7 +1146,7 @@ class AwsPriceListCatalog:
 
     def ec2_linux_instance_rate(self, region: str, instance_type: str) -> CatalogRate:
         """On-Demand Linux, shared tenancy, no pre-installed software: the instance's hourly rate."""
-        if not re.fullmatch(r"t3\.(?:micro|small|medium)", instance_type):
+        if not re.fullmatch(r"t3\.(?:micro|small|medium)|g4dn\.xlarge", instance_type):
             raise PlanPricingError("EC2 instance type is not priced")
         return self._regional_rate(
             "AmazonEC2", region, f"ec2-linux-{instance_type}",
@@ -3088,6 +3093,8 @@ def _price_vm_blueprint(
         if run.catalog is None:
             run.catalog = AwsPriceListCatalog()
         rates = _vm_rates(run.catalog, region, str(instance["values"].get("instance_type")))
+        usage = vm_usage(GPU_ROOT_VOLUME_GB if instance["values"].get("instance_type") == GPU_INSTANCE_TYPE
+                         else VM_ROOT_VOLUME_GB)
     except PriceListUnavailableError:
         run.unavailable = True
         run.findings.append(PlanPricingFinding(
@@ -3102,7 +3109,7 @@ def _price_vm_blueprint(
         ))
         return
     for address, resource_type, description, usage_name, unit, rate in rates:
-        bounds = DEFAULT_VM_USAGE[usage_name]
+        bounds = usage[usage_name]
         low_rate = Decimal(rate.low_unit_price_usd or rate.unit_price_usd)
         run.lines.append(PlanCostLine(
             address=address, resource_type=resource_type, description=description,

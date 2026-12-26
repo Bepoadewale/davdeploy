@@ -232,7 +232,7 @@ from davdeploy.nova_source_artifact import (
 from davdeploy.nova_static_site_blueprint import is_static_site_revision, static_site_digest
 from davdeploy.nova_static_site_build import ARTIFACT_KIND as STATIC_SITE_ARTIFACT_KIND
 from davdeploy.nova_static_site_build import SITE_ARCHIVE_NAME, verify_built_site
-from davdeploy.nova_vm_blueprint import is_vm_revision
+from davdeploy.nova_vm_blueprint import is_gpu_revision, is_vm_revision
 from davdeploy.planner import AwsV1Planner
 from davdeploy.policy import PolicyClient
 from davdeploy.security import IdentityClaims, Principal
@@ -416,6 +416,7 @@ def _nova_blueprint_context(
         static_site=static_site,
         custom_domain=custom_domain if static_site is not None else None,
         virtual_machine=is_vm_revision(revision_content),
+        gpu=is_gpu_revision(revision_content),
         cpu_inference=is_cpu_inference_revision(revision_content),
         model_access=(model_access_of(revision_content)
                       if container_image is None and static_site is None else None),

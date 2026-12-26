@@ -53,6 +53,18 @@ def required_blueprint(context: BlueprintContext) -> str:
     return _POSTGRES_BLUEPRINT if "relational_data" in context.required_capabilities else _NOSQL_BLUEPRINT
 
 
+_GPU_SELECTION_TASK = (
+    "Decide whether the one blueprint offered fits the workload, and size it. It runs the "
+    "repository's own container image, built from its Dockerfile, with every GPU attached on one "
+    "EC2 g4dn.xlarge (an NVIDIA T4 with 16 GB of GPU memory) behind a CloudFront HTTPS endpoint, "
+    "and nothing else. Choose it only if the application is one web service that serves a model "
+    "on the GPU and needs no managed database, storage or queue; otherwise choose unsupported. "
+    "The approved plan's module list names every candidate the planner considered, not the "
+    "modules to build. Set memory_mb to 512 (the instance size is fixed), and timeout_seconds to "
+    "the longest one HTTP request should take, a whole number from 1 to 60. Keep rationale to "
+    "one or two sentences, under 300 characters.")
+
+
 def _selection_task(expected: str) -> str:
     if expected == _STATIC_SITE_BLUEPRINT:
         return ("Decide whether the one blueprint offered fits the workload. It serves the "
@@ -178,7 +190,7 @@ def select_blueprint(
     _validate_selection_binding(approved_plan, tenant, context)
     expected = required_blueprint(context)
     document = {
-        "task": _selection_task(expected),
+        "task": _GPU_SELECTION_TASK if context.gpu else _selection_task(expected),
         "offered_blueprint": expected,
         "approved_plan": approved_plan,
     }
