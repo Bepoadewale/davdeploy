@@ -2881,9 +2881,13 @@ class ProductService:
             return self.generated_plan_run_detail(principal, run.id)
         if self._generated_plan_run_for_idempotency_key(principal.organization_id, key_sha256):
             raise ValueError("Idempotency-Key was already used for another request")
-        if run.state != "PLAN_READY_REVIEW_ONLY":
-            raise ValueError("only a ready plan can be planned again")
-        reason = self._replan_reason(run)
+        # A finished plan whose result the control plane refused is never
+        # approvable, and planning only reads the customer's account, so it may
+        # be planned again (for instance once the refusing check is fixed).
+        rejected = run.state == "RECONCILIATION_REQUIRED" and run.error_code == "PLAN_RESULT_RECONCILIATION_REQUIRED"
+        if run.state != "PLAN_READY_REVIEW_ONLY" and not rejected:
+            raise ValueError("only a ready plan, or one whose result was refused, can be planned again")
+        reason = self._rejected_result_replan_reason(run) if rejected else self._replan_reason(run)
         if reason is None:
             raise ValueError(
                 "this plan still applies; review, approve or apply it instead of planning again"
@@ -2894,11 +2898,21 @@ class ProductService:
             principal,
             run,
             key_sha256,
-            expected_state="PLAN_READY_REVIEW_ONLY",
+            expected_state=run.state,
             action=action,
             attempt_number=len(events) + 1,
             detail={"reason": reason},
         )
+
+    def _rejected_result_replan_reason(self, run: GeneratedPlanRun) -> str | None:
+        """A refused plan result is planned again only for the current revision, with no artifact."""
+        revision = self.db.get(InfrastructurePlanRevision, run.revision_id)
+        if revision is None or revision.organization_id != run.organization_id or not revision_is_current(
+            self.db, revision
+        ):
+            return None
+        metadata = run.result_metadata if isinstance(run.result_metadata, dict) else {}
+        return None if metadata.get("artifact_id") else "PLAN_RESULT_REJECTED"
 
     def _replan_reason(self, run: GeneratedPlanRun) -> str | None:
         """Why a ready plan must be made again, or None while it still applies."""

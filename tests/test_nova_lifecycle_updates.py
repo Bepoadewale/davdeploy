@@ -71,6 +71,27 @@ def test_an_expired_plan_is_planned_again_under_the_same_request():
         service.replan_generated_plan_run(founder(), run.id, "replan-key-00000002")
 
 
+def test_a_plan_whose_result_was_refused_can_be_planned_again():
+    service, db, _, _ = service_with_dispatcher()
+    _, _, revision = make_submitted_revision(service)
+    view = service.request_generated_plan_run(founder(), revision.id, revision.content_digest, "refused-key-000001")
+    run = db.get(GeneratedPlanRun, view["id"])
+    first_runner = run.runner_run_id
+    run.state, run.error_code = "RECONCILIATION_REQUIRED", "PLAN_RESULT_RECONCILIATION_REQUIRED"
+    db.commit()
+
+    replanned = service.replan_generated_plan_run(founder(), run.id, "replan-key-00000010")
+    assert replanned["state"] == "QUEUED" and db.get(GeneratedPlanRun, run.id).runner_run_id != first_runner
+    event = db.scalar(select(AuditEvent).where(AuditEvent.action == "generated_plan_run.replan_requested"))
+    assert event.detail["reason"] == "PLAN_RESULT_REJECTED"
+
+    # Other uncertain work is never planned over.
+    run.state, run.error_code = "RECONCILIATION_REQUIRED", "BUILD_START_RECONCILIATION_REQUIRED"
+    db.commit()
+    with pytest.raises(ValueError, match="only a ready plan"):
+        service.replan_generated_plan_run(founder(), run.id, "replan-key-00000011")
+
+
 def test_a_plan_that_still_applies_is_not_planned_again():
     service, db, _, _ = service_with_dispatcher()
     _, _, revision = make_submitted_revision(service)
