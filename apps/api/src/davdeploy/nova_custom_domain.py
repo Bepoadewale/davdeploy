@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import json
 import re
+import socket
+import ssl
 import urllib.parse
 import urllib.request
 from collections.abc import Callable
@@ -153,6 +155,35 @@ def _doh_cname(name: str) -> list[str]:
         document = json.loads(response.read(64 * 1024))
     return [str(item.get("data")) for item in document.get("Answer") or []
             if isinstance(item, dict) and item.get("type") == 5]
+
+
+def _https_names(hostname: str) -> list[str]:
+    """The DNS names on the certificate ``hostname`` serves over HTTPS (verified chain)."""
+    context = ssl.create_default_context()
+    with socket.create_connection((hostname, 443), timeout=_DNS_TIMEOUT_SECONDS) as raw, \
+            context.wrap_socket(raw, server_hostname=hostname) as tls:
+        certificate = tls.getpeercert() or {}
+    return [str(value) for kind, value in certificate.get("subjectAltName", ()) if kind == "DNS"]
+
+
+def serves_https(hostname: str, names: Callable[[str], list[str]] = _https_names) -> bool:
+    """True when the hostname answers HTTPS with a trusted certificate naming it; False on any error."""
+    try:
+        return hostname in names(hostname)
+    except (OSError, ValueError):
+        return False
+
+
+def custom_domain_stage(
+    status: CustomDomainState, validation_published: bool | None, serves: Callable[[str], bool] = serves_https
+) -> str:
+    """The customer-facing stage. A failed apply can leave the hostname in the
+    deployment's state, so ATTACHED also needs it to serve HTTPS with its certificate."""
+    if status.attached:
+        return "ATTACHED" if serves(status.hostname) else "ATTACHING"
+    if validation_published:
+        return "READY_TO_ATTACH"
+    return "AWAITING_DNS" if validation_published is not None else "DEPLOY_TO_REQUEST_CERTIFICATE"
 
 
 def record_published(record: DnsRecord, resolve: Callable[[str], list[str]] = _doh_cname) -> bool:

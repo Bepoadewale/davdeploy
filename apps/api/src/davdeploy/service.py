@@ -198,9 +198,11 @@ from davdeploy.nova_custom_domain import (
     DnsRecord,
     bound_custom_domain,
     custom_domain_of,
+    custom_domain_stage,
     custom_domain_state,
     normalize_custom_domain,
     record_published,
+    serves_https,
 )
 from davdeploy.nova_health_probes import is_public_endpoint
 from davdeploy.nova_model_access import model_access_of, normalize_model_id
@@ -888,6 +890,7 @@ class ProductService:
         self.terraform_state_reader: Callable[[str], bytes | None] | None = None
         # Checks one DNS record in public DNS (tests inject one).
         self.dns_record_published: Callable[[DnsRecord], bool] = record_published
+        self.domain_serves_https: Callable[[str], bool] = serves_https
         self.nova_plan_dispatcher = nova_plan_dispatcher
         self.nova_apply_dispatcher = nova_apply_dispatcher
         self.nova_blueprint_selector = nova_blueprint_selector
@@ -2121,11 +2124,8 @@ class ProductService:
         records = [{**record.as_dict(), "published": self.dns_record_published(record)}
                    for record in status.records()]
         validation = next((item for item in records if item["purpose"].startswith("Lets AWS")), None)
-        stage = (
-            "ATTACHED" if status.attached
-            else "READY_TO_ATTACH" if validation and validation["published"]
-            else "AWAITING_DNS" if validation
-            else "DEPLOY_TO_REQUEST_CERTIFICATE"
+        stage = custom_domain_stage(
+            status, None if validation is None else validation["published"], self.domain_serves_https
         )
         return {"hostname": status.hostname, "stage": stage, "certificate_status": status.certificate_status,
                 "records": records}
