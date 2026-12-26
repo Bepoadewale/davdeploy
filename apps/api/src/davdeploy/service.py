@@ -87,6 +87,7 @@ from davdeploy.generated_plan_pricing import (
     pricing_evidence_is_approval_eligible,
     pricing_evidence_safe_summary,
 )
+from davdeploy.generated_plan_static_site_policy import publishes_static_site
 from davdeploy.generated_provider_validation import (
     GeneratedProviderSchemaError,
     validate_provider_schema_format_version,
@@ -210,8 +211,10 @@ from davdeploy.nova_source_artifact import (
     read_bound_source_artifact,
     source_artifact_document_parts,
     source_artifact_evidence,
+    static_site_binding,
+    static_site_evidence,
 )
-from davdeploy.nova_static_site_blueprint import is_static_site_revision
+from davdeploy.nova_static_site_blueprint import is_static_site_revision, static_site_digest
 from davdeploy.nova_static_site_build import ARTIFACT_KIND as STATIC_SITE_ARTIFACT_KIND
 from davdeploy.nova_static_site_build import SITE_ARCHIVE_NAME, verify_built_site
 from davdeploy.planner import AwsV1Planner
@@ -342,9 +345,10 @@ def _nova_blueprint_context(
     architecture = revision_content.get("architecture") or {}
     capabilities = architecture.get("required_capabilities")
     container_image = _bound_container_image(source_artifact_document)
+    static_site = _bound_static_site(source_artifact_document)
     if (
         not isinstance(capabilities, list)
-        or (not capabilities and container_image is None)
+        or (not capabilities and container_image is None and static_site is None)
         or not all(isinstance(value, str) for value in capabilities)
     ):
         raise ValueError("the approved revision must carry its normalized workload capabilities")
@@ -386,6 +390,16 @@ def _nova_blueprint_context(
         environment_id=target.get("environment_id"),
         recovery=recovery,
         container_image=container_image,
+        static_site=static_site,
+    )
+
+
+def _bound_static_site(source_artifact_document: dict[str, Any] | None) -> Any:
+    """The verified site facts from a site build's receipt, else None."""
+    if source_artifact_document is None or not is_static_site_receipt(source_artifact_document.get("receipt")):
+        return None
+    return static_site_binding(
+        ArtifactBuildBinding(**source_artifact_document["binding"]), source_artifact_document["receipt"]
     )
 
 
@@ -422,6 +436,13 @@ def _validate_nova_blueprint_result(
     if _proposal_runs_container(proposal):
         if not container_document or proposal_has_lambda:
             raise ValueError("a container blueprint requires its verified container image")
+        return proposal, True
+    site_document = source_artifact_document is not None and is_static_site_receipt(
+        source_artifact_document.get("receipt")
+    )
+    if publishes_static_site(proposal) or site_document:
+        if not (publishes_static_site(proposal) and site_document) or proposal_has_lambda:
+            raise ValueError("a static website blueprint requires its verified site")
         return proposal, True
     # The flag says the plan request carries its verified artifact document.
     if proposal_has_lambda and (
@@ -488,9 +509,9 @@ def _verified_source_artifact_manifest_for_result(
         resource.resource_type == "aws_lambda_function" for resource in proposal.resources
     )
     source_document = staged_input.get("source_artifact")
-    if _proposal_runs_container(proposal):
+    if _proposal_runs_container(proposal) or publishes_static_site(proposal):
         if "source_artifact" in manifest:
-            raise ValueError("Nova result contains Lambda source evidence for a container plan")
+            raise ValueError("Nova result contains Lambda source evidence for a packaged plan")
         return None
     if has_lambda:
         source_parts = source_artifact_document_parts(source_document)
@@ -518,6 +539,40 @@ def _verified_source_artifact_manifest_for_result(
     if source_document is not None or "source_artifact" in manifest:
         raise ValueError("Nova result contains source-artifact evidence without a Lambda")
     return None
+
+
+def _verified_static_site_manifest_for_result(
+    proposal: GeneratedDeploymentProposal,
+    staged_input: dict[str, Any],
+    manifest: dict[str, Any],
+    run: GeneratedPlanRun,
+    revision: InfrastructurePlanRevision,
+    connection: CloudConnection,
+) -> dict[str, Any] | None:
+    """The approved site's identity, recomputed from the durable staged input."""
+    if not publishes_static_site(proposal):
+        if "static_site" in manifest:
+            raise ValueError("Nova result contains static site evidence without a site")
+        return None
+    parts = source_artifact_document_parts(staged_input.get("source_artifact"))
+    if parts is None or not is_static_site_receipt(parts[1]):
+        raise ValueError("durable Nova static site evidence is invalid")
+    try:
+        binding = ArtifactBuildBinding(**parts[0])
+        if (
+            binding.organization_id != run.organization_id
+            or binding.project_id != run.project_id
+            or binding.revision_id != revision.id
+            or binding.revision_sha256 != revision.content_digest
+            or binding.connection_id != connection.id
+        ):
+            raise ValueError
+        evidence = static_site_evidence(binding, parts[1])
+    except (TypeError, ValueError):
+        raise ValueError("durable Nova static site evidence is invalid") from None
+    if evidence["manifest_digest"] != static_site_digest(proposal) or manifest.get("static_site") != evidence:
+        raise ValueError("Nova static site manifest differs from its staged input")
+    return evidence
 
 
 def _verified_container_image_manifest_for_result(
@@ -3862,6 +3917,11 @@ class ProductService:
             ):
                 raise NovaPlanDispatchError("durable Nova container image evidence is unavailable")
             return None
+        if isinstance(source_document, dict) and is_static_site_receipt(source_document.get("receipt")):
+            # Likewise a site: only its identity is planned; apply restores the archive.
+            if has_lambda:
+                raise NovaPlanDispatchError("durable Nova static site evidence is unavailable")
+            return None
         if not has_lambda:
             if source_document is not None:
                 raise NovaPlanDispatchError(
@@ -6685,12 +6745,16 @@ class ProductService:
         container_image_manifest = _verified_container_image_manifest_for_result(
             proposal, staged_input, manifest, run, revision, connection
         )
+        static_site_manifest = _verified_static_site_manifest_for_result(
+            proposal, staged_input, manifest, run, revision, connection
+        )
         expected_manifest_version = generated_plan_manifest_version(
             has_source_artifact=source_artifact_manifest is not None,
             has_untagged_resources=bool(untagged_records),
             has_remote_state=boundary_mode == "TENANT_ISOLATED_HTTP_STATE",
             has_pricing=pricing_document is not None,
             has_container_image=container_image_manifest is not None,
+            has_static_site=static_site_manifest is not None,
         )
         if manifest.get("manifest_version") != expected_manifest_version:
             raise ValueError("Nova result manifest version does not match its artifact binding")
@@ -6719,6 +6783,7 @@ class ProductService:
             pricing=pricing,
             source_artifact=source_artifact_manifest,
             container_image=container_image_manifest,
+            static_site=static_site_manifest,
             **_trusted_apply_access_fields(
                 manifest.get("customer_apply_access"),
                 account_id=account_id,

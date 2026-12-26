@@ -26,6 +26,8 @@ from davdeploy.generated_terraform_plan import (
     extract_execution_workspace_bundle,
 )
 from davdeploy.nova_apply_contract import NovaApplyRequest
+from davdeploy.nova_static_site_blueprint import SITE_ARCHIVE_FILENAME
+from davdeploy.static_site_archive import StaticSiteArchiveError, verify_site_archive
 from davdeploy.terraform_provider_pins import trusted_aws_provider_pin
 
 
@@ -51,7 +53,7 @@ def prepare_nova_apply_workspace(
     workspace_root: str | Path,
     expected_terraform_version: str = PINNED_TERRAFORM_VERSION,
     expected_aws_provider_version: str | None = None,
-    restore_container_image: bool = True,
+    restore_packaged_archives: bool = True,
 ) -> PreparedNovaApplyWorkspace:
     """Download and verify exact artifact versions into a private directory.
 
@@ -121,7 +123,8 @@ def prepare_nova_apply_workspace(
             expected_sha256=request.execution_workspace.sha256,
         )
         _verify_source_artifact_workspace(terraform_root, request.manifest)
-        _restore_container_image(s3_client, terraform_root, request.manifest if restore_container_image else {})
+        _restore_container_image(s3_client, terraform_root, request.manifest if restore_packaged_archives else {})
+        _restore_static_site(s3_client, terraform_root, request.manifest if restore_packaged_archives else {})
         restored_plan = terraform_root / "saved.tfplan"
         if restored_plan.exists() or restored_plan.is_symlink():
             raise NovaApplyWorkspaceError("restored workspace contains an unexpected saved plan")
@@ -158,33 +161,46 @@ def prepare_nova_apply_workspace(
         )
     except NovaApplyWorkspaceError:
         raise
-    except (GeneratedPlanArtifactError, TerraformPlanExecutionError, ContainerImageArchiveError, OSError, ValueError):
+    except (GeneratedPlanArtifactError, TerraformPlanExecutionError, ContainerImageArchiveError,
+            StaticSiteArchiveError, OSError, ValueError):
         raise NovaApplyWorkspaceError("approved Terraform artifacts could not be restored safely") from None
 
 
 def _restore_container_image(s3_client: Any, root: Path, manifest: dict[str, Any]) -> None:
-    """Put the exact approved image archive where the trusted push step reads it.
+    """Put the exact approved image archive where the trusted push step reads it."""
+    _restore_packaged_archive(s3_client, root / "customer-image.tar", manifest.get("container_image"),
+                              verify_image_archive, "container image")
 
-    The archive is DavDeploy's own build output, at the version the plan
-    approved. Its bytes and its image manifest are both verified again here.
+
+def _restore_static_site(s3_client: Any, root: Path, manifest: dict[str, Any]) -> None:
+    """Put the exact approved site archive where the trusted publish step reads it."""
+    _restore_packaged_archive(s3_client, root / SITE_ARCHIVE_FILENAME, manifest.get("static_site"),
+                              verify_site_archive, "static site")
+
+
+def _restore_packaged_archive(
+    s3_client: Any, destination: Path, approved: object, verify: Any, label: str,
+) -> None:
+    """Restore DavDeploy's own build output at the version the plan approved.
+
+    The archive's bytes and its content digest are both verified again here.
     """
-    image = manifest.get("container_image")
-    if image is None:
+    if approved is None:
         return
-    if not isinstance(image, dict):
-        raise NovaApplyWorkspaceError("approved container image identity is invalid")
-    destination = root / "customer-image.tar"
+    if not isinstance(approved, dict):
+        raise NovaApplyWorkspaceError(f"approved {label} identity is invalid")
     if destination.exists() or destination.is_symlink():
-        raise NovaApplyWorkspaceError("restored workspace already contains an image archive")
+        raise NovaApplyWorkspaceError(f"restored workspace already contains a {label} archive")
     try:
         response = s3_client.get_object(
-            Bucket=image["bucket"], Key=image["key"], VersionId=image["version_id"],
-            ExpectedBucketOwner=image["bucket_owner"],
+            Bucket=approved["bucket"], Key=approved["key"], VersionId=approved["version_id"],
+            ExpectedBucketOwner=approved["bucket_owner"],
         )
     except (BotoCoreError, ClientError, KeyError, TypeError):
-        raise NovaApplyWorkspaceError("approved container image could not be read") from None
-    if response.get("VersionId") != image["version_id"] or response.get("ContentLength") != image["artifact_size_bytes"]:
-        raise NovaApplyWorkspaceError("approved container image version does not match")
+        raise NovaApplyWorkspaceError(f"approved {label} could not be read") from None
+    if (response.get("VersionId") != approved["version_id"]
+            or response.get("ContentLength") != approved["artifact_size_bytes"]):
+        raise NovaApplyWorkspaceError(f"approved {label} version does not match")
     body = response["Body"]
     descriptor = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
     with os.fdopen(descriptor, "wb") as target:
@@ -195,14 +211,15 @@ def _restore_container_image(s3_client: Any, root: Path, manifest: dict[str, Any
             body.close()
     try:
         with destination.open("rb") as archive:
-            verified = verify_image_archive(archive)
+            verified = verify(archive)
         if (
-            verified.archive_sha256 != image["artifact_sha256"]
-            or verified.archive_bytes != image["artifact_size_bytes"]
-            or verified.manifest_digest != image["manifest_digest"]
+            verified.archive_sha256 != approved["artifact_sha256"]
+            or verified.archive_bytes != approved["artifact_size_bytes"]
+            or verified.manifest_digest != approved["manifest_digest"]
+            or getattr(verified, "index_sha256", approved.get("index_sha256")) != approved.get("index_sha256")
         ):
-            raise NovaApplyWorkspaceError("container image archive differs from the approved identity")
-    except (NovaApplyWorkspaceError, ContainerImageArchiveError):
+            raise NovaApplyWorkspaceError(f"{label} archive differs from the approved identity")
+    except (NovaApplyWorkspaceError, ContainerImageArchiveError, StaticSiteArchiveError):
         destination.unlink()
         raise
 

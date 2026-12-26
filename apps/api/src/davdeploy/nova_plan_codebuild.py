@@ -34,6 +34,7 @@ from davdeploy.generated_plan_artifacts import (
 )
 from davdeploy.generated_plan_ownership import PlanOwnershipScope
 from davdeploy.generated_plan_pricing import PlanPricingError, TrustedPlanPricingContext
+from davdeploy.generated_plan_static_site_policy import publishes_static_site
 from davdeploy.generated_terraform_plan import (
     PINNED_AWS_PROVIDER_VERSION,
     PINNED_TERRAFORM_VERSION,
@@ -59,8 +60,10 @@ from davdeploy.nova_source_artifact import (
     ArtifactBuildBinding,
     container_image_evidence,
     is_container_receipt,
+    is_static_site_receipt,
     read_staged_source_artifact,
     source_artifact_document_parts,
+    static_site_evidence,
 )
 from davdeploy.nova_terraform_state_client import (
     TerraformHTTPBackend,
@@ -128,6 +131,8 @@ _SAFE_FAILURE_MESSAGE_CODES = {
     "verified Lambda source artifact evidence is missing": "SOURCE_ARTIFACT_UNAVAILABLE",
     "verified container image evidence is missing": "SOURCE_ARTIFACT_UNAVAILABLE",
     "verified container image evidence is invalid": "SOURCE_ARTIFACT_UNAVAILABLE",
+    "verified static site evidence is missing": "SOURCE_ARTIFACT_UNAVAILABLE",
+    "verified static site evidence is invalid": "SOURCE_ARTIFACT_UNAVAILABLE",
     "verified source artifact binding is invalid": "SOURCE_ARTIFACT_UNAVAILABLE",
     "source artifact does not match the approved tenant revision": "SOURCE_ARTIFACT_UNAVAILABLE",
     "source artifact was supplied without a Lambda resource": "SOURCE_ARTIFACT_UNAVAILABLE",
@@ -224,7 +229,15 @@ def _container_image_artifact(binding: dict[str, Any]) -> dict[str, Any] | None:
 
 def _container_image_argument(binding: dict[str, Any]) -> dict[str, Any]:
     image = _container_image_artifact(binding)
-    return {} if image is None else {"container_image_artifact": image}
+    if image is not None:
+        return {"container_image_artifact": image}
+    receipt = binding.get("source_artifact_receipt")
+    if binding.get("source_artifact_binding") is None or not is_static_site_receipt(receipt):
+        return {}
+    try:
+        return {"static_site_artifact": static_site_evidence(binding["source_artifact_binding"], receipt)}
+    except (TypeError, ValueError):
+        raise NovaPlanBuildError("verified static site evidence is invalid") from None
 
 
 def run_nova_plan_build(
@@ -675,19 +688,23 @@ def _validate_source_artifact_input(
         resource.resource_type == "aws_lambda_function" for resource in proposal.resources
     )
     runs_container = container_image_digest(proposal) is not None
-    if runs_container:
-        # Only the image's identity is planned; no bytes are staged for the build.
-        if "staged_source_artifact" in document or not is_container_receipt(
-            (source_artifact_document_parts(source_document) or ({}, {}))[1]
-        ):
-            raise NovaPlanBuildError("verified container image evidence is missing")
+    publishes_site = publishes_static_site(proposal)
+    if runs_container or publishes_site:
+        # Only the package's identity is planned; no bytes are staged for the build.
+        receipt = (source_artifact_document_parts(source_document) or ({}, {}))[1]
+        packaged = is_container_receipt(receipt) if runs_container else is_static_site_receipt(receipt)
+        if "staged_source_artifact" in document or not packaged or has_lambda or (runs_container and publishes_site):
+            raise NovaPlanBuildError(
+                "verified container image evidence is missing" if runs_container
+                else "verified static site evidence is missing"
+            )
     elif not has_lambda:
         if "source_artifact" in document or "staged_source_artifact" in document:
             raise NovaPlanBuildError("source artifact was supplied without a Lambda resource")
         return None, None
     source_parts = source_artifact_document_parts(source_document)
     staged_object = document.get("staged_source_artifact")
-    if source_parts is None or (not runs_container and not isinstance(staged_object, dict)):
+    if source_parts is None or (not (runs_container or publishes_site) and not isinstance(staged_object, dict)):
         raise NovaPlanBuildError("verified Lambda source artifact evidence is missing")
     binding_document, _receipt = source_parts
     try:

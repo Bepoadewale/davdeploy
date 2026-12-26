@@ -24,6 +24,7 @@ from davdeploy.generated_plan_artifacts import (
     has_complete_pricing_evidence,
     source_artifact_code_hash,
     validate_container_image_evidence,
+    validate_static_site_evidence,
 )
 from davdeploy.generated_terraform_plan import MAX_EXECUTION_WORKSPACE_BYTES
 from davdeploy.nova_apply_access import (
@@ -128,6 +129,21 @@ def _validate_manifest_source_artifact(
             )
         except GeneratedPlanArtifactError:
             raise NovaApplyContractError("approved container image provenance is invalid") from None
+    _validate_manifest_static_site(manifest, revision_id, digests)
+
+
+def _validate_manifest_static_site(manifest: dict[str, Any], revision_id: str, digests: dict[str, Any]) -> None:
+    site = manifest.get("static_site")
+    if (manifest.get("manifest_version") == 25) != isinstance(site, dict):
+        raise NovaApplyContractError("approved static site provenance is missing")
+    if site is not None:
+        try:
+            validate_static_site_evidence(
+                site, revision_id, digests.get("customer_revision_sha256"),
+                site.get("manifest_digest") if isinstance(site, dict) else None,
+            )
+        except GeneratedPlanArtifactError:
+            raise NovaApplyContractError("approved static site provenance is invalid") from None
 
 
 def validate_nova_apply_request(
