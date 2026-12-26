@@ -279,3 +279,49 @@ def test_plan_preparation_accepts_the_vms_container_image_and_nothing_else():
         with pytest.raises(ValueError, match="requires its verified container image"):
             _validate_nova_blueprint_result(generated, revision_id=value.source_revision, region="us-east-1",
                                             source_artifact_document=None, source_artifact_content=None)
+
+
+def test_the_vm_push_waits_for_its_new_launch_template():
+    """A hosted launch 6 s after the template's creation was denied: its tags were not yet visible."""
+    block, waiters = container_image_push_block(proposal())
+
+    assert "aws_launch_template.vm_template" in block["depends_on"]
+    assert block["provisioner"][0]["local-exec"]["command"].endswith(" ${aws_launch_template.vm_template.id}")
+    assert waiters == (("aws_instance", "vm"),)
+
+
+class _DryRunEc2:
+    def __init__(self, codes):
+        self.codes, self.calls = list(codes), 0
+
+    def run_instances(self, **kwargs):
+        assert kwargs["DryRun"] is True and kwargs["LaunchTemplate"]["Version"] == "$Latest"
+        self.calls += 1
+        raise ClientError({"Error": {"Code": self.codes.pop(0)}}, "RunInstances")
+
+
+@pytest.mark.parametrize(("codes", "authorized", "calls"), [
+    (["UnauthorizedOperation", "UnauthorizedOperation", "DryRunOperation"], True, 3),
+    (["DryRunOperation"], True, 1),
+    (["InvalidParameterValue"], False, 1),
+])
+def test_waiting_for_launch_authorization(codes, authorized, calls):
+    from davdeploy.container_image_archive import wait_until_launch_is_authorized
+
+    ec2 = _DryRunEc2(codes)
+    assert wait_until_launch_is_authorized(ec2, "lt-03e22f93fb15629d8", sleep=lambda _s: None) is authorized
+    assert ec2.calls == calls
+
+
+def test_waiting_for_launch_authorization_gives_up_at_its_deadline():
+    from davdeploy.container_image_archive import (
+        LAUNCH_SETTLE_SECONDS,
+        wait_until_launch_is_authorized,
+    )
+
+    clock = iter(range(0, 10 * LAUNCH_SETTLE_SECONDS, 60))
+    ec2 = _DryRunEc2(["UnauthorizedOperation"] * 100)
+    assert wait_until_launch_is_authorized(ec2, "lt-03e22f93fb15629d8", sleep=lambda _s: None,
+                                           monotonic=lambda: next(clock)) is False
+    with pytest.raises(Exception, match="launch template ID is invalid"):
+        wait_until_launch_is_authorized(ec2, "lt-x; reboot")

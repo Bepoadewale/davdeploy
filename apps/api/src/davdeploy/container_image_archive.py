@@ -12,6 +12,7 @@ import hashlib
 import json
 import re
 import tarfile
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -323,14 +324,45 @@ def push_image_archive(path: Path, *, ecr: Any, repository: str, expected_manife
     return stored
 
 
+_LAUNCH_TEMPLATE_ID = re.compile(r"lt-[0-9a-f]{8,17}")
+# EC2 authorizes a launch from a template by the template's tags, which become
+# visible to authorization a little after the template is created.
+LAUNCH_SETTLE_SECONDS, LAUNCH_SETTLE_INTERVAL = 180, 5
+
+
+def wait_until_launch_is_authorized(
+    ec2: Any, template_id: str, *, sleep: Any = time.sleep, monotonic: Any = time.monotonic,
+) -> bool:
+    """Dry-run a launch from the template until EC2 authorizes it; True once it does."""
+    if _LAUNCH_TEMPLATE_ID.fullmatch(template_id) is None:
+        raise _fail("the launch template ID is invalid")
+    deadline = monotonic() + LAUNCH_SETTLE_SECONDS
+    while True:
+        try:
+            ec2.run_instances(DryRun=True, MinCount=1, MaxCount=1,
+                              LaunchTemplate={"LaunchTemplateId": template_id, "Version": "$Latest"})
+        except Exception as error:  # noqa: BLE001 - botocore ClientError carries the code
+            code = str(getattr(error, "response", {}).get("Error", {}).get("Code", ""))
+            if code == "DryRunOperation":
+                return True
+            if code not in {"UnauthorizedOperation", "Client.UnauthorizedOperation"} or monotonic() >= deadline:
+                return False  # The real launch reports anything else.
+        sleep(LAUNCH_SETTLE_INTERVAL)
+
+
 def main(argv: list[str]) -> int:
-    """Entry point for the plan's image-push step: archive, repository, digest."""
+    """Entry point for the plan's image-push step: archive, repository, digest[, launch template ID]."""
     import boto3
     from botocore.config import Config
 
-    archive, repository, digest = argv
+    archive, repository, digest, *template = argv
+    if len(template) > 1:
+        raise _fail("the image push takes at most one launch template")
     ecr = boto3.client("ecr", config=Config(retries={"max_attempts": 8, "mode": "adaptive"}))
     push_image_archive(Path(archive), ecr=ecr, repository=repository, expected_manifest_digest=digest)
+    if template:
+        # The virtual machine launches from its template right after this step.
+        wait_until_launch_is_authorized(boto3.client("ec2"), template[0])
     return 0
 
 
