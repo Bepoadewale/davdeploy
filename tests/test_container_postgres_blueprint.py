@@ -410,3 +410,36 @@ def test_a_new_aurora_clusters_computed_public_flag_is_allowed_only_with_private
     assert ("publicly_accessible",) not in _allowed_policy_unknown_paths(
         "aws_rds_cluster", "aws_rds_cluster.records", change["change"], proposal(), document, None
     )
+
+
+def _update_findings(document: dict) -> set[tuple[str, str]]:
+    value = GeneratedDeploymentProposal.model_validate_json((FIXTURES / "update-proposal.json").read_text())
+    findings, _ = check_container_blueprint(
+        document,
+        resources(document),
+        account_id=ACCOUNT,
+        region="us-east-1",
+        proposal=value,
+        trusted_configuration=_configuration(value),
+    )
+    return {(severity, code) for severity, code, *_ in findings}
+
+
+def test_an_update_of_a_deployed_service_keeps_its_known_database_settings():
+    document = json.loads((FIXTURES / "update-plan.json").read_text())
+    assert {severity for severity, _code in _update_findings(document)} == {"review"}
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("environment", "elsewhere.example.com"),
+        ("secret", "arn:aws:secretsmanager:us-east-1:654654474502:secret:rds!cluster-other-AAAAAA"),
+    ],
+)
+def test_an_update_refuses_database_settings_that_are_not_the_plans_own(field, value):
+    document = json.loads((FIXTURES / "update-plan.json").read_text())
+    service = next(item for item in resources(document) if item["address"] == SERVICE_ADDRESS)
+    item = service["values"]["primary_container"][0][field][0]
+    item["value" if field == "environment" else "value_from"] = value
+    assert ("deny", "container_definition_invalid") in _update_findings(document)
