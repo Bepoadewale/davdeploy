@@ -360,3 +360,24 @@ def test_publishing_the_record_makes_the_next_plan_a_new_request():
     revision.content["target"].pop("custom_domain")
     service._bind_custom_domain(_Principal(), revision, _Plan(), untouched)
     assert untouched == {}
+
+
+def test_a_star_probe_accepts_only_iams_own_resource_template():
+    from davdeploy.nova_apply_role_profile import _same_resource
+
+    assert _same_resource("arn:${Partition}:acm:$region:${Account}:certificate/*", "*")
+    assert _same_resource("*", "*")
+    assert not _same_resource("arn:aws:acm:us-east-1:111122223333:certificate/*", "*")
+    assert not _same_resource("arn:${Partition}:acm:$region:${Account}:certificate/*",
+                              f"arn:aws:acm:us-east-1:{ACCOUNT}:certificate/probe")
+
+
+def test_certificate_requests_are_probed_against_star_with_the_tenant_tag():
+    scope = _scope(plan("request"))
+    document = build_nova_apply_access_policy(plan("request"), account_id=ACCOUNT, region="us-east-1",
+                                              blueprint_scope=scope).document
+    targets = static_site_simulation_targets(document, role_arn=ROLE)
+    star = [(actions, context) for resource, actions, context in targets
+            if resource == "*" and "acm:RequestCertificate" in actions]
+    assert star == [(frozenset({"acm:ListCertificates", "acm:RequestCertificate"}),
+                     {"aws:RequestTag/DavDeployProject": scope.project_tag})]

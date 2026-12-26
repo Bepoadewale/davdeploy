@@ -1938,10 +1938,21 @@ def static_site_simulation_targets(
         (f"{cloudfront}:origin-access-control/{_PROBE}", _OAC_ACTIONS - {"cloudfront:CreateOriginAccessControl"}, {}),
         ("*", frozenset({"cloudfront:CreateDistribution"}), {"aws:RequestTag/DavDeployProject": tag}),
         ("*", frozenset({"cloudfront:CreateOriginAccessControl", "sts:GetCallerIdentity"}), {}),
-        *([(f"arn:aws:acm:us-east-1:{account}:certificate/{_PROBE}", ACM_CERTIFICATE_ACTIONS, dict(tags)),
+        *(_certificate_probes(account, tag, tags) if domain else []),
+    ]
 
-           ("*", frozenset({"acm:RequestCertificate"}), {"aws:RequestTag/DavDeployProject": tag}),
-           ("*", ACM_CERTIFICATE_READ_ACTIONS | {"acm:ListCertificates"}, {})] if domain else []),
+
+def _certificate_probes(
+    account: str, tag: str, tags: dict[str, str]
+) -> list[tuple[str, frozenset[str], dict[str, str]]]:
+    """One certificate ARN per context; requests and listings are evaluated against "*"."""
+    certificate = f"arn:aws:acm:us-east-1:{account}:certificate/{_PROBE}"
+    return [
+        (certificate, ACM_CERTIFICATE_ACTIONS, dict(tags)),
+        # A deleted certificate has no tags; teardown still reads it.
+        (f"{certificate}-deleted", ACM_CERTIFICATE_READ_ACTIONS, {}),
+        ("*", frozenset({"acm:ListCertificates", "acm:RequestCertificate"}),
+         {"aws:RequestTag/DavDeployProject": tag}),
     ]
 
 
