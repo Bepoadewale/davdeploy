@@ -507,7 +507,6 @@
     "manage_master_user_password": true,
     "master_username": "davdeploy",
     "port": 5432,
-    "publicly_accessible": false,
     "serverlessv2_scaling_configuration": [
      {
       "max_capacity": 2,

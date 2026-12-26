@@ -1157,6 +1157,10 @@ def _allowed_policy_unknown_paths(
         return _unconfigured_sqs_redrive_unknown_paths(address, change, document)
     if kind == "aws_ecs_express_gateway_service":
         return container_unknown_paths(address, document)
+    if kind == "aws_rds_cluster" and _new_private_aurora_cluster(document, address):
+        # Provider v6 computes this Multi-AZ-only flag; Aurora reaches the
+        # network only through its instances, each proven private.
+        return frozenset({("publicly_accessible",)})
     if kind == "aws_lambda_permission" and _owned_api_permission_source_proven(
         address, change, proposal, document, trusted_configuration
     ):
@@ -3685,6 +3689,15 @@ def _database_public_access_is_safe(
         return True
     return (item.get("type") == "aws_rds_cluster" and public is None
             and _new_aurora_cluster_instances_are_private(document, resources, item))
+
+
+def _new_private_aurora_cluster(document: dict[str, Any], address: Any) -> bool:
+    planned = ((document.get("planned_values") or {}).get("root_module") or {}).get("resources") or []
+    resources = tuple(item for item in planned if isinstance(item, dict))
+    cluster = next((item for item in resources if item.get("address") == address), None)
+    values = cluster.get("values") if isinstance(cluster, dict) else None
+    return (isinstance(values, dict) and str(values.get("engine") or "").startswith("aurora-")
+            and _new_aurora_cluster_instances_are_private(document, resources, cluster))
 
 
 def _new_aurora_cluster_instances_are_private(

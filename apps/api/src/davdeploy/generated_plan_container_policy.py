@@ -232,7 +232,7 @@ class _Checker:
                       "The database subnet group holds exactly the plan's two private subnets.")
         cluster = self.values(DATABASE_ADDRESS)
         writer = self.values("aws_rds_cluster_instance.database_writer")
-        if (cluster.get("cluster_identifier") != f"{name}-database" or cluster.get("publicly_accessible") is not False
+        if (cluster.get("cluster_identifier") != f"{name}-database" or cluster.get("publicly_accessible") not in (None, False)
                 or cluster.get("enable_http_endpoint") is not False or cluster.get("port") != 5432
                 or cluster.get("manage_master_user_password") is not True
                 or not str(cluster.get("final_snapshot_identifier") or "").startswith(f"{name}-final-")
