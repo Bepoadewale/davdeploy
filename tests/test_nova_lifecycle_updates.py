@@ -14,7 +14,7 @@ from test_nova_plan_runs import _apply_history_run, service_with_dispatcher
 from test_product import founder, workspace_admin
 
 
-def _ready_with_artifact(service, db, revision, key, *, expires_in, mode="apply"):
+def _ready_with_artifact(service, db, revision, key, *, expires_in, mode="apply", manifest=None):
     view = service.request_generated_plan_run(
         founder(), revision.id, revision.content_digest, key, mode=mode
     )
@@ -25,7 +25,7 @@ def _ready_with_artifact(service, db, revision, key, *, expires_in, mode="apply"
         region="us-east-1", terraform_version="1.14.7", aws_provider_version="5.100.0",
         provider_lockfile_sha256="1" * 64, proposal_sha256="2" * 64, context_sha256="3" * 64,
         configuration_sha256="4" * 64, saved_plan_sha256="5" * 64, policy_sha256="6" * 64,
-        manifest_sha256="7" * 64, manifest={}, policy_version="v1",
+        manifest_sha256="7" * 64, manifest=manifest or {}, policy_version="v1",
         policy_verdict="REVIEW_REQUIRED", artifact_bucket="b", artifact_key=f"k-{key}",
         artifact_version_id="v", artifact_size_bytes=1, created_by_subject=founder().subject,
         created_at=datetime.now(UTC) - timedelta(days=1),
@@ -100,6 +100,25 @@ def test_a_plan_that_still_applies_is_not_planned_again():
         service.replan_generated_plan_run(founder(), run.id, "replan-key-00000003")
     with pytest.raises(ValueError, match="Idempotency-Key"):
         service.replan_generated_plan_run(founder(), run.id, "short")
+
+
+@pytest.mark.parametrize("boundary,reason", [
+    # The runner granted no apply scope: never approvable, so it may be planned again.
+    ({"mode": "TENANT_ISOLATED_HTTP_STATE", "approval_allowed": False, "execution_allowed": False},
+     "APPLY_SCOPE_UNAVAILABLE"),
+    ({"mode": "TENANT_ISOLATED_HTTP_STATE", "approval_allowed": True, "execution_allowed": True}, None),
+    # A first plan without remote state is blocked for another reason; planning again changes nothing.
+    ({"mode": "INITIAL_PLAN_NO_REMOTE_STATE", "approval_allowed": False, "execution_allowed": False}, None),
+])
+def test_a_plan_granted_no_apply_scope_is_planned_again(boundary, reason):
+    service, db, _, _ = service_with_dispatcher()
+    _, _, revision = make_submitted_revision(service)
+    run, _ = _ready_with_artifact(service, db, revision, "no-scope-key-00001", expires_in=timedelta(days=5),
+                                  manifest={"planning_boundary": boundary})
+    assert service._replan_reason(run) == reason
+    if reason:
+        service.replan_generated_plan_run(founder(), run.id, "replan-no-scope-00001")
+        assert db.get(GeneratedPlanRun, run.id).state == "QUEUED"
 
 
 def test_a_deploy_is_planned_again_after_its_deployment_is_torn_down():
