@@ -21,9 +21,13 @@ from davdeploy.nova_apply_access import (
     APPLY_ROLE_POLICY_NAME,
     CONTAINER_POLICY_PREFIX,
     EC2_INSTANCE_ROLE_PREFIX,
+    EKS_CLUSTER_ROLE_PREFIX,
+    EKS_NODE_ROLE_PREFIX,
+    KUBERNETES_POLICY_PREFIX,
     VM_POLICY_PREFIX,
     WORKLOAD_BOUNDARY_POLICY_PREFIX,
     build_nova_apply_container_policy,
+    build_nova_apply_kubernetes_policy,
     build_nova_apply_role_policy,
     build_nova_apply_vm_policy,
     build_nova_workload_boundary_policy,
@@ -155,6 +159,25 @@ def _instance_role() -> dict:
     }
 
 
+def _eks_role(prefix: str, service: str, actions: list[str], policies: list[str], description: str) -> dict:
+    return {
+        "Type": "AWS::IAM::Role",
+        "Properties": {
+            "RoleName": SUB + prefix + "${ConnectionId}",
+            "Description": description,
+            "Tags": [
+                {"Key": "ManagedBy", "Value": "davdeploy"},
+                {"Key": "ConnectionId", "Value": "__REF__ConnectionId"},
+            ],
+            "AssumeRolePolicyDocument": {
+                "Version": "2012-10-17",
+                "Statement": [{"Effect": "Allow", "Principal": {"Service": service}, "Action": actions}],
+            },
+            "ManagedPolicyArns": [SUB + f"arn:${{AWS::Partition}}:iam::aws:policy/{name}" for name in policies],
+        },
+    }
+
+
 def render() -> str:
     role_policy = build_nova_apply_role_policy(
         f"arn:aws:iam::{ACCOUNT}:role/davdeployNovaApply-{CONNECTION}"
@@ -202,6 +225,28 @@ def render() -> str:
                     )),
                 },
             },
+            "NovaApplyKubernetesPolicy": {
+                "Type": "AWS::IAM::ManagedPolicy",
+                "Properties": {
+                    "ManagedPolicyName": SUB + KUBERNETES_POLICY_PREFIX + "${ConnectionId}",
+                    "Description": "The apply role's ceiling for the Kubernetes blueprint.",
+                    "Roles": ["__REF__NovaApplyRole"],
+                    "PolicyDocument": _substitute(build_nova_apply_kubernetes_policy(
+                        f"arn:aws:iam::{ACCOUNT}:role/davdeployNovaApply-{CONNECTION}"
+                    )),
+                },
+            },
+            "EksClusterRole": _eks_role(
+                EKS_CLUSTER_ROLE_PREFIX, "eks.amazonaws.com", ["sts:AssumeRole", "sts:TagSession"],
+                ["AmazonEKSClusterPolicy", "AmazonEKSComputePolicy", "AmazonEKSBlockStoragePolicy",
+                 "AmazonEKSLoadBalancingPolicy", "AmazonEKSNetworkingPolicy"],
+                "Runs the Kubernetes blueprint's EKS Auto Mode cluster: its nodes, storage and load balancing.",
+            ),
+            "EksNodeRole": _eks_role(
+                EKS_NODE_ROLE_PREFIX, "ec2.amazonaws.com", ["sts:AssumeRole"],
+                ["AmazonEKSWorkerNodeMinimalPolicy", "AmazonEC2ContainerRegistryPullOnly"],
+                "Runs the Kubernetes blueprint's nodes: joins the cluster and pulls images.",
+            ),
             "Ec2InstanceRole": _instance_role(),
             "Ec2InstanceProfile": {
                 "Type": "AWS::IAM::InstanceProfile",

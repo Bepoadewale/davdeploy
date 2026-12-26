@@ -14,9 +14,13 @@ from typing import Any
 
 from davdeploy.generated_deployment_contract import GeneratedDeploymentProposal
 from davdeploy.nova_container_blueprint import IMAGE_ARCHIVE_FILENAME
+from davdeploy.nova_eks_blueprint import eks_workload
 from davdeploy.nova_vm_blueprint import vm_launch, vm_user_data
 
 PUSH_COMMAND_PREFIX = "python3.12 -m davdeploy.container_image_archive"
+KUBERNETES_COMMAND_PREFIX = "python3.12 -m davdeploy.kubernetes_workload"
+KUBERNETES_WORKLOAD = "kubernetes_workload"
+KUBERNETES_CLEANUP = "kubernetes_cleanup"
 _IMAGE_RE = re.compile(
     r"(?P<account>\d{12})\.dkr\.ecr\.(?P<region>[a-z0-9-]+)\.amazonaws\.com/(?P<repository>[a-z0-9-]{1,200})"
     r"@(?P<digest>sha256:[a-f0-9]{64})\Z"
@@ -45,10 +49,67 @@ def _vm_image(proposal: GeneratedDeploymentProposal) -> tuple[str, str, str, str
     return repositories[0].name, match["digest"], "aws_instance", instances[0].name
 
 
+def _eks_parts(proposal: GeneratedDeploymentProposal) -> dict[str, Any] | None:
+    """A Kubernetes proposal's cluster, repository, target group and balancer group, or None."""
+    clusters = [r for r in proposal.resources if r.resource_type == "aws_eks_cluster"]
+    if not clusters:
+        return None
+    parts = {kind: [r for r in proposal.resources if r.resource_type == kind]
+             for kind in ("aws_ecr_repository", "aws_lb_target_group", "aws_security_group")}
+    if len(clusters) != 1 or any(len(items) != 1 for items in parts.values()):
+        raise ValueError("a Kubernetes proposal must hold one cluster, repository, target group and balancer group")
+    workload = eks_workload(clusters[0].arguments.get("tags"))
+    match = _IMAGE_RE.fullmatch(workload[0]) if workload else None
+    if match is None or match["repository"] != parts["aws_ecr_repository"][0].arguments.get("name"):
+        raise ValueError("the cluster's workload image must be a digest in the plan's own repository")
+    return {"cluster": clusters[0].name, "repository": parts["aws_ecr_repository"][0].name,
+            "target_group": parts["aws_lb_target_group"][0].name, "firewall": parts["aws_security_group"][0].name,
+            "digest": match["digest"], "workload": workload}
+
+
+def _eks_image(proposal: GeneratedDeploymentProposal) -> tuple[str, str, str, str] | None:
+    parts = _eks_parts(proposal)
+    if parts is None:
+        return None
+    return parts["repository"], parts["digest"], "terraform_data", KUBERNETES_WORKLOAD
+
+
+def kubernetes_workload_blocks(proposal: GeneratedDeploymentProposal) -> dict[str, dict[str, Any]] | None:
+    """The runner's two fixed Kubernetes steps: apply the workload, and remove it before the cluster goes."""
+    parts = _eks_parts(proposal)
+    if parts is None:
+        return None
+    image, port, health = parts["workload"]
+    cluster = f"aws_eks_cluster.{parts['cluster']}"
+    target_group = f"aws_lb_target_group.{parts['target_group']}"
+    firewall = f"aws_security_group.{parts['firewall']}"
+    return {
+        KUBERNETES_WORKLOAD: {
+            # A new image (or a new cluster or target group) applies the workload again.
+            "triggers_replace": [image, str(port), health, f"${{{cluster}.name}}", f"${{{target_group}.arn}}"],
+            # The image is pushed first (the push names this step as its waiter).
+            "depends_on": sorted([cluster, target_group, firewall, "terraform_data.container_image_push"]),
+            "provisioner": [{"local-exec": {
+                "command": (f"{KUBERNETES_COMMAND_PREFIX} apply ${{{cluster}.name}} {image} {port} {health}"
+                            f" ${{{target_group}.arn}} ${{{firewall}.id}}"),
+            }}],
+        },
+        KUBERNETES_CLEANUP: {
+            # Created once per cluster; destroyed first, it removes the workload and its nodes.
+            "input": f"${{{cluster}.name}}",
+            # The binding's rule names the balancer's group: remove it before the group goes.
+            "depends_on": [cluster, target_group, firewall],
+            "provisioner": [{"local-exec": {
+                "when": "destroy", "command": f"{KUBERNETES_COMMAND_PREFIX} delete ${{self.input}}",
+            }}],
+        },
+    }
+
+
 def _pushed_image(proposal: GeneratedDeploymentProposal) -> tuple[str, str, str, str] | None:
     services = [r for r in proposal.resources if r.resource_type == "aws_ecs_express_gateway_service"]
     if not services:
-        return _vm_image(proposal)
+        return _vm_image(proposal) or _eks_image(proposal)
     repositories = [r for r in proposal.resources if r.resource_type == "aws_ecr_repository"]
     if len(services) != 1 or len(repositories) != 1:
         raise ValueError("an ECS Express proposal must hold exactly one service and one repository")

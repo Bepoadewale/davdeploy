@@ -8,8 +8,8 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-NOVA_APPLY_ACCESS_POLICY_VERSION = "nova-apply-plan-scope.v22"
-NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v29"
+NOVA_APPLY_ACCESS_POLICY_VERSION = "nova-apply-plan-scope.v23"
+NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v30"
 APPLY_ROLE_POLICY_NAME = "davdeployNovaApplyBoundedExecution"
 APPLY_ROLE_ACCESS_TAG = "nova-apply-bounded-v1"
 MAX_SESSION_POLICY_BYTES = 2048
@@ -535,7 +535,9 @@ def build_nova_apply_role_policy(role_arn: str) -> dict[str, Any]:
                     {action for action in _ROLE_ALLOWED_ACTIONS
                      if action.split(":", 1)[0] not in {"ec2", "rds"} and not action.startswith("s3:GetBucket")
                      and action != "kms:GenerateDataKey"}
-                    | {"kms:GenerateDataKey*", "kms:ReEncrypt*", "acm:*", "cloudfront:*", "ec2:*", "ecr:*", "ecs:*", "elasticache:*", "iam:GetPolicy*", "rds:*",
+                    # EKS and its load balancer are the Kubernetes managed policy's.
+                    | {"kms:GenerateDataKey*", "kms:ReEncrypt*", "acm:*", "cloudfront:*", "ec2:*", "ecr:*", "ecs:*", "eks:*",
+                       "elasticache:*", "elasticloadbalancing:*", "iam:GetPolicy*", "rds:*",
                        "s3:GetBucket*", "ssm:*", STATIC_SITE_OBJECT_WRITE}
                 ),
                 "Resource": "*",
@@ -755,6 +757,92 @@ def build_nova_apply_vm_policy(role_arn: str) -> dict[str, Any]:
                 "Action": sorted(VM_EC2_OWNED_ACTIONS),
                 "Resource": "*",
                 "Condition": {"Null": {tag: "true"}},
+            },
+        ],
+    }
+
+
+# The Kubernetes blueprint: one EKS Auto Mode cluster running as the cluster and
+# node roles the same stack creates, and its load balancer. Its ceiling is a
+# third managed policy.
+KUBERNETES_POLICY_PREFIX = "davdeployNovaApplyKubernetes-"
+EKS_CLUSTER_ROLE_PREFIX = "davdeployEksCluster-"
+EKS_NODE_ROLE_PREFIX = "davdeployEksNode-"
+EKS_SERVICE_NAME = "eks.amazonaws.com"
+ELB_SERVICE_NAME = "elasticloadbalancing.amazonaws.com"
+EKS_OWNED_ACTIONS = frozenset({
+    "eks:DeleteCluster", "eks:TagResource", "eks:UntagResource", "eks:UpdateClusterConfig",
+    "eks:UpdateClusterVersion",
+})
+EKS_READ_ACTIONS = frozenset({"eks:DescribeCluster", "eks:DescribeUpdate", "eks:ListTagsForResource"})
+EKS_CLUSTER_ACTIONS = EKS_OWNED_ACTIONS | EKS_READ_ACTIONS | {"eks:CreateCluster"}
+ELB_CREATE_ACTIONS = frozenset({
+    "elasticloadbalancing:CreateListener", "elasticloadbalancing:CreateLoadBalancer",
+    "elasticloadbalancing:CreateTargetGroup",
+})
+ELB_OWNED_ACTIONS = frozenset({
+    "elasticloadbalancing:DeleteListener", "elasticloadbalancing:DeleteLoadBalancer",
+    "elasticloadbalancing:DeleteTargetGroup", "elasticloadbalancing:ModifyListener",
+    "elasticloadbalancing:ModifyListenerAttributes", "elasticloadbalancing:ModifyLoadBalancerAttributes",
+    "elasticloadbalancing:ModifyTargetGroup", "elasticloadbalancing:ModifyTargetGroupAttributes",
+    "elasticloadbalancing:RemoveTags", "elasticloadbalancing:SetSecurityGroups", "elasticloadbalancing:SetSubnets",
+})
+# Tagging on create is its own check; the session pins the tag's value.
+ELB_TAG_ACTION = "elasticloadbalancing:AddTags"
+ELB_READ_ACTIONS = frozenset({"elasticloadbalancing:Describe*"})
+
+
+def kubernetes_policy_arn(account_id: str, connection_id: str) -> str:
+    return f"arn:aws:iam::{account_id}:policy/{KUBERNETES_POLICY_PREFIX}{connection_id}"
+
+
+def kubernetes_service_linked_role_arns(account_id: str) -> dict[str, str]:
+    root = f"arn:aws:iam::{account_id}:role/aws-service-role"
+    return {EKS_SERVICE_NAME: f"{root}/{EKS_SERVICE_NAME}/AWSServiceRoleForAmazonEKS",
+            ELB_SERVICE_NAME: f"{root}/{ELB_SERVICE_NAME}/AWSServiceRoleForElasticLoadBalancing"}
+
+
+def build_nova_apply_kubernetes_policy(role_arn: str) -> dict[str, Any]:
+    """The Kubernetes blueprint's fixed ceiling, attached to the apply role."""
+    match = _APPLY_ROLE_ARN.fullmatch(role_arn) if isinstance(role_arn, str) else None
+    if match is None:
+        raise NovaApplyAccessPolicyError("dedicated Nova apply role ARN is invalid")
+    account_id, connection_id = match.group("account"), match.group("connection")
+    linked = kubernetes_service_linked_role_arns(account_id)
+    return {
+        "Version": "2012-10-17",
+        "Statement": [
+            {"Effect": "Allow", "Action": sorted(EKS_CLUSTER_ACTIONS - {"eks:CreateCluster"}),
+             "Resource": f"arn:aws:eks:*:{account_id}:cluster/{WORKLOAD_ROLE_PREFIX}*"},
+            # EKS authorizes a new cluster against "*" only; the deny below requires its tag.
+            {"Effect": "Allow", "Action": "eks:CreateCluster", "Resource": "*"},
+            {"Effect": "Allow", "Action": sorted(ELB_CREATE_ACTIONS | ELB_OWNED_ACTIONS | ELB_READ_ACTIONS
+                                                 | {ELB_TAG_ACTION}), "Resource": "*"},
+            {
+                # Only the stack's own cluster and node roles, and only to EKS.
+                "Effect": "Allow",
+                "Action": _IAM_PASS_ROLE,
+                "Resource": [f"arn:aws:iam::{account_id}:role/{EKS_CLUSTER_ROLE_PREFIX}{connection_id}",
+                             f"arn:aws:iam::{account_id}:role/{EKS_NODE_ROLE_PREFIX}{connection_id}"],
+                "Condition": {"StringEquals": {"iam:PassedToService": EKS_SERVICE_NAME}},
+            },
+            {"Effect": "Allow", "Action": CREATE_SERVICE_LINKED_ROLE, "Resource": sorted(linked.values()),
+             "Condition": {"StringEquals": {"iam:AWSServiceName": sorted(linked)}}},
+            {"Effect": "Allow", "Action": list(CONTAINER_POLICY_READ_ACTIONS),
+             "Resource": kubernetes_policy_arn(account_id, connection_id)},
+            {
+                # Clusters, balancers, target groups and listeners carry the tenant tag from the start...
+                "Effect": "Deny",
+                "Action": sorted(ELB_CREATE_ACTIONS | {"eks:CreateCluster"}),
+                "Resource": "*",
+                "Condition": {"Null": {"aws:RequestTag/DavDeployProject": "true"}},
+            },
+            {
+                # ...and only tagged ones are changed or removed.
+                "Effect": "Deny",
+                "Action": sorted(EKS_OWNED_ACTIONS | ELB_OWNED_ACTIONS),
+                "Resource": "*",
+                "Condition": {"Null": {"aws:ResourceTag/DavDeployProject": "true"}},
             },
         ],
     }
@@ -1069,9 +1157,11 @@ class BlueprintApplyScope:
     static_site_domain: bool = False
     # The virtual machine blueprint's scope: its instance, template, VPC, repository and distribution.
     vm: bool = False
+    # The Kubernetes blueprint's scope: its cluster, balancer, VPC, repository and distribution.
+    kubernetes: bool = False
 
     def __post_init__(self) -> None:
-        flags = (self.relational, self.container, self.static_site, self.vm)
+        flags = (self.relational, self.container, self.static_site, self.vm, self.kubernetes)
         if not re.fullmatch(r"[a-f0-9]{20}", self.name_suffix or "") or not re.fullmatch(
             r"sha256:[a-f0-9]{64}", self.project_tag or ""
         ) or not all(isinstance(flag, bool) for flag in (
@@ -1079,7 +1169,7 @@ class BlueprintApplyScope:
             self.static_site_domain)) or (
             sum(flags) > 1
         ) or ((self.container_database or self.container_worker or self.container_cache) and not self.container) or (
-            self.static_site_domain and (self.relational or self.container or self.vm)  # static_site may come later
+            self.static_site_domain and (self.relational or self.container or self.vm or self.kubernetes)
         ) or (
             self.container_database and self.container_worker
         ):
@@ -1160,11 +1250,19 @@ VM_BLUEPRINT_TYPES = frozenset({
     "aws_internet_gateway", "aws_launch_template", "aws_route", "aws_route_table", "aws_route_table_association",
     "aws_security_group", "aws_subnet", "aws_vpc",
 })
+KUBERNETES_BLUEPRINT_TYPES = frozenset({
+    "aws_cloudfront_distribution", "aws_ecr_repository", "aws_eks_cluster", "aws_internet_gateway", "aws_lb",
+    "aws_lb_listener", "aws_lb_target_group", "aws_route", "aws_route_table", "aws_route_table_association",
+    "aws_security_group", "aws_subnet", "aws_vpc",
+})
 # The two ECS roles the customer's apply-role stack creates; a plan only passes them.
 ECS_STACK_ROLE_PREFIX = "davdeployEcs"
 # EC2 resources have provider-assigned IDs; each must carry the tenant's tag.
 _TAG_BOUND_TYPES = frozenset({"aws_internet_gateway", "aws_route_table", "aws_security_group", "aws_subnet", "aws_vpc",
-                              "aws_instance", "aws_launch_template"})
+                              "aws_instance", "aws_launch_template", "aws_eks_cluster", "aws_lb",
+                              "aws_lb_listener", "aws_lb_target_group"})
+# Kubernetes blueprint resources named exactly the tenant prefix.
+_PREFIX_NAMED_TYPES = frozenset({"aws_eks_cluster", "aws_lb", "aws_lb_target_group"})
 # Planned identity field per type; a None prefix means the value is the exact bucket.
 _BLUEPRINT_NAME_FIELDS: dict[str, tuple[str, str | None]] = {
     "aws_sqs_queue": ("name", ""),
@@ -1206,6 +1304,8 @@ def _tag_bound_change_in_scope(resource_type: str, values: dict[str, Any], *, pr
         return False
     if resource_type == "aws_launch_template":
         return values.get("name") == f"{prefix}-vm"
+    if resource_type in _PREFIX_NAMED_TYPES:
+        return values.get("name") == prefix
     if resource_type == "aws_security_group":
         return _named_in_scope(resource_type, values, prefix=prefix)
     return True
@@ -1274,7 +1374,7 @@ def _cloudfront_change_in_scope(resource_type: str, values: dict[str, Any], *, p
         resource_type == "aws_cloudfront_distribution"
         and isinstance(tags, dict) and tags.get("DavDeployProject") == project_tag
         and (str(values.get("comment") or "").startswith(_STATIC_SITE_COMMENT_PREFIX)
-             or values.get("comment") == f"{prefix} virtual machine")
+             or values.get("comment") in {f"{prefix} virtual machine", f"{prefix} Kubernetes"})
         # At most the custom domain; CloudFront serves it only with a valid certificate
         # for it, and the plan policy binds it to the approved hostname.
         and (not values.get("aliases") or (isinstance(values["aliases"], list) and len(values["aliases"]) == 1))
@@ -1505,6 +1605,45 @@ def _vm_scope_policy(*, account_id: str, region: str, scope: BlueprintApplyScope
     }
 
 
+def _kubernetes_scope_policy(*, account_id: str, region: str, scope: BlueprintApplyScope) -> dict[str, Any]:
+    """The cluster, its balancer and tag-pinned VPC, repository and distribution for one tenant."""
+    partition = _aws_partition(region)
+    prefix = f"davdeploy-{scope.name_suffix}"
+    tags = {"aws:RequestTag/DavDeployProject": scope.project_tag,
+            "aws:ResourceTag/DavDeployProject": scope.project_tag}
+    roles = [f"arn:{partition}:iam::{account_id}:role/{EKS_CLUSTER_ROLE_PREFIX}*",
+             f"arn:{partition}:iam::{account_id}:role/{EKS_NODE_ROLE_PREFIX}*",
+             f"arn:{partition}:iam::{account_id}:role/aws-service-role/*"]
+    cloudfront = f"arn:{partition}:cloudfront::{account_id}:*"
+    star = ["ec2:Describe*", "elasticloadbalancing:Describe*", "sts:GetCallerIdentity"]
+    return {
+        "Version": "2012-10-17",
+        "Statement": [
+            {"Effect": "Allow", "Action": "ecr:*",
+             "Resource": [f"arn:{partition}:ecr:{region}:{account_id}:repository/{prefix}-*"]},
+            # One tag condition for all four services (each action matches only its own ARNs).
+            {"Effect": "Allow", "Action": ["cloudfront:*", "ec2:*", "eks:*", "elasticloadbalancing:*"],
+             "Resource": [f"arn:{partition}:ec2:{region}:{account_id}:*",
+                          f"arn:{partition}:elasticloadbalancing:{region}:{account_id}:*",
+                          f"arn:{partition}:eks:{region}:{account_id}:cluster/{prefix}", cloudfront],
+             "Condition": {"StringEqualsIfExists": tags}},
+            # The role's ceiling passes only the stack's two roles, only to EKS, and creates
+            # only EKS's and Elastic Load Balancing's service-linked roles.
+            {"Effect": "Allow", "Action": ["iam:CreateServiceLinkedRole", "iam:PassRole"], "Resource": roles},
+            {"Effect": "Allow", "Action": star, "Resource": "*"},
+            # A distribution and a cluster are created (against "*") only with the tenant tag.
+            {"Effect": "Allow", "Action": ["cloudfront:CreateDistribution", "eks:CreateCluster"], "Resource": "*",
+             "Condition": {"StringEquals": {"aws:RequestTag/DavDeployProject": scope.project_tag}}},
+            {
+                # Nothing outside this account and region but the roles and CloudFront.
+                "Effect": "Deny",
+                "NotAction": ["cloudfront:CreateDistribution", "eks:CreateCluster", *star],
+                "NotResource": [f"arn:{partition}:*:{region}:{account_id}:*", *roles, cloudfront],
+            },
+        ],
+    }
+
+
 def _blueprint_scope_policy(
     *, account_id: str, region: str, scope: BlueprintApplyScope
 ) -> dict[str, Any]:
@@ -1514,6 +1653,8 @@ def _blueprint_scope_policy(
         return _static_site_scope_policy(account_id=account_id, region=region, scope=scope)
     if scope.vm:
         return _vm_scope_policy(account_id=account_id, region=region, scope=scope)
+    if scope.kubernetes:
+        return _kubernetes_scope_policy(account_id=account_id, region=region, scope=scope)
     partition = _aws_partition(region)
     prefix = f"davdeploy-{scope.name_suffix}"
     function = f"arn:{partition}:lambda:{region}:{account_id}:function:{prefix}-*"
@@ -1646,10 +1787,16 @@ def _build_blueprint_apply_access_policy(
     """Bound a vetted blueprint plan to its tenant's name prefix (ADR-015 option 1)."""
     prefix = f"davdeploy-{scope.name_suffix}"
     bucket = f"davdeploy-{account_id}-{scope.name_suffix}"
-    build = _build_vm_apply_access_policy if scope.vm or any(
-        item["type"] in {"aws_instance", "aws_launch_template"} for item in changes
-    ) else _build_named_blueprint_apply_access_policy
-    return build(changes, account_id=account_id, region=region, scope=scope, prefix=prefix, bucket=bucket)
+    if scope.kubernetes or any(item["type"] in {"aws_eks_cluster", "aws_lb"} for item in changes):
+        return _build_single_host_apply_access_policy(
+            changes, account_id=account_id, region=region, scope=scope, prefix=prefix, bucket=bucket,
+            kubernetes=True)
+    if scope.vm or any(item["type"] in {"aws_instance", "aws_launch_template"} for item in changes):
+        return _build_single_host_apply_access_policy(
+            changes, account_id=account_id, region=region, scope=scope, prefix=prefix, bucket=bucket,
+            kubernetes=False)
+    return _build_named_blueprint_apply_access_policy(
+        changes, account_id=account_id, region=region, scope=scope, prefix=prefix, bucket=bucket)
 
 
 def _build_named_blueprint_apply_access_policy(
@@ -1738,18 +1885,20 @@ def _build_named_blueprint_apply_access_policy(
     return blueprint_apply_access_policy(account_id=account_id, region=region, scope=scope)
 
 
-def _build_vm_apply_access_policy(
+def _build_single_host_apply_access_policy(
     changes: list[Any], *, account_id: str, region: str, scope: BlueprintApplyScope, prefix: str, bucket: str,
+    kubernetes: bool,
 ) -> NovaApplyAccessPolicy:
-    """The virtual machine blueprint: only its own types, each inside the tenant's scope."""
-    if scope.relational or scope.container or scope.static_site:
-        raise NovaApplyAccessPolicyError("saved plan mixes the virtual machine with another blueprint")
+    """The virtual machine or Kubernetes blueprint: only its own types, each inside the tenant's scope."""
+    if scope.relational or scope.container or scope.static_site or (scope.vm if kubernetes else scope.kubernetes):
+        raise NovaApplyAccessPolicyError("saved plan mixes the virtual machine or cluster with another blueprint")
+    types = KUBERNETES_BLUEPRINT_TYPES if kubernetes else VM_BLUEPRINT_TYPES
     mutating = 0
     for item in changes:
         resource_type, actions = item["type"], item["change"]["actions"]
         if not _MUTATING_ACTIONS.intersection(actions):
             continue
-        if resource_type not in VM_BLUEPRINT_TYPES | {"terraform_data"}:
+        if resource_type not in types | {"terraform_data"}:
             raise NovaApplyAccessPolicyError("saved plan contains an unsupported apply resource type")
         for field in ("before", "after"):
             values = item["change"].get(field)
@@ -1762,8 +1911,9 @@ def _build_vm_apply_access_policy(
         mutating += 1
     if mutating == 0:
         raise NovaApplyAccessPolicyError("saved plan has no supported resource changes to apply")
-    vm_scope = BlueprintApplyScope(name_suffix=scope.name_suffix, project_tag=scope.project_tag, vm=True)
-    return blueprint_apply_access_policy(account_id=account_id, region=region, scope=vm_scope)
+    host_scope = BlueprintApplyScope(name_suffix=scope.name_suffix, project_tag=scope.project_tag,
+                                     vm=not kubernetes, kubernetes=kubernetes)
+    return blueprint_apply_access_policy(account_id=account_id, region=region, scope=host_scope)
 
 
 def _aliases_are_certified(changes: list[dict[str, Any]]) -> bool:
@@ -1789,6 +1939,7 @@ def proposal_blueprint_flags(resource_types: set[str] | frozenset[str]) -> dict[
     database = "aws_rds_cluster" in resource_types
     return {
         "vm": "aws_launch_template" in resource_types,
+        "kubernetes": "aws_eks_cluster" in resource_types,
         "relational": database and not container,
         "container": container,
         "container_database": container and database,
@@ -1861,7 +2012,8 @@ def _needs_blueprint_scope(changes: list[Any]) -> bool:
     return any(
         isinstance(item, dict)
         and item.get("type") in _BLUEPRINT_ONLY_TYPES | RELATIONAL_BLUEPRINT_TYPES | CONTAINER_BLUEPRINT_TYPES
-        | VM_BLUEPRINT_TYPES | {"aws_cloudfront_distribution", "aws_cloudfront_origin_access_control"}
+        | VM_BLUEPRINT_TYPES | KUBERNETES_BLUEPRINT_TYPES
+        | {"aws_cloudfront_distribution", "aws_cloudfront_origin_access_control"}
         and _MUTATING_ACTIONS.intersection((item.get("change") or {}).get("actions") or ())
         for item in changes
     )
@@ -2185,11 +2337,6 @@ def vm_simulation_targets(
         (f"{ec2_arn}:network-interface/eni-{_PROBE}", frozenset({"ec2:RunInstances"}), request),
         (f"{ec2_arn}:subnet/subnet-{_PROBE}", frozenset({"ec2:RunInstances"}), owned),
         (f"{ec2_arn}:security-group/sg-{_PROBE}-launch", frozenset({"ec2:RunInstances"}), owned),
-        (f"{ec2_arn}:security-group/sg-{_PROBE}",
-         frozenset({"ec2:AuthorizeSecurityGroupEgress", "ec2:AuthorizeSecurityGroupIngress",
-                    "ec2:RevokeSecurityGroupEgress", "ec2:RevokeSecurityGroupIngress", "ec2:DeleteSecurityGroup"}),
-         dict(tags)),
-        (f"{ec2_arn}:security-group/sg-{_PROBE}-new", frozenset({"ec2:CreateSecurityGroup"}), request),
         (f"arn:aws:ec2:{region}::image/ami-{_PROBE}", frozenset({"ec2:RunInstances"}), {}),
         (f"arn:aws:ssm:{region}::parameter/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64",
          VM_IMAGE_PARAMETER_ACTIONS, {}),
@@ -2205,6 +2352,20 @@ def vm_simulation_targets(
         ("*", EC2_READ_ACTIONS | EC2_PUBLIC_READ_ACTIONS | VM_EC2_READ_ACTIONS
          | {"logs:DescribeLogGroups", "sts:GetCallerIdentity"}, {}),
     ]
+    return targets + _public_network_targets(ec2_arn, tag)
+
+
+def _public_network_targets(ec2_arn: str, tag: str) -> list[tuple[str, frozenset[str], dict[str, Any]]]:
+    """The tenant's own VPC, subnets, gateway, routes and security groups."""
+    tags = {"aws:RequestTag/DavDeployProject": tag, "aws:ResourceTag/DavDeployProject": tag}
+    request = {"aws:RequestTag/DavDeployProject": tag}
+    targets: list[tuple[str, frozenset[str], dict[str, Any]]] = [
+        (f"{ec2_arn}:security-group/sg-{_PROBE}",
+         frozenset({"ec2:AuthorizeSecurityGroupEgress", "ec2:AuthorizeSecurityGroupIngress",
+                    "ec2:RevokeSecurityGroupEgress", "ec2:RevokeSecurityGroupIngress", "ec2:DeleteSecurityGroup"}),
+         dict(tags)),
+        (f"{ec2_arn}:security-group/sg-{_PROBE}-new", frozenset({"ec2:CreateSecurityGroup"}), request),
+    ]
     for kind, actions in (
         ("vpc", {"ec2:CreateVpc", "ec2:DeleteVpc", "ec2:ModifyVpcAttribute", "ec2:CreateTags",
                  "ec2:AttachInternetGateway", "ec2:CreateRouteTable", "ec2:CreateSubnet", "ec2:CreateSecurityGroup"}),
@@ -2219,6 +2380,70 @@ def vm_simulation_targets(
         targets.append((arn, frozenset(actions - creates), dict(tags)))
         targets.append((arn, frozenset(creates), request))
     return targets
+
+
+def kubernetes_simulation_targets(
+    session_policy: object, *, role_arn: str
+) -> list[tuple[str, frozenset[str], dict[str, Any]]] | None:
+    """Concrete probes for a Kubernetes session, or None if it is not exactly one."""
+    match = _APPLY_ROLE_ARN.fullmatch(role_arn) if isinstance(role_arn, str) else None
+    statements = session_policy.get("Statement") if isinstance(session_policy, dict) else None
+    if match is None or not isinstance(statements, list) or len(statements) != 6:
+        return None
+    first, network = statements[0], statements[1]
+    resources = first.get("Resource") if isinstance(first, dict) else None
+    repository = resources[0] if isinstance(resources, list) and resources else ""
+    found = re.fullmatch(r"arn:aws:ecr:([a-z0-9-]+):(\d{12}):repository/davdeploy-([a-f0-9]{20})-\*", repository)
+    tag = (((network.get("Condition") or {}).get("StringEqualsIfExists") or {}).get(
+        "aws:ResourceTag/DavDeployProject") if isinstance(network, dict) else None)
+    if found is None or found[2] != match.group("account") or not isinstance(tag, str):
+        return None
+    region, account, suffix = found[1], found[2], found[3]
+    try:
+        scope = BlueprintApplyScope(name_suffix=suffix, project_tag=tag, kubernetes=True)
+    except NovaApplyAccessPolicyError:
+        return None
+    if session_policy != _kubernetes_scope_policy(account_id=account, region=region, scope=scope):
+        return None
+    prefix, connection = f"davdeploy-{suffix}", match.group("connection")
+    tags = {"aws:RequestTag/DavDeployProject": tag, "aws:ResourceTag/DavDeployProject": tag}
+    request = {"aws:RequestTag/DavDeployProject": tag}
+    elb = f"arn:aws:elasticloadbalancing:{region}:{account}"
+    balancer = f"{elb}:loadbalancer/app/{prefix}/{_PROBE}"
+    group = f"{elb}:targetgroup/{prefix}/{_PROBE}"
+    listener = f"{elb}:listener/app/{prefix}/{_PROBE}/{_PROBE}"
+    targets: list[tuple[str, frozenset[str], dict[str, Any]]] = [
+        (f"arn:aws:ecr:{region}:{account}:repository/{prefix}-app", ECR_ACTIONS, {}),
+        ("*", frozenset({"eks:CreateCluster"}), request),
+        (f"arn:aws:eks:{region}:{account}:cluster/{prefix}", EKS_OWNED_ACTIONS | EKS_READ_ACTIONS, dict(tags)),
+        (balancer, frozenset({"elasticloadbalancing:CreateLoadBalancer", ELB_TAG_ACTION}), request),
+        (group, frozenset({"elasticloadbalancing:CreateTargetGroup", ELB_TAG_ACTION}), request),
+        # A listener is created on its (tagged) balancer; tagging it carries the request tag.
+        (listener, frozenset({ELB_TAG_ACTION}), request),
+        (balancer, frozenset({"elasticloadbalancing:DeleteLoadBalancer", "elasticloadbalancing:ModifyLoadBalancerAttributes",
+                              "elasticloadbalancing:SetSecurityGroups", "elasticloadbalancing:SetSubnets",
+                              "elasticloadbalancing:RemoveTags", "elasticloadbalancing:CreateListener"}), dict(tags)),
+        (group, frozenset({"elasticloadbalancing:DeleteTargetGroup", "elasticloadbalancing:ModifyTargetGroup",
+                           "elasticloadbalancing:ModifyTargetGroupAttributes"}), dict(tags)),
+        (listener, frozenset({"elasticloadbalancing:DeleteListener", "elasticloadbalancing:ModifyListener",
+                              "elasticloadbalancing:ModifyListenerAttributes"}), dict(tags)),
+        (f"arn:aws:cloudfront::{account}:distribution/{_PROBE}",
+         CLOUDFRONT_DISTRIBUTION_OWNED_ACTIONS | {"cloudfront:GetDistribution", "cloudfront:GetDistributionConfig",
+                                                  "cloudfront:ListTagsForResource", "cloudfront:TagResource"},
+         dict(tags)),
+        ("*", frozenset({"cloudfront:CreateDistribution"}), request),
+        ("*", EC2_READ_ACTIONS | EC2_PUBLIC_READ_ACTIONS | {"elasticloadbalancing:DescribeLoadBalancers",
+                                                            "elasticloadbalancing:DescribeTargetGroups",
+                                                            "elasticloadbalancing:DescribeListeners",
+                                                            "elasticloadbalancing:DescribeTags",
+                                                            "sts:GetCallerIdentity"}, {}),
+    ]
+    for role in (EKS_CLUSTER_ROLE_PREFIX, EKS_NODE_ROLE_PREFIX):
+        targets.append((f"arn:aws:iam::{account}:role/{role}{connection}", frozenset({_IAM_PASS_ROLE}),
+                        {"iam:PassedToService": EKS_SERVICE_NAME}))
+    for service, linked in kubernetes_service_linked_role_arns(account).items():
+        targets.append((linked, frozenset({CREATE_SERVICE_LINKED_ROLE}), {"iam:AWSServiceName": service}))
+    return targets + _public_network_targets(f"arn:aws:ec2:{region}:{account}", tag)
 
 
 _STATIC_SITE_BUCKET_ACTIONS = frozenset({

@@ -29,6 +29,9 @@ from davdeploy.generated_plan_container_policy import (
     container_unknown_paths,
     is_container_blueprint_plan,
 )
+from davdeploy.generated_plan_eks_policy import EDGE_ADDRESS as EKS_EDGE_ADDRESS
+from davdeploy.generated_plan_eks_policy import TRUSTED_STEPS as EKS_TRUSTED_STEPS
+from davdeploy.generated_plan_eks_policy import check_eks_blueprint, is_eks_blueprint_plan
 from davdeploy.generated_plan_inspection import (
     TerraformPlanInspectionError,
     inspect_terraform_plan,
@@ -50,6 +53,7 @@ from davdeploy.generated_plan_static_site_policy import (
 from davdeploy.generated_plan_vm_policy import EDGE_ADDRESS as VM_EDGE_ADDRESS
 from davdeploy.generated_plan_vm_policy import TEMPLATE_ADDRESS as VM_TEMPLATE_ADDRESS
 from davdeploy.generated_plan_vm_policy import check_vm_blueprint, is_vm_blueprint_plan
+from davdeploy.nova_eks_blueprint import WORKLOAD_IMAGE_TAG as EKS_WORKLOAD_IMAGE_TAG
 
 
 class PlanPolicyVerdict(StrEnum):
@@ -774,9 +778,12 @@ def _evaluate(
     _check_s3(document, resources, expected_region, findings, expected_account_id)
     _check_cloudfront_viewer_tls(resources, findings)
     vm_plan = is_vm_blueprint_plan(resources)
-    # The VM blueprint's checker holds its edge's HTTP origin to the exact shape.
+    eks_plan = is_eks_blueprint_plan(resources)
+    # The VM and Kubernetes checkers hold their edge's HTTP origin to the exact shape.
     _check_cloudfront_origin_tls(
-        tuple(item for item in resources if not (vm_plan and item.get("address") == VM_EDGE_ADDRESS)),
+        tuple(item for item in resources
+              if not (vm_plan and item.get("address") == VM_EDGE_ADDRESS)
+              and not (eks_plan and item.get("address") == EKS_EDGE_ADDRESS)),
         findings, document,
     )
     if is_static_site_plan(resources):
@@ -798,6 +805,13 @@ def _evaluate(
         )
         findings.extend(PlanPolicyFinding(code, severity, _safe_address(address), message)
                         for severity, code, address, message in vm_findings)
+    elif eks_plan:
+        eks_findings, ecs_express_ecr_addresses = check_eks_blueprint(
+            document, resources, account_id=expected_account_id, region=expected_region, proposal=proposal,
+            trusted_configuration=trusted_configuration,
+        )
+        findings.extend(PlanPolicyFinding(code, severity, _safe_address(address), message)
+                        for severity, code, address, message in eks_findings)
     else:
         ecs_express_ecr_addresses = _check_ecs_express_pilot(
             document, resources, findings, expected_account_id, expected_region
@@ -812,7 +826,8 @@ def _evaluate(
     _check_route53_zones(resources, findings)
     _check_appconfig_bindings(document, resources, findings)
     _check_batch_fargate(document, resources, findings, expected_account_id)
-    _check_eks_cluster(document, resources, findings)
+    if not eks_plan:
+        _check_eks_cluster(document, resources, findings)
     _check_sqs_queue_encryption(resources, findings)
     _check_sqs_queue_policies(resources, findings, expected_account_id)
     _check_sns_sqs_subscription_bindings(
@@ -851,7 +866,7 @@ def _evaluate(
     # A destroy-only plan leaves no network behind, so the creation shape (and
     # a partial one, after an interrupted apply) says nothing about its safety.
     # The VM blueprint's checker holds its one-subnet network to the exact shape.
-    if not destroyed and not vm_plan and not any(
+    if not destroyed and not vm_plan and not eks_plan and not any(
         item.get("type") == "aws_ecs_express_gateway_service" for item in resources
     ):
         _check_vpc_topology(document, resources, findings, expected_region)
@@ -1539,6 +1554,9 @@ def _check_proposal_inventory(
     if any(item.resource_type == "aws_ecs_express_gateway_service"
            or f"{item.resource_type}.{item.name}" == VM_TEMPLATE_ADDRESS for item in proposal.resources):
         expected.add(CONTAINER_IMAGE_PUSH_ADDRESS)
+    if any(item.resource_type == "aws_eks_cluster" and EKS_WORKLOAD_IMAGE_TAG in (item.arguments.get("tags") or {})
+           for item in proposal.resources):
+        expected.update(EKS_TRUSTED_STEPS - {TRUSTED_GUARD_ADDRESS})
     if publishes_static_site(proposal):
         expected.add(STATIC_SITE_PUBLISH_ADDRESS)
     actual = {item.get("address") for item in resources}

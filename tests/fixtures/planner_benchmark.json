@@ -8,12 +8,10 @@
     "policy_outcome": "ALLOW"
   },
   {
-    "name": "gpu-multiservice-inference",
-    "workload_type": "inference",
+    "name": "kubernetes-web-service",
+    "workload_type": "web_api",
     "peak_rps": 100,
-    "monthly_budget_usd": 5000,
-    "requires_gpu": true,
-    "multi_service": true,
+    "monthly_budget_usd": 1000,
     "requires_kubernetes": true,
     "expected_profile_contains": ["eks"],
     "policy_outcome": "APPROVAL_REQUIRED"

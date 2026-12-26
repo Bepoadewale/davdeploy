@@ -49,7 +49,7 @@ def main() -> None:
             prompt = "Deploy this small containerized FastAPI AI API in AWS. Support 2 requests per second and peak at 10 requests per second. Keep monthly infrastructure under $300. Create staging."
             expected_profile = "aws-app-runner"
         if args.complex:
-            prompt = "Deploy this multi-service AI inference API in AWS. GPU acceleration is required. Kubernetes is required for GPU scheduling, isolation and controlled rollouts. Support 20 requests per second and peak at 100 requests per second. Keep monthly infrastructure under $1500. Create staging and production."
+            prompt = "Deploy this multi-service API in AWS. Kubernetes is required for scheduling, isolation and controlled rollouts. Support 20 requests per second and peak at 100 requests per second. Keep monthly infrastructure under $1500. Create staging and production."
             expected_profile = "aws-eks-governed"
         if args.failure:
             prompt = prompt.replace("under $1500", "under $2500")

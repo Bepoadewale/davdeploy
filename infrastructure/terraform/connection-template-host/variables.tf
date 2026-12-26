@@ -53,6 +53,8 @@ variable "retained_template_keys" {
     "cloudformation/customer-nova-apply-role-6a4ec46edb392457a2e68d95f0deea729b5fbb11a9e041af667abb18b94bdc25.yaml",
     "cloudformation/customer-nova-apply-role-9de2488b43063237fe896ab97f66c807c27b9539bacc1f93e424e6469c17ef8d.yaml",
     "cloudformation/customer-nova-apply-role-4d5816151ed2dea74ae617c120fabc52da83bd6ddc6c2d1e65e2d60dddf1ff9e.yaml",
+    "cloudformation/customer-nova-apply-role-2615494425b41132e7c8f69924bef22a13d12dabcafcecd904a64bb8d23be271.yaml",
+    "cloudformation/customer-discovery-role-1d0205038872b5d7eedd3f933e36fcb766a0622fb7ca4dd8d04285eeaec88069.yaml",
   ]
   description = "Immutable public template keys retained for existing CloudFormation stacks and setup links."
 

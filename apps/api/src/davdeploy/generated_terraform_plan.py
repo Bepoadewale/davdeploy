@@ -60,7 +60,11 @@ from davdeploy.nova_apply_access import (
     proposal_blueprint_flags,
 )
 from davdeploy.nova_blueprints import blueprint_name_suffix
-from davdeploy.nova_container_image_push import container_image_push_block, vm_user_data_block
+from davdeploy.nova_container_image_push import (
+    container_image_push_block,
+    kubernetes_workload_blocks,
+    vm_user_data_block,
+)
 from davdeploy.nova_static_site_blueprint import PUBLISH_RESOURCE, static_site_publish_block
 from davdeploy.nova_terraform_state_client import TerraformHTTPBackend
 from davdeploy.terraform_provider_pins import AWS_PROVIDER_V5, aws_provider_pin_for
@@ -535,6 +539,8 @@ class GeneratedTerraformPlanRunner:
         if "terraform_data" in generated["resource"]:
             raise TerraformPlanExecutionError("proposal uses a reserved trusted Terraform resource address")
         generated["resource"]["terraform_data"] = {}
+        # Only the runner talks to a cluster's Kubernetes API, with its own two fixed steps.
+        generated["resource"]["terraform_data"].update(kubernetes_workload_blocks(proposal) or {})
         image_push = container_image_push_block(proposal)
         if image_push is not None:
             if "container_image_push" in generated["resource"]["terraform_data"]:
