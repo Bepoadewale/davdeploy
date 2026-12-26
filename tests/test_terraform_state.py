@@ -2139,3 +2139,15 @@ def test_state_parser_accepts_terraform_lineages_without_rfc4122_bits():
     for bad in ("0741E8A9-73BA-C584-26E0-60E27430A085", "0741e8a9-73ba-c584-26e0", "x" * 36):
         with pytest.raises(TerraformStateError, match="malformed"):
             parse_terraform_state(json.dumps({"version": 4, "lineage": bad, "serial": 1, "resources": []}).encode())
+
+
+def test_a_builds_lock_lasts_as_long_as_its_state_credential():
+    from datetime import UTC, datetime, timedelta
+
+    from davdeploy.main import _terraform_lock_expiry
+
+    now = datetime.now(UTC)
+    # An Aurora teardown runs past 20 minutes; the lock must outlast it.
+    assert _terraform_lock_expiry(now + timedelta(hours=1)) == now + timedelta(hours=1)
+    assert _terraform_lock_expiry((now + timedelta(minutes=50)).replace(tzinfo=None)) == now + timedelta(minutes=50)
+    assert _terraform_lock_expiry(now + timedelta(minutes=5)) >= now + timedelta(minutes=19)

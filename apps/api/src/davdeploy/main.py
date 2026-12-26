@@ -411,6 +411,16 @@ async def write_terraform_state(
     return {"serial": metadata.serial, "lineage": metadata.lineage}
 
 
+def _terraform_lock_expiry(credential_expires_at: datetime) -> datetime:
+    """A build's lock lasts as long as its own state credential, at least 20 minutes.
+
+    An apply that deletes an Aurora cluster runs past 20 minutes; a shorter lock
+    let its final state write be refused after the resources were gone.
+    """
+    expiry = credential_expires_at if credential_expires_at.tzinfo else credential_expires_at.replace(tzinfo=UTC)
+    return max(expiry, datetime.now(UTC) + timedelta(minutes=20))
+
+
 @app.post("/api/v1/terraform-state/{state_id}/lock", include_in_schema=False)
 async def lock_terraform_state(
     state_id: str,
@@ -418,7 +428,7 @@ async def lock_terraform_state(
     credentials: HTTPBasicCredentials | None = Depends(TERRAFORM_BASIC),
     db: Session = Depends(session),
 ):
-    _, run = terraform_state_authorization(state_id, credentials, db)
+    credential, run = terraform_state_authorization(state_id, credentials, db)
     try:
         raw = await _bounded_terraform_body(request, 16 * 1024)
         storage = _terraform_state_storage(db)
@@ -428,7 +438,7 @@ async def lock_terraform_state(
             run_id=run.id,
             build_id=run.codebuild_build_id or "",
             raw=raw,
-            expires_at=datetime.now(UTC) + timedelta(minutes=20),
+            expires_at=_terraform_lock_expiry(credential.expires_at),
         )
     except TerraformStateLocked as error:
         return Response(
