@@ -325,10 +325,12 @@ def run_nova_apply_build(
         ) from None
     finished_at = clock().astimezone(UTC)
     if result.returncode != 0:
+        diagnostics = terraform_failure_diagnostics(f"{result.stdout or ''}\n{result.stderr or ''}")
+        _record_failure(s3, request, build_arn, diagnostics, bucket=bucket, owner=owner, kms_key=kms_key)
         raise NovaApplyBuildError(
             "saved-plan apply outcome requires reconciliation",
             outcome_uncertain=True,
-            diagnostics=terraform_failure_diagnostics(f"{result.stdout or ''}\n{result.stderr or ''}"),
+            diagnostics=diagnostics,
         )
 
     # Gate 5 (apply) or gate 6 (destroy): a failed check is a recorded outcome,
@@ -834,6 +836,34 @@ def _put_result(
             "apply result has no immutable object version; outcome requires reconciliation",
             outcome_uncertain=True,
         )
+
+
+FAILURE_CONTRACT = "davdeploy.nova-apply-failure.v1"
+
+
+def _record_failure(
+    s3_client: Any, request: NovaApplyRequest, build_arn: str, diagnostics: tuple[str, ...], *,
+    bucket: str, owner: str, kms_key: str,
+) -> None:
+    """Leave the failed apply's fixed-vocabulary diagnostics where the control plane reads results.
+
+    A failed build writes no success result, so its one result object carries
+    this failure record instead. Best effort: the build fails either way, and
+    with no diagnostics there is nothing to record.
+    """
+    if not diagnostics:
+        return
+    document = {
+        "contract": FAILURE_CONTRACT,
+        "run_id": request.run_id,
+        "codebuild_build_id": build_arn.rsplit("/", 1)[-1],
+        "diagnostics": list(diagnostics),
+    }
+    try:
+        _put_result(s3_client, document, bucket=bucket, key=_result_key(build_arn),
+                    expected_bucket_owner=owner, kms_key_arn=kms_key)
+    except NovaApplyBuildError:
+        pass
 
 
 def _result_key(build_arn: str) -> str:

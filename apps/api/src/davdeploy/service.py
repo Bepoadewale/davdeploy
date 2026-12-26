@@ -179,6 +179,7 @@ from davdeploy.nova_apply_access import (
     proposal_blueprint_flags,
 )
 from davdeploy.nova_apply_dispatch import NovaApplyDispatchError, NovaExactPlanApplyDispatcher
+from davdeploy.nova_apply_failures import apply_failure_view
 from davdeploy.nova_apply_role_profile import (
     NovaApplyPermissionGapError,
     NovaApplyRoleOutdatedError,
@@ -6266,6 +6267,7 @@ class ProductService:
                 if error_code
                 else None
             ),
+            **apply_failure_view(apply_run.result_metadata if error_code else None),
             "endpoint": ProductService._deployment_endpoint(apply_run),
             "execution_boundary": (
                 "An apply-run status does not establish application health or successful "
@@ -11353,6 +11355,16 @@ class ProductService:
         else:
             self.db.rollback()
 
+    @staticmethod
+    def _apply_failure_diagnostics(dispatcher: Any, build: Any) -> tuple[str, ...]:
+        reader = getattr(dispatcher, "read_failure", None)
+        if reader is None:
+            return ()
+        try:
+            return tuple(reader(build.run_id, build.build_id, build.build_arn))
+        except (NovaApplyDispatchError, ValueError, TypeError):
+            return ()
+
     def reconcile_generated_plan_apply_build(self, build_id: str) -> bool:
         """Reconcile an event by querying the fixed CodeBuild project, never its payload."""
         project = os.getenv("DAVDEPLOY_NOVA_EXACT_PLAN_APPLY_PROJECT", "").strip()
@@ -11500,6 +11512,10 @@ class ProductService:
             error_code = "APPLY_BUILD_FAILED"
             error_summary = "Terraform apply build failed; inspect state before any repair or retry"
             finished_at = now
+            diagnostics = self._apply_failure_diagnostics(dispatcher, build)
+            if diagnostics:
+                result_metadata = {"codebuild_status": build.status, "codebuild_build_arn": build.build_arn,
+                                   "failure_diagnostics": list(diagnostics)}
         changed = self.db.execute(
             update(GeneratedPlanApplyRun)
             .where(
