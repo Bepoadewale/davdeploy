@@ -71,12 +71,17 @@ def container_image_push_block(
         return None
     repository_resource, digest, waiter_type, waiter_name = pushed
     repository_ref = f"aws_ecr_repository.{repository_resource}"
+    # A virtual machine's push also waits until EC2 authorizes a launch from its new template.
+    templates = [r.name for r in proposal.resources if r.resource_type == "aws_launch_template"] \
+        if waiter_type == "aws_instance" else []
+    template_ref = f"aws_launch_template.{templates[0]}" if templates else None
     block = {
         # A new digest replaces this resource, which pushes the new image first.
         "triggers_replace": [digest, f"${{{repository_ref}.name}}"],
-        "depends_on": [repository_ref],
+        "depends_on": [repository_ref, *([template_ref] if template_ref else [])],
         "provisioner": [{"local-exec": {
-            "command": f"{PUSH_COMMAND_PREFIX} {IMAGE_ARCHIVE_FILENAME} ${{{repository_ref}.name}} {digest}",
+            "command": f"{PUSH_COMMAND_PREFIX} {IMAGE_ARCHIVE_FILENAME} ${{{repository_ref}.name}} {digest}"
+                       + (f" ${{{template_ref}.id}}" if template_ref else ""),
         }}],
     }
     return block, ((waiter_type, waiter_name),)
