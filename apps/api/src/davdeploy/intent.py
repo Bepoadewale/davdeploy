@@ -449,6 +449,7 @@ def _capabilities_from_prompt(prompt: str) -> list[str]:
         "identity": ("login", "sign in", "user account", "authentication", "users"),
         "relational_data": ("database", "postgres", "mysql", "transaction"),
         "nosql_data": ("dynamodb", "key-value", "key value"),
+        "cache": ("redis", "valkey", "elasticache", "cache", "caching", "session store", "memcached"),
         "file_storage": (
             "upload",
             "uploads",

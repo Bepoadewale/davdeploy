@@ -8,8 +8,8 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-NOVA_APPLY_ACCESS_POLICY_VERSION = "nova-apply-plan-scope.v14"
-NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v17"
+NOVA_APPLY_ACCESS_POLICY_VERSION = "nova-apply-plan-scope.v15"
+NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v18"
 APPLY_ROLE_POLICY_NAME = "davdeployNovaApplyBoundedExecution"
 APPLY_ROLE_ACCESS_TAG = "nova-apply-bounded-v1"
 MAX_SESSION_POLICY_BYTES = 2048
@@ -596,7 +596,28 @@ EC2_PUBLIC_OWNED_ACTIONS = frozenset({
     "ec2:DeleteRoute", "ec2:DeleteRouteTable", "ec2:DetachInternetGateway", "ec2:DisassociateRouteTable",
     "ec2:ReplaceRoute",
 })
-EC2_PUBLIC_READ_ACTIONS = frozenset({"ec2:DescribeInternetGateways"})
+EC2_PUBLIC_READ_ACTIONS = frozenset({"ec2:DescribeInternetGateways", "ec2:DescribeVpcEndpoints"})
+# The container cache add-on: serverless Valkey, the VPC endpoints ElastiCache
+# creates for it with the caller's credentials, and (with a worker) the
+# parameter holding its endpoint.
+ELASTICACHE_SERVERLESS_ACTIONS = frozenset({
+    "elasticache:AddTagsToResource", "elasticache:CreateServerlessCache", "elasticache:DeleteServerlessCache",
+    "elasticache:DescribeServerlessCaches", "elasticache:ListTagsForResource", "elasticache:ModifyServerlessCache",
+    "elasticache:RemoveTagsFromResource",
+})
+ELASTICACHE_SERVERLESS_PATTERNS = ("elasticache:*ServerlessCache*", "elasticache:*TagsF*", "elasticache:*TagsT*")
+ELASTICACHE_SERVICE_NAME = "elasticache.amazonaws.com"
+ELASTICACHE_ENDPOINT_SERVICE = "com.amazonaws.elasticache.serverless.*"
+CACHE_PARAMETER_ACTIONS = frozenset({
+    "ssm:AddTagsToResource", "ssm:DeleteParameter", "ssm:GetParameter", "ssm:GetParameters",
+    "ssm:ListTagsForResource", "ssm:PutParameter", "ssm:RemoveTagsFromResource",
+})
+# AWS authorizes DescribeParameters only against "*".
+CACHE_PARAMETER_STAR_ACTIONS = frozenset({"ssm:DescribeParameters"})
+
+
+def elasticache_service_linked_role_arn(account_id: str) -> str:
+    return f"arn:aws:iam::{account_id}:role/aws-service-role/{ELASTICACHE_SERVICE_NAME}/AWSServiceRoleForElastiCache"
 # The static website blueprint: one tagged distribution, its untaggable origin
 # access control, and the objects the publish step writes to the tenant bucket.
 CLOUDFRONT_DISTRIBUTION_OWNED_ACTIONS = frozenset({
@@ -636,6 +657,47 @@ def build_nova_apply_container_policy(role_arn: str) -> dict[str, Any]:
             {"Effect": "Allow", "Action": sorted(ECS_ACTIONS), "Resource": "*"},
             {"Effect": "Allow", "Action": sorted(CLOUDFRONT_ACTIONS), "Resource": "*"},
             {
+                # Within the managed-policy size limit, as patterns that match
+                # exactly ELASTICACHE_SERVERLESS_ACTIONS' kinds; and the parameter
+                # read AWS authorizes only against "*".
+                "Effect": "Allow",
+                "Action": [*ELASTICACHE_SERVERLESS_PATTERNS, *sorted(CACHE_PARAMETER_STAR_ACTIONS)],
+                "Resource": "*",
+            },
+            {
+                "Effect": "Allow",
+                "Action": sorted(CACHE_PARAMETER_ACTIONS),
+                "Resource": f"arn:aws:ssm:*:{account_id}:parameter/{WORKLOAD_ROLE_PREFIX}*",
+            },
+            {
+                # ElastiCache creates the cache's endpoints in the tenant's subnets
+                # as the caller: only endpoints of its own serverless service...
+                "Effect": "Allow",
+                "Action": "ec2:CreateVpcEndpoint",
+                "Resource": "arn:aws:ec2:*:*:vpc-endpoint/*",
+                "Condition": {"StringLike": {"ec2:VpceServiceName": ELASTICACHE_ENDPOINT_SERVICE}},
+            },
+            {
+                # ...in tagged subnets, groups and VPCs (the deny below)...
+                "Effect": "Allow",
+                "Action": "ec2:CreateVpcEndpoint",
+                "NotResource": "arn:aws:ec2:*:*:vpc-endpoint/*",
+            },
+            {
+                # ...tagged and removed only as ElastiCache's own.
+                "Effect": "Allow",
+                "Action": "ec2:CreateTags",
+                "Resource": "arn:aws:ec2:*:*:vpc-endpoint/*",
+                "Condition": {"StringEquals": {"ec2:CreateAction": "CreateVpcEndpoint",
+                                               "aws:RequestTag/AmazonElastiCacheManaged": "true"}},
+            },
+            {
+                "Effect": "Allow",
+                "Action": "ec2:DeleteVpcEndpoints",
+                "Resource": "arn:aws:ec2:*:*:vpc-endpoint/*",
+                "Condition": {"StringEquals": {"aws:ResourceTag/AmazonElastiCacheManaged": "true"}},
+            },
+            {
                 # The publish step writes only into DavDeploy's own tenant buckets.
                 "Effect": "Allow",
                 "Action": STATIC_SITE_OBJECT_WRITE,
@@ -667,8 +729,8 @@ def build_nova_apply_container_policy(role_arn: str) -> dict[str, Any]:
             {
                 "Effect": "Allow",
                 "Action": CREATE_SERVICE_LINKED_ROLE,
-                "Resource": ecs_service_linked_role_arn(account_id),
-                "Condition": {"StringEquals": {"iam:AWSServiceName": ECS_SERVICE_NAME}},
+                "Resource": [ecs_service_linked_role_arn(account_id), elasticache_service_linked_role_arn(account_id)],
+                "Condition": {"StringEquals": {"iam:AWSServiceName": [ECS_SERVICE_NAME, ELASTICACHE_SERVICE_NAME]}},
             },
             {
                 "Effect": "Allow",
@@ -690,6 +752,14 @@ def build_nova_apply_container_policy(role_arn: str) -> dict[str, Any]:
                 "Resource": ["arn:aws:ec2:*:*:internet-gateway/*", "arn:aws:ec2:*:*:route-table/*",
                              "arn:aws:ec2:*:*:security-group/*",
                              "arn:aws:ec2:*:*:subnet/*", "arn:aws:ec2:*:*:vpc/*"],
+                "Condition": {"Null": {tag: "true"}},
+            },
+            {
+                # A cache endpoint only in the tenant's tagged subnets, groups and VPC.
+                "Effect": "Deny",
+                "Action": "ec2:CreateVpcEndpoint",
+                "Resource": ["arn:aws:ec2:*:*:security-group/*", "arn:aws:ec2:*:*:subnet/*",
+                             "arn:aws:ec2:*:*:vpc/*"],
                 "Condition": {"Null": {tag: "true"}},
             },
             {
@@ -857,14 +927,17 @@ class BlueprintApplyScope:
     container_database: bool = False
     # With ``container``: the worker blueprint's job queue, task role and worker service.
     container_worker: bool = False
+    # With ``container``: the cache add-on's serverless Valkey (and, with a worker, its parameter).
+    container_cache: bool = False
 
     def __post_init__(self) -> None:
         flags = (self.relational, self.container, self.static_site)
         if not re.fullmatch(r"[a-f0-9]{20}", self.name_suffix or "") or not re.fullmatch(
             r"sha256:[a-f0-9]{64}", self.project_tag or ""
-        ) or not all(isinstance(flag, bool) for flag in (*flags, self.container_database, self.container_worker)) or (
+        ) or not all(isinstance(flag, bool) for flag in (
+            *flags, self.container_database, self.container_worker, self.container_cache)) or (
             sum(flags) > 1
-        ) or ((self.container_database or self.container_worker) and not self.container) or (
+        ) or ((self.container_database or self.container_worker or self.container_cache) and not self.container) or (
             self.container_database and self.container_worker
         ):
             raise NovaApplyAccessPolicyError("blueprint apply scope is invalid")
@@ -907,6 +980,9 @@ CONTAINER_BLUEPRINT_TYPES = frozenset(
         "aws_vpc",
     }
 )
+CONTAINER_CACHE_TYPES = frozenset({
+    "aws_elasticache_serverless_cache", "aws_security_group", "aws_ssm_parameter", "aws_subnet",
+})
 CONTAINER_WORKER_TYPES = frozenset({
     "aws_ecs_service", "aws_ecs_task_definition", "aws_iam_role", "aws_iam_role_policy", "aws_security_group",
     "aws_sqs_queue",
@@ -979,6 +1055,10 @@ def _blueprint_change_in_scope(
             values.get("cluster") or "").endswith(":cluster/default") and values.get("name") == f"{prefix}-worker"
     if resource_type == "aws_ecs_task_definition":
         return values.get("family") == f"{prefix}-worker"
+    if resource_type == "aws_elasticache_serverless_cache":
+        return values.get("name") == f"{prefix}-cache"
+    if resource_type == "aws_ssm_parameter":
+        return values.get("name") == f"{prefix}-cache-host"
     if resource_type in _BLUEPRINT_NAME_FIELDS:
         field, path = _BLUEPRINT_NAME_FIELDS[resource_type]
         name = values.get(field)
@@ -1089,6 +1169,22 @@ def _container_scope_policy(*, account_id: str, region: str, scope: BlueprintApp
         extra_not_resource.append(tenant_roles)
         star_reads = [*star_reads, *sorted(ECS_TASK_DEFINITION_STAR_ACTIONS)]
         star_allows = list(star_reads)
+    if scope.container_cache:
+        # The cache (and the worker's endpoint parameter) carry the tenant
+        # prefix; the ceiling narrows the service-linked roles to ECS, RDS and
+        # ElastiCache, and endpoint creation to ElastiCache's own service.
+        actions.append("elasticache:*")
+        named.append(f"arn:{partition}:elasticache:{region}:{account_id}:serverlesscache:{prefix}-*")
+        ecs_linked_role = f"arn:{partition}:iam::{account_id}:role/aws-service-role/*"
+        if scope.container_worker:
+            # Within the STS size limit: the queues, the cache and its parameter
+            # as one pattern of this account and region's tenant-named resources.
+            actions.append("ssm:*")
+            tenant_named = f"arn:{partition}:*:{region}:{account_id}:*{prefix}-*"
+            named = [item for item in named if not item.startswith(
+                (f"arn:{partition}:sqs:", f"arn:{partition}:elasticache:"))] + [tenant_named]
+            star_reads = [*star_reads, *sorted(CACHE_PARAMETER_STAR_ACTIONS)]
+            star_allows = sorted({*star_allows, *star_reads})
     if scope.container_database:
         # The cluster, writer, subnet group and final snapshot carry the tenant
         # prefix. The role ceiling binds the managed secret and managed keys to
@@ -1297,6 +1393,7 @@ def _build_blueprint_apply_access_policy(
         item["type"] in {"aws_ecs_service", "aws_ecs_task_definition", "aws_sqs_queue"} for item in changes)
     if container_database and container_worker:
         raise NovaApplyAccessPolicyError("saved plan mixes the container database and worker blueprints")
+    container_cache = container and any(item["type"] == "aws_elasticache_serverless_cache" for item in changes)
     if (container_database or container_worker) and any(
         item["type"] in _BLUEPRINT_ONLY_TYPES - {"aws_cloudwatch_log_group", "aws_iam_role", "aws_iam_role_policy"}
         for item in changes
@@ -1313,11 +1410,13 @@ def _build_blueprint_apply_access_policy(
     if relational or container or static_site:
         scope = BlueprintApplyScope(name_suffix=scope.name_suffix, project_tag=scope.project_tag,
                                     relational=relational, container=container, static_site=static_site,
-                                    container_database=container_database, container_worker=container_worker)
+                                    container_database=container_database, container_worker=container_worker,
+                                    container_cache=container_cache)
     supported = (
         CONTAINER_BLUEPRINT_TYPES | {"terraform_data"}
         | (RELATIONAL_BLUEPRINT_TYPES if container_database else frozenset())
         | (CONTAINER_WORKER_TYPES if container_worker else frozenset())
+        | (CONTAINER_CACHE_TYPES if container_cache else frozenset())
     ) if container else (
         (STATIC_SITE_BLUEPRINT_TYPES | {"terraform_data"}) if static_site else (
             set(_RESOURCE_PROFILES) | _BLUEPRINT_ONLY_TYPES | {"terraform_data"}
@@ -1556,6 +1655,32 @@ def build_nova_apply_access_policy(
 _PROBE = "probe"
 
 
+def _cache_probes(region: str, account: str, prefix: str, tags: dict[str, str], *,
+                  worker: bool) -> list[tuple[str, frozenset[str], dict[str, str]]]:
+    """The cache, the endpoints ElastiCache creates as the caller, its service-linked role and parameter."""
+    ec2 = f"arn:aws:ec2:{region}:{account}"
+    probes = [
+        (f"arn:aws:elasticache:{region}:{account}:serverlesscache:{prefix}-cache",
+         ELASTICACHE_SERVERLESS_ACTIONS, {}),
+        (f"{ec2}:vpc-endpoint/vpce-{_PROBE}", frozenset({"ec2:CreateVpcEndpoint"}),
+         {"ec2:VpceServiceName": "com.amazonaws.elasticache.serverless.us-east-1.vpce-svc-probe"}),
+        (f"{ec2}:vpc-endpoint/vpce-{_PROBE}", frozenset({"ec2:CreateTags"}),
+         {"ec2:CreateAction": "CreateVpcEndpoint", "aws:RequestTag/AmazonElastiCacheManaged": "true"}),
+        (f"{ec2}:vpc-endpoint/vpce-{_PROBE}", frozenset({"ec2:DeleteVpcEndpoints"}),
+         {"aws:ResourceTag/AmazonElastiCacheManaged": "true"}),
+        *[(f"{ec2}:{kind}/{kind}-{_PROBE}", frozenset({"ec2:CreateVpcEndpoint"}), dict(tags))
+          for kind in ("subnet", "security-group", "vpc")],
+        (elasticache_service_linked_role_arn(account), frozenset({CREATE_SERVICE_LINKED_ROLE}),
+         {"iam:AWSServiceName": ELASTICACHE_SERVICE_NAME}),
+    ]
+    if worker:
+        probes += [
+            (f"arn:aws:ssm:{region}:{account}:parameter/{prefix}-cache-host", CACHE_PARAMETER_ACTIONS, {}),
+            ("*", CACHE_PARAMETER_STAR_ACTIONS, {}),
+        ]
+    return probes
+
+
 def container_simulation_targets(
     session_policy: object, *, role_arn: str
 ) -> list[tuple[str, frozenset[str], dict[str, str]]] | None:
@@ -1579,9 +1704,10 @@ def container_simulation_targets(
     region, account, suffix = found[1], found[2], found[3]
     database = isinstance(first.get("Action"), list) and "rds:*" in first["Action"]
     worker = isinstance(first.get("Action"), list) and "sqs:*" in first["Action"]
+    cache = isinstance(first.get("Action"), list) and "elasticache:*" in first["Action"]
     try:
         scope = BlueprintApplyScope(name_suffix=suffix, project_tag=tag, container=True,
-                                    container_database=database, container_worker=worker)
+                                    container_database=database, container_worker=worker, container_cache=cache)
     except NovaApplyAccessPolicyError:
         return None
     if session_policy != _container_scope_policy(account_id=account, region=region, scope=scope):
@@ -1626,6 +1752,8 @@ def container_simulation_targets(
              frozenset({"ec2:AuthorizeSecurityGroupEgress", "ec2:CreateSecurityGroup", "ec2:DeleteSecurityGroup",
                         "ec2:RevokeSecurityGroupEgress"}), dict(tags)),
         ])
+    if cache:
+        targets.extend(_cache_probes(region, account, prefix, tags, worker=worker))
     if database:
         targets.extend(_tag_bound_probes("rds", f"arn:aws:rds:{region}:{account}:*:{prefix}-*", _RDS_ACTIONS, {}))
         targets.extend(_tag_bound_probes("ec2", f"arn:aws:ec2:{region}:{account}:*",

@@ -38,13 +38,19 @@ _DATABASE_ADDRESSES = {
     "aws_db_subnet_group.database_subnet_group", DATABASE_ADDRESS, "aws_rds_cluster_instance.database_writer",
 }
 _DATABASE_SUBNETS = {"10.206.10.0/24", "10.206.11.0/24"}
-_DATABASE_ENVIRONMENT = [{"name": "DATABASE_HOST"}, {"name": "DATABASE_PORT", "value": "5432"},
-                         {"name": "DATABASE_NAME", "value": "application"},
-                         {"name": "DATABASE_USER", "value": "davdeploy"}]
 _HOST_REFERENCES = {"aws_rds_cluster.records.endpoint", "aws_rds_cluster.records"}
 _SECRET_REFERENCES = {"aws_rds_cluster.records.master_user_secret[0].secret_arn",
                       "aws_rds_cluster.records.master_user_secret[0]",
                       "aws_rds_cluster.records.master_user_secret", "aws_rds_cluster.records"}
+# The cache add-on: serverless Valkey in its own private subnets, and (with a
+# worker) a parameter holding its endpoint for the worker's task definition.
+CACHE_ADDRESS = "aws_elasticache_serverless_cache.cache"
+CACHE_PARAMETER_ADDRESS = "aws_ssm_parameter.cache_host"
+_CACHE_ADDRESSES = {"aws_subnet.cache_subnet_a", "aws_subnet.cache_subnet_b", "aws_security_group.cache_security",
+                    CACHE_ADDRESS}
+_CACHE_SUBNETS = {"10.206.20.0/24", "10.206.21.0/24"}
+_CACHE_HOST_REFERENCES = {f"{CACHE_ADDRESS}.endpoint[0].address", f"{CACHE_ADDRESS}.endpoint[0]",
+                          f"{CACHE_ADDRESS}.endpoint", CACHE_ADDRESS}
 # The container worker blueprint adds a job queue and a Fargate worker.
 WORKER_ADDRESS = "aws_ecs_service.worker"
 _WORKER_ADDRESSES = {
@@ -75,10 +81,19 @@ def container_unknown_paths(address: Any, document: dict[str, Any]) -> frozenset
     if references != expected:
         return frozenset()
     allowed = {("network_configuration", 0, "subnets", index) for index in (0, 1)}
-    if _database_bindings_proven(document):
-        allowed |= {("primary_container", 0, "environment", 0, "value"),
-                    ("primary_container", 0, "secret", 0, "value_from")}
+    if _environment_bindings_proven(document):
+        allowed |= {("primary_container", 0, "environment", index, "value")
+                    for index, (_name, references) in enumerate(_environment_shape(document)) if references}
+        if DATABASE_ADDRESS in _configured(document):
+            allowed.add(("primary_container", 0, "secret", 0, "value_from"))
     return frozenset(allowed)
+
+
+def cache_parameter_unknown_paths(document: dict[str, Any]) -> frozenset[tuple[str | int, ...]]:
+    """The worker's cache-endpoint parameter holds exactly the plan's own cache endpoint."""
+    # A plain String parameter has no key; the provider leaves key_id computed.
+    return frozenset({("value",), ("key_id",)}) if _references(document, CACHE_PARAMETER_ADDRESS, "value") == (
+        _CACHE_HOST_REFERENCES) else frozenset()
 
 
 def _worker_unknown_paths(document: dict[str, Any]) -> frozenset[tuple[str | int, ...]]:
@@ -96,43 +111,60 @@ def _container_expression(document: dict[str, Any]) -> dict[str, Any]:
     return expression[0] if isinstance(expression, list) and len(expression) == 1 and isinstance(expression[0], dict) else {}
 
 
-def _database_bindings_proven(document: dict[str, Any]) -> bool:
-    """The only computed container values are this plan's own database endpoint and secret."""
-    if DATABASE_ADDRESS not in _configured(document):
-        return False
+def _environment_shape(document: dict[str, Any]) -> list[tuple[str, frozenset[str]]]:
+    """The service's environment, in order: each name and the references its value must have."""
+    configured = _configured(document)
+    shape: list[tuple[str, frozenset[str]]] = []
+    if DATABASE_ADDRESS in configured:
+        shape += [("DATABASE_HOST", frozenset(_HOST_REFERENCES)), ("DATABASE_PORT", frozenset()),
+                  ("DATABASE_NAME", frozenset()), ("DATABASE_USER", frozenset())]
+    if CACHE_ADDRESS in configured:
+        shape += [("REDIS_HOST", frozenset(_CACHE_HOST_REFERENCES)), ("REDIS_PORT", frozenset()),
+                  ("REDIS_TLS", frozenset())]
+    if WORKER_ADDRESS in configured:
+        shape.append(("QUEUE_URL", frozenset()))
+    return shape
+
+
+def _environment_bindings_proven(document: dict[str, Any]) -> bool:
+    """Each computed container value is this plan's own database or cache endpoint, or its secret."""
     container = _container_expression(document)
-    environment, secrets = container.get("environment"), container.get("secret")
-    if not (isinstance(environment, list) and len(environment) == 4
-            and isinstance(secrets, list) and len(secrets) == 1):
+    environment, secrets = container.get("environment") or [], container.get("secret") or []
+    shape = _environment_shape(document)
+    database = DATABASE_ADDRESS in _configured(document)
+    if not (isinstance(environment, list) and len(environment) == len(shape)
+            and isinstance(secrets, list) and len(secrets) == (1 if database else 0)):
         return False
-    host = environment[0] if isinstance(environment[0], dict) else {}
-    secret = secrets[0] if isinstance(secrets[0], dict) else {}
-    return ((host.get("name") or {}).get("constant_value") == "DATABASE_HOST"
-            and set((host.get("value") or {}).get("references") or ()) == _HOST_REFERENCES
-            and (secret.get("name") or {}).get("constant_value") == "DATABASE_SECRET"
-            and set((secret.get("value_from") or {}).get("references") or ()) == _SECRET_REFERENCES
-            and all(set((item.get("value") or {}).get("references") or ()) == set()
-                    for item in environment[1:] if isinstance(item, dict)))
+    for item, (name, references) in zip(environment, shape, strict=True):
+        if not isinstance(item, dict) or (item.get("name") or {}).get("constant_value") != name or set(
+                (item.get("value") or {}).get("references") or ()) != references:
+            return False
+    secret = secrets[0] if secrets and isinstance(secrets[0], dict) else {}
+    return not database or ((secret.get("name") or {}).get("constant_value") == "DATABASE_SECRET"
+                            and set((secret.get("value_from") or {}).get("references") or ()) == _SECRET_REFERENCES)
 
 
-def _database_settings_match(container: dict[str, Any], cluster: dict[str, Any]) -> bool:
-    """The connection settings, with the host and secret unknown (a new cluster) or
-    equal to this plan's own cluster's endpoint and managed secret (an existing one)."""
-    environment, secrets = container.get("environment"), container.get("secret")
-    if not isinstance(environment, list) or not environment or not isinstance(secrets, list) or len(secrets) != 1:
+def _known_or_unknown(item: dict[str, Any], field: str, known: Any) -> bool:
+    """A computed value is unknown at plan time (new target) or equals the target's own value."""
+    return field not in item or (isinstance(item[field], str) and item[field] == known)
+
+
+def _environment_matches(container: dict[str, Any], expected: list[tuple[str, Any, bool]],
+                         secret: tuple[Any] | None) -> bool:
+    """The planned environment is exactly ``expected``: (name, value, computed) in order;
+    with ``secret``, also the one database secret, whose ARN is ``secret[0]`` once known."""
+    environment, secrets = container.get("environment") or [], container.get("secret") or []
+    if not isinstance(environment, list) or len(environment) != len(expected):
         return False
-    host, secret = environment[0], secrets[0]
-    if not isinstance(host, dict) or not isinstance(secret, dict):
-        return False
-    managed = _one(cluster.get("master_user_secret")).get("secret_arn")
-    return (
-        [{key: value for key, value in host.items() if key != "value"}, *environment[1:]] == _DATABASE_ENVIRONMENT
-        and host.get("value", cluster.get("endpoint")) == cluster.get("endpoint")
-        and {key: value for key, value in secret.items() if key != "value_from"} == {"name": "DATABASE_SECRET"}
-        and secret.get("value_from", managed) == managed
-        and ("value" not in host or isinstance(host["value"], str))
-        and ("value_from" not in secret or isinstance(secret["value_from"], str))
-    )
+    for item, (name, value, computed) in zip(environment, expected, strict=True):
+        if not isinstance(item, dict) or set(item) - {"name", "value"} or item.get("name") != name or not (
+                _known_or_unknown(item, "value", value) if computed else item.get("value") == value):
+            return False
+    if secret is None:
+        return secrets in (None, [])
+    item = secrets[0] if isinstance(secrets, list) and len(secrets) == 1 and isinstance(secrets[0], dict) else {}
+    return (set(item) - {"name", "value_from"} == set() and item.get("name") == "DATABASE_SECRET"
+            and _known_or_unknown(item, "value_from", secret[0]))
 
 
 def _configured(document: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -184,6 +216,7 @@ class _Checker:
         self.findings: list[Finding] = []
         self.database = DATABASE_ADDRESS in self.by_address
         self.worker = WORKER_ADDRESS in self.by_address
+        self.cache = CACHE_ADDRESS in self.by_address
 
     def deny(self, code: str, address: str | None, message: str) -> None:
         self.findings.append(("deny", code, address, message))
@@ -199,7 +232,9 @@ class _Checker:
         addresses = set(self.by_address)
         data = {address for address in addresses if str(address).startswith("terraform_data.")}
         expected = (_EXPECTED_ADDRESSES | (_DATABASE_ADDRESSES if self.database else set())
-                    | (_WORKER_ADDRESSES if self.worker else set()))
+                    | (_WORKER_ADDRESSES if self.worker else set())
+                    | (_CACHE_ADDRESSES if self.cache else set())
+                    | ({CACHE_PARAMETER_ADDRESS} if self.cache and self.worker else set()))
         if self.database and self.worker:
             expected = set()  # The worker cannot reach the database yet; not offered together.
         if addresses - data != expected or not (
@@ -253,14 +288,11 @@ class _Checker:
         image_re = (rf"{self.account_id}\.dkr\.ecr\.{re.escape(self.region)}\.amazonaws\.com/"
                     rf"{name}-app@sha256:[a-f0-9]{{64}}")
         port = container.get("container_port")
-        queue = [{"name": "QUEUE_URL", "value": self.queue_url(name)}] if self.worker else []
-        environment_ok = (
-            _database_settings_match(container, self.values(DATABASE_ADDRESS))
-            and _database_bindings_proven(self.document)
-        ) if self.database else (
-            container.get("environment") in ((None, []) if not queue else (queue,))
-            and container.get("secret") in (None, [])
-        )
+        cluster = self.values(DATABASE_ADDRESS)
+        environment_ok = _environment_matches(
+            container, self.expected_environment(name),
+            (_one(cluster.get("master_user_secret")).get("secret_arn"),) if self.database else None,
+        ) and _environment_bindings_proven(self.document)
         if (not isinstance(image, str) or re.fullmatch(image_re, image) is None
                 or not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 65535
                 or not environment_ok
@@ -272,6 +304,69 @@ class _Checker:
                       "The container must run the approved digest from the plan's own repository, with no "
                       "environment or secrets beyond its own database's connection settings, no command override "
                       "or registry credentials, logging to its own group.")
+
+    def expected_environment(self, name: str) -> list[tuple[str, Any, bool]]:
+        """The service's environment: (name, value, computed), in the order the blueprint writes it."""
+        cluster, cache = self.values(DATABASE_ADDRESS), self.values(CACHE_ADDRESS)
+        expected: list[tuple[str, Any, bool]] = []
+        if self.database:
+            expected += [("DATABASE_HOST", cluster.get("endpoint"), True), ("DATABASE_PORT", "5432", False),
+                         ("DATABASE_NAME", "application", False), ("DATABASE_USER", "davdeploy", False)]
+        if self.cache:
+            expected += [("REDIS_HOST", _one(cache.get("endpoint")).get("address"), True),
+                         ("REDIS_PORT", "6379", False), ("REDIS_TLS", "true", False)]
+        if self.worker:
+            expected.append(("QUEUE_URL", self.queue_url(name), False))
+        return expected
+
+    def cache_network(self, name: str) -> None:
+        """Private subnets on the VPC's local-only main route table; Valkey over TLS from the VPC only."""
+        zones, cidrs = set(), set()
+        for label in ("a", "b"):
+            address = f"aws_subnet.cache_subnet_{label}"
+            subnet = self.values(address)
+            zones.add(subnet.get("availability_zone"))
+            cidrs.add(subnet.get("cidr_block"))
+            if (not self.refers(address, "vpc_id", "aws_vpc.service_vpc")
+                    or subnet.get("map_public_ip_on_launch") is not False
+                    or subnet.get("assign_ipv6_address_on_creation") is True
+                    or not str(subnet.get("availability_zone", "")).startswith(self.region)):
+                self.deny("container_cache_subnet_invalid", address, "Each cache subnet is a private subnet of the service VPC.")
+        security = self.values("aws_security_group.cache_security")
+        if (len(zones) != 2 or cidrs != _CACHE_SUBNETS or security.get("name") != f"{name}-cache"
+                or not self.refers("aws_security_group.cache_security", "vpc_id", "aws_vpc.service_vpc")
+                or security.get("egress") not in (None, [])
+                or security.get("ingress") != [{
+                    "cidr_blocks": ["10.206.0.0/16"], "description": "Valkey from the service VPC",
+                    "from_port": 6379, "ipv6_cidr_blocks": [], "prefix_list_ids": [], "protocol": "tcp",
+                    "security_groups": [], "self": False, "to_port": 6380}]):
+            self.deny("container_cache_network_invalid", "aws_security_group.cache_security",
+                      "The cache uses two private subnets and accepts only Valkey from the service VPC.")
+        cache = self.values(CACHE_ADDRESS)
+        limits = _one(cache.get("cache_usage_limits"))
+        if (cache.get("name") != f"{name}-cache" or cache.get("engine") != "valkey"
+                or cache.get("major_engine_version") != "8" or cache.get("snapshot_retention_limit") != 0
+                or cache.get("kms_key_id") not in (None, "") or cache.get("user_group_id") not in (None, "")
+                or cache.get("snapshot_arns_to_restore") not in (None, [])
+                or _one(limits.get("data_storage")).get("maximum") != 1
+                or _one(limits.get("data_storage")).get("unit") != "GB"
+                or _one(limits.get("ecpu_per_second")).get("maximum") != 1000
+                or _references(self.document, CACHE_ADDRESS, "subnet_ids") != {
+                    f"aws_subnet.cache_subnet_{label}{suffix}" for label in ("a", "b") for suffix in ("", ".id")}
+                or _references(self.document, CACHE_ADDRESS, "security_group_ids") != {
+                    "aws_security_group.cache_security.id", "aws_security_group.cache_security"}):
+            self.deny("container_cache_invalid", CACHE_ADDRESS,
+                      "The cache is the plan's own serverless Valkey in its private subnets, with bounded "
+                      "usage limits and no backups.")
+        if self.worker:
+            parameter = self.values(CACHE_PARAMETER_ADDRESS)
+            if (parameter.get("name") != f"{name}-cache-host" or parameter.get("type") != "String"
+                    or parameter.get("tier") != "Standard" or parameter.get("key_id") not in (None, "")
+                    or parameter.get("allowed_pattern") not in (None, "")
+                    or not _known_or_unknown(parameter, "value", _one(cache.get("endpoint")).get("address"))
+                    or _references(self.document, CACHE_PARAMETER_ADDRESS, "value") != _CACHE_HOST_REFERENCES):
+                self.deny("container_cache_parameter_invalid", CACHE_PARAMETER_ADDRESS,
+                          "The worker's parameter holds only the plan's own cache endpoint.")
 
     def worker_queue(self, name: str) -> None:
         """The job queue and its dead-letter queue: encrypted, the plan's own, redriving after five receives."""
@@ -324,11 +419,17 @@ class _Checker:
                 or task.get("runtime_platform") != [{"cpu_architecture": "X86_64", "operating_system_family": "LINUX"}]
                 or task.get("volume") not in (None, []) or task.get("pid_mode") or task.get("ipc_mode")
                 or not isinstance(definition, dict) or set(definition) != {
-                    "name", "essential", "image", "command", "environment", "logConfiguration"}
+                    "name", "essential", "image", "command", "environment", "logConfiguration",
+                    *(("secrets",) if self.cache else ())}
+                or definition.get("secrets", None) != ([{
+                    "name": "REDIS_HOST", "valueFrom":
+                    f"arn:aws:ssm:{self.region}:{self.account_id}:parameter/{name}-cache-host"}] if self.cache else None)
                 or definition.get("name") != "worker" or definition.get("essential") is not True
                 or not isinstance(image, str) or definition.get("image") != image
                 or not valid_worker_command(command)
-                or definition.get("environment") != [{"name": "QUEUE_URL", "value": self.queue_url(name)}]
+                or definition.get("environment") != sorted((
+                    {"name": key, "value": value} for key, value, computed in self.expected_environment(name)
+                    if not computed and not key.startswith("DATABASE_")), key=lambda item: item["name"])
                 or definition.get("logConfiguration") != {"logDriver": "awslogs", "options": {
                     "awslogs-group": f"/aws/ecs/{name}", "awslogs-region": self.region,
                     "awslogs-stream-prefix": "worker"}}):
@@ -487,6 +588,8 @@ def container_blueprint_shape_valid(
     if checker.worker:
         checker.worker_queue(name)
         checker.worker_task(name)
+    if checker.cache:
+        checker.cache_network(name)
     return not any(severity == "deny" for severity, *_rest in checker.findings)
 
 
@@ -550,6 +653,8 @@ def check_container_blueprint(
         if checker.worker:
             checker.worker_queue(name)
             checker.worker_task(name)
+        if checker.cache:
+            checker.cache_network(name)
     checker.network()
     expected_push = container_image_push_block(proposal)
     configured = ((trusted_configuration or {}).get("resource") or {}).get("terraform_data", {})

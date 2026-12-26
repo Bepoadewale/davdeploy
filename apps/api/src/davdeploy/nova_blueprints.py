@@ -103,7 +103,9 @@ def _output(name: str, value_type: str) -> dict:
 
 def _validate_container_context(context: BlueprintContext, required: set[str]) -> None:
     """One web container, optionally with one PostgreSQL database and its
-    backups, or with a job queue and a worker from the same image."""
+    backups, or with a job queue and a worker from the same image; any of them
+    optionally with a cache."""
+    required = required - {"cache"}
     if not isinstance(context.container_image, ContainerImageBinding) or not (
         not required or ("relational_data" in required and required <= {"relational_data", "backup_recovery"})
         or required == {"jobs"}
@@ -425,6 +427,7 @@ def _compile_container(
     name = f"davdeploy-{suffix}"
     database = selection.blueprint == CONTAINER_POSTGRES_BLUEPRINT
     worker = selection.blueprint == CONTAINER_WORKER_BLUEPRINT
+    cache = "cache" in context.required_capabilities
     if worker and not context.connection_id:
         raise ValueError("the worker blueprint needs the connection's workload boundary")
     return GeneratedDeploymentProposal.model_validate({
@@ -436,6 +439,7 @@ def _compile_container(
             final_snapshot=f"{name}-final-{_deployment_token(context)}" if database else None,
             worker_boundary=(workload_boundary_arn(context.account_id, context.connection_id)
                              if worker and context.connection_id else None),
+            cache=cache,
         ),
         "health_assertions": [
             {"kind": "http_response", "target_resource_id": "service", "path": image.health_path,
@@ -453,6 +457,9 @@ def _compile_container(
             *([("A worker task runs the image's tech.davdeploy.worker-command against the job queue named by "
                 "QUEUE_URL; both containers may send, receive and delete its messages and nothing else. "
                 "After five failed receives a message moves to the dead-letter queue.")] if worker else []),
+            *([("A Valkey cache (Redis-compatible) is reachable only from inside the service's VPC, over TLS, "
+                "at REDIS_HOST and REDIS_PORT (REDIS_TLS is true). It holds at most 1 GB and keeps no backups.")]
+              if cache else []),
         ],
     })
 

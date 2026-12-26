@@ -36,6 +36,7 @@ from davdeploy.domain import (
     VpcPricingUsageAssumptions,
 )
 from davdeploy.generated_plan_container_policy import (
+    CACHE_ADDRESS,
     DEFAULT_CONTAINER_ECR_USAGE,
     DEFAULT_CONTAINER_RDS_USAGE,
     DEFAULT_CONTAINER_SQS_USAGE,
@@ -1112,6 +1113,19 @@ class AwsPriceListCatalog:
             "GB",
         )
 
+    def valkey_serverless_rate(self, region: str, *, dimension: str) -> CatalogRate:
+        """ElastiCache Serverless for Valkey: data stored (GB-hours) or processing units (ECPUs)."""
+        if region != "us-east-1":
+            raise PlanPricingError("ElastiCache Serverless pricing is currently limited to us-east-1")
+        usage_type, unit = {"storage": ("USE1-CachedData:Valkey", "GB-Hours"),
+                            "ecpu": ("USE1-ElastiCacheProcessingUnits:Valkey", "ElastiCacheProcessingUnit")}[dimension]
+        return self._regional_rate(
+            "AmazonElastiCache", region, f"valkey-serverless-{dimension}",
+            [("productFamily", "ElastiCache Serverless"), ("cacheEngine", "Valkey"),
+             ("usagetype", usage_type), ("regionCode", region)],
+            unit,
+        )
+
     def public_ipv4_in_use_rate(self, region: str) -> CatalogRate:
         return self._regional_rate(
             "AmazonVPC", region, "public-ipv4-in-use",
@@ -1394,6 +1408,10 @@ def _conditional_zero_charge_error(
     """
     if not isinstance(values, dict):
         return "resource_pricing_unavailable", "This resource has no verified price and usage calculation yet."
+    if resource_type == "aws_ssm_parameter":
+        # Standard parameters, read at standard throughput, have no charge.
+        return None if values.get("tier") == "Standard" else (
+            "ssm_parameter_pricing_unavailable", "Only Standard-tier parameters have a verified price.")
     if resource_type == "aws_s3_bucket_server_side_encryption_configuration":
         rules = values.get("rule")
         defaults = [
@@ -1432,7 +1450,7 @@ def _references_one_planned_sqs_queue_arn(document: dict[str, Any] | None, addre
 
 
 _CONDITIONAL_ZERO_CHARGE_RESOURCE_TYPES = frozenset(
-    {"aws_s3_bucket_server_side_encryption_configuration", "aws_lambda_event_source_mapping"}
+    {"aws_s3_bucket_server_side_encryption_configuration", "aws_lambda_event_source_mapping", "aws_ssm_parameter"}
 )
 
 
@@ -1732,6 +1750,7 @@ def evaluate_generated_plan_pricing(
         run,
         ecs_express_services=groups.ecs_express_services,
         ecs_workers=groups.ecs_workers,
+        caches=groups.caches,
         ecs_express_shape_valid=ecs_express_shape_valid,
         ecs_express_usage_document=ecs_express_usage_document,
         region=region,
@@ -1939,6 +1958,7 @@ class _PlanResourceGroups:
     ecs_express_services: list[dict[str, Any]] = field(default_factory=list)
     # The container worker blueprint's one Fargate worker service.
     ecs_workers: list[dict[str, Any]] = field(default_factory=list)
+    caches: list[dict[str, Any]] = field(default_factory=list)
     cloudfront_distributions: list[dict[str, Any]] = field(default_factory=list)
     priced_ecr_addresses: set[str] = field(default_factory=set)
 
@@ -2045,6 +2065,7 @@ def _group_priced_resources(
             "aws_ecr_repository": ecr_repositories,
             "aws_ecs_express_gateway_service": ecs_express_services,
             WORKER_ADDRESS: groups.ecs_workers,
+            "aws_elasticache_serverless_cache": groups.caches,
         }.get(address if resource_type == "aws_ecs_service" else resource_type)
         if container_group is not None:
             container_group.append(resource)
@@ -2242,6 +2263,7 @@ def _price_ecs_express_services(
     ecs_express_usage_document: dict[str, Any] | None,
     region: str,
     ecs_workers: list[dict[str, Any]] | None = None,
+    caches: list[dict[str, Any]] | None = None,
 ) -> None:
     lines = run.lines
     findings = run.findings
@@ -2299,6 +2321,7 @@ def _price_ecs_express_services(
                             3_686_400,
                         ),
                         *_worker_rates(ecs_workers or [], usage, pricing_catalog, region),
+                        *_cache_rates(caches or [], pricing_catalog, region),
                         (
                             "AWS ECS Express Application Load Balancer hours",
                             usage.monthly_alb_billed_hours.minimum,
@@ -2389,10 +2412,10 @@ def _price_ecs_express_services(
                     for description, low_quantity, high_quantity, unit, rate, divisor in rates:
                         unit_rate = Decimal(rate.unit_price_usd) / divisor
                         low_rate = Decimal(rate.low_unit_price_usd or rate.unit_price_usd) / divisor
-                        worker_line = description.startswith(_WORKER_LINE_PREFIX)
+                        line_address, line_type = _container_line_owner(description, address)
                         lines.append(PlanCostLine(
-                            address=WORKER_ADDRESS if worker_line else address,
-                            resource_type="aws_ecs_service" if worker_line else "aws_ecs_express_gateway_service",
+                            address=line_address,
+                            resource_type=line_type,
                             description=description,
                             quantity=low_quantity,
                             quantity_max=high_quantity,
@@ -2420,6 +2443,36 @@ def _price_ecs_express_services(
 
 
 _WORKER_LINE_PREFIX = "AWS Fargate worker"
+_CACHE_LINE_PREFIX = "ElastiCache Serverless for Valkey"
+# The container blueprint's fixed hours in a month, as for its load balancer.
+_MONTH_HOURS_LOW, _MONTH_HOURS_HIGH = 720, 744
+
+
+def _container_line_owner(description: str, service_address: str) -> tuple[str, str]:
+    """The resource a container blueprint cost line belongs to."""
+    if description.startswith(_WORKER_LINE_PREFIX):
+        return WORKER_ADDRESS, "aws_ecs_service"
+    if description.startswith(_CACHE_LINE_PREFIX):
+        return CACHE_ADDRESS, "aws_elasticache_serverless_cache"
+    return service_address, "aws_ecs_express_gateway_service"
+
+
+def _cache_rates(caches: list[dict[str, Any]], catalog: Any, region: str) -> list[tuple]:
+    """The cache's own usage limits bound its bill: at most 1 GB stored and 1,000 ECPUs a second.
+
+    Valkey bills at least 100 MB of data, so the low estimate stores that much.
+    """
+    if not caches:
+        return []
+    from davdeploy.nova_container_blueprint import CACHE_MAX_DATA_GB, CACHE_MAX_ECPU_PER_SECOND
+
+    seconds = _MONTH_HOURS_HIGH * 3_600
+    return [
+        (f"{_CACHE_LINE_PREFIX} data stored", _MONTH_HOURS_LOW, CACHE_MAX_DATA_GB * _MONTH_HOURS_HIGH * 10,
+         "100-MB-hours", catalog.valkey_serverless_rate(region, dimension="storage"), 10),
+        (f"{_CACHE_LINE_PREFIX} processing units", 0, CACHE_MAX_ECPU_PER_SECOND * seconds, "ECPUs",
+         catalog.valkey_serverless_rate(region, dimension="ecpu"), 1),
+    ]
 
 
 def _worker_rates(workers: list[dict[str, Any]], usage: Any, catalog: Any, region: str) -> list[tuple]:

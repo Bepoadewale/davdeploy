@@ -18,9 +18,13 @@ from davdeploy.generated_deployment_contract import (
     terraform_resource_blocks,
 )
 from davdeploy.generated_plan_container_policy import (
+    CACHE_PARAMETER_ADDRESS as CONTAINER_CACHE_PARAMETER_ADDRESS,
+)
+from davdeploy.generated_plan_container_policy import (
     IMAGE_PUSH_ADDRESS as CONTAINER_IMAGE_PUSH_ADDRESS,
 )
 from davdeploy.generated_plan_container_policy import (
+    cache_parameter_unknown_paths,
     check_container_blueprint,
     container_unknown_paths,
     is_container_blueprint_plan,
@@ -1157,6 +1161,8 @@ def _allowed_policy_unknown_paths(
         return _unconfigured_sqs_redrive_unknown_paths(address, change, document)
     if kind in {"aws_ecs_express_gateway_service", "aws_ecs_service"}:
         return container_unknown_paths(address, document)
+    if kind == "aws_ssm_parameter" and address == CONTAINER_CACHE_PARAMETER_ADDRESS:
+        return cache_parameter_unknown_paths(document)
     if kind == "aws_rds_cluster" and _new_private_aurora_cluster(document, address):
         # Provider v6 computes this Multi-AZ-only flag; Aurora reaches the
         # network only through its instances, each proven private.
@@ -6058,6 +6064,10 @@ def _check_redis_ingress(
     findings: list[PlanPolicyFinding],
 ) -> None:
     """Require Redis ingress to be TCP/6379 from a security group."""
+    if is_container_blueprint_plan(resources):
+        # The container blueprint's cache group admits Valkey from its own VPC
+        # only; the container policy checks that exact rule.
+        resources = tuple(item for item in resources if item.get("address") != "aws_security_group.cache_security")
     _check_security_group_port_ingress(
         resources, port=6379, service_name="Redis", finding_prefix="redis", findings=findings
     )
@@ -7356,7 +7366,11 @@ def _check_ssm_parameters(
             )
             continue
 
-        if values.get("type") != "SecureString":
+        # The container cache's endpoint parameter holds a hostname, not a
+        # secret; the container policy checks its exact shape.
+        if values.get("type") != "SecureString" and not (
+            address == CONTAINER_CACHE_PARAMETER_ADDRESS and is_container_blueprint_plan(resources)
+        ):
             _deny(
                 findings,
                 "ssm_parameter_secure_string_required",

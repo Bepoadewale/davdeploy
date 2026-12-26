@@ -52,7 +52,7 @@ def test_architecture_rows_match_catalogue_and_certification_scenarios() -> None
         for module_id in architecture_ids
     }
 
-    assert len(rows) == 26
+    assert len(rows) == 27
     assert len(architecture_ids) == len(rows)
     assert architecture_ids == set(known_modules())
 

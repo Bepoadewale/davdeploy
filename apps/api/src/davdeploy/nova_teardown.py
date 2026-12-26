@@ -54,6 +54,9 @@ class BlueprintResources:
     log_groups: tuple[str, ...] = ()
     internet_gateways: tuple[str, ...] = ()
     route_tables: tuple[str, ...] = ()
+    # The container cache add-on and, with a worker, its endpoint parameter.
+    caches: tuple[str, ...] = ()
+    parameters: tuple[str, ...] = ()
     # The static website blueprint, recorded by CloudFront ID.
     distributions: tuple[str, ...] = ()
     access_controls: tuple[str, ...] = ()
@@ -165,6 +168,12 @@ def _container_item(kind: str, values: dict[str, Any], service_name: str, prefix
         ):
             raise NovaTeardownError("applied state holds a resource outside the tenant scope")
         return "services", values["name"]
+    cache_kinds = {"aws_elasticache_serverless_cache": ("caches", f"{service_name}-cache"),
+                   "aws_ssm_parameter": ("parameters", f"{service_name}-cache-host")}
+    if kind in cache_kinds:
+        if values.get("name") != cache_kinds[kind][1]:
+            raise NovaTeardownError("applied state holds a resource outside the tenant scope")
+        return cache_kinds[kind]
     if kind == "aws_cloudwatch_log_group" and values.get("name") == f"/aws/ecs/{service_name}":
         return "log_groups", values["name"]
     if kind == "aws_ecr_repository":
@@ -292,6 +301,8 @@ def verify_blueprint_teardown(
     ecr: Any = None,
     logs: Any = None,
     cloudfront: Any = None,
+    elasticache: Any = None,
+    ssm: Any = None,
 ) -> dict[str, Any]:
     """Confirm every recorded resource is absent; report the survivors, never raise for them."""
     checks: list[tuple[str, str, Callable[[], Any], tuple[str, ...]]] = [
@@ -326,6 +337,10 @@ def verify_blueprint_teardown(
            ("RepositoryNotFoundException",)) for name in resources.repositories],
         *[("log_group", name, lambda n=name: _require_log_group(logs, n), (_ABSENT,))
           for name in resources.log_groups],
+        *[("cache", name, lambda n=name: elasticache.describe_serverless_caches(ServerlessCacheName=n),
+           ("ServerlessCacheNotFoundFault",)) for name in resources.caches],
+        *[("parameter", name, lambda n=name: ssm.get_parameter(Name=n), ("ParameterNotFound",))
+          for name in resources.parameters],
         *[("distribution", name, lambda n=name: cloudfront.get_distribution(Id=n), ("NoSuchDistribution",))
           for name in resources.distributions],
         *[("origin_access_control", name, lambda n=name: cloudfront.get_origin_access_control(Id=n),

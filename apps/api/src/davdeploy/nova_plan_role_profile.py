@@ -14,7 +14,9 @@ from davdeploy.nova_plan_access import (
     plan_role_decrypt_statements,
 )
 
-NOVA_PLAN_ROLE_PROFILE_VERSION = "nova-plan-role-profile.v6"
+NOVA_PLAN_ROLE_PROFILE_VERSION = "nova-plan-role-profile.v7"
+# v7 added the container cache's and its endpoint parameter's reads.
+WORKER_PROFILE_VERSION = "nova-plan-role-profile.v6"
 # v6 added the container worker's service and task-definition reads.
 STATIC_SITE_PROFILE_VERSION = "nova-plan-role-profile.v5"
 # v4 added the container web service's refresh reads and v5 the static
@@ -27,18 +29,24 @@ CONTAINER_PLAN_READ_ACTIONS = frozenset({
     "ecs:DescribeExpressGatewayService", "ecs:ListTagsForResource",
 })
 WORKER_PLAN_READ_ACTIONS = frozenset({"ecs:DescribeServices", "ecs:DescribeTaskDefinition"})
+CACHE_PLAN_READ_ACTIONS = frozenset({
+    "elasticache:DescribeServerlessCaches", "elasticache:ListTagsForResource",
+    "ssm:DescribeParameters", "ssm:GetParameter", "ssm:GetParameters", "ssm:ListTagsForResource",
+})
 STATIC_SITE_PLAN_READ_ACTIONS = frozenset({
     "cloudfront:GetDistribution", "cloudfront:GetOriginAccessControl", "cloudfront:ListTagsForResource",
 })
 _PROFILE_ACTIONS = {
     NOVA_PLAN_ROLE_PROFILE_VERSION: frozenset(PLAN_ROLE_READ_ACTIONS),
-    STATIC_SITE_PROFILE_VERSION: frozenset(PLAN_ROLE_READ_ACTIONS) - WORKER_PLAN_READ_ACTIONS,
+    WORKER_PROFILE_VERSION: frozenset(PLAN_ROLE_READ_ACTIONS) - CACHE_PLAN_READ_ACTIONS,
+    STATIC_SITE_PROFILE_VERSION: frozenset(PLAN_ROLE_READ_ACTIONS) - CACHE_PLAN_READ_ACTIONS - WORKER_PLAN_READ_ACTIONS,
     CONTAINER_PROFILE_VERSION: (
-        frozenset(PLAN_ROLE_READ_ACTIONS) - WORKER_PLAN_READ_ACTIONS - STATIC_SITE_PLAN_READ_ACTIONS
+        frozenset(PLAN_ROLE_READ_ACTIONS) - CACHE_PLAN_READ_ACTIONS - WORKER_PLAN_READ_ACTIONS
+        - STATIC_SITE_PLAN_READ_ACTIONS
     ),
     PREVIOUS_PLAN_ROLE_PROFILE_VERSION: (
-        frozenset(PLAN_ROLE_READ_ACTIONS) - WORKER_PLAN_READ_ACTIONS - STATIC_SITE_PLAN_READ_ACTIONS
-        - CONTAINER_PLAN_READ_ACTIONS
+        frozenset(PLAN_ROLE_READ_ACTIONS) - CACHE_PLAN_READ_ACTIONS - WORKER_PLAN_READ_ACTIONS
+        - STATIC_SITE_PLAN_READ_ACTIONS - CONTAINER_PLAN_READ_ACTIONS
     ),
 }
 PLAN_ROLE_POLICY_NAME = "davdeployNovaPlanReadOnlyProfile"

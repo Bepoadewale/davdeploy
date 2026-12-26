@@ -128,6 +128,45 @@ Resources:
           - cloudfront:UpdateOriginAccessControl
           Resource: '*'
         - Effect: Allow
+          Action:
+          - elasticache:*ServerlessCache*
+          - elasticache:*TagsF*
+          - elasticache:*TagsT*
+          - ssm:DescribeParameters
+          Resource: '*'
+        - Effect: Allow
+          Action:
+          - ssm:AddTagsToResource
+          - ssm:DeleteParameter
+          - ssm:GetParameter
+          - ssm:GetParameters
+          - ssm:ListTagsForResource
+          - ssm:PutParameter
+          - ssm:RemoveTagsFromResource
+          Resource: !Sub "arn:${AWS::Partition}:ssm:*:${AWS::AccountId}:parameter/davdeploy-*"
+        - Effect: Allow
+          Action: ec2:CreateVpcEndpoint
+          Resource: arn:aws:ec2:*:*:vpc-endpoint/*
+          Condition:
+            StringLike:
+              ec2:VpceServiceName: com.amazonaws.elasticache.serverless.*
+        - Effect: Allow
+          Action: ec2:CreateVpcEndpoint
+          NotResource: arn:aws:ec2:*:*:vpc-endpoint/*
+        - Effect: Allow
+          Action: ec2:CreateTags
+          Resource: arn:aws:ec2:*:*:vpc-endpoint/*
+          Condition:
+            StringEquals:
+              ec2:CreateAction: CreateVpcEndpoint
+              aws:RequestTag/AmazonElastiCacheManaged: 'true'
+        - Effect: Allow
+          Action: ec2:DeleteVpcEndpoints
+          Resource: arn:aws:ec2:*:*:vpc-endpoint/*
+          Condition:
+            StringEquals:
+              aws:ResourceTag/AmazonElastiCacheManaged: 'true'
+        - Effect: Allow
           Action: s3:PutObject
           Resource: !Sub "arn:${AWS::Partition}:s3:::davdeploy-${AWS::AccountId}-*/*"
         - Effect: Allow
@@ -143,6 +182,7 @@ Resources:
           - ec2:DeleteRoute
           - ec2:DeleteRouteTable
           - ec2:DescribeInternetGateways
+          - ec2:DescribeVpcEndpoints
           - ec2:DetachInternetGateway
           - ec2:DisassociateRouteTable
           - ec2:ReplaceRoute
@@ -165,10 +205,14 @@ Resources:
               iam:PassedToService: ecs-tasks.amazonaws.com
         - Effect: Allow
           Action: iam:CreateServiceLinkedRole
-          Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/aws-service-role/ecs.amazonaws.com/AWSServiceRoleForECS"
+          Resource:
+          - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/aws-service-role/ecs.amazonaws.com/AWSServiceRoleForECS"
+          - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/aws-service-role/elasticache.amazonaws.com/AWSServiceRoleForElastiCache"
           Condition:
             StringEquals:
-              iam:AWSServiceName: ecs.amazonaws.com
+              iam:AWSServiceName:
+              - ecs.amazonaws.com
+              - elasticache.amazonaws.com
         - Effect: Allow
           Action:
           - iam:GetPolicy
@@ -200,6 +244,15 @@ Resources:
           Resource:
           - arn:aws:ec2:*:*:internet-gateway/*
           - arn:aws:ec2:*:*:route-table/*
+          - arn:aws:ec2:*:*:security-group/*
+          - arn:aws:ec2:*:*:subnet/*
+          - arn:aws:ec2:*:*:vpc/*
+          Condition:
+            'Null':
+              aws:ResourceTag/DavDeployProject: 'true'
+        - Effect: Deny
+          Action: ec2:CreateVpcEndpoint
+          Resource:
           - arn:aws:ec2:*:*:security-group/*
           - arn:aws:ec2:*:*:subnet/*
           - arn:aws:ec2:*:*:vpc/*
@@ -265,6 +318,13 @@ Resources:
                 secretsmanager:ResourceTag/aws:secretsmanager:owningService: rds
               StringLike:
                 secretsmanager:ResourceTag/aws:rds:primaryDBClusterArn: !Sub "arn:${AWS::Partition}:rds:*:${AWS::AccountId}:cluster:davdeploy-*"
+      - PolicyName: davdeployCacheHostRead
+        PolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+          - Effect: Allow
+            Action: ssm:GetParameters
+            Resource: !Sub "arn:${AWS::Partition}:ssm:*:${AWS::AccountId}:parameter/davdeploy-*-cache-host"
   EcsInfrastructureRole:
     Type: AWS::IAM::Role
     Properties:

@@ -143,6 +143,13 @@ _MODULES: tuple[ModuleDefinition, ...] = (
         ("SQS", "EventBridge", "SNS", "Step Functions"),
     ),
     ModuleDefinition(
+        "aws-cache",
+        "In-memory cache",
+        "A private Redis-compatible cache for sessions and hot data",
+        "catalogued",
+        ("ElastiCache Serverless for Valkey",),
+    ),
+    ModuleDefinition(
         "aws-realtime",
         "Real-time updates",
         "WebSocket, GraphQL subscriptions and live application events",
@@ -267,6 +274,7 @@ _CAPABILITY_MODULE = {
     "jobs": "aws-jobs-events",
     "events": "aws-jobs-events",
     "realtime": "aws-realtime",
+    "cache": "aws-cache",
     "search": "aws-search",
     "payments": "aws-payments-webhooks",
     "ai": "aws-ai-retrieval",
