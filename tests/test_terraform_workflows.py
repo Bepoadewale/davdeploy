@@ -107,3 +107,16 @@ def test_legacy_cloud_pilot_cannot_apply() -> None:
 
     assert "options: [plan, destroy]" in pilot
     assert "APPLY_DAVDEPLOY_PILOT" not in pilot
+
+
+def test_protected_plan_refuses_a_stale_customer_template_url() -> None:
+    """New customers install whatever these URLs serve; they must be the repo's current templates."""
+    plan = workflow("terraform-plan.yml")
+    validation = plan[plan.index("Validate required configuration and AWS identity"):]
+    validation = validation[:validation.index("- name:", 10)]
+
+    assert 'require_current_template "${TF_VAR_aws_connection_template_url}" ' \
+        "infrastructure/cloudformation/customer-discovery-role.yaml" in validation
+    assert 'require_current_template "${TF_VAR_nova_apply_role_template_url}" ' \
+        "infrastructure/cloudformation/customer-nova-apply-role.yaml" in validation
+    assert 'sha256sum "${file}"' in validation
