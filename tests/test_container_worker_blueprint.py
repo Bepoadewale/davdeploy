@@ -216,22 +216,19 @@ def test_apply_access_refuses_a_worker_service_outside_the_tenant():
         _apply_policy(document)
 
 
-def test_the_ceiling_passes_tenant_roles_only_to_ecs_tasks():
+def test_the_ceiling_passes_tenant_roles_only_to_ecs():
+    """An Express service passes its task role as ECS itself; a task definition, as ECS tasks."""
     document = build_nova_apply_container_policy(ROLE)
     passes = [
         item
         for item in document["Statement"]
-        if item.get("Action") == "iam:PassRole"
-        and str(item.get("Resource")).endswith(":role/davdeploy-*")
+        if item.get("Action") == "iam:PassRole" and f"arn:aws:iam::{ACCOUNT}:role/davdeploy-*" in item["Resource"]
     ]
-    assert passes == [
-        {
-            "Effect": "Allow",
-            "Action": "iam:PassRole",
-            "Resource": f"arn:aws:iam::{ACCOUNT}:role/davdeploy-*",
-            "Condition": {"StringEquals": {"iam:PassedToService": "ecs-tasks.amazonaws.com"}},
-        }
-    ]
+    assert len(passes) == 1
+    assert passes[0]["Condition"] == {
+        "StringEquals": {"iam:PassedToService": ["ecs-tasks.amazonaws.com", "ecs.amazonaws.com"]}
+    }
+    assert all(arn.startswith(f"arn:aws:iam::{ACCOUNT}:role/davdeploy") for arn in passes[0]["Resource"])
 
 
 def _revision() -> dict:
