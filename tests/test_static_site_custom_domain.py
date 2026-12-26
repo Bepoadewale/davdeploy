@@ -396,23 +396,27 @@ def test_cloudfront_may_read_the_certificate_it_is_given_as_the_caller():
                for _, actions, _ in static_site_simulation_targets(document, role_arn=ROLE))
 
 
-def test_acm_may_read_its_managed_key_as_the_caller_when_cloudfront_checks_the_certificate():
+def test_acm_may_use_its_managed_key_as_the_caller_when_cloudfront_checks_the_certificate():
     """CloudFront rejected the certificate (InvalidViewerCertificate) while ACM's
-    kms:DescribeKey of alias/aws/acm was denied by the session's NotResource deny."""
+    kms:DescribeKey, then kms:CreateGrant, on alias/aws/acm was denied by the
+    session's NotResource deny."""
     from davdeploy.nova_apply_access import build_nova_apply_role_policy
 
     document = build_nova_apply_access_policy(plan("attach"), account_id=ACCOUNT, region="us-east-1",
                                               blueprint_scope=_scope(plan("attach"))).document
     deny = next(item for item in document["Statement"] if item["Effect"] == "Deny" and "NotAction" in item)
-    assert "kms:DescribeKey" in deny["NotAction"]
-    assert any("kms:DescribeKey" in item["Action"] for item in document["Statement"] if item["Effect"] == "Allow")
+    assert "kms:*" in deny["NotAction"]
+    # It then grants CloudFront use of that key (CreateGrant, denied the same way before).
+    assert any({"kms:CreateGrant", "kms:DescribeKey"} <= set(item["Action"])
+               for item in document["Statement"] if item["Effect"] == "Allow")
     # The ceiling allows the read only through ACM, of its own managed key.
     ceiling = build_nova_apply_role_policy(ROLE)["Statement"]
-    assert {"Effect": "Allow", "Action": "kms:DescribeKey", "Resource": "*", "Condition": {
+    assert {"Effect": "Allow", "Action": ["kms:CreateGrant", "kms:DescribeKey"], "Resource": "*", "Condition": {
         "StringLike": {"kms:ViaService": "acm.*.amazonaws.com"},
         "ForAnyValue:StringEquals": {"kms:ResourceAliases": "alias/aws/acm"}}} in ceiling
     probes = static_site_simulation_targets(document, role_arn=ROLE)
-    assert any("kms:DescribeKey" in actions and context.get("kms:ViaService") == "acm.us-east-1.amazonaws.com"
+    assert any({"kms:CreateGrant", "kms:DescribeKey"} <= actions
+               and context.get("kms:ViaService") == "acm.us-east-1.amazonaws.com"
                for _, actions, context in probes)
 
 
