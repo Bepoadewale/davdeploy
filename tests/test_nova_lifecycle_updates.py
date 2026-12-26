@@ -274,3 +274,25 @@ def test_an_apply_run_can_record_a_retried_or_replanned_runner_id():
 
     column = ApplyRun.__table__.c.source_plan_run_id
     assert not column.foreign_keys
+
+
+def test_a_plan_bound_to_older_permissions_is_planned_again_as_a_fresh_request():
+    from davdeploy.generated_plan_artifacts import canonical_json_digest
+
+    service, db, _, _ = service_with_dispatcher()
+    project, _, revision = make_submitted_revision(service)
+    _apply(db, project, revision, None, state="APPLIED_HEALTHY", minutes=-60, index=1)
+    run, _ = _ready_with_artifact(
+        service, db, revision, "stale-destroy-0001", expires_in=timedelta(days=5), mode="destroy"
+    )
+    document = dict(run.request_document)
+    document["apply_access_policy_version"] = "nova-apply-plan-scope.v1"
+    run.request_document = document
+    run.request_sha256 = canonical_json_digest(document)
+    db.commit()
+
+    view = service.replan_generated_plan_run(founder(), run.id, "stale-replan-key-0001")
+    fresh = db.get(GeneratedPlanRun, view["id"])
+    assert fresh.id != run.id and fresh.state == "QUEUED"
+    assert fresh.request_document["plan_mode"] == "destroy"
+    assert not service._binds_older_permissions(fresh)
