@@ -1611,7 +1611,12 @@ class ProductService:
             organization_id=principal.organization_id, name=name, repository_url=repository_url
         )
         self.db.add(project)
-        self.db.flush()
+        try:
+            self.db.flush()
+        except IntegrityError:
+            # Names are unique per workspace (uq_project_org_name); say so instead of failing.
+            self.db.rollback()
+            raise ValueError("a project with this name already exists in this workspace") from None
         if repository_url:
             self.db.add(
                 RepositoryConnection(

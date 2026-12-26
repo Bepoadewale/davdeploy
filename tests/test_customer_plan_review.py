@@ -13,6 +13,7 @@ from davdeploy.models import (
     Environment,
     ExecutionJob,
     GitHubAppInstallationState,
+    Project,
     RepositoryConnection,
     UsageRecord,
 )
@@ -1168,3 +1169,15 @@ def test_terraform_plan_review_rejects_stale_digest():
             mode="LOCAL_CONTRACT_ONLY",
             allow_cloud_plan=False,
         )
+
+
+def test_a_duplicate_project_name_is_a_conflict_not_a_server_error():
+    service, _ = make_service()
+    first = service.create_project(founder(), "same-name", "https://github.com/example/api")
+
+    with pytest.raises(ValueError, match="already exists"):
+        service.create_project(founder(), "same-name", None)
+    # The session stays usable, and the first project is untouched.
+    assert service.create_project(founder(), "another-name", None).id != first.id
+    names = set(service.db.scalars(select(Project.name).where(Project.organization_id == founder().organization_id)))
+    assert names >= {"same-name", "another-name"}
