@@ -31,6 +31,7 @@ from davdeploy.nova_apply_access import (
     build_nova_apply_role_policy,
     container_policy_arn,
     container_simulation_targets,
+    static_site_simulation_targets,
 )
 
 
@@ -267,8 +268,10 @@ def _seed_container_targets(
     actions_by_resource: dict[str, set[str]],
     context_by_resource: dict[str, dict[str, str]],
 ) -> list[Any]:
-    """Probe a container session as a whole; return the statements left to probe one by one."""
+    """Probe a container or static website session as a whole; return the statements left to probe."""
     container = container_simulation_targets(session_policy, role_arn=role_arn)
+    if container is None:
+        container = static_site_simulation_targets(session_policy, role_arn=role_arn)
     if container is None:
         return statements
     for resource, concrete, context in container:

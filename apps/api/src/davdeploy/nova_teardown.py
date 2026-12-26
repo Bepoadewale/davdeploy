@@ -54,6 +54,9 @@ class BlueprintResources:
     log_groups: tuple[str, ...] = ()
     internet_gateways: tuple[str, ...] = ()
     route_tables: tuple[str, ...] = ()
+    # The static website blueprint, recorded by CloudFront ID.
+    distributions: tuple[str, ...] = ()
+    access_controls: tuple[str, ...] = ()
 
 
 def blueprint_resources(
@@ -96,6 +99,10 @@ def blueprint_resources(
                 raise NovaTeardownError("applied state holds a resource outside the tenant scope")
             found[by_id[resource["type"]]].append(identifier)
             continue
+        site_item = _static_site_item(str(resource.get("type")), values, service_name)
+        if site_item is not None:
+            found[site_item[0]].append(site_item[1])
+            continue
         container_item = _container_item(str(resource.get("type")), values, service_name, prefix)
         if container_item is not None:
             found[container_item[0]].append(container_item[1])
@@ -117,6 +124,27 @@ def blueprint_resources(
             raise NovaTeardownError("applied state holds a resource outside the tenant scope")
         found[kind[0]].append(name)
     return BlueprintResources(**{key: tuple(sorted(value)) for key, value in found.items()})
+
+
+def _static_site_item(kind: str, values: dict[str, Any], tenant_name: str) -> tuple[str, str] | None:
+    """The static website's distribution (tagged, naming a DavDeploy site) and its access control."""
+    if kind == "aws_cloudfront_distribution":
+        tags = values.get("tags_all") or values.get("tags") or {}
+        identifier = values.get("id")
+        if not isinstance(identifier, str) or not re.fullmatch(r"E[A-Z0-9]{8,20}", identifier) or (
+            not isinstance(tags, dict) or tags.get("DavDeployManagedBy") != "davdeploy"
+            or not str(values.get("comment") or "").startswith("DavDeploy static site ")
+        ):
+            raise NovaTeardownError("applied state holds a resource outside the tenant scope")
+        return "distributions", identifier
+    if kind == "aws_cloudfront_origin_access_control":
+        identifier = values.get("id")
+        if values.get("name") != tenant_name or not isinstance(identifier, str) or not re.fullmatch(
+            r"E[A-Z0-9]{8,20}", identifier
+        ):
+            raise NovaTeardownError("applied state holds a resource outside the tenant scope")
+        return "access_controls", identifier
+    return None
 
 
 def _container_item(kind: str, values: dict[str, Any], service_name: str, prefix: str) -> tuple[str, str] | None:
@@ -254,6 +282,7 @@ def verify_blueprint_teardown(
     ecs: Any = None,
     ecr: Any = None,
     logs: Any = None,
+    cloudfront: Any = None,
 ) -> dict[str, Any]:
     """Confirm every recorded resource is absent; report the survivors, never raise for them."""
     checks: list[tuple[str, str, Callable[[], Any], tuple[str, ...]]] = [
@@ -288,6 +317,10 @@ def verify_blueprint_teardown(
            ("RepositoryNotFoundException",)) for name in resources.repositories],
         *[("log_group", name, lambda n=name: _require_log_group(logs, n), (_ABSENT,))
           for name in resources.log_groups],
+        *[("distribution", name, lambda n=name: cloudfront.get_distribution(Id=n), ("NoSuchDistribution",))
+          for name in resources.distributions],
+        *[("origin_access_control", name, lambda n=name: cloudfront.get_origin_access_control(Id=n),
+           ("NoSuchOriginAccessControl",)) for name in resources.access_controls],
     ]
     survivors: list[dict[str, str]] = []
     for kind, name, probe, absent_codes in checks:

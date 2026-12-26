@@ -140,7 +140,7 @@ def test_apply_role_profile_accepts_exact_trust_tags_and_fixed_permission_ceilin
 
     assert profile.account_id == ACCOUNT
     assert profile.role_arn == ROLE_ARN
-    assert profile.version == "nova-apply-role-profile.v13"
+    assert profile.version == "nova-apply-role-profile.v14"
     assert len(profile.sha256) == 64
     assert profile.simulated_action_resource_pairs == 7  # DynamoDB create reads PITR and TTL
     assert EXTERNAL_ID not in profile.sha256

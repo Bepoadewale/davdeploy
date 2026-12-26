@@ -279,3 +279,31 @@ def test_cloudfront_outside_the_blueprint_stays_unpriced():
         catalog=AwsPriceListCatalog(FakeStaticPriceList(), cache_ttl_seconds=0), captured_at=CAPTURED_AT,
     )
     assert "cloudfront_distribution_unpriced" in {item.code for item in evidence.findings}
+
+
+def test_plan_access_reads_only_this_accounts_cloudfront_and_the_site_bucket():
+    from davdeploy.nova_plan_access import build_nova_plan_access_policy
+
+    value = proposal()
+    policy = build_nova_plan_access_policy(value, account_id=ACCOUNT, region="us-east-1")
+    document = json.loads(policy.document) if isinstance(policy.document, str) else policy.document
+    allow = next(item for item in document["Statement"] if item["Effect"] == "Allow")
+    assert {"cloudfront:GetDistribution", "cloudfront:GetOriginAccessControl"} <= set(allow["Action"])
+    assert not any(action.startswith(("cloudfront:Create", "cloudfront:Update", "s3:Put"))
+                   for action in allow["Action"])
+    text = json.dumps(document)
+    assert f"arn:aws:cloudfront::{ACCOUNT}:distribution/*" in text
+    assert f"arn:aws:s3:::davdeploy-{ACCOUNT}-" in text
+
+
+def test_plan_access_refuses_cloudfront_outside_the_blueprint():
+    from davdeploy.nova_plan_access import NovaPlanAccessError, build_nova_plan_access_policy
+
+    value = proposal()
+    other = value.model_copy(update={"resources": [
+        item if item.resource_type != "aws_cloudfront_distribution"
+        else item.model_copy(update={"arguments": {**item.arguments, "comment": "a plain CDN"}})
+        for item in value.resources
+    ]})
+    with pytest.raises(NovaPlanAccessError):
+        build_nova_plan_access_policy(other, account_id=ACCOUNT, region="us-east-1")

@@ -119,8 +119,8 @@ def static_site_resources(*, account_id: str, suffix: str, site: StaticSiteBindi
                  else {"error_code": 404, "response_code": 200, "response_page_path": "/index.html"})
     return [
         _resource("site-bucket", "aws_s3_bucket", {
-            # The bucket holds only what DavDeploy published, so teardown empties it.
-            "bucket": bucket, "force_destroy": True, "object_lock_enabled": False,
+            # The bucket holds only what DavDeploy published; teardown empties it before deleting it.
+            "bucket": bucket, "force_destroy": False, "object_lock_enabled": False,
         }, outputs=[_output("id", "resource_name"), _output("bucket_regional_domain_name", "resource_name")]),
         _resource("site-owner", "aws_s3_bucket_ownership_controls", {
             "bucket": bucket_ref, "rule": [{"object_ownership": "BucketOwnerEnforced"}],

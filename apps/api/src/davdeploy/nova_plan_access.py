@@ -14,8 +14,9 @@ import re
 from dataclasses import dataclass
 
 from davdeploy.generated_deployment_contract import GeneratedDeploymentProposal, GeneratedResource
+from davdeploy.generated_plan_static_site_policy import publishes_static_site
 
-PLAN_ROLE_ACCESS_POLICY_VERSION = "nova-plan-read-v1.8"
+PLAN_ROLE_ACCESS_POLICY_VERSION = "nova-plan-read-v1.9"
 # Refreshing an Aurora cluster lists global clusters with no resource ARN.
 PLAN_RDS_UNSCOPED_READS = ("rds:DescribeGlobalClusters",)
 _MAPPING_GET = "lambda:GetEventSourceMapping"
@@ -52,6 +53,8 @@ SUPPORTED_PLAN_NETWORK_RESOURCE_TYPES = frozenset(
 # also support explicit denies against direct resource-policy grants.
 PLAN_ROLE_READ_ACTIONS = (
     "apigateway:GET",
+    # Refreshing the static website's distribution and its origin access control.
+    *("cloudfront:GetDistribution", "cloudfront:GetOriginAccessControl", "cloudfront:ListTagsForResource"),
     "dynamodb:Describe*",
     "dynamodb:ListTagsOfResource",
     *PLAN_NETWORK_METADATA_ACTIONS,
@@ -173,6 +176,8 @@ SUPPORTED_PLAN_RESOURCE_TYPES = frozenset(
         "aws_apigatewayv2_stage",
         "aws_dynamodb_table",
         "aws_cloudwatch_log_group",
+        "aws_cloudfront_distribution",
+        "aws_cloudfront_origin_access_control",
         "aws_ecr_repository",
         "aws_ecs_express_gateway_service",
         "aws_iam_policy",
@@ -205,6 +210,7 @@ SUPPORTED_PLAN_RESOURCE_TYPES = frozenset(
 # Planned only through the deterministic container blueprint; free-form
 # generation is never offered these types.
 BLUEPRINT_ONLY_PLAN_RESOURCE_TYPES = frozenset({
+    "aws_cloudfront_distribution", "aws_cloudfront_origin_access_control",
     "aws_ecr_repository", "aws_ecs_express_gateway_service", "aws_internet_gateway", "aws_route",
     "aws_route_table", "aws_route_table_association",
 })
@@ -392,7 +398,28 @@ def _refresh_metadata_access(
         actions.update({"ecs:DescribeExpressGatewayService", "ecs:ListTagsForResource"})
     if "aws_ecr_repository" in kinds:
         actions.update({"ecr:DescribeRepositories", "ecr:ListTagsForResource"})
+    if "aws_cloudfront_distribution" in kinds:
+        actions.update({"cloudfront:GetDistribution", "cloudfront:ListTagsForResource"})
+    if "aws_cloudfront_origin_access_control" in kinds:
+        actions.add("cloudfront:GetOriginAccessControl")
     return actions, sorted(resources)
+
+
+def _static_site_plan_resources(proposal: GeneratedDeploymentProposal, partition: str, account_id: str) -> dict[str, set[str]]:
+    """CloudFront IDs are AWS-assigned, so the blueprint's reads span this account's distributions.
+
+    They are reads only, admitted only for the deterministic static website
+    blueprint; any other CloudFront proposal cannot be scoped.
+    """
+    kinds = {item.resource_type for item in proposal.resources}
+    cloudfront = kinds & {"aws_cloudfront_distribution", "aws_cloudfront_origin_access_control"}
+    if not cloudfront:
+        return {}
+    if not publishes_static_site(proposal):
+        raise NovaPlanAccessError("resource name cannot be safely scoped",
+                                  resource_type=min(cloudfront), argument_field=None)
+    base = f"arn:{partition}:cloudfront::{account_id}:"
+    return {"cloudfront": {base + "distribution/*", base + "origin-access-control/*"}}
 
 
 _CONTAINER_NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,254}")
@@ -881,6 +908,7 @@ def build_nova_plan_access_policy(
             )
     _raise_plan_access_findings(access_findings)
     resources_by_service.update(_container_plan_resources(proposal, partition, region, account_id))
+    resources_by_service.update(_static_site_plan_resources(proposal, partition, account_id))
     statements: list[dict[str, object]] = []
     scoped_resources = sorted(
         {resource for values in resources_by_service.values() for resource in values}

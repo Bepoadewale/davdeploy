@@ -137,7 +137,7 @@ class _Checker:
         bucket = self.values(BUCKET_ADDRESS)
         name = bucket.get("bucket")
         if (not isinstance(name, str) or re.fullmatch(rf"davdeploy-{self.account_id}-{_SUFFIX_RE}", name) is None
-                or bucket.get("force_destroy") is not True or bucket.get("object_lock_enabled") is not False):
+                or bucket.get("force_destroy") is not False or bucket.get("object_lock_enabled") is not False):
             self.deny("static_site_bucket_invalid", BUCKET_ADDRESS,
                       "The site bucket is the plan's own tenant bucket, emptied at teardown, without object lock.")
             return None

@@ -9,7 +9,7 @@
    "name": "site_bucket",
    "arguments": {
     "bucket": "davdeploy-654654474502-c17534630b5dfcafebe9",
-    "force_destroy": true,
+    "force_destroy": false,
     "object_lock_enabled": false
    },
    "depends_on": [],
