@@ -133,6 +133,7 @@ Resources:
                   - ec2:DescribeRouteTables
                   - ec2:DescribeSecurityGroups
                   - ec2:DescribeSubnets
+                  - ec2:DescribeTags
                   - ec2:DescribeVolumes
                   - ec2:DescribeVpcAttribute
                   - ec2:DescribeVpcs
@@ -214,6 +215,7 @@ Resources:
                   - ec2:DescribeRouteTables
                   - ec2:DescribeSecurityGroups
                   - ec2:DescribeSubnets
+                  - ec2:DescribeTags
                   - ec2:DescribeVolumes
                   - ec2:DescribeVpcAttribute
                   - ec2:DescribeVpcs
