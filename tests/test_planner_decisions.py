@@ -354,8 +354,10 @@ def test_a_frontend_with_a_runtime_signal_is_not_static_hosting(signal):
     assert choice != "aws-s3-cloudfront-static"
 
 
-def test_a_request_for_a_virtual_machine_selects_one():
-    assert selected(requires_host_control=True) == "aws-ec2-managed"
+@pytest.mark.parametrize("budget", [1000, 300, 200])
+def test_a_request_for_a_virtual_machine_selects_one(budget):
+    # A single small instance behind CloudFront fits an ordinary staging budget.
+    assert selected(requires_host_control=True, monthly_budget_usd=budget) == "aws-ec2-managed"
 
 
 @pytest.mark.parametrize(("prompt", "asks"), [
