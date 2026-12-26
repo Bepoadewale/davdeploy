@@ -196,6 +196,7 @@ from davdeploy.nova_custom_domain import (
     CustomDomainBinding,
     CustomDomainState,
     DnsRecord,
+    bound_custom_domain,
     custom_domain_of,
     custom_domain_state,
     normalize_custom_domain,
@@ -2763,6 +2764,7 @@ class ProductService:
         }
         self._bind_source_build(principal, revision, customer_plan.project_id, request_document)
         self._bind_plan_mode(principal, revision.id, request_document, mode)
+        self._bind_custom_domain(principal, revision, customer_plan, request_document)
         request_sha256 = canonical_json_digest(request_document)
         idempotency_sha256 = hashlib.sha256(idempotency_key.encode("utf-8")).hexdigest()
         existing = self._generated_plan_run_for_idempotency_key(
@@ -4846,6 +4848,21 @@ class ProductService:
         self.db.commit()
         return True
 
+    def _bind_custom_domain(
+        self, principal: Principal, revision: InfrastructurePlanRevision, customer_plan: InfrastructurePlan,
+        request_document: dict[str, Any],
+    ) -> None:
+        """Whether the plan attaches the custom domain is decided now and bound into the request.
+
+        So publishing the validation record makes the next plan a new request,
+        and the plan compiles exactly the decision the request recorded. A
+        teardown binds it too, so its proposal (and apply scope) still has the
+        certificate it destroys.
+        """
+        binding = self._custom_domain_binding(principal, revision, customer_plan, {})
+        if binding is not None:
+            request_document["custom_domain"] = {"hostname": binding.hostname, "attach": binding.attach}
+
     def _bind_source_build(
         self,
         principal: Principal,
@@ -5102,7 +5119,7 @@ class ProductService:
                     target,
                     source_artifact_document,
                     plan_run_id=run.id,
-                    custom_domain=self._custom_domain_binding(principal, revision, customer_plan, target),
+                    custom_domain=bound_custom_domain(request_document),
                 )
                 generated = self.nova_blueprint_selector(
                     gateway=getattr(self.terraform_generator, "gateway", None),

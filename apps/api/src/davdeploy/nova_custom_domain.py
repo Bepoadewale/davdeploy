@@ -65,6 +65,16 @@ class CustomDomainBinding:
             raise CustomDomainError("custom domain binding is invalid")
 
 
+def bound_custom_domain(request_document: object) -> CustomDomainBinding | None:
+    """The custom-domain decision a plan request recorded, or None; a malformed one fails."""
+    value = request_document.get("custom_domain") if isinstance(request_document, dict) else None
+    if value is None:
+        return None
+    if not isinstance(value, dict) or set(value) != {"hostname", "attach"}:
+        raise CustomDomainError("custom domain binding is invalid")
+    return CustomDomainBinding(value["hostname"], attach=value["attach"])
+
+
 @dataclass(frozen=True)
 class DnsRecord:
     name: str
