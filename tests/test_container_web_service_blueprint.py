@@ -198,12 +198,29 @@ def test_apply_access_refuses_a_service_outside_the_tenant(field, value):
         )
 
 
-def test_apply_access_refuses_a_container_plan_with_a_database():
+def test_apply_access_refuses_a_container_database_outside_the_tenant_prefix():
     document = plan()
     document["resource_changes"].append({
         "address": "aws_rds_cluster.db", "type": "aws_rds_cluster", "mode": "managed",
-        "change": {"actions": ["create"], "before": None, "after": {}},
+        "change": {"actions": ["create"], "before": None, "after": {"cluster_identifier": "someone-else"}},
     })
+
+    with pytest.raises(NovaApplyAccessPolicyError, match="outside its tenant prefix"):
+        build_nova_apply_access_policy(
+            document, account_id=ACCOUNT, region="us-east-1",
+            blueprint_scope=BlueprintApplyScope(name_suffix=SUFFIX, project_tag=tag(document)),
+        )
+
+
+def test_apply_access_refuses_a_container_database_plan_with_lambda_resources():
+    document = plan()
+    document["resource_changes"].extend([
+        {"address": "aws_rds_cluster.db", "type": "aws_rds_cluster", "mode": "managed",
+         "change": {"actions": ["create"], "before": None,
+                    "after": {"cluster_identifier": f"davdeploy-{SUFFIX}-database"}}},
+        {"address": "aws_lambda_function.f", "type": "aws_lambda_function", "mode": "managed",
+         "change": {"actions": ["create"], "before": None, "after": {"function_name": f"davdeploy-{SUFFIX}-f"}}},
+    ])
 
     with pytest.raises(NovaApplyAccessPolicyError, match="mixes"):
         build_nova_apply_access_policy(

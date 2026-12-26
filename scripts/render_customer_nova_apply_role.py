@@ -42,9 +42,9 @@ def _substitute(value):
     return value
 
 
-def _ecs_role(name: str, service: str, managed: str, description: str) -> dict:
+def _ecs_role(name: str, service: str, managed: str, description: str, policies: list | None = None) -> dict:
     """A role ECS assumes for the container blueprint; apply sessions may only pass it to ECS."""
-    return {
+    role = {
         "Type": "AWS::IAM::Role",
         "Properties": {
             "RoleName": SUB + name,
@@ -65,6 +65,31 @@ def _ecs_role(name: str, service: str, managed: str, description: str) -> dict:
             "ManagedPolicyArns": [SUB + "arn:${AWS::Partition}:iam::aws:policy/" + managed],
         },
     }
+    if policies:
+        role["Properties"]["Policies"] = policies
+    return role
+
+
+# The container + PostgreSQL blueprint injects its cluster's RDS-managed secret
+# at task start. Only secrets RDS manages for a DavDeploy cluster are readable.
+_DATABASE_SECRET_READ = [{
+    "PolicyName": "davdeployDatabaseSecretRead",
+    "PolicyDocument": {
+        "Version": "2012-10-17",
+        "Statement": [{
+            "Effect": "Allow",
+            "Action": "secretsmanager:GetSecretValue",
+            "Resource": SUB + "arn:${AWS::Partition}:secretsmanager:*:${AWS::AccountId}:secret:rds!cluster-*",
+            "Condition": {
+                "StringEquals": {"secretsmanager:ResourceTag/aws:secretsmanager:owningService": "rds"},
+                "StringLike": {
+                    "secretsmanager:ResourceTag/aws:rds:primaryDBClusterArn":
+                        SUB + "arn:${AWS::Partition}:rds:*:${AWS::AccountId}:cluster:davdeploy-*",
+                },
+            },
+        }],
+    },
+}]
 
 
 def render() -> str:
@@ -106,7 +131,8 @@ def render() -> str:
             "EcsTaskExecutionRole": _ecs_role(
                 "davdeployEcsTaskExecution-${ConnectionId}", "ecs-tasks.amazonaws.com",
                 "service-role/AmazonECSTaskExecutionRolePolicy",
-                "Pulls the container blueprint's image and writes its logs.",
+                "Pulls the container blueprint's image, writes its logs and reads its database secret.",
+                _DATABASE_SECRET_READ,
             ),
             "EcsInfrastructureRole": _ecs_role(
                 "davdeployEcsInfrastructure-${ConnectionId}", "ecs.amazonaws.com",

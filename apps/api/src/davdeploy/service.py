@@ -716,6 +716,7 @@ def _trusted_apply_access_fields(
     relational: bool = False,
     container: bool = False,
     static_site: bool = False,
+    container_database: bool = False,
 ) -> dict[str, Any]:
     """Apply access for the rebuilt manifest, recomputed from trusted inputs only.
 
@@ -738,6 +739,7 @@ def _trusted_apply_access_fields(
                 relational=relational,
                 container=container,
                 static_site=static_site,
+                container_database=container_database,
             ),
         )
     except NovaApplyAccessPolicyError:
@@ -749,6 +751,15 @@ def _trusted_apply_access_fields(
         "apply_access_policy_sha256": trusted.sha256,
         "apply_access_policy_document": trusted.document,
     }
+
+
+def _trusted_blueprint_flags(proposal: GeneratedDeploymentProposal) -> dict[str, bool]:
+    """Which blueprint scope the trusted proposal (never the runner) says this plan has."""
+    types = {resource.resource_type for resource in proposal.resources}
+    container = "aws_ecs_express_gateway_service" in types
+    database = "aws_rds_cluster" in types
+    return {"relational": database and not container, "container": container,
+            "container_database": container and database}
 
 
 _RETRYABLE_APPLY_DISPATCH_ERRORS = frozenset({"APPLY_BUILD_OUTCOME_UNCERTAIN", "APPLY_DISPATCH_LEASE_EXPIRED"})
@@ -6827,13 +6838,7 @@ class ProductService:
                 ownership_scope=ownership_scope,
                 # The trusted proposal, not the runner, says whether this is the
                 # PostgreSQL blueprint's scope.
-                relational=any(
-                    resource.resource_type == "aws_rds_cluster" for resource in proposal.resources
-                ),
-                container=any(
-                    resource.resource_type == "aws_ecs_express_gateway_service"
-                    for resource in proposal.resources
-                ),
+                **_trusted_blueprint_flags(proposal),
                 static_site=publishes_static_site(proposal),
             ),
         )

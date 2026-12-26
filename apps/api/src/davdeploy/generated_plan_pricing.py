@@ -37,6 +37,7 @@ from davdeploy.domain import (
 )
 from davdeploy.generated_plan_container_policy import (
     DEFAULT_CONTAINER_ECR_USAGE,
+    DEFAULT_CONTAINER_RDS_USAGE,
     DEFAULT_CONTAINER_USAGE,
     container_blueprint_shape_valid,
     is_container_blueprint_plan,
@@ -569,6 +570,7 @@ class TrustedPlanPricingContext:
                 ).model_dump(mode="json")
             except (TypeError, ValueError):
                 raise PlanPricingError("persisted customer revision has invalid SQS pricing usage assumptions") from None
+        raw_rds_usage_assumptions = _container_rds_usage_or_default(revision_content, raw_rds_usage_assumptions)
         if raw_rds_usage_assumptions is None:
             rds_usage_assumptions = None
         else:
@@ -1454,6 +1456,16 @@ def _static_site_usage_or_default(revision_content: dict[str, Any], usage: Any) 
 def _is_container_default(document: Any, default: dict[str, Any]) -> bool:
     """DavDeploy's own container bounds; unused by a plan, they are not a customer mistake."""
     return document == default
+
+
+def _container_rds_usage_or_default(revision_content: dict[str, Any], rds: Any) -> Any:
+    """A container revision with PostgreSQL the customer has not sized gets DavDeploy's Aurora bounds."""
+    architecture = revision_content.get("architecture") if isinstance(revision_content, dict) else None
+    capabilities = architecture.get("required_capabilities") if isinstance(architecture, dict) else None
+    if rds is not None or not is_container_revision(revision_content) or not isinstance(capabilities, list) \
+            or "relational_data" not in capabilities:
+        return rds
+    return DEFAULT_CONTAINER_RDS_USAGE
 
 
 def _container_usage_or_defaults(revision_content: dict[str, Any], ecr: Any, ecs: Any) -> tuple[Any, Any]:
@@ -5124,10 +5136,14 @@ def _aurora_scaling_is_priced(values: dict[str, Any], scaling: Any, minimum: Any
         return False
     if maximum != Decimal(2):
         return False
-    if values.get("enable_http_endpoint") is False:
-        return minimum == Decimal("0.5") and scaling[0].get("seconds_until_auto_pause") is None
-    return (values.get("enable_http_endpoint") is True and minimum == 0
-            and scaling[0].get("seconds_until_auto_pause") == 900)
+    if values.get("enable_http_endpoint") not in (True, False):
+        return False
+    # Auto-pause to zero capacity does not depend on the Data API; the pilot
+    # without either keeps its fixed half-ACU floor.
+    if minimum == 0:
+        return scaling[0].get("seconds_until_auto_pause") == 900
+    return (values.get("enable_http_endpoint") is False and minimum == Decimal("0.5")
+            and scaling[0].get("seconds_until_auto_pause") is None)
 
 
 def _validate_aurora_instance(
