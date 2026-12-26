@@ -317,6 +317,14 @@ def test_the_default_bounds_price_the_planned_service_and_database_completely():
         captured_at=CAPTURED_AT,
     )
     assert evidence.status.value == "COMPLETE", [item.code for item in evidence.findings]
+    from datetime import timedelta
+
+    from davdeploy.generated_plan_pricing import pricing_evidence_is_approval_eligible
+
+    assert pricing_evidence_is_approval_eligible(
+        evidence.as_manifest_document(), trusted_context=_context_for(_revision()),
+        now=CAPTURED_AT + timedelta(minutes=1),
+    )
 
 
 def _apply_policy(document: dict):
