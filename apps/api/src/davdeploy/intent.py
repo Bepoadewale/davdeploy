@@ -44,6 +44,9 @@ NOVA_INTENT_CONTEXT_VERSION = "nova-intent-context-v1"
 NOVA_INTENT_PROPOSAL_VERSION = "nova-intent-proposal-v1"
 
 
+# Capabilities a container blueprint adds beside its one service.
+SINGLE_SERVICE_ADD_ONS = frozenset({"cache", "jobs", "relational_data"})
+
 class IntentOutOfScopeError(Exception):
     """The request is not asking DavDeploy to plan infrastructure for a workload."""
 
@@ -272,7 +275,10 @@ class NovaIntentProvider:
             requires_private_connectivity=proposal.requires_private_connectivity,
             requires_kubernetes=proposal.requires_kubernetes,
             requires_gpu=proposal.requires_gpu,
-            multi_service=proposal.multi_service or len(capability_requirements) > 1,
+            # A container blueprint's add-ons (its database, cache and job
+            # worker) are not further services.
+            multi_service=proposal.multi_service
+            or len(set(capability_requirements) - (SINGLE_SERVICE_ADD_ONS if proposal.containerized else set())) > 1,
             execution_duration_minutes=proposal.execution_duration_minutes,
             capability_requirements=capability_requirements,
             field_status=field_status,

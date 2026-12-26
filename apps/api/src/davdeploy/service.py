@@ -176,6 +176,7 @@ from davdeploy.nova_apply_access import (
     BlueprintApplyScope,
     NovaApplyAccessPolicyError,
     blueprint_apply_access_policy,
+    proposal_blueprint_flags,
 )
 from davdeploy.nova_apply_dispatch import NovaApplyDispatchError, NovaExactPlanApplyDispatcher
 from davdeploy.nova_apply_role_profile import (
@@ -717,6 +718,8 @@ def _trusted_apply_access_fields(
     container: bool = False,
     static_site: bool = False,
     container_database: bool = False,
+    container_worker: bool = False,
+    container_cache: bool = False,
 ) -> dict[str, Any]:
     """Apply access for the rebuilt manifest, recomputed from trusted inputs only.
 
@@ -740,6 +743,8 @@ def _trusted_apply_access_fields(
                 container=container,
                 static_site=static_site,
                 container_database=container_database,
+                container_worker=container_worker,
+                container_cache=container_cache,
             ),
         )
     except NovaApplyAccessPolicyError:
@@ -755,11 +760,7 @@ def _trusted_apply_access_fields(
 
 def _trusted_blueprint_flags(proposal: GeneratedDeploymentProposal) -> dict[str, bool]:
     """Which blueprint scope the trusted proposal (never the runner) says this plan has."""
-    types = {resource.resource_type for resource in proposal.resources}
-    container = "aws_ecs_express_gateway_service" in types
-    database = "aws_rds_cluster" in types
-    return {"relational": database and not container, "container": container,
-            "container_database": container and database}
+    return proposal_blueprint_flags({resource.resource_type for resource in proposal.resources})
 
 
 # A finished apply that failed for good; its plan can be made again from the current state.

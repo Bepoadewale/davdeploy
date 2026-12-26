@@ -303,3 +303,23 @@ def test_a_containerized_app_with_background_jobs_is_planned_as_a_container_serv
         .selected_candidate_id
         == "aws-lambda-api"
     )
+
+
+def test_a_containerized_web_app_with_its_worker_and_cache_is_not_multi_service():
+    from davdeploy.planner import AwsV1Planner
+    from test_planner_decisions import spec
+
+    # The model may call a web service and its worker "multiple services".
+    assert (
+        AwsV1Planner()
+        .plan(spec(containerized=True, event_driven=True, multi_service=True,
+                   capability_requirements=["cache", "jobs"]))
+        .selected_candidate_id
+        == "aws-app-runner"
+    )
+
+
+def test_add_on_capabilities_do_not_make_a_service_multi_service():
+    from davdeploy.intent import SINGLE_SERVICE_ADD_ONS
+
+    assert {"cache", "jobs", "relational_data"} == SINGLE_SERVICE_ADD_ONS

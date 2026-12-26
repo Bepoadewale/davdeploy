@@ -433,7 +433,8 @@ class AwsV1Planner:
             rejected.append("workload is not a short stateless event/API handler")
         if klass == CandidateClass.MANAGED_APPLICATION and (
             (spec.event_driven and not container_jobs)
-            or spec.requires_gpu or spec.multi_service or spec.peak_rps > 50
+            # The worker blueprint's web service and its worker are one app.
+            or spec.requires_gpu or (spec.multi_service and not container_jobs) or spec.peak_rps > 50
         ):
             rejected.append(
                 "managed application profile cannot satisfy the requested workload shape"
