@@ -307,10 +307,12 @@ class AwsV1Planner:
                 CandidateClass.VIRTUAL_MACHINE,
                 "Managed virtual machines",
                 region,
-                140,
-                360,
+                # One t3.micro-t3.medium instance, its gp3 root volume, CloudFront and logs:
+                # the blueprint's live pricing is about $13-$45 a month.
+                15,
+                120,
                 3,
-                ["EC2", "ALB"],
+                ["EC2", "CloudFront"],
                 "Run workloads needing host-level control or long-lived processes.",
             ),
             self._candidate(
