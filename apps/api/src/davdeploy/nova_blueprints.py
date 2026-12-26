@@ -27,12 +27,18 @@ from davdeploy.nova_container_blueprint import (
     ContainerImageBinding,
     container_resources,
 )
+from davdeploy.nova_static_site_blueprint import (
+    STATIC_SITE_BLUEPRINT,
+    StaticSiteBinding,
+    static_site_resources,
+)
 
 
 class BlueprintSelection(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
-    blueprint: Literal["serverless-api-data-async-v1", "serverless-api-postgres-async-v1", "container-web-service-v1"]
+    blueprint: Literal["serverless-api-data-async-v1", "serverless-api-postgres-async-v1", "container-web-service-v1",
+                       "static-website-v1"]
     memory_mb: Literal[128, 256, 512, 1024] = 256
     timeout_seconds: int = Field(default=30, ge=1, le=120)
     rationale: str = Field(min_length=1, max_length=500)
@@ -57,6 +63,8 @@ class BlueprintContext:
     connection_id: str | None = None
     # Set only for a revision packaged as a container image.
     container_image: ContainerImageBinding | None = None
+    # Set only for a revision packaged as a static website.
+    static_site: StaticSiteBinding | None = None
 
 
 def blueprint_name_suffix(
@@ -109,6 +117,12 @@ def validate_blueprint_context(context: BlueprintContext) -> None:
     if not isinstance(context.requirements, WorkloadRequirements) or context.requirements.region != context.region:
         raise ValueError("trusted blueprint requirements do not match its region")
     required = set(context.required_capabilities)
+    if context.static_site is not None:
+        # One public site and nothing else: it has no runtime, data or jobs.
+        if (not isinstance(context.static_site, StaticSiteBinding) or required
+                or context.container_image is not None):
+            raise ValueError("workload requirements are not supported by this blueprint")
+        return
     if context.container_image is not None:
         # One web container and nothing else: data and job services are not offered yet.
         if not isinstance(context.container_image, ContainerImageBinding) or required:
@@ -332,10 +346,13 @@ def _postgres_resources(context: BlueprintContext, name: str) -> list[dict]:
 def compile_blueprint(selection: BlueprintSelection, context: BlueprintContext) -> GeneratedDeploymentProposal:
     """Compile one explicitly selected profile; never infer unsupported requirements."""
     validate_blueprint_context(context)
-    if (selection.blueprint == CONTAINER_BLUEPRINT) != (context.container_image is not None):
+    if ((selection.blueprint == CONTAINER_BLUEPRINT) != (context.container_image is not None)
+            or (selection.blueprint == STATIC_SITE_BLUEPRINT) != (context.static_site is not None)):
         raise ValueError("selected blueprint does not match the packaged artifact")
     if context.container_image is not None:
         return _compile_container(selection, context, context.container_image)
+    if context.static_site is not None:
+        return _compile_static_site(selection, context, context.static_site)
     relational = selection.blueprint == "serverless-api-postgres-async-v1"
     expected_database = "relational_data" if relational else "nosql_data"
     if expected_database not in context.required_capabilities:
@@ -391,5 +408,30 @@ def _compile_container(
         "limitations": [
             "This blueprint requires a verified container image and exact-plan review before execution.",
             "The service runs one task with a public HTTPS endpoint and no AWS permissions of its own.",
+        ],
+    })
+
+
+def _compile_static_site(
+    selection: BlueprintSelection, context: BlueprintContext, site: StaticSiteBinding,
+) -> GeneratedDeploymentProposal:
+    if context.region != "us-east-1":
+        raise ValueError("the static website blueprint currently supports us-east-1 only")
+    suffix = blueprint_name_suffix(context.account_id, context.region, context.organization_id,
+                                   context.project_id, context.environment_id)
+    return GeneratedDeploymentProposal.model_validate({
+        "contract_version": "1.1", "source_revision": context.revision_id,
+        "context_digest": context.context_sha256, "requirements": context.requirements.model_dump(mode="json"),
+        "resources": static_site_resources(account_id=context.account_id, suffix=suffix, site=site),
+        "health_assertions": [
+            {"kind": "http_response", "target_resource_id": "site", "path": "/",
+             "description": "CloudFront serves the approved index.html over HTTPS."},
+        ],
+        "recovery": context.recovery.model_dump(mode="json"),
+        "assumptions": [selection.rationale,
+                        f"The site is the {site.file_count} verified files of the approved build."],
+        "limitations": [
+            "This blueprint requires a verified site build and exact-plan review before execution.",
+            "The site is public, served from CloudFront's own domain over HTTPS, with no server-side code.",
         ],
     })

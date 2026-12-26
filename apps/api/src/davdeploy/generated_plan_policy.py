@@ -34,6 +34,15 @@ from davdeploy.generated_plan_ownership import (
     PlanOwnershipScope,
     UntaggedResourceOwnershipRecord,
 )
+from davdeploy.generated_plan_static_site_policy import (
+    PUBLISH_ADDRESS as STATIC_SITE_PUBLISH_ADDRESS,
+)
+from davdeploy.generated_plan_static_site_policy import (
+    access_controlled_s3_origin,
+    check_static_site_blueprint,
+    is_static_site_plan,
+    publishes_static_site,
+)
 
 
 class PlanPolicyVerdict(StrEnum):
@@ -757,7 +766,12 @@ def _evaluate(
     _check_policy_critical_unknowns(document, findings, proposal, trusted_configuration)
     _check_s3(document, resources, expected_region, findings, expected_account_id)
     _check_cloudfront_viewer_tls(resources, findings)
-    _check_cloudfront_origin_tls(resources, findings)
+    _check_cloudfront_origin_tls(resources, findings, document)
+    if is_static_site_plan(resources):
+        findings.extend(PlanPolicyFinding(code, severity, _safe_address(address), message)
+                        for severity, code, address, message in check_static_site_blueprint(
+                            document, resources, account_id=expected_account_id,
+                            proposal=proposal, trusted_configuration=trusted_configuration))
     if is_container_blueprint_plan(resources):
         container_findings, ecs_express_ecr_addresses = check_container_blueprint(
             document, resources, account_id=expected_account_id, region=expected_region,
@@ -1496,6 +1510,8 @@ def _check_proposal_inventory(
     expected.add(TRUSTED_GUARD_ADDRESS)
     if any(item.resource_type == "aws_ecs_express_gateway_service" for item in proposal.resources):
         expected.add(CONTAINER_IMAGE_PUSH_ADDRESS)
+    if publishes_static_site(proposal):
+        expected.add(STATIC_SITE_PUBLISH_ADDRESS)
     actual = {item.get("address") for item in resources}
     # A destroy removes what remains of the approved resources: after an
     # interrupted teardown that is a subset, never anything outside it.
@@ -2140,7 +2156,7 @@ def _check_cloudfront_viewer_tls(
 
 
 def _check_cloudfront_origin_tls(
-    resources: tuple[dict[str, Any], ...], findings: list[PlanPolicyFinding]
+    resources: tuple[dict[str, Any], ...], findings: list[PlanPolicyFinding], document: dict[str, Any]
 ) -> None:
     secure_origin_policies = {"https-only", "match-viewer"}
     for item in resources:
@@ -2228,6 +2244,8 @@ def _check_cloudfront_origin_tls(
                     )
                 continue
 
+            if custom_absent and s3_absent and access_controlled_s3_origin(document, address):
+                continue  # The plan's own bucket, which CloudFront reaches over HTTPS with SigV4.
             _deny(
                 findings,
                 "cloudfront_origin_settings_unknown",

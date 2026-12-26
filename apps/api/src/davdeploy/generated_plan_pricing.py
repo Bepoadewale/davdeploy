@@ -41,7 +41,13 @@ from davdeploy.generated_plan_container_policy import (
     container_blueprint_shape_valid,
     is_container_blueprint_plan,
 )
+from davdeploy.generated_plan_static_site_policy import (
+    DEFAULT_STATIC_SITE_CLOUDFRONT_USAGE,
+    DEFAULT_STATIC_SITE_S3_USAGE,
+    static_site_shape_valid,
+)
 from davdeploy.nova_container_blueprint import is_container_revision
+from davdeploy.nova_static_site_blueprint import is_static_site_revision
 
 
 class PlanPricingStatus(StrEnum):
@@ -542,6 +548,7 @@ class TrustedPlanPricingContext:
             or budget_dollars < 1
         ):
             raise PlanPricingError("persisted customer revision has an invalid USD budget")
+        raw_usage_assumptions = _static_site_usage_or_default(revision_content, raw_usage_assumptions)
         if raw_usage_assumptions is None:
             usage_assumptions = None
         else:
@@ -1005,6 +1012,25 @@ class AwsPriceListCatalog:
             "GB-Mo",
         )
 
+    def cloudfront_rate(self, kind: str) -> CatalogRate:
+        """The highest first-tier rate in any price class 100 location (no free allowance assumed)."""
+        rates = []
+        for location in CLOUDFRONT_PRICE_CLASS_100_LOCATIONS:
+            if kind == "transfer":
+                attributes = [("productFamily", "Data Transfer"), ("fromLocation", location),
+                              ("toLocation", "External"), ("transferType", "CloudFront Outbound")]
+                unit = "GB"
+            elif kind == "https_requests":
+                attributes = [("productFamily", "Request"), ("location", location),
+                              ("requestType", "CloudFront-Request-Tier2")]
+                unit = "Requests"
+            else:
+                raise PlanPricingError("CloudFront rate kind is unsupported")
+            # CloudFront is global; the catalog lookup is keyed by location, not region.
+            rates.append(self._regional_rate("AmazonCloudFront", "us-east-1", f"cloudfront-{kind}-{location}",
+                                             attributes, unit))
+        return max(rates, key=lambda rate: Decimal(rate.unit_price_usd))
+
     def ecr_standard_storage_rate(self, region: str) -> CatalogRate:
         return self._regional_rate(
             "AmazonECR",
@@ -1310,9 +1336,12 @@ def _product_usage_type_matches(raw_product: Any, usage_type: str) -> bool:
 # These resources have no direct hourly, request, storage, or transfer charge.
 # Any billable companion resources and usage-based services are priced
 # separately; an unlisted resource never inherits this zero-cost treatment.
+# Price class 100's edge locations as the Price List names them (Israel is billed as Middle East).
+CLOUDFRONT_PRICE_CLASS_100_LOCATIONS = ("United States", "Canada", "Europe", "Middle East")
 ZERO_DIRECT_CHARGE_RESOURCE_TYPES = frozenset(
     {
         "terraform_data",
+        "aws_cloudfront_origin_access_control",
         "aws_vpc",
         "aws_internet_gateway",
         "aws_subnet",
@@ -1415,6 +1444,11 @@ def _handled_as_zero_charge(
     return True
 
 
+
+
+def _static_site_usage_or_default(revision_content: dict[str, Any], usage: Any) -> Any:
+    """A static website the customer has not sized gets DavDeploy's fixed S3 bounds."""
+    return usage if usage is not None or not is_static_site_revision(revision_content) else DEFAULT_STATIC_SITE_S3_USAGE
 
 
 def _is_container_default(document: Any, default: dict[str, Any]) -> bool:
@@ -1697,6 +1731,10 @@ def evaluate_generated_plan_pricing(
         trusted_context=trusted_context,
     )
 
+    _price_cloudfront_distributions(
+        run, distributions=groups.cloudfront_distributions, document=document, resources=resources,
+    )
+
     _price_sqs_queues(
         run,
         changes=changes,
@@ -1871,7 +1909,16 @@ class _PlanResourceGroups:
     lambda_log_groups: list[dict[str, Any]] = field(default_factory=list)
     ecr_repositories: list[dict[str, Any]] = field(default_factory=list)
     ecs_express_services: list[dict[str, Any]] = field(default_factory=list)
+    cloudfront_distributions: list[dict[str, Any]] = field(default_factory=list)
     priced_ecr_addresses: set[str] = field(default_factory=set)
+
+
+def _grouped_separately(groups: _PlanResourceGroups, resource: dict[str, Any]) -> bool:
+    """Families priced as a whole later, not resource by resource."""
+    if resource["type"] == "aws_cloudfront_distribution":
+        groups.cloudfront_distributions.append(resource)
+        return True
+    return False
 
 
 def _group_priced_resources(
@@ -1935,7 +1982,9 @@ def _group_priced_resources(
         if resource_type == "aws_subnet":
             planned_subnets.append(resource)
             continue
-        if _handled_as_zero_charge(resource_type, values, address, document, findings):
+        if _handled_as_zero_charge(resource_type, values, address, document, findings) or _grouped_separately(
+            groups, resource
+        ):
             continue
         if resource_type == "aws_s3_bucket":
             s3_buckets.append(resource)
@@ -2836,6 +2885,55 @@ def _price_batch(
         ))
     run.catalog = pricing_catalog
     run.unavailable = unavailable
+
+
+def _price_cloudfront_distributions(
+    run: _PricingRun, *, distributions: list[dict[str, Any]], document: dict[str, Any],
+    resources: tuple[dict[str, Any], ...],
+) -> None:
+    """The static website's distribution, priced at its worst location's rates over fixed bounds."""
+    if not distributions:
+        return
+    address = distributions[0]["address"]
+    if len(distributions) != 1 or not static_site_shape_valid(document, resources):
+        run.findings.append(PlanPricingFinding(
+            "cloudfront_distribution_unpriced", address,
+            "CloudFront is priced only for DavDeploy's static website blueprint.",
+        ))
+        return
+    try:
+        if run.catalog is None:
+            run.catalog = AwsPriceListCatalog()
+        rates = (
+            ("Amazon CloudFront data transfer out (price class 100)", "monthly_transfer_gb", "GB",
+             run.catalog.cloudfront_rate("transfer")),
+            ("Amazon CloudFront HTTPS requests (price class 100)", "monthly_https_requests", "Requests",
+             run.catalog.cloudfront_rate("https_requests")),
+        )
+    except PriceListUnavailableError:
+        run.unavailable = True
+        run.findings.append(PlanPricingFinding(
+            "regional_price_lookup_unavailable", address, "DavDeploy could not verify current CloudFront prices.",
+        ))
+        return
+    except PlanPricingError:
+        run.findings.append(PlanPricingFinding(
+            "regional_price_ambiguous", address, "DavDeploy could not identify one exact CloudFront price.",
+        ))
+        return
+    for description, usage_name, unit, rate in rates:
+        bounds = DEFAULT_STATIC_SITE_CLOUDFRONT_USAGE[usage_name]
+        run.lines.append(PlanCostLine(
+            address=address, resource_type="aws_cloudfront_distribution", description=description,
+            quantity=bounds["minimum"], quantity_max=bounds["maximum"], unit=unit,
+            unit_price_usd=rate.unit_price_usd,
+            monthly_cost_minor=0,
+            monthly_cost_max_minor=int((Decimal(rate.unit_price_usd) * bounds["maximum"] * 100).quantize(
+                Decimal(1), rounding=ROUND_CEILING)),
+            catalog_sku=rate.sku, catalog_product_sha256=rate.product_digest,
+            catalog_published_at=rate.published_at, catalog_effective_at=rate.effective_at,
+            unit_price_low_usd="0", low_cost_quantity=0,
+        ))
 
 
 def _price_s3_buckets(

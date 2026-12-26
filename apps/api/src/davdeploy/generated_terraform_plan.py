@@ -47,6 +47,7 @@ from davdeploy.generated_plan_pricing import (
     TrustedPlanPricingContext,
     evaluate_generated_plan_pricing,
 )
+from davdeploy.generated_plan_static_site_policy import publishes_static_site
 from davdeploy.generated_provider_validation import (
     GeneratedProviderSchemaError,
     provider_schema_provenance,
@@ -59,6 +60,7 @@ from davdeploy.nova_apply_access import (
 )
 from davdeploy.nova_blueprints import blueprint_name_suffix
 from davdeploy.nova_container_image_push import container_image_push_block
+from davdeploy.nova_static_site_blueprint import PUBLISH_RESOURCE, static_site_publish_block
 from davdeploy.nova_terraform_state_client import TerraformHTTPBackend
 from davdeploy.terraform_provider_pins import AWS_PROVIDER_V5, aws_provider_pin_for
 from davdeploy.terraform_state import TerraformStateError, terraform_state_scope_digest
@@ -536,6 +538,9 @@ class GeneratedTerraformPlanRunner:
             for service_name in service_names:
                 service = generated["resource"]["aws_ecs_express_gateway_service"][service_name]
                 service["depends_on"] = sorted({*service.get("depends_on", []), "terraform_data.container_image_push"})
+        site_publish = static_site_publish_block(proposal) if publishes_static_site(proposal) else None
+        if site_publish is not None:
+            generated["resource"]["terraform_data"][PUBLISH_RESOURCE] = site_publish
         generated["resource"].setdefault("terraform_data", {})["account_guard"] = {
             "lifecycle": {
                 "precondition": {
