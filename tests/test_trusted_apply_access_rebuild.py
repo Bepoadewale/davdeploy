@@ -42,3 +42,18 @@ def test_tampered_foreign_or_unavailable_scopes_rebuild_as_unavailable():
     assert _trusted_apply_access_fields(reported(), account_id=ACCOUNT, region=REGION, ownership_scope=other_tenant) == {}
     assert _trusted_apply_access_fields({"status": "UNAVAILABLE"}, account_id=ACCOUNT, region=REGION,
                                         ownership_scope=SCOPE) == {}
+
+
+def test_a_static_site_scope_is_rebuilt_only_when_the_proposal_publishes_a_site():
+    scope = BlueprintApplyScope(
+        name_suffix=blueprint_name_suffix(ACCOUNT, REGION, "org-1", "project-1", "env-1"),
+        project_tag=SCOPE.tags()["DavDeployProject"], static_site=True,
+    )
+    policy = blueprint_apply_access_policy(account_id=ACCOUNT, region=REGION, scope=scope)
+    site = {"status": "READY", "version": policy.version, "session_policy_sha256": policy.sha256,
+            "session_policy": policy.document}
+
+    fields = _trusted_apply_access_fields(site, account_id=ACCOUNT, region=REGION, ownership_scope=SCOPE,
+                                          static_site=True)
+    assert fields["apply_access_policy_document"] == policy.document
+    assert _trusted_apply_access_fields(site, account_id=ACCOUNT, region=REGION, ownership_scope=SCOPE) == {}
