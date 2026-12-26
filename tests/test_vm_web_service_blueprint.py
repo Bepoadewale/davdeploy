@@ -342,3 +342,23 @@ def test_a_refreshed_template_reports_its_unset_ipv6_metadata_endpoint_as_empty(
             item["values"]["metadata_options"][0]["http_protocol_ipv6"] = "enabled"
     findings, _ = _check(document)
     assert "deny" in {severity for severity, *_ in findings}
+
+
+def test_a_launch_needs_no_request_tags_for_its_template_subnet_or_group():
+    """EC2 gives a launch no request tags for its template; a deny on them refused every hosted launch."""
+    ceiling = build_nova_apply_vm_policy(ROLE)
+    for statement in ceiling["Statement"]:
+        resources = statement.get("Resource")
+        resources = [resources] if isinstance(resources, str) else resources
+        actions = statement.get("Action")
+        actions = [actions] if isinstance(actions, str) else actions
+        if statement["Effect"] == "Deny" and "ec2:RunInstances" in actions and any(
+                kind in arn for arn in resources for kind in ("launch-template", "subnet", "security-group")):
+            assert "aws:RequestTag/DavDeployProject" not in json.dumps(statement.get("Condition"))
+
+    document = plan()
+    access = build_nova_apply_access_policy(document, account_id=ACCOUNT, region="us-east-1",
+                                            blueprint_scope=_scope(document))
+    launch = [context for resource, actions, context in vm_simulation_targets(access.document, role_arn=ROLE)
+              if "ec2:RunInstances" in actions and ":launch-template/" in resource]
+    assert launch and all(not any(key.startswith("aws:RequestTag/") for key in context) for context in launch)
