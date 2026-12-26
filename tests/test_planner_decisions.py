@@ -313,3 +313,19 @@ def test_plan_exposes_commercial_readiness_without_claiming_payment_collection()
         == "WORKSPACE_SUBSCRIPTION_AND_USAGE_LIMITS_REQUIRED"
     )
     assert "requires a configured provider" in result.commercial_readiness.billing_boundary
+
+
+@pytest.mark.parametrize("workload_type", ["static_site", "static_website", "Static Website", "static-web-app"])
+def test_a_small_static_website_is_static_hosting_however_it_is_worded(workload_type):
+    """A 50 USD site was refused: ``static_website`` was not static, and 35 + 50 USD of monitoring exceeded 50."""
+    assert selected(
+        workload_type=workload_type, containerized=False, data_classification="public",
+        average_rps=1, peak_rps=5, monthly_budget_usd=50,
+    ) == "aws-s3-cloudfront-static"
+
+
+def test_a_runtime_workload_is_never_static_hosting():
+    from davdeploy.planner import is_static_workload
+
+    assert not is_static_workload("statistics_api") and not is_static_workload(None)
+    assert selected(workload_type="web_api", containerized=False, peak_rps=5) != "aws-s3-cloudfront-static"
