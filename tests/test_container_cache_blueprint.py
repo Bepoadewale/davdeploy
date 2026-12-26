@@ -362,3 +362,19 @@ def test_a_teardown_of_a_partly_deleted_deployment_keeps_its_blueprint_scope():
     document["resource_changes"] = changes
     reported, trusted = _trusted_and_reported(document, proposal("postgres"))
     assert reported == trusted and "rds:*" in json.dumps(trusted)
+
+
+@pytest.mark.parametrize("variant", VARIANTS)
+def test_no_probed_action_falls_under_the_inline_ceilings_service_deny(variant):
+    from fnmatch import fnmatchcase
+
+    from davdeploy.nova_apply_access import build_nova_apply_role_policy
+
+    inline = build_nova_apply_role_policy(ROLE)
+    service_deny = next(item for item in inline["Statement"]
+                        if item["Effect"] == "Deny" and "NotAction" in item and item.get("Resource") == "*")
+    targets = container_simulation_targets(_apply_policy(plan(variant)).document, role_arn=ROLE)
+    assert targets is not None
+    denied = sorted({action for _resource, actions, _context in targets for action in actions
+                     if not any(fnmatchcase(action, pattern) for pattern in service_deny["NotAction"])})
+    assert denied == []
