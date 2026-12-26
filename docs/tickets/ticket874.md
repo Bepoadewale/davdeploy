@@ -59,7 +59,35 @@ private-cluster-plus-node-group EKS check that no blueprint produced.
   are gone.
 - The live template keys 26154944 and 1d020503 are retained.
 
-## Out of scope
+## Acceptance criteria
+
+- A real Terraform plan of the compiled Kubernetes blueprint passes policy with
+  review findings only, prices COMPLETE, and gets an apply session that the IAM
+  simulator allows in full, while untagged or foreign changes are denied.
+
+## Acceptance status
+
+Met locally: `PRICING COMPLETE 18281 29318` ($182.81–$293.18). The simulator
+allows all 100 probed actions and denies the four negative cases.
+
+## Tests / validation performed
+
+- `pytest` (3226 passed). `tests/test_eks_blueprint.py` covers shape, denials,
+  runner steps, the Kubernetes step's objects and arguments, apply and plan
+  sessions, the ceiling and teardown.
+- `make lint`, `pyright` and `make openapi-check`.
+
+## Evidence files produced
+
+`tests/fixtures/eks/` (the real plan and proposal), and the re-rendered apply
+role and discovery templates.
+
+## Boundaries
 
 - GPU nodes, more than one service, and Helm charts or manifests from the
   repository.
+
+## Follow-up work
+
+- Hosted Kubernetes cycle, after the customer stack update adds the EKS roles
+  and the managed policy.
