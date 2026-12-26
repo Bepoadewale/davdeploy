@@ -94,6 +94,26 @@ def _database_bindings_proven(document: dict[str, Any]) -> bool:
                     for item in environment[1:] if isinstance(item, dict)))
 
 
+def _database_settings_match(container: dict[str, Any], cluster: dict[str, Any]) -> bool:
+    """The connection settings, with the host and secret unknown (a new cluster) or
+    equal to this plan's own cluster's endpoint and managed secret (an existing one)."""
+    environment, secrets = container.get("environment"), container.get("secret")
+    if not isinstance(environment, list) or not environment or not isinstance(secrets, list) or len(secrets) != 1:
+        return False
+    host, secret = environment[0], secrets[0]
+    if not isinstance(host, dict) or not isinstance(secret, dict):
+        return False
+    managed = _one(cluster.get("master_user_secret")).get("secret_arn")
+    return (
+        [{key: value for key, value in host.items() if key != "value"}, *environment[1:]] == _DATABASE_ENVIRONMENT
+        and host.get("value", cluster.get("endpoint")) == cluster.get("endpoint")
+        and {key: value for key, value in secret.items() if key != "value_from"} == {"name": "DATABASE_SECRET"}
+        and secret.get("value_from", managed) == managed
+        and ("value" not in host or isinstance(host["value"], str))
+        and ("value_from" not in secret or isinstance(secret["value_from"], str))
+    )
+
+
 def _configured(document: dict[str, Any]) -> dict[str, dict[str, Any]]:
     root = (document.get("configuration") or {}).get("root_module")
     resources = root.get("resources") if isinstance(root, dict) else None
@@ -179,8 +199,7 @@ class _Checker:
                     rf"{name}-app@sha256:[a-f0-9]{{64}}")
         port = container.get("container_port")
         environment_ok = (
-            container.get("environment") == _DATABASE_ENVIRONMENT
-            and container.get("secret") == [{"name": "DATABASE_SECRET"}]
+            _database_settings_match(container, self.values(DATABASE_ADDRESS))
             and _database_bindings_proven(self.document)
         ) if self.database else (
             container.get("environment") in (None, []) and container.get("secret") in (None, [])
