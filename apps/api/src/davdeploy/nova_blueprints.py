@@ -65,6 +65,9 @@ class BlueprintContext:
     container_image: ContainerImageBinding | None = None
     # Set only for a revision packaged as a static website.
     static_site: StaticSiteBinding | None = None
+    # The plan run compiling this proposal: names what each deployment keeps
+    # after teardown, so a redeploy of one revision never reuses those names.
+    plan_run_id: str | None = None
 
 
 def blueprint_name_suffix(
@@ -291,8 +294,11 @@ def _api_resources(name: str) -> list[dict]:
     ]
 
 
-def _revision_token(revision_id: str) -> str:
-    return hashlib.sha256(revision_id.encode("utf-8")).hexdigest()[:12]
+def _deployment_token(context: BlueprintContext) -> str:
+    identity = context.revision_id
+    if context.plan_run_id:
+        identity = f"{identity}:{context.plan_run_id}"
+    return hashlib.sha256(identity.encode("utf-8")).hexdigest()[:12]
 
 
 def _postgres_resources(context: BlueprintContext, name: str) -> list[dict]:
@@ -328,9 +334,9 @@ def _postgres_resources(context: BlueprintContext, name: str) -> list[dict]:
             "manage_master_user_password": True, "db_subnet_group_name": subnet_group,
             "vpc_security_group_ids": [security], "storage_encrypted": True, "backup_retention_period": 7,
             "deletion_protection": True, "skip_final_snapshot": False,
-            # Per revision, so tearing down a later revision never collides with
-            # the snapshot an earlier teardown kept; an update renames it in place.
-            "final_snapshot_identifier": f"{name}-final-{_revision_token(context.revision_id)}",
+            # Per plan run, so no teardown collides with the snapshot an earlier
+            # teardown kept (even of the same revision); an update renames it in place.
+            "final_snapshot_identifier": f"{name}-final-{_deployment_token(context)}",
             "enable_http_endpoint": True,
             "serverlessv2_scaling_configuration": [{"min_capacity": 0, "max_capacity": 2, "seconds_until_auto_pause": 900}],
         }, outputs=[_output("id", "resource_name"),

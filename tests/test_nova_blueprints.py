@@ -166,6 +166,14 @@ def test_postgres_blueprint_preserves_relational_secret_and_network_bindings():
     later_snapshot = next(r for r in later.resources if r.resource_id == "records").arguments["final_snapshot_identifier"]
     assert snapshot.startswith(resources["records"].arguments["cluster_identifier"].removesuffix("-database") + "-final-")
     assert snapshot != later_snapshot
+
+    # Redeploying one revision after a teardown kept its snapshot must not reuse that name.
+    def snapshot_of(run_id):
+        compiled = compile_blueprint(selection, replace(postgres, plan_run_id=run_id))
+        return next(r for r in compiled.resources if r.resource_id == "records").arguments["final_snapshot_identifier"]
+
+    assert snapshot_of("plan-run-a") == snapshot_of("plan-run-a")
+    assert snapshot_of("plan-run-a") != snapshot_of("plan-run-b") != snapshot
     variables = resources["api-function"].arguments["environment"][0]["variables"]
     assert variables["DATABASE_SECRET_ARN"]["resource_id"] == "records"
     compiled = terraform_resource_blocks(proposal, expected_account_id=postgres.account_id, region=postgres.region)

@@ -251,12 +251,14 @@ def service_with_dispatcher(status="IN_PROGRESS"):
     service, db = make_service(terraform_generator=generator)
 
     def fixture_blueprint_selector(*, approved_plan, tenant, context, **_kwargs):
+        service.blueprint_contexts.append(context)
         return service.terraform_generator.generate(
             approved_plan=approved_plan,
             tenant=tenant,
             source_revision=context.revision_id,
         )
 
+    service.blueprint_contexts = []
     service.nova_blueprint_selector = fixture_blueprint_selector
     service._verified_nova_source_artifact = lambda *_args, **_kwargs: (None, None)
     dispatcher = FakeDispatcher(status=status)
@@ -312,6 +314,8 @@ def test_submitted_revision_is_queued_idempotently_then_dispatched_once_by_worke
     assert completed_dispatch["state"] == "BUILD_STARTED"
     assert completed_dispatch["proposal_sha256"]
     assert generator.calls == 1
+    # The run's own ID names what its deployment keeps after teardown (a final snapshot).
+    assert [context.plan_run_id for context in service.blueprint_contexts] == [first["id"]]
     assert len(dispatcher.staged) == len(dispatcher.started) == 1
     assert (
         dispatcher.started[0][1]
