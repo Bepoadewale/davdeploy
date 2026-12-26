@@ -198,7 +198,9 @@ def _database_resources(name: str, region: str, final_snapshot: str) -> list[dic
         _resource("records", "aws_rds_cluster", {
             "cluster_identifier": f"{name}-database", "engine": "aurora-postgresql", "engine_version": "16.8",
             "engine_mode": "provisioned", "engine_lifecycle_support": "open-source-rds-extended-support-disabled",
-            "storage_type": "aurora", "port": POSTGRES_PORT, "publicly_accessible": False,
+            # No publicly_accessible: it applies only to Multi-AZ DB clusters, and
+            # RDS refuses it for Aurora. The writer instance is the private one.
+            "storage_type": "aurora", "port": POSTGRES_PORT,
             "database_name": DATABASE_NAME, "master_username": DATABASE_USER,
             "manage_master_user_password": True, "db_subnet_group_name": subnet_group,
             "vpc_security_group_ids": [_ref("database-security", "id", "resource_name")],

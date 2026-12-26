@@ -102,9 +102,9 @@ def test_the_blueprint_adds_a_private_database_the_service_reaches_by_reference(
     kinds = _by_type(compiled)
 
     cluster = kinds["aws_rds_cluster"][0].arguments
-    assert (
-        cluster["manage_master_user_password"] is True and cluster["publicly_accessible"] is False
-    )
+    # Aurora refuses the Multi-AZ-only publicly_accessible flag; the writer instance is private.
+    assert cluster["manage_master_user_password"] is True and "publicly_accessible" not in cluster
+    assert kinds["aws_rds_cluster_instance"][0].arguments["publicly_accessible"] is False
     assert cluster["deletion_protection"] is True and cluster["skip_final_snapshot"] is False
     assert cluster["final_snapshot_identifier"].startswith(
         f"{cluster['cluster_identifier'].rsplit('-', 1)[0]}-final-"
@@ -389,4 +389,24 @@ def test_the_ceiling_authorizes_security_group_rules_only_on_tagged_groups():
     targets = container_simulation_targets(_apply_policy(plan()).document, role_arn=ROLE)
     assert any(
         "ec2:AuthorizeSecurityGroupIngress" in actions for _resource, actions, _context in targets
+    )
+
+
+def test_a_new_aurora_clusters_computed_public_flag_is_allowed_only_with_private_instances():
+    from davdeploy.generated_plan_policy import _allowed_policy_unknown_paths
+
+    document = plan()
+    change = next(
+        item
+        for item in document["resource_changes"]
+        if item["address"] == "aws_rds_cluster.records"
+    )
+    assert change["change"]["after_unknown"].get("publicly_accessible") is True
+    allowed = _allowed_policy_unknown_paths(
+        "aws_rds_cluster", "aws_rds_cluster.records", change["change"], proposal(), document, None
+    )
+    assert ("publicly_accessible",) in allowed
+    _set(document, "aws_rds_cluster_instance.database_writer", publicly_accessible=True)
+    assert ("publicly_accessible",) not in _allowed_policy_unknown_paths(
+        "aws_rds_cluster", "aws_rds_cluster.records", change["change"], proposal(), document, None
     )
