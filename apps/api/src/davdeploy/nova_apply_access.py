@@ -8,8 +8,8 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-NOVA_APPLY_ACCESS_POLICY_VERSION = "nova-apply-plan-scope.v20"
-NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v27"
+NOVA_APPLY_ACCESS_POLICY_VERSION = "nova-apply-plan-scope.v21"
+NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v28"
 APPLY_ROLE_POLICY_NAME = "davdeployNovaApplyBoundedExecution"
 APPLY_ROLE_ACCESS_TAG = "nova-apply-bounded-v1"
 MAX_SESSION_POLICY_BYTES = 2048
@@ -261,6 +261,11 @@ LAMBDA_MANAGED_KEY_ALIAS = "alias/aws/lambda"
 # CloudFront has ACM check a viewer certificate as the caller: ACM reads the AWS
 # managed key protecting the certificate's private key and grants CloudFront its use.
 ACM_MANAGED_KEY_ALIAS = "alias/aws/acm"
+# EC2 encrypts a virtual machine's root volume with the AWS managed EBS key, as the
+# caller: without these the instance terminates at launch (InvalidKMSKey.InvalidState).
+EBS_KEY_ACTIONS = frozenset({"kms:CreateGrant", "kms:Decrypt", "kms:DescribeKey",
+                             "kms:GenerateDataKeyWithoutPlaintext", "kms:ReEncryptFrom", "kms:ReEncryptTo"})
+EBS_MANAGED_KEY_ALIAS = "alias/aws/ebs"
 ACM_VIA_SERVICE = "acm.*.amazonaws.com"
 # Gate 5 signs health probes to the applied API, with a separate broker session
 # bound to that one API; gate 6 empties the versioned uploads bucket before
@@ -526,9 +531,11 @@ def build_nova_apply_role_policy(role_arn: str) -> dict[str, Any]:
                 # CloudFront and the publish step's object write are the managed
                 # policy's too; the bucket-setting reads share one pattern here.
                 "NotAction": sorted(
+                    # The EBS key's use is the VM managed policy's, bound to EC2 and its alias.
                     {action for action in _ROLE_ALLOWED_ACTIONS
-                     if action.split(":", 1)[0] not in {"ec2", "rds"} and not action.startswith("s3:GetBucket")}
-                    | {"acm:*", "cloudfront:*", "ec2:*", "ecr:*", "ecs:*", "elasticache:*", "iam:GetPolicy*", "rds:*",
+                     if action.split(":", 1)[0] not in {"ec2", "rds"} and not action.startswith("s3:GetBucket")
+                     and action != "kms:GenerateDataKey"}
+                    | {"kms:GenerateDataKey*", "kms:ReEncrypt*", "acm:*", "cloudfront:*", "ec2:*", "ecr:*", "ecs:*", "elasticache:*", "iam:GetPolicy*", "rds:*",
                        "s3:GetBucket*", "ssm:*", STATIC_SITE_OBJECT_WRITE}
                 ),
                 "Resource": "*",
@@ -694,6 +701,9 @@ def build_nova_apply_vm_policy(role_arn: str) -> dict[str, Any]:
     return {
         "Version": "2012-10-17",
         "Statement": [
+            {"Effect": "Allow", "Action": sorted(EBS_KEY_ACTIONS), "Resource": "*",
+             "Condition": {"StringLike": {"kms:ViaService": "ec2.*.amazonaws.com"},
+                           "ForAnyValue:StringEquals": {"kms:ResourceAliases": EBS_MANAGED_KEY_ALIAS}}},
             {"Effect": "Allow", "Action": sorted(VM_EC2_READ_ACTIONS), "Resource": "*"},
             {"Effect": "Allow", "Action": sorted(VM_EC2_CREATE_ACTIONS | VM_EC2_OWNED_ACTIONS), "Resource": "*"},
             {"Effect": "Allow", "Action": sorted(VM_IMAGE_PARAMETER_ACTIONS), "Resource": VM_IMAGE_PARAMETERS},
@@ -1458,6 +1468,8 @@ def _vm_scope_policy(*, account_id: str, region: str, scope: BlueprintApplyScope
     instance_roles = f"arn:{partition}:iam::{account_id}:role/{EC2_INSTANCE_ROLE_PREFIX}*"
     cloudfront = f"arn:{partition}:cloudfront::{account_id}:*"
     star = ["ec2:Describe*", "logs:DescribeLogGroups", "sts:GetCallerIdentity"]
+    # The root volume's key, in this account and region; the ceiling binds it to EC2 and aws/ebs.
+    keys = ["kms:CreateGrant", "kms:Decrypt", "kms:DescribeKey", "kms:GenerateDataKey*", "kms:ReEncrypt*"]
     return {
         "Version": "2012-10-17",
         "Statement": [
@@ -1475,7 +1487,7 @@ def _vm_scope_policy(*, account_id: str, region: str, scope: BlueprintApplyScope
             # only the stack's instance role, only to EC2.
             {"Effect": "Allow", "Action": ["ec2:RunInstances", "ssm:GetParameter*", "iam:PassRole"],
              "Resource": [images, parameters, instance_roles]},
-            {"Effect": "Allow", "Action": star, "Resource": "*"},
+            {"Effect": "Allow", "Action": [*star, *keys], "Resource": "*"},
             # A distribution is created (against "*") only with the tenant tag.
             {"Effect": "Allow", "Action": "cloudfront:CreateDistribution", "Resource": "*",
              "Condition": {"StringEquals": {"aws:RequestTag/DavDeployProject": scope.project_tag}}},
@@ -2151,6 +2163,9 @@ def vm_simulation_targets(
     ec2_arn = f"arn:aws:ec2:{region}:{account}"
     profile = vm_instance_profile_arn(account, connection)
     targets: list[tuple[str, frozenset[str], dict[str, Any]]] = [
+        # EC2 encrypting the root volume with the managed EBS key, as the caller.
+        (f"arn:aws:kms:{region}:{account}:key/{_PROBE_KEY}", EBS_KEY_ACTIONS,
+         {"kms:ViaService": f"ec2.{region}.amazonaws.com", "kms:ResourceAliases": [EBS_MANAGED_KEY_ALIAS]}),
         (f"arn:aws:ecr:{region}:{account}:repository/{prefix}-app", ECR_ACTIONS, {}),
         (f"arn:aws:logs:{region}:{account}:log-group:/davdeploy/vm/{prefix}",
          _LOGS_ACTIONS - {"logs:DescribeLogGroups"}, {}),

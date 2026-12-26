@@ -314,6 +314,20 @@ Resources:
         Statement:
         - Effect: Allow
           Action:
+          - kms:CreateGrant
+          - kms:Decrypt
+          - kms:DescribeKey
+          - kms:GenerateDataKeyWithoutPlaintext
+          - kms:ReEncryptFrom
+          - kms:ReEncryptTo
+          Resource: '*'
+          Condition:
+            StringLike:
+              kms:ViaService: ec2.*.amazonaws.com
+            ForAnyValue:StringEquals:
+              kms:ResourceAliases: alias/aws/ebs
+        - Effect: Allow
+          Action:
           - ec2:DescribeImages
           - ec2:DescribeInstanceAttribute
           - ec2:DescribeInstanceCreditSpecifications
@@ -888,7 +902,8 @@ Resources:
             - kms:Decrypt
             - kms:DescribeKey
             - kms:Encrypt
-            - kms:GenerateDataKey
+            - kms:GenerateDataKey*
+            - kms:ReEncrypt*
             - lambda:AddPermission
             - lambda:CreateEventSourceMapping
             - lambda:CreateFunction
