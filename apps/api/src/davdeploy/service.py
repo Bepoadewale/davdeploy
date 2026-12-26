@@ -3032,8 +3032,14 @@ class ProductService:
         self, principal: Principal, run: GeneratedPlanRun, idempotency_key: str,
         idempotency_sha256: str, request_sha256: str,
     ) -> dict[str, Any]:
-        """The run for a request already made; after a failed plan, that run planned again (it only reads)."""
-        if run.state == "FAILED":
+        """The run for a request already made; planned again (it only reads) if it failed or no longer applies.
+
+        A ready plan the control plane would itself plan again (its deployment was
+        torn down, it expired, its apply failed, or it was granted no apply scope)
+        must not be handed back for approval: asking to deploy is asking for a plan
+        of the account as it is now.
+        """
+        if run.state == "FAILED" or (run.state == "PLAN_READY_REVIEW_ONLY" and self._replan_reason(run)):
             return self.replan_generated_plan_run(principal, run.id, idempotency_key)
         run = self._bind_generated_plan_run_idempotency_key(
             run, principal.organization_id, idempotency_sha256, request_sha256)
