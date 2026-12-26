@@ -3108,6 +3108,14 @@ class ProductService:
             expires_at = expires_at.replace(tzinfo=UTC)
         if applied is None and expires_at <= datetime.now(UTC):
             return "PLAN_EXPIRED"
+        boundary = (artifact.manifest or {}).get("planning_boundary") if isinstance(artifact.manifest, dict) else None
+        if applied is None and isinstance(boundary, dict) and boundary.get("mode") == "TENANT_ISOLATED_HTTP_STATE" \
+                and boundary.get("approval_allowed") is not True:
+            # The runner could grant this plan no apply scope (for instance, a
+            # resource changed outside DavDeploy no longer matches the tenant's
+            # scope). It can never be approved; once that is put right, only a
+            # fresh plan can apply.
+            return "APPLY_SCOPE_UNAVAILABLE"
         if applied is not None and applied.state in _FAILED_APPLY_STATES and applied.error_code in (
             _REPLANNABLE_APPLY_ERRORS
         ) and self._newest_apply_for_revision(run.organization_id, revision.id) is applied:
