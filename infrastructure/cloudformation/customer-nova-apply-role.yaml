@@ -57,6 +57,13 @@ Resources:
         - Effect: Allow
           Action: secretsmanager:GetSecretValue
           Resource: !Sub "arn:${AWS::Partition}:secretsmanager:*:${AWS::AccountId}:secret:rds!cluster-*"
+        - Effect: Allow
+          Action:
+          - bedrock:InvokeModel
+          - bedrock:InvokeModelWithResponseStream
+          Resource:
+          - !Sub "arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:inference-profile/us.amazon.nova-*"
+          - arn:aws:bedrock:*::foundation-model/amazon.nova-*
   NovaApplyContainerPolicy:
     Type: AWS::IAM::ManagedPolicy
     Properties:

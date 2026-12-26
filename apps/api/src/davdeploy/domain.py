@@ -1057,6 +1057,8 @@ class InfrastructurePlanConstraintUpdateRequest(BaseModel):
     ecs_express_pricing_usage_assumptions: EcsExpressPricingUsageAssumptions | None = None
     # A static website's own hostname, such as www.example.com; "" removes it.
     custom_domain: str | None = Field(default=None, max_length=253)
+    # A serverless API's Amazon Bedrock model (inference profile id); "" removes it.
+    model_access: str | None = Field(default=None, max_length=100)
 
 
 class LocalLoginRequest(BaseModel):
