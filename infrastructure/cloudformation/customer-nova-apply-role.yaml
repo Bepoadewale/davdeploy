@@ -698,6 +698,7 @@ Resources:
             - ec2:*
             - ecr:*
             - ecs:*
+            - elasticache:*
             - execute-api:Invoke
             - iam:CreateRole
             - iam:CreateServiceLinkedRole
@@ -785,6 +786,7 @@ Resources:
             - sqs:SetQueueAttributes
             - sqs:TagQueue
             - sqs:UntagQueue
+            - ssm:*
             - sts:GetCallerIdentity
             Resource: '*'
 Outputs:

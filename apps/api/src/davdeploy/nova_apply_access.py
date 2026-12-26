@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import Any
 
 NOVA_APPLY_ACCESS_POLICY_VERSION = "nova-apply-plan-scope.v15"
-NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v18"
+NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v19"
 APPLY_ROLE_POLICY_NAME = "davdeployNovaApplyBoundedExecution"
 APPLY_ROLE_ACCESS_TAG = "nova-apply-bounded-v1"
 MAX_SESSION_POLICY_BYTES = 2048
@@ -505,7 +505,7 @@ def build_nova_apply_role_policy(role_arn: str) -> dict[str, Any]:
                 # here cannot widen access past the explicit allows above (and
                 # keeps the ceiling inside IAM's inline policy size limit).
                 "Effect": "Deny",
-                # The container blueprint's ECS and ECR ceiling is the attached
+                # The container blueprint's ECS, ECR, cache and parameter ceiling is the attached
                 # managed policy (CONTAINER_POLICY_PREFIX), as are its own two
                 # reads; the inline policy is at IAM's size limit. (IAM refuses a
                 # wildcard in the service prefix, so the three are listed.)
@@ -514,8 +514,8 @@ def build_nova_apply_role_policy(role_arn: str) -> dict[str, Any]:
                 "NotAction": sorted(
                     {action for action in _ROLE_ALLOWED_ACTIONS
                      if action.split(":", 1)[0] not in {"ec2", "rds"} and not action.startswith("s3:GetBucket")}
-                    | {"cloudfront:*", "ec2:*", "ecr:*", "ecs:*", "iam:GetPolicy*", "rds:*", "s3:GetBucket*",
-                       STATIC_SITE_OBJECT_WRITE}
+                    | {"cloudfront:*", "ec2:*", "ecr:*", "ecs:*", "elasticache:*", "iam:GetPolicy*", "rds:*",
+                       "s3:GetBucket*", "ssm:*", STATIC_SITE_OBJECT_WRITE}
                 ),
                 "Resource": "*",
             },
