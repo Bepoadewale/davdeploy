@@ -184,6 +184,14 @@ from davdeploy.nova_apply_role_profile import (
     NovaApplyRoleOutdatedError,
     NovaApplyRoleProfileError,
 )
+from davdeploy.nova_blueprint_selection import (
+    NOVA_BLUEPRINT_SELECTION_PROMPT_VERSION,
+    select_blueprint,
+)
+from davdeploy.nova_blueprints import BlueprintContext, blueprint_name_suffix
+from davdeploy.nova_container_blueprint import is_container_revision
+from davdeploy.nova_container_image_build import ARTIFACT_KIND as CONTAINER_IMAGE_ARTIFACT_KIND
+from davdeploy.nova_container_image_build import IMAGE_ARCHIVE_NAME, verify_built_image
 from davdeploy.nova_custom_domain import (
     CustomDomainBinding,
     CustomDomainState,
@@ -193,14 +201,6 @@ from davdeploy.nova_custom_domain import (
     normalize_custom_domain,
     record_published,
 )
-from davdeploy.nova_blueprint_selection import (
-    NOVA_BLUEPRINT_SELECTION_PROMPT_VERSION,
-    select_blueprint,
-)
-from davdeploy.nova_blueprints import BlueprintContext, blueprint_name_suffix
-from davdeploy.nova_container_blueprint import is_container_revision
-from davdeploy.nova_container_image_build import ARTIFACT_KIND as CONTAINER_IMAGE_ARTIFACT_KIND
-from davdeploy.nova_container_image_build import IMAGE_ARCHIVE_NAME, verify_built_image
 from davdeploy.nova_health_probes import is_public_endpoint
 from davdeploy.nova_plan_access import (
     PLAN_ACCESS_ARGUMENT_FIELDS,
@@ -735,6 +735,7 @@ def _trusted_apply_access_fields(
     container_database: bool = False,
     container_worker: bool = False,
     container_cache: bool = False,
+    static_site_domain: bool = False,
 ) -> dict[str, Any]:
     """Apply access for the rebuilt manifest, recomputed from trusted inputs only.
 
@@ -760,6 +761,7 @@ def _trusted_apply_access_fields(
                 container_database=container_database,
                 container_worker=container_worker,
                 container_cache=container_cache,
+                static_site_domain=static_site_domain and static_site,
             ),
         )
     except NovaApplyAccessPolicyError:

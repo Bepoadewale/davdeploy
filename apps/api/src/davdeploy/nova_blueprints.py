@@ -471,10 +471,10 @@ def _custom_domain_limitations(domain: CustomDomainBinding | None) -> list[str]:
     if domain is None:
         return []
     if domain.attach:
-        return [f"The site is also served at https://{domain.hostname} once AWS issues its certificate; point "
-                f"{domain.hostname} at the distribution with a CNAME (or your DNS provider's ALIAS)."]
-    return [f"This deploy requests a certificate for {domain.hostname}. Add the DNS records DavDeploy shows "
-            "after it finishes; the next plan then serves the site at that hostname."]
+        return [(f"The site is also served at https://{domain.hostname} once AWS issues its certificate; point "
+                 f"{domain.hostname} at the distribution with a CNAME (or your DNS provider's ALIAS).")]
+    return [(f"This deploy requests a certificate for {domain.hostname}. Add the DNS records DavDeploy shows "
+             "after it finishes; the next plan then serves the site at that hostname.")]
 
 
 def _compile_static_site(

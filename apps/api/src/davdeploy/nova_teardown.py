@@ -60,6 +60,8 @@ class BlueprintResources:
     # The static website blueprint, recorded by CloudFront ID.
     distributions: tuple[str, ...] = ()
     access_controls: tuple[str, ...] = ()
+    # Its custom domain's certificate, recorded by ARN.
+    certificates: tuple[str, ...] = ()
 
 
 def blueprint_resources(
@@ -102,7 +104,7 @@ def blueprint_resources(
                 raise NovaTeardownError("applied state holds a resource outside the tenant scope")
             found[by_id[resource["type"]]].append(identifier)
             continue
-        site_item = _static_site_item(str(resource.get("type")), values, service_name)
+        site_item = _static_site_item(str(resource.get("type")), values, service_name, account_id)
         if site_item is not None:
             found[site_item[0]].append(site_item[1])
             continue
@@ -129,8 +131,18 @@ def blueprint_resources(
     return BlueprintResources(**{key: tuple(sorted(value)) for key, value in found.items()})
 
 
-def _static_site_item(kind: str, values: dict[str, Any], tenant_name: str) -> tuple[str, str] | None:
-    """The static website's distribution (tagged, naming a DavDeploy site) and its access control."""
+def _static_site_item(
+    kind: str, values: dict[str, Any], tenant_name: str, account_id: str = "",
+) -> tuple[str, str] | None:
+    """The static website's distribution (tagged, naming a DavDeploy site), access control and certificate."""
+    if kind == "aws_acm_certificate":
+        tags = values.get("tags_all") or values.get("tags") or {}
+        arn = values.get("arn")
+        if not isinstance(arn, str) or not re.fullmatch(
+            rf"arn:aws:acm:[a-z0-9-]+:{account_id}:certificate/[a-f0-9-]{{36}}", arn
+        ) or not isinstance(tags, dict) or tags.get("DavDeployManagedBy") != "davdeploy":
+            raise NovaTeardownError("applied state holds a resource outside the tenant scope")
+        return "certificates", arn
     if kind == "aws_cloudfront_distribution":
         tags = values.get("tags_all") or values.get("tags") or {}
         identifier = values.get("id")
@@ -303,6 +315,7 @@ def verify_blueprint_teardown(
     cloudfront: Any = None,
     elasticache: Any = None,
     ssm: Any = None,
+    acm: Any = None,
 ) -> dict[str, Any]:
     """Confirm every recorded resource is absent; report the survivors, never raise for them."""
     checks: list[tuple[str, str, Callable[[], Any], tuple[str, ...]]] = [
@@ -345,6 +358,8 @@ def verify_blueprint_teardown(
           for name in resources.distributions],
         *[("origin_access_control", name, lambda n=name: cloudfront.get_origin_access_control(Id=n),
            ("NoSuchOriginAccessControl",)) for name in resources.access_controls],
+        *[("certificate", name, lambda n=name: acm.describe_certificate(CertificateArn=n),
+           ("ResourceNotFoundException",)) for name in resources.certificates],
     ]
     survivors: list[dict[str, str]] = []
     for kind, name, probe, absent_codes in checks:

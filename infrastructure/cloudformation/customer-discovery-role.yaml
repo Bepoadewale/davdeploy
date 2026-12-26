@@ -112,6 +112,8 @@ Resources:
             Statement:
               - Effect: Allow
                 Action:
+                  - acm:DescribeCertificate
+                  - acm:ListTagsForCertificate
                   - apigateway:GET
                   - cloudfront:GetDistribution
                   - cloudfront:GetOriginAccessControl
@@ -182,6 +184,8 @@ Resources:
                     aws:ResourceAccount: !Ref AWS::AccountId
               - Effect: Deny
                 NotAction:
+                  - acm:DescribeCertificate
+                  - acm:ListTagsForCertificate
                   - apigateway:GET
                   - cloudfront:GetDistribution
                   - cloudfront:GetOriginAccessControl

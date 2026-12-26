@@ -159,6 +159,18 @@ def test_the_session_reaches_only_the_tenants_tagged_certificates(phase):
     assert targets is not None and any(resource.startswith("arn:aws:acm:") for resource, *_ in targets)
 
 
+@pytest.mark.parametrize("phase", ["request", "attach"])
+def test_the_runners_proposal_scope_gets_the_same_session(phase):
+    """The runner passes only the proposal's flags; static_site comes from the plan's changes."""
+    document, scope = plan(phase), _scope(plan(phase))
+    flags = proposal_blueprint_flags({item.resource_type for item in proposal(phase).resources})
+    runner = BlueprintApplyScope(name_suffix=scope.name_suffix, project_tag=scope.project_tag, **flags)
+
+    assert build_nova_apply_access_policy(document, account_id=ACCOUNT, region="us-east-1",
+                                          blueprint_scope=runner).document == build_nova_apply_access_policy(
+        document, account_id=ACCOUNT, region="us-east-1", blueprint_scope=scope).document
+
+
 def test_the_session_refuses_an_alias_its_certificate_does_not_cover():
     document = plan("attach")
     change(document, "aws_cloudfront_distribution.site")["change"]["after"]["aliases"] = ["shop.example.com"]
@@ -215,3 +227,116 @@ def test_a_teardown_without_the_certificate_keeps_the_domain_scope():
     assert not proposal_blueprint_flags({item["type"] for item in document["resource_changes"]})["static_site_domain"]
     assert proposal_blueprint_flags({item.resource_type for item in proposal("attach").resources})[
         "static_site_domain"]
+
+
+CERTIFICATE = f"arn:aws:acm:us-east-1:{ACCOUNT}:certificate/0f6e1f6e-1111-4222-8333-944455556666"
+
+
+def _teardown_state(**certificate) -> dict:
+    values = {"arn": CERTIFICATE, "domain_name": HOST, "tags_all": {"DavDeployManagedBy": "davdeploy"}}
+    values.update(certificate)
+    return {"values": {"root_module": {"resources": [
+        {"mode": "managed", "type": "aws_acm_certificate", "values": values},
+        {"mode": "managed", "type": "aws_acm_certificate_validation", "values": {"certificate_arn": CERTIFICATE}},
+    ]}}}
+
+
+def test_teardown_records_the_certificate_and_confirms_it_is_gone():
+    from botocore.exceptions import ClientError
+    from davdeploy.nova_teardown import blueprint_resources, verify_blueprint_teardown
+
+    resources = blueprint_resources(_teardown_state(), account_id=ACCOUNT, name_suffix="a" * 20)
+    assert resources.certificates == (CERTIFICATE,)
+
+    class Acm:
+        def __init__(self, code):
+            self.code = code
+
+        def describe_certificate(self, CertificateArn):
+            if self.code:
+                raise ClientError({"Error": {"Code": self.code}}, "DescribeCertificate")
+            return {"Certificate": {"CertificateArn": CertificateArn}}
+
+    common = {"dynamodb": None, "s3": None, "sqs": None, "lambda_client": None, "iam": None,
+              "expected_bucket_owner": ACCOUNT}
+    gone = verify_blueprint_teardown(resources, acm=Acm("ResourceNotFoundException"), **common)
+    left = verify_blueprint_teardown(resources, acm=Acm(None), **common)
+    assert not gone.get("survivors") and [item["kind"] for item in left["survivors"]] == ["certificate"]
+
+
+@pytest.mark.parametrize("change", [{"arn": "arn:aws:acm:us-east-1:111122223333:certificate/" + "0" * 36},
+                                    {"tags_all": {}}])
+def test_teardown_refuses_a_foreign_certificate(change):
+    from davdeploy.nova_teardown import NovaTeardownError, blueprint_resources
+
+    with pytest.raises(NovaTeardownError):
+        blueprint_resources(_teardown_state(**change), account_id=ACCOUNT, name_suffix="a" * 20)
+
+
+def test_the_plan_session_reads_only_this_accounts_certificates():
+    from davdeploy.nova_plan_access import build_nova_plan_access_policy
+
+    policy = build_nova_plan_access_policy(proposal("attach"), account_id=ACCOUNT, region="us-east-1")
+    text = json.dumps(policy.document)
+    deny = next(item for item in policy.document["Statement"] if "NotResource" in item)
+
+    assert f"arn:aws:acm:us-east-1:{ACCOUNT}:certificate/*" in deny["NotResource"]
+    assert "acm:DescribeCertificate" in text and "acm:RequestCertificate" not in text
+
+
+class _Revision:
+    def __init__(self, hostname):
+        self.content = {"target": {"custom_domain": hostname, "environment_id": "env", "account_id": ACCOUNT,
+                                   "region": "us-east-1"}}
+
+
+def _service(state, published):
+    from davdeploy.service import ProductService
+
+    service = ProductService.__new__(ProductService)
+    service._environment_state = lambda organization_id, project_id, target: state
+    service.dns_record_published = lambda record: published(record)
+    return service
+
+
+class _Principal:
+    organization_id = "org"
+
+
+class _Plan:
+    project_id = "project"
+
+
+@pytest.mark.parametrize("published,state,attach", [
+    (lambda record: False, STATE, False),
+    (lambda record: record.name.startswith("_abc"), STATE, True),
+    (lambda record: True, None, False),
+])
+def test_the_hostname_attaches_once_its_validation_record_resolves(published, state, attach):
+    service = _service(state, published)
+    binding = service._custom_domain_binding(_Principal(), _Revision(HOST), _Plan(), {})
+
+    assert binding == CustomDomainBinding(HOST, attach=attach)
+
+
+def test_an_attached_hostname_stays_attached_without_a_dns_check():
+    attached = json.loads(STATE)
+    attached["resources"][1]["instances"][0]["attributes"]["aliases"] = [HOST]
+
+    def unreachable(record):
+        raise AssertionError("no DNS check once attached")
+
+    service = _service(json.dumps(attached), unreachable)
+    assert service._custom_domain_binding(_Principal(), _Revision(HOST), _Plan(), {}).attach
+
+
+def test_the_constraint_sets_and_removes_the_hostname():
+    from davdeploy.service import ProductService
+
+    target, constraints = {}, {}
+    ProductService._apply_custom_domain_constraint({"custom_domain": "Calc.DavDeploy.Tech"}, target, constraints)
+    assert target["custom_domain"] == constraints["custom_domain"] == HOST
+    ProductService._apply_custom_domain_constraint({"custom_domain": ""}, target, constraints)
+    assert "custom_domain" not in target and "custom_domain" not in constraints
+    with pytest.raises(CustomDomainError):
+        ProductService._apply_custom_domain_constraint({"custom_domain": "*.example.com"}, target, constraints)

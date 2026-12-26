@@ -952,7 +952,7 @@ class BlueprintApplyScope:
             self.static_site_domain)) or (
             sum(flags) > 1
         ) or ((self.container_database or self.container_worker or self.container_cache) and not self.container) or (
-            self.static_site_domain and not self.static_site
+            self.static_site_domain and (self.relational or self.container)  # static_site may come later, from the plan
         ) or (
             self.container_database and self.container_worker
         ):
@@ -1009,6 +1009,7 @@ ACM_CERTIFICATE_ACTIONS = frozenset({
     "acm:RemoveTagsFromCertificate", "acm:UpdateCertificateOptions",
 })
 ACM_CEILING_PATTERNS = ("acm:*Tags*", "acm:De*", "acm:List*", "acm:Request*", "acm:Update*")
+ACM_CERTIFICATE_READ_ACTIONS = frozenset({"acm:DescribeCertificate", "acm:ListTagsForCertificate"})
 # The static website's custom domain: its certificate and Terraform's wait for it.
 STATIC_SITE_DOMAIN_TYPES = frozenset({"aws_acm_certificate", "aws_acm_certificate_validation"})
 STATIC_SITE_BLUEPRINT_TYPES = frozenset(
@@ -1045,14 +1046,19 @@ _BLUEPRINT_NAME_FIELDS: dict[str, tuple[str, str | None]] = {
 }
 
 
+def _internal_or_certificate_in_scope(resource_type: str, values: dict[str, Any], project_tag: str) -> bool:
+    """Terraform-internal changes (the validation only reads its certificate), or the tenant's certificate."""
+    if resource_type != "aws_acm_certificate":
+        return True
+    tags = values.get("tags")
+    return isinstance(tags, dict) and tags.get("DavDeployProject") == project_tag
+
+
 def _blueprint_change_in_scope(
     resource_type: str, values: dict[str, Any], *, prefix: str, bucket: str, project_tag: str = ""
 ) -> bool:
-    if resource_type in {"terraform_data", "aws_acm_certificate_validation"}:
-        return True  # Terraform-internal (the validation only reads its certificate).
-    if resource_type == "aws_acm_certificate":
-        tags = values.get("tags")
-        return isinstance(tags, dict) and tags.get("DavDeployProject") == project_tag
+    if resource_type in STATIC_SITE_DOMAIN_TYPES | {"terraform_data"}:
+        return _internal_or_certificate_in_scope(resource_type, values, project_tag)
     if resource_type.startswith("aws_cloudfront_"):
         return _cloudfront_change_in_scope(resource_type, values, prefix=prefix, project_tag=project_tag)
     if resource_type in _TAG_BOUND_TYPES:
@@ -1140,8 +1146,10 @@ def _static_site_domain_statements(scope: BlueprintApplyScope, certificates: str
             "Resource": "*",
             "Condition": {"StringEquals": {"aws:RequestTag/DavDeployProject": scope.project_tag}},
         },
-        # Listing only; ACM authorizes it against "*".
-        {"Effect": "Allow", "Action": "acm:ListCertificates", "Resource": "*"},
+        # Reads only (listing authorizes against "*"), also of a deleted certificate,
+        # which has no tags, so teardown can confirm it is gone.
+        {"Effect": "Allow", "Action": sorted(ACM_CERTIFICATE_READ_ACTIONS | {"acm:ListCertificates"}),
+         "Resource": "*"},
     ]
 
 
@@ -1931,8 +1939,9 @@ def static_site_simulation_targets(
         ("*", frozenset({"cloudfront:CreateDistribution"}), {"aws:RequestTag/DavDeployProject": tag}),
         ("*", frozenset({"cloudfront:CreateOriginAccessControl", "sts:GetCallerIdentity"}), {}),
         *([(f"arn:aws:acm:us-east-1:{account}:certificate/{_PROBE}", ACM_CERTIFICATE_ACTIONS, dict(tags)),
+
            ("*", frozenset({"acm:RequestCertificate"}), {"aws:RequestTag/DavDeployProject": tag}),
-           ("*", frozenset({"acm:ListCertificates"}), {})] if domain else []),
+           ("*", ACM_CERTIFICATE_READ_ACTIONS | {"acm:ListCertificates"}, {})] if domain else []),
     ]
 
 

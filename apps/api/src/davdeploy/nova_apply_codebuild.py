@@ -660,6 +660,7 @@ def _verify_blueprint_teardown(
         cloudfront=session.client("cloudfront"),
         elasticache=session.client("elasticache"),
         ssm=session.client("ssm"),
+        acm=session.client("acm"),
     )
 
 
