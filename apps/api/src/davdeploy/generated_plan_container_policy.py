@@ -205,6 +205,18 @@ def _one(values: Any) -> dict[str, Any]:
     return values[0] if isinstance(values, list) and len(values) == 1 and isinstance(values[0], dict) else {}
 
 
+
+# Container definition fields ECS fills in as empty lists after registration.
+_ECS_EMPTY_DEFAULT_FIELDS = frozenset({"mountPoints", "portMappings", "systemControls", "volumesFrom"})
+
+
+def _only_queue_grant(inline_policy: object, name: str, grant: dict[str, Any]) -> bool:
+    """No inline policy but the plan's own queue grant, which a refreshed role reports back."""
+    if inline_policy in (None, []):
+        return True
+    return (isinstance(inline_policy, list) and len(inline_policy) == 1 and isinstance(inline_policy[0], dict)
+            and inline_policy[0].get("name") == name and _json_value(inline_policy[0].get("policy")) == grant)
+
 class _Checker:
     def __init__(self, document: dict[str, Any], resources: tuple[dict[str, Any], ...],
                  account_id: str, region: str) -> None:
@@ -397,7 +409,8 @@ class _Checker:
                 or role.get("permissions_boundary")
                 != f"arn:aws:iam::{self.account_id}:policy/davdeployNovaWorkloadBoundary-{connection}"
                 or connection == execution or _json_value(role.get("assume_role_policy")) != trust
-                or role.get("managed_policy_arns") not in (None, []) or role.get("inline_policy") not in (None, [])
+                or role.get("managed_policy_arns") not in (None, [])
+                or not _only_queue_grant(role.get("inline_policy"), f"{name}-tasks-queue", grant)
                 or access.get("name") != f"{name}-tasks-queue" or access.get("role") != f"{name}-tasks"
                 or _json_value(access.get("policy")) != grant):
             self.deny("container_worker_role_invalid", "aws_iam_role.task_role",
@@ -408,6 +421,10 @@ class _Checker:
         task, service = self.values("aws_ecs_task_definition.worker_task"), self.values(SERVICE_ADDRESS)
         definitions = _json_value(task.get("container_definitions"))
         definition = definitions[0] if isinstance(definitions, list) and len(definitions) == 1 else {}
+        if isinstance(definition, dict):
+            # Once registered, ECS reports these as empty lists.
+            definition = {key: value for key, value in definition.items()
+                          if not (key in _ECS_EMPTY_DEFAULT_FIELDS and value == [])}
         image = _one(service.get("primary_container")).get("image")
         command = definition.get("command") if isinstance(definition, dict) else None
         from davdeploy.container_image_archive import valid_worker_command

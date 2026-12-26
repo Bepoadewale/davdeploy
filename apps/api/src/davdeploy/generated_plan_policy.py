@@ -7386,6 +7386,9 @@ def _check_ssm_parameters(
             )
 
         key_id = values.get("key_id")
+        # AWS reports no key as "" for a plain String parameter.
+        if key_id == "" and values.get("type") == "String":
+            key_id = None
         if key_id is not None and (not isinstance(key_id, str) or not key_id.strip()):
             _deny(
                 findings,
