@@ -1361,6 +1361,8 @@ ZERO_DIRECT_CHARGE_RESOURCE_TYPES = frozenset(
     {
         "terraform_data",
         "aws_cloudfront_origin_access_control",
+        # Terraform waiting for ACM to issue a certificate; no AWS resource.
+        "aws_acm_certificate_validation",
         "aws_vpc",
         "aws_internet_gateway",
         "aws_subnet",
@@ -1408,6 +1410,12 @@ def _conditional_zero_charge_error(
     """
     if not isinstance(values, dict):
         return "resource_pricing_unavailable", "This resource has no verified price and usage calculation yet."
+    if resource_type == "aws_acm_certificate":
+        # Public ACM certificates are free; exportable and private-CA ones are not.
+        options = values.get("options") or []
+        exportable = any(isinstance(item, dict) and item.get("export") == "ENABLED" for item in options)
+        return None if not values.get("certificate_authority_arn") and not exportable else (
+            "certificate_pricing_unavailable", "Only public, non-exportable ACM certificates have a verified price.")
     if resource_type == "aws_ssm_parameter":
         # Standard parameters, read at standard throughput, have no charge.
         return None if values.get("tier") == "Standard" else (
@@ -1450,7 +1458,8 @@ def _references_one_planned_sqs_queue_arn(document: dict[str, Any] | None, addre
 
 
 _CONDITIONAL_ZERO_CHARGE_RESOURCE_TYPES = frozenset(
-    {"aws_s3_bucket_server_side_encryption_configuration", "aws_lambda_event_source_mapping", "aws_ssm_parameter"}
+    {"aws_s3_bucket_server_side_encryption_configuration", "aws_lambda_event_source_mapping", "aws_ssm_parameter",
+     "aws_acm_certificate"}
 )
 
 

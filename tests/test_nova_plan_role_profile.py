@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 from davdeploy.nova_plan_access import PLAN_ROLE_READ_ACTIONS, plan_role_decrypt_statements
 from davdeploy.nova_plan_role_profile import (
+    DOMAIN_PLAN_READ_ACTIONS,
     NovaPlanRoleProfileError,
     build_nova_plan_role_inspection_policy,
     verify_nova_plan_role_profile,
@@ -107,7 +108,7 @@ def test_exact_plan_role_profile_verifies_and_returns_only_a_digest():
 
     assert result.account_id == ACCOUNT
     assert result.role_arn == ROLE_ARN
-    assert result.version == "nova-plan-role-profile.v7"
+    assert result.version == "nova-plan-role-profile.v8"
     assert len(result.sha256) == 64
     assert EXTERNAL_ID not in result.sha256
 
@@ -229,7 +230,7 @@ def test_a_connection_still_on_the_v3_role_keeps_its_verified_profile():
     )
 
     previous = [action for action in PLAN_ROLE_READ_ACTIONS
-                if action not in CONTAINER_PLAN_READ_ACTIONS | STATIC_SITE_PLAN_READ_ACTIONS
+                if action not in DOMAIN_PLAN_READ_ACTIONS | CONTAINER_PLAN_READ_ACTIONS | STATIC_SITE_PLAN_READ_ACTIONS
                 | WORKER_PLAN_READ_ACTIONS | CACHE_PLAN_READ_ACTIONS]
     result = verify(_with_actions(previous))
     assert result.version == "nova-plan-role-profile.v3"
@@ -258,7 +259,7 @@ def test_a_connection_still_on_the_v4_role_keeps_its_container_profile():
         WORKER_PLAN_READ_ACTIONS,
     )
 
-    result = verify(_with_actions([a for a in PLAN_ROLE_READ_ACTIONS if a not in STATIC_SITE_PLAN_READ_ACTIONS
+    result = verify(_with_actions([a for a in PLAN_ROLE_READ_ACTIONS if a not in DOMAIN_PLAN_READ_ACTIONS | STATIC_SITE_PLAN_READ_ACTIONS
                                    | WORKER_PLAN_READ_ACTIONS | CACHE_PLAN_READ_ACTIONS]))
     assert result.version == "nova-plan-role-profile.v4"
 
@@ -266,15 +267,20 @@ def test_a_connection_still_on_the_v4_role_keeps_its_container_profile():
 def test_a_connection_still_on_the_v5_role_keeps_its_static_site_profile():
     from davdeploy.nova_plan_role_profile import CACHE_PLAN_READ_ACTIONS, WORKER_PLAN_READ_ACTIONS
 
-    result = verify(_with_actions([a for a in PLAN_ROLE_READ_ACTIONS if a not in WORKER_PLAN_READ_ACTIONS | CACHE_PLAN_READ_ACTIONS]))
+    result = verify(_with_actions([a for a in PLAN_ROLE_READ_ACTIONS if a not in DOMAIN_PLAN_READ_ACTIONS | WORKER_PLAN_READ_ACTIONS | CACHE_PLAN_READ_ACTIONS]))
     assert result.version == "nova-plan-role-profile.v5"
 
 
 def test_a_connection_still_on_the_v6_role_keeps_its_worker_profile():
     from davdeploy.nova_plan_role_profile import CACHE_PLAN_READ_ACTIONS
 
-    result = verify(_with_actions([a for a in PLAN_ROLE_READ_ACTIONS if a not in CACHE_PLAN_READ_ACTIONS]))
+    result = verify(_with_actions([a for a in PLAN_ROLE_READ_ACTIONS if a not in DOMAIN_PLAN_READ_ACTIONS | CACHE_PLAN_READ_ACTIONS]))
     assert result.version == "nova-plan-role-profile.v6"
+
+
+def test_a_connection_still_on_the_v7_role_keeps_its_cache_profile():
+    result = verify(_with_actions([a for a in PLAN_ROLE_READ_ACTIONS if a not in DOMAIN_PLAN_READ_ACTIONS]))
+    assert result.version == "nova-plan-role-profile.v7"
 
 
 def test_the_worker_plan_session_reads_its_service_and_any_task_definition_only():

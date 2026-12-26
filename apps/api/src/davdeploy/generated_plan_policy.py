@@ -7585,7 +7585,9 @@ def _check_acm_certificates(
             )
 
         options = _single_plan_block(values, "options")
-        if options is None or options.get("export") != "DISABLED":
+        # The pinned 5.x provider has no export argument and requests only
+        # non-exportable certificates; a provider that has it must disable it.
+        if options is None or options.get("export") not in (None, "DISABLED"):
             _deny(
                 findings,
                 "acm_certificate_export_denied",

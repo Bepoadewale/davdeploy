@@ -1829,6 +1829,20 @@ def get_customer_plan_revision(
         translate(error)
 
 
+@app.get("/api/v1/customer-plan-revisions/{revision_id}/custom-domain")
+def get_customer_plan_revision_custom_domain(
+    revision_id: str,
+    principal: Principal = Depends(verify_token),
+    service: ProductService = Depends(product_service),
+):
+    """The static website's own hostname: its stage and the DNS records the customer adds."""
+    REQUESTS.labels("customer_plans.custom_domain_get").inc()
+    try:
+        return service.custom_domain_detail(principal, revision_id)
+    except (PermissionError, ValueError, KeyError) as error:
+        translate(error)
+
+
 @app.post("/api/v1/customer-plan-revisions/{revision_id}/submit")
 def submit_customer_plan_revision(
     revision_id: str,

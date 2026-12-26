@@ -29,6 +29,7 @@ from davdeploy.nova_container_blueprint import (
     ContainerImageBinding,
     container_resources,
 )
+from davdeploy.nova_custom_domain import CustomDomainBinding
 from davdeploy.nova_static_site_blueprint import (
     STATIC_SITE_BLUEPRINT,
     StaticSiteBinding,
@@ -67,6 +68,8 @@ class BlueprintContext:
     container_image: ContainerImageBinding | None = None
     # Set only for a revision packaged as a static website.
     static_site: StaticSiteBinding | None = None
+    # A static website's own hostname, and whether its validation record is published.
+    custom_domain: CustomDomainBinding | None = None
     # The plan run compiling this proposal: names what each deployment keeps
     # after teardown, so a redeploy of one revision never reuses those names.
     plan_run_id: str | None = None
@@ -464,6 +467,16 @@ def _compile_container(
     })
 
 
+def _custom_domain_limitations(domain: CustomDomainBinding | None) -> list[str]:
+    if domain is None:
+        return []
+    if domain.attach:
+        return [(f"The site is also served at https://{domain.hostname} once AWS issues its certificate; point "
+                 f"{domain.hostname} at the distribution with a CNAME (or your DNS provider's ALIAS).")]
+    return [(f"This deploy requests a certificate for {domain.hostname}. Add the DNS records DavDeploy shows "
+             "after it finishes; the next plan then serves the site at that hostname.")]
+
+
 def _compile_static_site(
     selection: BlueprintSelection, context: BlueprintContext, site: StaticSiteBinding,
 ) -> GeneratedDeploymentProposal:
@@ -474,7 +487,8 @@ def _compile_static_site(
     return GeneratedDeploymentProposal.model_validate({
         "contract_version": "1.1", "source_revision": context.revision_id,
         "context_digest": context.context_sha256, "requirements": context.requirements.model_dump(mode="json"),
-        "resources": static_site_resources(account_id=context.account_id, suffix=suffix, site=site),
+        "resources": static_site_resources(account_id=context.account_id, suffix=suffix, site=site,
+                                           custom_domain=context.custom_domain),
         "health_assertions": [
             {"kind": "http_response", "target_resource_id": "site", "path": "/",
              "description": "CloudFront serves the approved index.html over HTTPS."},
@@ -485,5 +499,6 @@ def _compile_static_site(
         "limitations": [
             "This blueprint requires a verified site build and exact-plan review before execution.",
             "The site is public, served from CloudFront's own domain over HTTPS, with no server-side code.",
+            *_custom_domain_limitations(context.custom_domain),
         ],
     })

@@ -19,6 +19,7 @@ from typing import Any
 from davdeploy.generated_deployment_contract import GeneratedDeploymentProposal
 from davdeploy.nova_static_site_blueprint import (
     CACHING_OPTIMIZED_POLICY_ID,
+    CUSTOM_DOMAIN_TLS_POLICY,
     SECURITY_HEADERS_POLICY_ID,
     comment_digest,
     site_bucket_policy,
@@ -30,6 +31,8 @@ DISTRIBUTION_ADDRESS = "aws_cloudfront_distribution.site"
 ACCESS_CONTROL_ADDRESS = "aws_cloudfront_origin_access_control.site_access"
 BUCKET_ADDRESS = "aws_s3_bucket.site_bucket"
 PUBLISH_ADDRESS = "terraform_data.static_site_publish"
+CERTIFICATE_ADDRESS = "aws_acm_certificate.site_certificate"
+VALIDATION_ADDRESS = "aws_acm_certificate_validation.site_certificate_ready"
 Finding = tuple[str, str, str | None, str]
 _GUARD_ADDRESS = "terraform_data.account_guard"
 _EXPECTED_ADDRESSES = {
@@ -110,11 +113,23 @@ def _empty(value: Any) -> bool:
     return value in (None, [], "", {})
 
 
+def proposal_custom_domain(proposal: GeneratedDeploymentProposal) -> tuple[str | None, bool]:
+    """The hostname the trusted proposal certifies, and whether it attaches it."""
+    hostname = next((item.arguments.get("domain_name") for item in proposal.resources
+                     if item.resource_type == "aws_acm_certificate"), None)
+    attach = any(item.resource_type == "aws_acm_certificate_validation" for item in proposal.resources)
+    return (hostname if isinstance(hostname, str) else None), attach
+
+
 class _Checker:
     def __init__(self, document: dict[str, Any], resources: tuple[dict[str, Any], ...], account_id: str) -> None:
         self.document, self.account_id = document, account_id
         self.by_address = {item.get("address"): item for item in resources}
         self.findings: list[Finding] = []
+        hostname = self.values(CERTIFICATE_ADDRESS).get("domain_name")
+        # The plan's own custom domain; policy compares it with the proposal's.
+        self.hostname = hostname if isinstance(hostname, str) else None
+        self.attach = VALIDATION_ADDRESS in self.by_address
 
     def deny(self, code: str, address: str | None, message: str) -> None:
         self.findings.append(("deny", code, address, message))
@@ -127,7 +142,9 @@ class _Checker:
         addresses = set(self.by_address)
         data = {address for address in addresses if str(address).startswith("terraform_data.")}
         allowed = {_GUARD_ADDRESS, PUBLISH_ADDRESS}
-        if addresses - data != _EXPECTED_ADDRESSES or not (data == allowed if require_publish else data <= allowed):
+        expected = _EXPECTED_ADDRESSES | ({CERTIFICATE_ADDRESS} if CERTIFICATE_ADDRESS in addresses else set()) | (
+            {VALIDATION_ADDRESS} if self.attach and CERTIFICATE_ADDRESS in addresses else set())
+        if addresses - data != expected or not (data == allowed if require_publish else data <= allowed):
             self.deny("static_site_inventory_unsupported", DISTRIBUTION_ADDRESS,
                       "The static website blueprint supports only its exact bucket and distribution inventory.")
             return False
@@ -167,6 +184,47 @@ class _Checker:
             self.deny("static_site_access_control_invalid", ACCESS_CONTROL_ADDRESS,
                       "CloudFront must sign every request to the bucket with SigV4.")
 
+    def certificate(self) -> None:
+        """A public, non-exportable, DNS-validated RSA certificate for exactly the hostname."""
+        if self.hostname is None:
+            return
+        values = self.values(CERTIFICATE_ADDRESS)
+        options = values.get("options")
+        options_ok = isinstance(options, list) and len(options) == 1 and isinstance(options[0], dict) and (
+            options[0].get("certificate_transparency_logging_preference") == "ENABLED"
+            and options[0].get("export") in (None, "DISABLED"))
+        if (values.get("validation_method") != "DNS" or values.get("key_algorithm") != "RSA_2048"
+                or values.get("subject_alternative_names") not in (None, [], [self.hostname])
+                or not all(_empty(values.get(field)) for field in (
+                    "certificate_authority_arn", "private_key", "certificate_body", "certificate_chain",
+                    "early_renewal_duration", "validation_option"))
+                or not options_ok):
+            self.deny("static_site_certificate_invalid", CERTIFICATE_ADDRESS,
+                      "The custom domain's certificate is a public, DNS-validated certificate for exactly "
+                      "that hostname.")
+        if not self.attach:
+            return
+        validation = _configured(self.document).get(VALIDATION_ADDRESS, {}).get("expressions", {})
+        references = set((validation.get("certificate_arn") or {}).get("references") or [])
+        if references != {f"{CERTIFICATE_ADDRESS}.arn", CERTIFICATE_ADDRESS} or not _empty(
+                self.values(VALIDATION_ADDRESS).get("validation_record_fqdns")):
+            self.deny("static_site_certificate_validation_invalid", VALIDATION_ADDRESS,
+                      "The site waits for ACM to issue the plan's own certificate.")
+
+    def _viewer_certificate_ok(self, certificate: dict[str, Any]) -> bool:
+        if not self.attach:
+            return (certificate.get("cloudfront_default_certificate") is True
+                    and _empty(certificate.get("acm_certificate_arn")) and _empty(certificate.get("iam_certificate_id")))
+        configured = _configured(self.document).get(DISTRIBUTION_ADDRESS, {})
+        viewer = _one((configured.get("expressions") or {}).get("viewer_certificate"))
+        references = set((viewer.get("acm_certificate_arn") or {}).get("references") or [])
+        waits = VALIDATION_ADDRESS in (configured.get("depends_on") or [])
+        return (certificate.get("cloudfront_default_certificate") in (None, False)
+                and _empty(certificate.get("iam_certificate_id"))
+                and certificate.get("ssl_support_method") == "sni-only"
+                and certificate.get("minimum_protocol_version") == CUSTOM_DOMAIN_TLS_POLICY
+                and references == {f"{CERTIFICATE_ADDRESS}.arn", CERTIFICATE_ADDRESS} and waits)
+
     def distribution(self) -> str | None:
         values = self.values(DISTRIBUTION_ADDRESS)
         digest = comment_digest(values.get("comment"))
@@ -183,7 +241,8 @@ class _Checker:
             digest is not None and values.get("enabled") is True and values.get("default_root_object") == "index.html"
             and values.get("price_class") == "PriceClass_100" and values.get("wait_for_deployment") is True
             and values.get("retain_on_delete") is False and values.get("staging") in (None, False)
-            and _empty(values.get("aliases")) and _empty(values.get("web_acl_id"))
+            and (values.get("aliases") == [self.hostname] if self.attach else _empty(values.get("aliases")))
+            and _empty(values.get("web_acl_id"))
             and _empty(values.get("logging_config")) and _empty(values.get("origin_group"))
             and _empty(values.get("ordered_cache_behavior")) and _empty(values.get("continuous_deployment_policy_id"))
         )
@@ -201,8 +260,7 @@ class _Checker:
         edge_ok = (
             values.get("custom_error_response") in ([response] for response in _ERROR_RESPONSES)
             and _one(_one(values.get("restrictions")).get("geo_restriction")).get("restriction_type") == "none"
-            and certificate.get("cloudfront_default_certificate") is True
-            and _empty(certificate.get("acm_certificate_arn")) and _empty(certificate.get("iam_certificate_id"))
+            and self._viewer_certificate_ok(certificate)
         )
         if not settings_ok:
             self.deny("static_site_distribution_invalid", DISTRIBUTION_ADDRESS,
@@ -230,6 +288,7 @@ def _check(document: dict[str, Any], resources: tuple[dict[str, Any], ...], acco
     name = checker.bucket()
     if name is not None:
         checker.access_control(name)
+    checker.certificate()
     return checker, checker.distribution()
 
 
@@ -255,6 +314,9 @@ def check_static_site_blueprint(
         expected_publish = static_site_publish_block(proposal)
     except ValueError:
         approved, expected_publish = None, None
+    if proposal_custom_domain(proposal) != (checker.hostname, checker.attach and checker.hostname is not None):
+        checker.deny("static_site_custom_domain_invalid", CERTIFICATE_ADDRESS,
+                     "The plan's custom domain is exactly the approved hostname, attached only when approved.")
     configured = ((trusted_configuration or {}).get("resource") or {}).get("terraform_data", {})
     if expected_publish is None or approved != digest or configured.get("static_site_publish") != expected_publish:
         checker.deny("static_site_publish_invalid", PUBLISH_ADDRESS,

@@ -52,6 +52,8 @@ SUPPORTED_PLAN_NETWORK_RESOURCE_TYPES = frozenset(
 # an exact provider-version action list and exact resource ARNs. The patterns
 # also support explicit denies against direct resource-policy grants.
 PLAN_ROLE_READ_ACTIONS = (
+    # Refreshing the static website's custom-domain certificate.
+    *("acm:DescribeCertificate", "acm:ListTagsForCertificate"),
     "apigateway:GET",
     # Refreshing the static website's distribution and its origin access control.
     *("cloudfront:GetDistribution", "cloudfront:GetOriginAccessControl", "cloudfront:ListTagsForResource"),
@@ -172,6 +174,8 @@ PLAN_SCOPED_READ_ACTIONS: dict[str, tuple[str, ...]] = {
 SUPPORTED_PLAN_RESOURCE_TYPES = frozenset(
     {
         "aws_apigatewayv2_api",
+        "aws_acm_certificate",
+        "aws_acm_certificate_validation",
         "aws_apigatewayv2_authorizer",
         "aws_apigatewayv2_deployment",
         "aws_apigatewayv2_integration",
@@ -219,7 +223,7 @@ SUPPORTED_PLAN_RESOURCE_TYPES = frozenset(
 # Planned only through the deterministic container blueprint; free-form
 # generation is never offered these types.
 BLUEPRINT_ONLY_PLAN_RESOURCE_TYPES = frozenset({
-    "aws_cloudfront_distribution", "aws_cloudfront_origin_access_control",
+    "aws_acm_certificate", "aws_acm_certificate_validation", "aws_cloudfront_distribution", "aws_cloudfront_origin_access_control",
     "aws_ecr_repository", "aws_ecs_express_gateway_service", "aws_ecs_service", "aws_ecs_task_definition",
     "aws_elasticache_serverless_cache", "aws_internet_gateway", "aws_route", "aws_ssm_parameter",
     "aws_route_table", "aws_route_table_association",
@@ -418,10 +422,14 @@ def _refresh_metadata_access(
         actions.update({"cloudfront:GetDistribution", "cloudfront:ListTagsForResource"})
     if "aws_cloudfront_origin_access_control" in kinds:
         actions.add("cloudfront:GetOriginAccessControl")
+    if kinds & {"aws_acm_certificate", "aws_acm_certificate_validation"}:
+        actions.update({"acm:DescribeCertificate", "acm:ListTagsForCertificate"})
     return actions, sorted(resources)
 
 
-def _static_site_plan_resources(proposal: GeneratedDeploymentProposal, partition: str, account_id: str) -> dict[str, set[str]]:
+def _static_site_plan_resources(
+    proposal: GeneratedDeploymentProposal, partition: str, account_id: str, region: str = "us-east-1",
+) -> dict[str, set[str]]:
     """CloudFront IDs are AWS-assigned, so the blueprint's reads span this account's distributions.
 
     They are reads only, admitted only for the deterministic static website
@@ -435,7 +443,11 @@ def _static_site_plan_resources(proposal: GeneratedDeploymentProposal, partition
         raise NovaPlanAccessError("resource name cannot be safely scoped",
                                   resource_type=min(cloudfront), argument_field=None)
     base = f"arn:{partition}:cloudfront::{account_id}:"
-    return {"cloudfront": {base + "distribution/*", base + "origin-access-control/*"}}
+    found = {"cloudfront": {base + "distribution/*", base + "origin-access-control/*"}}
+    if "aws_acm_certificate" in kinds:
+        # The custom domain's certificate; its ID is AWS-assigned too.
+        found["acm"] = {f"arn:{partition}:acm:{region}:{account_id}:certificate/*"}
+    return found
 
 
 _CONTAINER_NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,254}")
@@ -933,7 +945,7 @@ def build_nova_plan_access_policy(
             )
     _raise_plan_access_findings(access_findings)
     resources_by_service.update(_container_plan_resources(proposal, partition, region, account_id))
-    resources_by_service.update(_static_site_plan_resources(proposal, partition, account_id))
+    resources_by_service.update(_static_site_plan_resources(proposal, partition, account_id, region))
     statements: list[dict[str, object]] = []
     scoped_resources = sorted(
         {resource for values in resources_by_service.values() for resource in values}

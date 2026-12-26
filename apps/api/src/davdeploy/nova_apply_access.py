@@ -8,8 +8,8 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-NOVA_APPLY_ACCESS_POLICY_VERSION = "nova-apply-plan-scope.v15"
-NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v20"
+NOVA_APPLY_ACCESS_POLICY_VERSION = "nova-apply-plan-scope.v16"
+NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v21"
 APPLY_ROLE_POLICY_NAME = "davdeployNovaApplyBoundedExecution"
 APPLY_ROLE_ACCESS_TAG = "nova-apply-bounded-v1"
 MAX_SESSION_POLICY_BYTES = 2048
@@ -514,7 +514,7 @@ def build_nova_apply_role_policy(role_arn: str) -> dict[str, Any]:
                 "NotAction": sorted(
                     {action for action in _ROLE_ALLOWED_ACTIONS
                      if action.split(":", 1)[0] not in {"ec2", "rds"} and not action.startswith("s3:GetBucket")}
-                    | {"cloudfront:*", "ec2:*", "ecr:*", "ecs:*", "elasticache:*", "iam:GetPolicy*", "rds:*",
+                    | {"acm:*", "cloudfront:*", "ec2:*", "ecr:*", "ecs:*", "elasticache:*", "iam:GetPolicy*", "rds:*",
                        "s3:GetBucket*", "ssm:*", STATIC_SITE_OBJECT_WRITE}
                 ),
                 "Resource": "*",
@@ -657,6 +657,15 @@ def build_nova_apply_container_policy(role_arn: str) -> dict[str, Any]:
             {"Effect": "Allow", "Action": sorted(ECS_ACTIONS), "Resource": "*"},
             {"Effect": "Allow", "Action": sorted(CLOUDFRONT_ACTIONS), "Resource": "*"},
             {
+                # The static website's custom-domain certificate, requested and
+                # changed only with a tenant tag (the session pins its value).
+                "Effect": "Allow",
+                # Matches exactly ACM_CERTIFICATE_ACTIONS, ListCertificates and RequestCertificate
+                # (never import, export, renew or revoke); a test holds it to that.
+                "Action": list(ACM_CEILING_PATTERNS),
+                "Resource": "*",
+            },
+            {
                 # Within the managed-policy size limit, as patterns that match
                 # exactly ELASTICACHE_SERVERLESS_ACTIONS' kinds; and the parameter
                 # read AWS authorizes only against "*".
@@ -765,6 +774,12 @@ def build_nova_apply_container_policy(role_arn: str) -> dict[str, Any]:
                 "Action": "ec2:CreateRouteTable",
                 "Resource": "arn:aws:ec2:*:*:vpc/*",
                 "Condition": {"Null": {tag: "true"}},
+            },
+            {
+                "Effect": "Deny",
+                "Action": ["acm:AddTagsToCertificate", "acm:RequestCertificate"],
+                "Resource": "*",
+                "Condition": {"Null": {"aws:RequestTag/DavDeployProject": "true"}},
             },
             {
                 # A distribution is created, and tagged, only with the tenant tag...
@@ -925,15 +940,20 @@ class BlueprintApplyScope:
     container_worker: bool = False
     # With ``container``: the cache add-on's serverless Valkey (and, with a worker, its parameter).
     container_cache: bool = False
+    # With ``static_site``: the custom domain's ACM certificate.
+    static_site_domain: bool = False
 
     def __post_init__(self) -> None:
         flags = (self.relational, self.container, self.static_site)
         if not re.fullmatch(r"[a-f0-9]{20}", self.name_suffix or "") or not re.fullmatch(
             r"sha256:[a-f0-9]{64}", self.project_tag or ""
         ) or not all(isinstance(flag, bool) for flag in (
-            *flags, self.container_database, self.container_worker, self.container_cache)) or (
+            *flags, self.container_database, self.container_worker, self.container_cache,
+            self.static_site_domain)) or (
             sum(flags) > 1
         ) or ((self.container_database or self.container_worker or self.container_cache) and not self.container) or (
+            self.static_site_domain and (self.relational or self.container)  # static_site may come later, from the plan
+        ) or (
             self.container_database and self.container_worker
         ):
             raise NovaApplyAccessPolicyError("blueprint apply scope is invalid")
@@ -983,6 +1003,15 @@ CONTAINER_WORKER_TYPES = frozenset({
     "aws_ecs_service", "aws_ecs_task_definition", "aws_iam_role", "aws_iam_role_policy", "aws_security_group",
     "aws_sqs_queue",
 })
+# The custom domain's certificate, changed only while it carries the tenant tag.
+ACM_CERTIFICATE_ACTIONS = frozenset({
+    "acm:AddTagsToCertificate", "acm:DeleteCertificate", "acm:DescribeCertificate", "acm:ListTagsForCertificate",
+    "acm:RemoveTagsFromCertificate", "acm:UpdateCertificateOptions",
+})
+ACM_CEILING_PATTERNS = ("acm:*Tags*", "acm:De*", "acm:List*", "acm:Request*", "acm:Update*")
+ACM_CERTIFICATE_READ_ACTIONS = frozenset({"acm:DescribeCertificate", "acm:ListTagsForCertificate"})
+# The static website's custom domain: its certificate and Terraform's wait for it.
+STATIC_SITE_DOMAIN_TYPES = frozenset({"aws_acm_certificate", "aws_acm_certificate_validation"})
 STATIC_SITE_BLUEPRINT_TYPES = frozenset(
     {
         "aws_cloudfront_distribution",
@@ -1017,11 +1046,19 @@ _BLUEPRINT_NAME_FIELDS: dict[str, tuple[str, str | None]] = {
 }
 
 
+def _internal_or_certificate_in_scope(resource_type: str, values: dict[str, Any], project_tag: str) -> bool:
+    """Terraform-internal changes (the validation only reads its certificate), or the tenant's certificate."""
+    if resource_type != "aws_acm_certificate":
+        return True
+    tags = values.get("tags")
+    return isinstance(tags, dict) and tags.get("DavDeployProject") == project_tag
+
+
 def _blueprint_change_in_scope(
     resource_type: str, values: dict[str, Any], *, prefix: str, bucket: str, project_tag: str = ""
 ) -> bool:
-    if resource_type == "terraform_data":
-        return True  # Terraform-internal; makes no AWS call.
+    if resource_type in STATIC_SITE_DOMAIN_TYPES | {"terraform_data"}:
+        return _internal_or_certificate_in_scope(resource_type, values, project_tag)
     if resource_type.startswith("aws_cloudfront_"):
         return _cloudfront_change_in_scope(resource_type, values, prefix=prefix, project_tag=project_tag)
     if resource_type in _TAG_BOUND_TYPES:
@@ -1084,8 +1121,36 @@ def _cloudfront_change_in_scope(resource_type: str, values: dict[str, Any], *, p
         resource_type == "aws_cloudfront_distribution"
         and isinstance(tags, dict) and tags.get("DavDeployProject") == project_tag
         and str(values.get("comment") or "").startswith(_STATIC_SITE_COMMENT_PREFIX)
-        and not values.get("aliases")
+        # At most the custom domain; CloudFront serves it only with a valid certificate
+        # for it, and the plan policy binds it to the approved hostname.
+        and (not values.get("aliases") or (isinstance(values["aliases"], list) and len(values["aliases"]) == 1))
     )
+
+
+def _static_site_domain_statements(scope: BlueprintApplyScope, certificates: str) -> list[dict[str, Any]]:
+    """The custom domain's certificate: requested and changed only with the tenant's tag."""
+    if not scope.static_site_domain:
+        return []
+    return [
+        {
+            # Only certificates already carrying the tenant tag (an untagged one has no match);
+            # the role's ceiling narrows acm:* to ACM_CERTIFICATE_ACTIONS.
+            "Effect": "Allow",
+            "Action": "acm:*",
+            "Resource": certificates,
+            "Condition": {"StringEquals": {"aws:ResourceTag/DavDeployProject": scope.project_tag}},
+        },
+        {
+            "Effect": "Allow",
+            "Action": "acm:RequestCertificate",
+            "Resource": "*",
+            "Condition": {"StringEquals": {"aws:RequestTag/DavDeployProject": scope.project_tag}},
+        },
+        # Reads only (listing authorizes against "*"), also of a deleted certificate,
+        # which has no tags, so teardown can confirm it is gone.
+        {"Effect": "Allow", "Action": sorted(ACM_CERTIFICATE_READ_ACTIONS | {"acm:ListCertificates"}),
+         "Resource": "*"},
+    ]
 
 
 def _static_site_scope_policy(*, account_id: str, region: str, scope: BlueprintApplyScope) -> dict[str, Any]:
@@ -1095,6 +1160,7 @@ def _static_site_scope_policy(*, account_id: str, region: str, scope: BlueprintA
     bucket_and_objects = f"arn:{partition}:s3:::davdeploy-{account_id}-{scope.name_suffix}*"
     # These two authorize only against "*"; the distribution create must carry the tenant tag.
     star_creates = ["cloudfront:CreateDistribution", "cloudfront:CreateOriginAccessControl"]
+    certificates = f"arn:aws:acm:{region}:{account_id}:certificate/*"
     return {
         "Version": "2012-10-17",
         "Statement": [
@@ -1124,11 +1190,15 @@ def _static_site_scope_policy(*, account_id: str, region: str, scope: BlueprintA
             },
             {"Effect": "Allow", "Action": ["cloudfront:CreateOriginAccessControl", "sts:GetCallerIdentity"],
              "Resource": "*"},
+            *_static_site_domain_statements(scope, certificates),
             {
-                # Nothing but the tenant bucket and this account's CloudFront.
+                # Nothing but the tenant bucket, this account's CloudFront and its certificates.
                 "Effect": "Deny",
-                "NotAction": sorted([*star_creates, "sts:GetCallerIdentity"]),
-                "NotResource": [f"{cloudfront}:*", bucket_and_objects],
+                "NotAction": sorted([*star_creates, "sts:GetCallerIdentity",
+                                     *(["acm:ListCertificates", "acm:RequestCertificate"]
+                                       if scope.static_site_domain else [])]),
+                "NotResource": [f"{cloudfront}:*", bucket_and_objects,
+                                *([certificates] if scope.static_site_domain else [])],
             },
             {
                 "Effect": "Deny",
@@ -1405,26 +1475,31 @@ def _build_blueprint_apply_access_policy(
         item["type"].startswith("aws_cloudfront_") and _MUTATING_ACTIONS.intersection(item["change"]["actions"])
         for item in changes
     )
+    static_site_domain = static_site and (scope.static_site_domain or any(
+        item["type"] == "aws_acm_certificate" for item in changes))
     if static_site and (container or relational):
         raise NovaApplyAccessPolicyError("saved plan mixes the static website with another blueprint")
     if relational or container or static_site:
         scope = BlueprintApplyScope(name_suffix=scope.name_suffix, project_tag=scope.project_tag,
                                     relational=relational, container=container, static_site=static_site,
                                     container_database=container_database, container_worker=container_worker,
-                                    container_cache=container_cache)
+                                    container_cache=container_cache, static_site_domain=static_site_domain)
     supported = (
         CONTAINER_BLUEPRINT_TYPES | {"terraform_data"}
         | (RELATIONAL_BLUEPRINT_TYPES if container_database else frozenset())
         | (CONTAINER_WORKER_TYPES if container_worker else frozenset())
         | (CONTAINER_CACHE_TYPES if container_cache else frozenset())
     ) if container else (
-        (STATIC_SITE_BLUEPRINT_TYPES | {"terraform_data"}) if static_site else (
+        (STATIC_SITE_BLUEPRINT_TYPES | {"terraform_data"}
+         | (STATIC_SITE_DOMAIN_TYPES if static_site_domain else frozenset())) if static_site else (
             set(_RESOURCE_PROFILES) | _BLUEPRINT_ONLY_TYPES | {"terraform_data"}
             | (RELATIONAL_BLUEPRINT_TYPES if relational else frozenset())
         )
     )
     if relational and any(item["type"] == "aws_dynamodb_table" for item in changes):
         raise NovaApplyAccessPolicyError("saved plan mixes the relational and key-value blueprints")
+    if static_site and not _aliases_are_certified(changes):
+        raise NovaApplyAccessPolicyError("saved plan serves a hostname its own certificate does not cover")
     mutating = 0
     for item in changes:
         resource_type, actions = item["type"], item["change"]["actions"]
@@ -1448,6 +1523,18 @@ def _build_blueprint_apply_access_policy(
     return blueprint_apply_access_policy(account_id=account_id, region=region, scope=scope)
 
 
+def _aliases_are_certified(changes: list[dict[str, Any]]) -> bool:
+    """A distribution's alias is only the hostname of a certificate in the same plan."""
+    def values(item: dict[str, Any]) -> list[dict[str, Any]]:
+        return [item["change"][field] for field in ("before", "after") if isinstance(item["change"].get(field), dict)]
+    hostnames = {value.get("domain_name") for item in changes if item["type"] == "aws_acm_certificate"
+                 for value in values(item)}
+    return all(
+        not value.get("aliases") or (value["aliases"] in ([name] for name in hostnames if isinstance(name, str)))
+        for item in changes if item["type"] == "aws_cloudfront_distribution" for value in values(item)
+    )
+
+
 def proposal_blueprint_flags(resource_types: set[str] | frozenset[str]) -> dict[str, bool]:
     """Which blueprint scope a trusted proposal's resource types say its plans have.
 
@@ -1463,6 +1550,8 @@ def proposal_blueprint_flags(resource_types: set[str] | frozenset[str]) -> dict[
         "container_database": container and database,
         "container_worker": container and "aws_ecs_service" in resource_types,
         "container_cache": container and "aws_elasticache_serverless_cache" in resource_types,
+        "static_site_domain": "aws_acm_certificate" in resource_types
+        and "aws_cloudfront_distribution" in resource_types,
     }
 
 
@@ -1820,9 +1909,10 @@ def static_site_simulation_targets(
     """
     match = _APPLY_ROLE_ARN.fullmatch(role_arn) if isinstance(role_arn, str) else None
     statements = session_policy.get("Statement") if isinstance(session_policy, dict) else None
-    if match is None or not isinstance(statements, list) or len(statements) != 7:
+    if match is None or not isinstance(statements, list) or len(statements) not in (7, 10):
         return None
     first, tagged = statements[0], statements[1]
+    domain = len(statements) == 10
     bucket = first.get("Resource") if isinstance(first, dict) else None
     found = re.fullmatch(r"arn:aws:s3:::davdeploy-(\d{12})-([a-f0-9]{20})\*", bucket if isinstance(bucket, str) else "")
     tag = (((tagged.get("Condition") or {}).get("StringEqualsIfExists") or {}).get("aws:ResourceTag/DavDeployProject")
@@ -1831,7 +1921,7 @@ def static_site_simulation_targets(
         return None
     account, suffix = found[1], found[2]
     try:
-        scope = BlueprintApplyScope(name_suffix=suffix, project_tag=tag, static_site=True)
+        scope = BlueprintApplyScope(name_suffix=suffix, project_tag=tag, static_site=True, static_site_domain=domain)
     except NovaApplyAccessPolicyError:
         return None
     # The blueprint is offered only in us-east-1; the policy names no region.
@@ -1848,6 +1938,10 @@ def static_site_simulation_targets(
         (f"{cloudfront}:origin-access-control/{_PROBE}", _OAC_ACTIONS - {"cloudfront:CreateOriginAccessControl"}, {}),
         ("*", frozenset({"cloudfront:CreateDistribution"}), {"aws:RequestTag/DavDeployProject": tag}),
         ("*", frozenset({"cloudfront:CreateOriginAccessControl", "sts:GetCallerIdentity"}), {}),
+        *([(f"arn:aws:acm:us-east-1:{account}:certificate/{_PROBE}", ACM_CERTIFICATE_ACTIONS, dict(tags)),
+
+           ("*", frozenset({"acm:RequestCertificate"}), {"aws:RequestTag/DavDeployProject": tag}),
+           ("*", ACM_CERTIFICATE_READ_ACTIONS | {"acm:ListCertificates"}, {})] if domain else []),
     ]
 
 

@@ -109,15 +109,47 @@ def site_bucket_policy(account_id: str, bucket: str) -> str:
     ]}, sort_keys=True, separators=(",", ":"))
 
 
-def static_site_resources(*, account_id: str, suffix: str, site: StaticSiteBinding) -> list[dict]:
+# The customer's own hostname: TLS 1.2 or later, served by SNI.
+CUSTOM_DOMAIN_TLS_POLICY = "TLSv1.2_2021"
+
+
+def _custom_domain_resources(domain: Any) -> list[dict]:
+    """The hostname's DNS-validated certificate; once attached, the wait for ACM to issue it."""
+    if domain is None:
+        return []
+    resources = [_resource("site-certificate", "aws_acm_certificate", {
+        "domain_name": domain.hostname, "validation_method": "DNS", "key_algorithm": "RSA_2048",
+        # The pinned provider (5.x) cannot request an exportable certificate.
+        "options": [{"certificate_transparency_logging_preference": "ENABLED"}],
+    }, outputs=[_output("arn", "resource_name")])]
+    if domain.attach:
+        resources.append(_resource("site-certificate-ready", "aws_acm_certificate_validation", {
+            "certificate_arn": _ref("site-certificate", "arn", "resource_name"),
+        }))
+    return resources
+
+
+def _viewer_certificate(domain: Any) -> dict:
+    if domain is None or not domain.attach:
+        return {"cloudfront_default_certificate": True}
+    return {
+        # The distribution depends on the validation, so it waits for the issued certificate.
+        "acm_certificate_arn": _ref("site-certificate", "arn", "resource_name"),
+        "ssl_support_method": "sni-only", "minimum_protocol_version": CUSTOM_DOMAIN_TLS_POLICY,
+    }
+
+
+def static_site_resources(*, account_id: str, suffix: str, site: StaticSiteBinding,
+                          custom_domain: Any = None) -> list[dict]:
     name = f"davdeploy-{suffix}"
+    attached = custom_domain is not None and custom_domain.attach
     bucket = site_bucket_name(account_id, suffix)
     bucket_ref = _ref("site-bucket", "id", "resource_name")
     # A site with its own 404 page shows it; otherwise every unknown path is
     # the app's index, which is how single-page applications route.
     not_found = ({"error_code": 404, "response_code": 404, "response_page_path": "/404.html"} if site.not_found_page
                  else {"error_code": 404, "response_code": 200, "response_page_path": "/index.html"})
-    return [
+    return [*_custom_domain_resources(custom_domain),
         _resource("site-bucket", "aws_s3_bucket", {
             # The bucket holds only what DavDeploy published; teardown empties it before deleting it.
             "bucket": bucket, "force_destroy": False, "object_lock_enabled": False,
@@ -157,8 +189,10 @@ def static_site_resources(*, account_id: str, suffix: str, site: StaticSiteBindi
             }],
             "custom_error_response": [{**not_found, "error_caching_min_ttl": 10}],
             "restrictions": [{"geo_restriction": [{"restriction_type": "none", "locations": []}]}],
-            "viewer_certificate": [{"cloudfront_default_certificate": True}],
-        }, depends_on=("site-policy",), outputs=[_output("id", "resource_name"), _output("domain_name", "resource_name")]),
+            "viewer_certificate": [_viewer_certificate(custom_domain)],
+            **({"aliases": [custom_domain.hostname]} if attached else {}),
+        }, depends_on=("site-policy", *(("site-certificate-ready",) if attached else ())),
+            outputs=[_output("id", "resource_name"), _output("domain_name", "resource_name")]),
     ]
 
 

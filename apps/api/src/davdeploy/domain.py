@@ -1055,6 +1055,8 @@ class InfrastructurePlanConstraintUpdateRequest(BaseModel):
     batch_pricing_usage_assumptions: BatchPricingUsageAssumptions | None = None
     ecr_pricing_usage_assumptions: EcrPricingUsageAssumptions | None = None
     ecs_express_pricing_usage_assumptions: EcsExpressPricingUsageAssumptions | None = None
+    # A static website's own hostname, such as www.example.com; "" removes it.
+    custom_domain: str | None = Field(default=None, max_length=253)
 
 
 class LocalLoginRequest(BaseModel):
