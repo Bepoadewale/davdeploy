@@ -846,6 +846,152 @@ resource "aws_iam_role_policy" "api_container_image_build" {
   })
 }
 
+# Customer static websites build here and nowhere else. The build runs the
+# customer's own npm scripts, so the project's role can only write its own
+# logs. The control plane hands it the source and one presigned upload URL for
+# the run's own site key, and verifies the uploaded archive itself
+# (nova_static_site_build.py).
+locals {
+  static_site_build_project_name = "${local.name}-nova-static-site-build"
+}
+
+resource "aws_cloudwatch_log_group" "static_site_build" {
+  name              = "/aws/codebuild/${local.static_site_build_project_name}"
+  retention_in_days = 14
+  tags              = merge(local.common_tags, { Purpose = "isolated-static-site-build" })
+}
+
+resource "aws_iam_role" "static_site_build" {
+  name = local.static_site_build_project_name
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Principal = { Service = "codebuild.amazonaws.com" }
+      Action    = "sts:AssumeRole"
+      Condition = {
+        StringEquals = { "aws:SourceAccount" = data.aws_caller_identity.current.account_id }
+        ArnEquals = {
+          "aws:SourceArn" = "arn:${data.aws_partition.current.partition}:codebuild:${var.region}:${data.aws_caller_identity.current.account_id}:project/${local.static_site_build_project_name}"
+        }
+      }
+    }]
+  })
+  tags = merge(local.common_tags, { Purpose = "isolated-static-site-build" })
+}
+
+resource "aws_iam_role_policy" "static_site_build" {
+  name = "isolated-static-site-build-logs"
+  role = aws_iam_role.static_site_build.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = ["logs:CreateLogStream", "logs:PutLogEvents"]
+      Resource = "${aws_cloudwatch_log_group.static_site_build.arn}:*"
+    }]
+  })
+}
+
+resource "aws_codebuild_project" "static_site_build" {
+  name           = local.static_site_build_project_name
+  description    = "Builds one customer static website into a tar archive; holds no credentials."
+  service_role   = aws_iam_role.static_site_build.arn
+  build_timeout  = 30
+  queued_timeout = 30
+
+  artifacts { type = "NO_ARTIFACTS" }
+
+  environment {
+    compute_type                = "BUILD_GENERAL1_MEDIUM"
+    image                       = "aws/codebuild/amazonlinux-x86_64-standard:5.0"
+    type                        = "LINUX_CONTAINER"
+    privileged_mode             = false
+    image_pull_credentials_type = "CODEBUILD"
+  }
+
+  logs_config {
+    cloudwatch_logs { group_name = aws_cloudwatch_log_group.static_site_build.name }
+  }
+
+  source {
+    type      = "NO_SOURCE"
+    buildspec = <<-EOT
+      version: 0.2
+      env:
+        shell: bash
+      phases:
+        install:
+          runtime-versions:
+            nodejs: 22
+        build:
+          commands:
+            - |
+              set -euo pipefail
+              [[ "$DAVDEPLOY_SOURCE_REPOSITORY" =~ ^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]
+              [[ "$DAVDEPLOY_SOURCE_COMMIT" =~ ^[a-f0-9]{40}$ ]]
+              [[ "$DAVDEPLOY_SITE_UPLOAD_URL" =~ ^https://[a-z0-9.-]+\.s3(\.[a-z0-9-]+)?\.amazonaws\.com/ ]]
+              [[ "$DAVDEPLOY_SITE_MAX_BYTES" =~ ^[0-9]+$ ]]
+              git init -q /tmp/source
+              git -C /tmp/source remote add origin "$DAVDEPLOY_SOURCE_REPOSITORY"
+              git -C /tmp/source fetch -q --depth 1 origin "$DAVDEPLOY_SOURCE_COMMIT"
+              git -C /tmp/source -c advice.detachedHead=false checkout -q FETCH_HEAD
+              test "$(git -C /tmp/source rev-parse HEAD)" = "$DAVDEPLOY_SOURCE_COMMIT"
+              cd /tmp/source
+              SITE=.
+              if [ -f package.json ] && node -e 'process.exit(((require("./package.json").scripts) || {}).build ? 0 : 1)'; then
+                if [ -f package-lock.json ]; then npm ci --no-audit --no-fund; else npm install --no-audit --no-fund; fi
+                npm run build
+                SITE=""
+                for candidate in dist build out public _site; do
+                  if [ -f "$candidate/index.html" ] && [ ! -L "$candidate" ]; then SITE="$candidate"; break; fi
+                done
+              fi
+              test -n "$SITE" && test -f "$SITE/index.html"
+              echo "site root: $SITE"
+              cd "$SITE"
+              # Regular files only; hidden paths stay out, except .well-known.
+              { find . -type f | sed 's|^\./||' | grep -Ev '(^|/)\.' || true
+                find . -type f -path './.well-known/*' | sed 's|^\./||' | grep -Ev '^\.well-known/(.*/)?\.' || true
+              } | grep -v '^node_modules/' | LC_ALL=C sort > /tmp/site.files
+              test -s /tmp/site.files
+              tar --no-recursion --owner=0 --group=0 --numeric-owner --mtime=@0 --format=gnu -cf /tmp/site.tar -T /tmp/site.files
+              test "$(stat -c %s /tmp/site.tar)" -le "$DAVDEPLOY_SITE_MAX_BYTES"
+              curl -fsS --retry 3 -X PUT --upload-file /tmp/site.tar "$DAVDEPLOY_SITE_UPLOAD_URL"
+              echo "uploaded $(wc -l < /tmp/site.files) files, $(sha256sum /tmp/site.tar | cut -c1-64)"
+    EOT
+  }
+
+  tags = merge(local.common_tags, { Purpose = "isolated-static-site-build" })
+}
+
+resource "aws_iam_role_policy" "api_static_site_build" {
+  name = "static-site-build"
+  role = aws_iam_role.api.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect   = "Allow"
+        Action   = ["codebuild:BatchGetBuilds", "codebuild:StartBuild"]
+        Resource = aws_codebuild_project.static_site_build.arn
+      },
+      {
+        # PutObject only signs the builder's one upload URL; the reads verify it.
+        Effect   = "Allow"
+        Action   = ["s3:GetObject", "s3:GetObjectVersion", "s3:PutObject"]
+        Resource = "arn:${data.aws_partition.current.partition}:s3:::${var.customer_execution_state_bucket}/davdeploy/customer/*/projects/*/artifacts/*/*/site.tar"
+      },
+      {
+        Effect    = "Allow"
+        Action    = ["s3:ListBucketVersions"]
+        Resource  = "arn:${data.aws_partition.current.partition}:s3:::${var.customer_execution_state_bucket}"
+        Condition = { StringLike = { "s3:prefix" = ["davdeploy/customer/*/projects/*/artifacts/*/*/site.tar"] } }
+      },
+    ]
+  })
+}
+
 resource "aws_iam_role" "nova_plan_only" {
   count = var.enable_nova_plan_only_runner ? 1 : 0
 
@@ -1711,6 +1857,7 @@ locals {
       DAVDEPLOY_RUNTIME_CONFIG_PARAMETER                   = aws_ssm_parameter.runtime_config.name
       DAVDEPLOY_CUSTOMER_EXECUTOR_PROJECT                  = aws_codebuild_project.customer_executor.name
       DAVDEPLOY_CONTAINER_IMAGE_BUILD_PROJECT              = aws_codebuild_project.container_image_build.name
+      DAVDEPLOY_STATIC_SITE_BUILD_PROJECT                  = aws_codebuild_project.static_site_build.name
       DAVDEPLOY_CLOUD_EXECUTION_BACKEND                    = "codebuild"
       DAVDEPLOY_CLOUD_EXECUTION_COMMAND_ENABLED            = tostring(var.enable_customer_cloud_execution)
       DAVDEPLOY_ENABLE_APP_RUNNER_EXECUTION                = tostring(var.enable_customer_cloud_execution)
@@ -2215,7 +2362,11 @@ resource "aws_cloudwatch_event_rule" "customer_executor_completion" {
   event_pattern = jsonencode({
     source        = ["aws.codebuild"]
     "detail-type" = ["CodeBuild Build State Change"]
-    detail        = { "project-name" = [aws_codebuild_project.customer_executor.name, aws_codebuild_project.container_image_build.name] }
+    detail = { "project-name" = [
+      aws_codebuild_project.customer_executor.name,
+      aws_codebuild_project.container_image_build.name,
+      aws_codebuild_project.static_site_build.name,
+    ] }
   })
   tags = local.common_tags
 }

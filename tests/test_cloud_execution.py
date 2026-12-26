@@ -3077,3 +3077,48 @@ def test_container_revision_packages_its_image_through_the_isolated_builder(monk
         service.create_cloud_execution_run_for_revision(
             operator(), revision.id, serverless_operation="plan", prior_run_id=run.id, **request,
         )
+
+
+def test_static_site_revision_packages_its_site_through_the_isolated_builder(monkeypatch):
+    service, db = make_service()
+    revision, connection = approved_serverless_customer_review(service, db)
+    content = dict(revision.content)
+    content["summary"] = {**content["summary"], "selected_profile": "aws-s3-cloudfront-static"}
+    content["architecture"] = {
+        **content["architecture"],
+        "modules": [{**content["architecture"]["modules"][0], "identifier": "aws-static-web"}],
+    }
+    revision.content = content
+    revision.content_digest = plan_hash(content)
+    decision = db.scalar(
+        select(InfrastructurePlanDecisionRecord).where(
+            InfrastructurePlanDecisionRecord.revision_id == revision.id
+        )
+    )
+    assert decision is not None
+    decision.approved_digest = revision.content_digest
+    db.commit()
+    allow_serverless_certification(monkeypatch, founder().organization_id)
+    source_commit = "f" * 40
+
+    class GitHubResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"sha": source_commit}
+
+    monkeypatch.setattr("davdeploy.service.httpx.get", lambda *args, **kwargs: GitHubResponse())
+    request = {
+        "content_digest": revision.content_digest, "terraform_render_id": None, "preflight_id": None,
+        "terraform_plan_review_id": None, "expected_account_id": connection.account_id,
+        "expected_region": "us-east-1", "mode": "AUTHENTICATED_SERVERLESS_CERTIFICATION", "confirmation": None,
+    }
+    created = service.create_cloud_execution_run_for_revision(
+        operator(), revision.id, serverless_operation="build-artifact", source_commit=source_commit, **request,
+    )
+    run = db.get(CloudExecutionRun, created["id"])
+    assert run is not None
+    environment = run.evidence["execution_environment"]
+    assert environment["DAVDEPLOY_ARTIFACT_KIND"] == "static-site"
+    assert environment["DAVDEPLOY_SERVERLESS_ARTIFACT_S3_URI"].endswith(f"/{run.id}/site.tar")

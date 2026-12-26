@@ -19,6 +19,8 @@ from davdeploy.module_ports import validate_module_inputs
 from davdeploy.module_renderers import renderer_for
 from davdeploy.nova_container_image_build import ARTIFACT_KIND as CONTAINER_IMAGE_ARTIFACT_KIND
 from davdeploy.nova_container_image_build import start_image_build
+from davdeploy.nova_static_site_build import ARTIFACT_KIND as STATIC_SITE_ARTIFACT_KIND
+from davdeploy.nova_static_site_build import start_site_build
 from davdeploy.universal_execution import validate_lifecycle_work_graph
 
 
@@ -307,6 +309,11 @@ class CodeBuildCloudExecutionAdapter:
             if environment.get("DAVDEPLOY_EXECUTION_OPERATION") != "build-artifact":
                 raise ValueError("only packaging runs in the container image builder")
             return start_image_build(self.client, boto3.client("s3"), environment)
+        if environment.get("DAVDEPLOY_ARTIFACT_KIND") == STATIC_SITE_ARTIFACT_KIND:
+            # The customer's npm scripts run only in the isolated site builder.
+            if environment.get("DAVDEPLOY_EXECUTION_OPERATION") != "build-artifact":
+                raise ValueError("only packaging runs in the static site builder")
+            return start_site_build(self.client, boto3.client("s3"), environment)
         return self.client.start_build(
             projectName=self.project_name, environmentVariablesOverride=overrides,
         )["build"]
