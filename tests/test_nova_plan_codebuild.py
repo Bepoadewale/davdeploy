@@ -1378,3 +1378,29 @@ def test_destroy_plan_mode_is_bound_and_reaches_terraform_as_destroy():
     assert "-lock=false" in _plan_arguments(Path("p"), remote_state=False, destroy=False)
     with pytest.raises(TerraformPlanExecutionError, match="isolated remote state"):
         _plan_arguments(Path("p"), remote_state=False, destroy=True)
+
+
+def test_a_plan_request_may_bind_only_a_well_formed_custom_domain_decision():
+    build_arn = build_arn_for()
+    environment = {
+        **build_env(build_arn=build_arn),
+        "DAVDEPLOY_CUSTOMER_EXECUTION_STATE_BUCKET": "customer-execution-state",
+    }
+
+    def bound(value):
+        document = make_lambda_input_document()
+        request = dict(document["request_document"], custom_domain=value)
+        document.update(request_document=request, request_sha256=canonical_json_digest(request),
+                        custom_domain=value)
+        return document
+
+    def validate(document):
+        return codebuild_runner._validate_input_document(
+            document, RUN_ID, PROJECT, build_arn, environment=environment
+        )
+
+    validate(bound({"hostname": "calc.davdeploy.tech", "attach": True}))
+    for invalid in ({"hostname": "*.example.com", "attach": False}, {"hostname": "calc.davdeploy.tech"},
+                    {"hostname": "calc.davdeploy.tech", "attach": "yes"}, "calc.davdeploy.tech"):
+        with pytest.raises(codebuild_runner.NovaPlanBuildError, match="binding is invalid"):
+            validate(bound(invalid))

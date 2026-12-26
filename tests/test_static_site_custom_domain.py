@@ -340,3 +340,23 @@ def test_the_constraint_sets_and_removes_the_hostname():
     assert "custom_domain" not in target and "custom_domain" not in constraints
     with pytest.raises(CustomDomainError):
         ProductService._apply_custom_domain_constraint({"custom_domain": "*.example.com"}, target, constraints)
+
+
+def test_publishing_the_record_makes_the_next_plan_a_new_request():
+    from davdeploy.nova_custom_domain import bound_custom_domain
+
+    before, after = {}, {}
+    _service(STATE, lambda record: False)._bind_custom_domain(_Principal(), _Revision(HOST), _Plan(), before)
+    _service(STATE, lambda record: True)._bind_custom_domain(_Principal(), _Revision(HOST), _Plan(), after)
+
+    assert before["custom_domain"] == {"hostname": HOST, "attach": False}
+    assert after["custom_domain"] == {"hostname": HOST, "attach": True}
+    assert bound_custom_domain(after) == CustomDomainBinding(HOST, attach=True)
+    assert bound_custom_domain({}) is None
+
+    untouched: dict = {}
+    service = _service(None, lambda record: True)
+    revision = _Revision(HOST)
+    revision.content["target"].pop("custom_domain")
+    service._bind_custom_domain(_Principal(), revision, _Plan(), untouched)
+    assert untouched == {}

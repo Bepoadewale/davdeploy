@@ -46,6 +46,7 @@ from davdeploy.nova_apply_access import (
     NOVA_APPLY_ROLE_PROFILE_VERSION,
 )
 from davdeploy.nova_container_image_push import container_image_digest
+from davdeploy.nova_custom_domain import CustomDomainError, bound_custom_domain
 from davdeploy.nova_plan_access import (
     PLAN_ROLE_ACCESS_POLICY_VERSION,
     NovaPlanAccessError,
@@ -772,6 +773,17 @@ def _bound_plan_mode(request_document: object) -> set[str]:
     return {"plan_mode", "destroys_apply_run_id"}
 
 
+def _bound_custom_domain(request_document: object) -> set[str]:
+    """A static website's plan request records its hostname and whether it attaches it."""
+    if not isinstance(request_document, dict) or "custom_domain" not in request_document:
+        return set()
+    try:
+        bound_custom_domain(request_document)
+    except CustomDomainError:
+        raise NovaPlanBuildError("durable plan request binding is invalid") from None
+    return {"custom_domain"}
+
+
 def _bound_source_build(request_document: object) -> set[str]:
     """A plan request names the packaging run it plans, so a new package is a new plan."""
     if not isinstance(request_document, dict) or "source_artifact_run_id" not in request_document:
@@ -830,7 +842,7 @@ def _validate_input_document(
         document.get("request_document")
     ) | _bound_plan_mode(document.get("request_document")) | _bound_source_build(
         document.get("request_document")
-    )
+    ) | _bound_custom_domain(document.get("request_document"))
     request_document = document.get("request_document")
     request_sha256 = document.get("request_sha256")
     control_plane_run_id = document.get("control_plane_run_id")
