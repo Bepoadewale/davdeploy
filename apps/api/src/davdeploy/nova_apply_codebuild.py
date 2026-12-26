@@ -582,6 +582,8 @@ def _teardown_suffix(request: NovaApplyRequest) -> str:
         # The data blueprints' bucket, or the container blueprint's ECS service.
         re.compile(rf"arn:aws:s3:::davdeploy-{account}-([a-f0-9]{{20}})\*"),
         re.compile(rf"arn:aws:ecs:[a-z0-9-]+:{account}:service\*/default/davdeploy-([a-f0-9]{{20}})\*"),
+        # The virtual machine blueprint's image repository.
+        re.compile(rf"arn:aws:ecr:[a-z0-9-]+:{account}:repository/davdeploy-([a-f0-9]{{20}})-\*"),
     )
     found = set()
     for statement in policy.get("Statement") or ():
