@@ -30,6 +30,7 @@ from davdeploy.nova_container_blueprint import (
     container_resources,
 )
 from davdeploy.nova_custom_domain import CustomDomainBinding
+from davdeploy.nova_model_access import MODEL_ID_VARIABLE, model_access_statement, model_resources
 from davdeploy.nova_static_site_blueprint import (
     STATIC_SITE_BLUEPRINT,
     StaticSiteBinding,
@@ -70,6 +71,8 @@ class BlueprintContext:
     static_site: StaticSiteBinding | None = None
     # A static website's own hostname, and whether its validation record is published.
     custom_domain: CustomDomainBinding | None = None
+    # A serverless API's Amazon Bedrock model (an inference profile id).
+    model_access: str | None = None
     # The plan run compiling this proposal: names what each deployment keeps
     # after teardown, so a redeploy of one revision never reuses those names.
     plan_run_id: str | None = None
@@ -140,6 +143,10 @@ def validate_blueprint_context(context: BlueprintContext) -> None:
         raise ValueError("trusted blueprint artifact digest is invalid")
     if not isinstance(context.requirements, WorkloadRequirements) or context.requirements.region != context.region:
         raise ValueError("trusted blueprint requirements do not match its region")
+    if context.model_access is not None and (context.container_image is not None or context.static_site is not None):
+        raise ValueError("model access is offered for serverless APIs only")
+    if context.model_access is not None:
+        model_resources(context.account_id, context.region, context.model_access)
     required = set(context.required_capabilities)
     if context.static_site is not None:
         # One public site and nothing else: it has no runtime, data or jobs.
@@ -182,6 +189,8 @@ def _runtime_policy(context: BlueprintContext, name: str, bucket: str, relationa
         {"Effect": "Allow", "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], "Resource": f"arn:aws:s3:::{bucket}/*"},
         database,
         {"Effect": "Allow", "Action": ["sqs:SendMessage", "sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes"], "Resource": queue},
+        *([model_access_statement(context.account_id, context.region, context.model_access)]
+          if context.model_access is not None else []),
     ]}, sort_keys=True, separators=(",", ":"))
 
 
@@ -252,6 +261,8 @@ def _compute_resources(context: BlueprintContext, selection: BlueprintSelection,
                           "DATABASE_CLUSTER_ARN": f"arn:aws:rds:{context.region}:{context.account_id}:cluster:{name}-database"})
     else:
         variables["DYNAMODB_TABLE_NAME"] = f"{name}-table"
+    if context.model_access is not None:
+        variables[MODEL_ID_VARIABLE] = context.model_access
     return [
         _resource("runtime-logs", "aws_cloudwatch_log_group", {
             "name": f"/aws/lambda/{name}-api", "retention_in_days": 30, "log_group_class": "STANDARD",
@@ -416,6 +427,8 @@ def compile_blueprint(selection: BlueprintSelection, context: BlueprintContext) 
             "This blueprint requires a verified source artifact and exact-plan review before execution.",
             *(["Configured backup settings express the approved recovery objectives; a restore exercise is still required to measure actual RPO and RTO."]
               if context.recovery.backup_required else []),
+            *([f"The function may invoke {context.model_access} on Amazon Bedrock; model use is billed per token and is not in the monthly estimate."]
+              if context.model_access is not None else []),
         ],
     })
 

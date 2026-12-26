@@ -203,6 +203,7 @@ from davdeploy.nova_custom_domain import (
     record_published,
 )
 from davdeploy.nova_health_probes import is_public_endpoint
+from davdeploy.nova_model_access import model_access_of, normalize_model_id
 from davdeploy.nova_plan_access import (
     PLAN_ACCESS_ARGUMENT_FIELDS,
     PLAN_ROLE_ACCESS_POLICY_VERSION,
@@ -359,6 +360,7 @@ def _nova_blueprint_context(
     plan_run_id: str | None = None,
     custom_domain: CustomDomainBinding | None = None,
 ) -> BlueprintContext:
+    """The trusted facts one blueprint compiles from (``model_access`` for serverless APIs only)."""
     revision_content = revision.content or {}
     architecture = revision_content.get("architecture") or {}
     capabilities = architecture.get("required_capabilities")
@@ -410,6 +412,8 @@ def _nova_blueprint_context(
         container_image=container_image,
         static_site=static_site,
         custom_domain=custom_domain if static_site is not None else None,
+        model_access=(model_access_of(revision_content)
+                      if container_image is None and static_site is None else None),
         plan_run_id=plan_run_id,
     )
 
@@ -1874,6 +1878,7 @@ class ProductService:
                 workload["ecs_express_pricing_usage_assumptions"] = usage_assumptions
                 next_constraints["ecs_express_pricing_usage_assumptions"] = usage_assumptions
         ProductService._apply_custom_domain_constraint(constraints, target, next_constraints)
+        ProductService._apply_model_access_constraint(constraints, content, target, next_constraints)
         if constraints.get("region"):
             workload["region_constraints"] = [constraints["region"]]
             target["region"] = constraints["region"]
@@ -1922,6 +1927,25 @@ class ProductService:
         hostname = normalize_custom_domain(value)
         target["custom_domain"] = hostname
         next_constraints["custom_domain"] = hostname
+
+    @staticmethod
+    def _apply_model_access_constraint(
+        constraints: dict[str, Any], content: dict[str, Any], target: dict[str, Any],
+        next_constraints: dict[str, Any],
+    ) -> None:
+        """Set (or, with "", remove) the serverless API's Amazon Bedrock model."""
+        value = constraints.get("model_access")
+        if value is None:
+            return
+        if value == "":
+            target.pop("model_access", None)
+            next_constraints.pop("model_access", None)
+            return
+        if (content.get("summary") or {}).get("selected_profile") != "aws-lambda-api":
+            raise ValueError("model access is offered for serverless API plans only")
+        model = normalize_model_id(value)
+        target["model_access"] = model
+        next_constraints["model_access"] = model
 
     @staticmethod
     def _revision_diff(before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any]:

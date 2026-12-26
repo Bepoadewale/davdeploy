@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import Any
 
 NOVA_APPLY_ACCESS_POLICY_VERSION = "nova-apply-plan-scope.v16"
-NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v21"
+NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v22"
 APPLY_ROLE_POLICY_NAME = "davdeployNovaApplyBoundedExecution"
 APPLY_ROLE_ACCESS_TAG = "nova-apply-bounded-v1"
 MAX_SESSION_POLICY_BYTES = 2048
@@ -2167,6 +2167,15 @@ def build_nova_workload_boundary_policy(account_id: str) -> dict[str, Any]:
                 "Effect": "Allow",
                 "Action": "secretsmanager:GetSecretValue",
                 "Resource": f"arn:aws:secretsmanager:*:{account_id}:secret:rds!cluster-*",
+            },
+            {
+                # Amazon Nova models, the catalogue in nova_model_access.
+                "Effect": "Allow",
+                "Action": ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"],
+                "Resource": [
+                    f"arn:aws:bedrock:*:{account_id}:inference-profile/us.amazon.nova-*",
+                    "arn:aws:bedrock:*::foundation-model/amazon.nova-*",
+                ],
             },
         ],
     }

@@ -965,6 +965,18 @@
             ],
             "title": "Environment"
           },
+          "model_access": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Access"
+          },
           "monthly_budget_usd": {
             "anyOf": [
               {
