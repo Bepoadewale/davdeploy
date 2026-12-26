@@ -40,6 +40,7 @@ _S3_STATE_OWNED_CHILDREN = frozenset({
 UNTAGGABLE_RESOURCE_TYPES_WITH_STATE_OWNERSHIP = frozenset({
     "aws_apigatewayv2_route", "aws_apigatewayv2_integration", "aws_iam_role_policy",
     "aws_lambda_permission", "aws_route", "aws_route_table_association", *_S3_STATE_OWNED_CHILDREN,
+    "aws_cloudfront_origin_access_control",
 })
 
 
@@ -208,6 +209,23 @@ def _untagged_relationship_is_bound(resources: dict[str, Any], kind: str, argume
     return False
 
 
+def _origin_access_control_is_bound(
+    resources: dict[str, Any], kind: str, name: str, arguments: dict[str, Any],
+) -> bool:
+    """An S3 signing control, used by exactly one of this plan's distributions."""
+    if kind != "aws_cloudfront_origin_access_control" or arguments.get("origin_access_control_origin_type") != "s3":
+        return False
+    reference = f"${{aws_cloudfront_origin_access_control.{name}.id}}"
+    users = [
+        address for address, distribution in (resources.get("aws_cloudfront_distribution") or {}).items()
+        if isinstance(distribution, dict) and any(
+            isinstance(origin, dict) and origin.get("origin_access_control_id") == reference
+            for origin in distribution.get("origin") or []
+        )
+    ]
+    return len(users) == 1
+
+
 def _has_unproven_child_ownership(kind: str, resources: dict[str, Any], instances: Any) -> bool:
     return (kind in RESOURCE_TYPES_WITH_UNPROVEN_CHILD_OWNERSHIP and not (
         kind == "aws_lambda_function" and _lambda_log_group_ownership_is_explicit(resources, instances)
@@ -292,7 +310,8 @@ def inject_trusted_ownership_tags(
                     raise PlanOwnershipError("generated AWS resource configuration is malformed")
                 if "tags" in arguments:
                     raise PlanOwnershipError("proposal supplied tags for an untaggable AWS resource")
-                if not _untagged_relationship_is_bound(resources, resource_type, arguments):
+                if not (_untagged_relationship_is_bound(resources, resource_type, arguments)
+                        or _origin_access_control_is_bound(resources, resource_type, instance_name, arguments)):
                     raise PlanOwnershipError("untaggable resource is not bound to its exact planned parent")
                 untaggable.append(
                     UntaggedResourceOwnershipRecord(

@@ -1,0 +1,262 @@
+{
+ "contract_version": "1.1",
+ "source_revision": "33b2c67b-6686-4915-8aa7-0aa729b2b5f0",
+ "context_digest": "5e87e8dbeb799165cec8d4f6c323420fb9eb6d5858f62c7b1f52116f8d2f3587",
+ "resources": [
+  {
+   "resource_id": "site-bucket",
+   "resource_type": "aws_s3_bucket",
+   "name": "site_bucket",
+   "arguments": {
+    "bucket": "davdeploy-654654474502-c17534630b5dfcafebe9",
+    "force_destroy": true,
+    "object_lock_enabled": false
+   },
+   "depends_on": [],
+   "outputs": [
+    {
+     "name": "id",
+     "value_type": "resource_name",
+     "sensitive": false
+    },
+    {
+     "name": "bucket_regional_domain_name",
+     "value_type": "resource_name",
+     "sensitive": false
+    }
+   ],
+   "rationale": "Implements the selected static website."
+  },
+  {
+   "resource_id": "site-owner",
+   "resource_type": "aws_s3_bucket_ownership_controls",
+   "name": "site_owner",
+   "arguments": {
+    "bucket": {
+     "kind": "resource_reference",
+     "resource_id": "site-bucket",
+     "output_name": "id",
+     "value_type": "resource_name"
+    },
+    "rule": [
+     {
+      "object_ownership": "BucketOwnerEnforced"
+     }
+    ]
+   },
+   "depends_on": [],
+   "outputs": [],
+   "rationale": "Implements the selected static website."
+  },
+  {
+   "resource_id": "site-block",
+   "resource_type": "aws_s3_bucket_public_access_block",
+   "name": "site_block",
+   "arguments": {
+    "bucket": {
+     "kind": "resource_reference",
+     "resource_id": "site-bucket",
+     "output_name": "id",
+     "value_type": "resource_name"
+    },
+    "block_public_acls": true,
+    "block_public_policy": true,
+    "ignore_public_acls": true,
+    "restrict_public_buckets": true
+   },
+   "depends_on": [],
+   "outputs": [],
+   "rationale": "Implements the selected static website."
+  },
+  {
+   "resource_id": "site-encryption",
+   "resource_type": "aws_s3_bucket_server_side_encryption_configuration",
+   "name": "site_encryption",
+   "arguments": {
+    "bucket": {
+     "kind": "resource_reference",
+     "resource_id": "site-bucket",
+     "output_name": "id",
+     "value_type": "resource_name"
+    },
+    "rule": [
+     {
+      "apply_server_side_encryption_by_default": [
+       {
+        "sse_algorithm": "AES256"
+       }
+      ]
+     }
+    ]
+   },
+   "depends_on": [],
+   "outputs": [],
+   "rationale": "Implements the selected static website."
+  },
+  {
+   "resource_id": "site-policy",
+   "resource_type": "aws_s3_bucket_policy",
+   "name": "site_policy",
+   "arguments": {
+    "bucket": {
+     "kind": "resource_reference",
+     "resource_id": "site-bucket",
+     "output_name": "id",
+     "value_type": "resource_name"
+    },
+    "policy": "{\"Statement\":[{\"Action\":\"s3:GetObject\",\"Condition\":{\"ArnLike\":{\"AWS:SourceArn\":\"arn:aws:cloudfront::654654474502:distribution/*\"},\"StringEquals\":{\"AWS:SourceAccount\":\"654654474502\"}},\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"cloudfront.amazonaws.com\"},\"Resource\":\"arn:aws:s3:::davdeploy-654654474502-c17534630b5dfcafebe9/*\",\"Sid\":\"CloudFrontReadsObjects\"},{\"Action\":\"s3:ListBucket\",\"Condition\":{\"ArnLike\":{\"AWS:SourceArn\":\"arn:aws:cloudfront::654654474502:distribution/*\"},\"StringEquals\":{\"AWS:SourceAccount\":\"654654474502\"}},\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"cloudfront.amazonaws.com\"},\"Resource\":\"arn:aws:s3:::davdeploy-654654474502-c17534630b5dfcafebe9\",\"Sid\":\"CloudFrontListsObjects\"},{\"Action\":\"s3:*\",\"Condition\":{\"Bool\":{\"aws:PrincipalIsAWSService\":\"false\",\"aws:SecureTransport\":\"false\"}},\"Effect\":\"Deny\",\"Principal\":\"*\",\"Resource\":[\"arn:aws:s3:::davdeploy-654654474502-c17534630b5dfcafebe9\",\"arn:aws:s3:::davdeploy-654654474502-c17534630b5dfcafebe9/*\"],\"Sid\":\"DenyInsecureTransport\"}],\"Version\":\"2012-10-17\"}"
+   },
+   "depends_on": [
+    "site-block"
+   ],
+   "outputs": [],
+   "rationale": "Implements the selected static website."
+  },
+  {
+   "resource_id": "site-access",
+   "resource_type": "aws_cloudfront_origin_access_control",
+   "name": "site_access",
+   "arguments": {
+    "name": "davdeploy-c17534630b5dfcafebe9",
+    "description": "CloudFront signs every request to the private site bucket.",
+    "origin_access_control_origin_type": "s3",
+    "signing_behavior": "always",
+    "signing_protocol": "sigv4"
+   },
+   "depends_on": [],
+   "outputs": [
+    {
+     "name": "id",
+     "value_type": "resource_name",
+     "sensitive": false
+    }
+   ],
+   "rationale": "Implements the selected static website."
+  },
+  {
+   "resource_id": "site",
+   "resource_type": "aws_cloudfront_distribution",
+   "name": "site",
+   "arguments": {
+    "enabled": true,
+    "is_ipv6_enabled": true,
+    "comment": "DavDeploy static site sha256:d736603de4ba8a3eb33dce5362e2d274cd48551d4f1ad46a346afd3537e555e0",
+    "default_root_object": "index.html",
+    "price_class": "PriceClass_100",
+    "http_version": "http2and3",
+    "wait_for_deployment": true,
+    "retain_on_delete": false,
+    "origin": [
+     {
+      "origin_id": "site",
+      "domain_name": {
+       "kind": "resource_reference",
+       "resource_id": "site-bucket",
+       "output_name": "bucket_regional_domain_name",
+       "value_type": "resource_name"
+      },
+      "origin_access_control_id": {
+       "kind": "resource_reference",
+       "resource_id": "site-access",
+       "output_name": "id",
+       "value_type": "resource_name"
+      },
+      "connection_attempts": 3,
+      "connection_timeout": 10
+     }
+    ],
+    "default_cache_behavior": [
+     {
+      "target_origin_id": "site",
+      "viewer_protocol_policy": "redirect-to-https",
+      "allowed_methods": [
+       "GET",
+       "HEAD"
+      ],
+      "cached_methods": [
+       "GET",
+       "HEAD"
+      ],
+      "cache_policy_id": "658327ea-f89d-4fab-a63d-7e88639e58f6",
+      "response_headers_policy_id": "67f7725c-6f97-4210-82d7-5512b31e9d03",
+      "compress": true
+     }
+    ],
+    "custom_error_response": [
+     {
+      "error_code": 404,
+      "response_code": 200,
+      "response_page_path": "/index.html",
+      "error_caching_min_ttl": 10
+     }
+    ],
+    "restrictions": [
+     {
+      "geo_restriction": [
+       {
+        "restriction_type": "none",
+        "locations": []
+       }
+      ]
+     }
+    ],
+    "viewer_certificate": [
+     {
+      "cloudfront_default_certificate": true
+     }
+    ]
+   },
+   "depends_on": [
+    "site-policy"
+   ],
+   "outputs": [
+    {
+     "name": "id",
+     "value_type": "resource_name",
+     "sensitive": false
+    },
+    {
+     "name": "domain_name",
+     "value_type": "resource_name",
+     "sensitive": false
+    }
+   ],
+   "rationale": "Implements the selected static website."
+  }
+ ],
+ "requirements": {
+  "region": "us-east-1",
+  "monthly_budget_minor": 35000,
+  "currency": "USD",
+  "data_residency": [],
+  "availability": null,
+  "downtime_tolerance": null
+ },
+ "health_assertions": [
+  {
+   "target_resource_id": "site",
+   "description": "CloudFront serves the approved index.html over HTTPS.",
+   "kind": "http_response",
+   "path": "/",
+   "method": "GET",
+   "expected_status_code": 200,
+   "max_response_bytes": 4096,
+   "timeout_seconds": 15
+  }
+ ],
+ "recovery": {
+  "backup_required": false,
+  "recovery_point_objective_minutes": null,
+  "recovery_time_objective_minutes": null,
+  "destructive_change_notes": null
+ },
+ "cost_assumptions": [],
+ "assumptions": [
+  "local replay",
+  "The site is the 4 verified files of the approved build."
+ ],
+ "limitations": [
+  "This blueprint requires a verified site build and exact-plan review before execution.",
+  "The site is public, served from CloudFront's own domain over HTTPS, with no server-side code."
+ ]
+}
