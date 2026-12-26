@@ -2819,14 +2819,8 @@ class ProductService:
             )
         )
         if existing_request:
-            existing_request = self._bind_generated_plan_run_idempotency_key(
-                existing_request,
-                principal.organization_id,
-                idempotency_sha256,
-                request_sha256,
-            )
-            self._wake_generated_plan_run(existing_request)
-            return self.generated_plan_run_detail(principal, existing_request.id)
+            return self._existing_plan_request(
+                principal, existing_request, idempotency_key, idempotency_sha256, request_sha256)
 
         run_id = str(uuid.uuid4())
         run = GeneratedPlanRun(
@@ -3001,6 +2995,8 @@ class ProductService:
         # approvable, and planning only reads the customer's account, so it may
         # be planned again (for instance once the refusing check is fixed).
         rejected = run.state == "RECONCILIATION_REQUIRED" and run.error_code == "PLAN_RESULT_RECONCILIATION_REQUIRED"
+        # A failed plan (a build or role error, since fixed) has no result either.
+        rejected = rejected or run.state == "FAILED"
         if self._binds_older_permissions(run):
             # The runner refuses a request bound to older permission versions;
             # planning again is the same revision and mode as a new request.
@@ -3025,6 +3021,18 @@ class ProductService:
             attempt_number=len(events) + 1,
             detail={"reason": reason},
         )
+
+    def _existing_plan_request(
+        self, principal: Principal, run: GeneratedPlanRun, idempotency_key: str,
+        idempotency_sha256: str, request_sha256: str,
+    ) -> dict[str, Any]:
+        """The run for a request already made; after a failed plan, that run planned again (it only reads)."""
+        if run.state == "FAILED":
+            return self.replan_generated_plan_run(principal, run.id, idempotency_key)
+        run = self._bind_generated_plan_run_idempotency_key(
+            run, principal.organization_id, idempotency_sha256, request_sha256)
+        self._wake_generated_plan_run(run)
+        return self.generated_plan_run_detail(principal, run.id)
 
     @staticmethod
     def _binds_older_permissions(run: GeneratedPlanRun) -> bool:
@@ -3085,14 +3093,16 @@ class ProductService:
         return CustomDomainBinding(status.hostname, attach=published)
 
     def _rejected_result_replan_reason(self, run: GeneratedPlanRun) -> str | None:
-        """A refused plan result is planned again only for the current revision, with no artifact."""
+        """A refused or failed plan is planned again only for the current revision, with no artifact."""
         revision = self.db.get(InfrastructurePlanRevision, run.revision_id)
         if revision is None or revision.organization_id != run.organization_id or not revision_is_current(
             self.db, revision
         ):
             return None
         metadata = run.result_metadata if isinstance(run.result_metadata, dict) else {}
-        return None if metadata.get("artifact_id") else "PLAN_RESULT_REJECTED"
+        if metadata.get("artifact_id"):
+            return None
+        return "PLAN_FAILED" if run.state == "FAILED" else "PLAN_RESULT_REJECTED"
 
     def _replan_reason(self, run: GeneratedPlanRun) -> str | None:
         """Why a ready plan must be made again, or None while it still applies."""
