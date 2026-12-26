@@ -159,7 +159,7 @@ def _static_site_item(
         if not isinstance(identifier, str) or not re.fullmatch(r"E[A-Z0-9]{8,20}", identifier) or (
             not isinstance(tags, dict) or tags.get("DavDeployManagedBy") != "davdeploy"
             or not (str(values.get("comment") or "").startswith("DavDeploy static site ")
-                    or values.get("comment") == f"{tenant_name} virtual machine")
+                    or values.get("comment") in {f"{tenant_name} virtual machine", f"{tenant_name} Kubernetes"})
         ):
             raise NovaTeardownError("applied state holds a resource outside the tenant scope")
         return "distributions", identifier

@@ -328,3 +328,34 @@ def test_the_role_inspection_session_can_read_the_kubernetes_ceiling():
     statements = build_nova_apply_role_inspection_policy(ROLE)["Statement"]
     readable = {arn for item in statements if isinstance(item["Resource"], list) for arn in item["Resource"]}
     assert kubernetes_policy_arn(ACCOUNT, "3964addb-9f00-4c87-b829-2c3cd3b0b48c") in readable
+
+
+def test_teardown_scope_records_every_kubernetes_resource():
+    from davdeploy.nova_teardown import NovaTeardownError, blueprint_resources
+
+    plan = json.loads((FIXTURES / "plan.json").read_text())
+    planned = plan["planned_values"]["root_module"]["resources"]
+    cluster = next(item for item in planned if item["type"] == "aws_eks_cluster")["values"]
+    name, account = cluster["name"], cluster["role_arn"].split(":")[4]
+    prefixes = {"aws_vpc": "vpc", "aws_subnet": "subnet", "aws_security_group": "sg",
+                "aws_internet_gateway": "igw", "aws_route_table": "rtb"}
+    state = []
+    for index, item in enumerate(planned):
+        values = {**item["values"], "tags_all": item["values"].get("tags")}
+        if item["type"] in prefixes:
+            values["id"] = f"{prefixes[item['type']]}-{index:017x}"
+        if item["type"] == "aws_cloudfront_distribution":
+            values["id"] = "E2ABCDEFGHIJKL"
+        if item["type"] in {"aws_lb", "aws_lb_target_group"}:
+            kind = "loadbalancer/app" if item["type"] == "aws_lb" else "targetgroup"
+            values["arn"] = f"arn:aws:elasticloadbalancing:us-east-1:{account}:{kind}/{name}/0123456789abcdef"
+        state.append({"mode": "managed", "type": item["type"], "values": values})
+    shown = {"values": {"root_module": {"resources": state}}}
+    resources = blueprint_resources(shown, account_id=account, name_suffix=name.split("-", 1)[1])
+    assert resources.kubernetes_clusters == (name,)
+    assert resources.distributions == ("E2ABCDEFGHIJKL",)
+    assert len(resources.load_balancers) == len(resources.target_groups) == 1
+    edge = next(item for item in state if item["type"] == "aws_cloudfront_distribution")
+    edge["values"]["comment"] = "someone else's distribution"
+    with pytest.raises(NovaTeardownError):
+        blueprint_resources(shown, account_id=account, name_suffix=name.split("-", 1)[1])
