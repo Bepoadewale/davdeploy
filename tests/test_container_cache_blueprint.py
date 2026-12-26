@@ -93,6 +93,43 @@ def test_the_general_checks_accept_the_cache_network_and_its_endpoint_parameter(
     assert findings == []
 
 
+def _as_refreshed(document: dict) -> dict:
+    """The worker plan as a re-plan sees it once the first apply created these from state."""
+    document = deepcopy(document)
+    role, task = planned(document, "aws_iam_role.task_role"), planned(document, "aws_ecs_task_definition.worker_task")
+    access = planned(document, "aws_iam_role_policy.task_queue_access")
+    role["inline_policy"] = [{"name": access["name"], "policy": access["policy"]}]
+    definitions = json.loads(task["container_definitions"])
+    definitions[0].update(mountPoints=[], portMappings=[], systemControls=[], volumesFrom=[])
+    task["container_definitions"] = json.dumps(definitions)
+    planned(document, CACHE_PARAMETER_ADDRESS)["key_id"] = ""
+    return document
+
+
+def test_a_replan_accepts_what_aws_reports_back_for_the_created_worker():
+    document = _as_refreshed(plan("worker"))
+    from davdeploy.generated_plan_policy import _check_ssm_parameters
+
+    findings: list = []
+    _check_ssm_parameters(resources(document), findings)
+    assert findings == []
+    assert {severity for severity, _ in _findings("worker", document)} == {"review"}
+
+
+def test_a_replan_still_refuses_another_inline_grant_or_container_setting():
+    document = _as_refreshed(plan("worker"))
+    planned(document, "aws_iam_role.task_role")["inline_policy"][0]["policy"] = json.dumps(
+        {"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Action": "*", "Resource": "*"}]})
+    assert ("deny", "container_worker_role_invalid") in _findings("worker", document)
+
+    document = _as_refreshed(plan("worker"))
+    task = planned(document, "aws_ecs_task_definition.worker_task")
+    definitions = json.loads(task["container_definitions"])
+    definitions[0]["portMappings"] = [{"containerPort": 22}]
+    task["container_definitions"] = json.dumps(definitions)
+    assert ("deny", "container_worker_task_invalid") in _findings("worker", document)
+
+
 def test_a_secret_parameter_outside_the_container_blueprint_still_needs_encryption():
     from davdeploy.generated_plan_policy import _check_ssm_parameters
 
