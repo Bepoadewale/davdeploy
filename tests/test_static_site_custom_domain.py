@@ -1,0 +1,217 @@
+"""A static website's own hostname: the certificate request, then attaching it once DNS validates."""
+
+from __future__ import annotations
+
+import json
+from copy import deepcopy
+from pathlib import Path
+
+import pytest
+from davdeploy.generated_deployment_contract import GeneratedDeploymentProposal
+from davdeploy.generated_plan_pricing import ZERO_DIRECT_CHARGE_RESOURCE_TYPES
+from davdeploy.generated_plan_static_site_policy import check_static_site_blueprint
+from davdeploy.nova_apply_access import (
+    ACM_CEILING_PATTERNS,
+    ACM_CERTIFICATE_ACTIONS,
+    BlueprintApplyScope,
+    NovaApplyAccessPolicyError,
+    build_nova_apply_access_policy,
+    proposal_blueprint_flags,
+    static_site_simulation_targets,
+)
+from davdeploy.nova_custom_domain import (
+    CustomDomainBinding,
+    CustomDomainError,
+    DnsRecord,
+    custom_domain_of,
+    custom_domain_state,
+    normalize_custom_domain,
+    record_published,
+)
+from davdeploy.nova_static_site_blueprint import static_site_publish_block, static_site_resources
+
+from tests.test_static_website_blueprint import site
+
+FIXTURES = Path(__file__).parent / "fixtures" / "static-website-domain"
+ACCOUNT = "654654474502"
+ROLE = f"arn:aws:iam::{ACCOUNT}:role/davdeployNovaApply-3964addb-9f00-4c87-b829-2c3cd3b0b48c"
+HOST = "calc.davdeploy.tech"
+# Every ACM action, from the Service Authorization Reference.
+ACM_ACTIONS = {
+    "acm:AddTagsToCertificate", "acm:DeleteCertificate", "acm:DescribeCertificate", "acm:ExportCertificate",
+    "acm:GetAccountConfiguration", "acm:GetCertificate", "acm:ImportCertificate", "acm:ListCertificates",
+    "acm:ListTagsForCertificate", "acm:PutAccountConfiguration", "acm:RemoveTagsFromCertificate",
+    "acm:RenewCertificate", "acm:RequestCertificate", "acm:ResendValidationEmail", "acm:RevokeCertificate",
+    "acm:SearchCertificates", "acm:UpdateCertificateOptions",
+}
+
+
+def plan(phase: str) -> dict:
+    return json.loads((FIXTURES / f"{phase}-plan.json").read_text())
+
+
+def proposal(phase: str) -> GeneratedDeploymentProposal:
+    return GeneratedDeploymentProposal.model_validate_json((FIXTURES / f"{phase}-proposal.json").read_text())
+
+
+def resources(document: dict) -> tuple[dict, ...]:
+    return tuple(document["planned_values"]["root_module"]["resources"])
+
+
+def findings(phase: str, document: dict | None = None, value: GeneratedDeploymentProposal | None = None):
+    document, value = document or plan(phase), value or proposal(phase)
+    configuration = {"resource": {"terraform_data": {"static_site_publish": static_site_publish_block(value)}}}
+    return {code for severity, code, *_ in check_static_site_blueprint(
+        document, resources(document), account_id=ACCOUNT, proposal=value, trusted_configuration=configuration,
+    ) if severity == "deny"}
+
+
+def change(document: dict, address: str) -> dict:
+    return next(item for item in document["resource_changes"] if item["address"] == address)
+
+
+@pytest.mark.parametrize("value", ["https://shop.example.com", "*.example.com", "localhost", "x.cloudfront.net",
+                                   "a..b.com", "-a.example.com", 5])
+def test_only_a_bare_public_hostname_is_a_custom_domain(value):
+    with pytest.raises(CustomDomainError):
+        normalize_custom_domain(value)
+
+
+def test_a_hostname_is_kept_in_canonical_form():
+    assert normalize_custom_domain(" Shop.Example.COM. ") == "shop.example.com"
+    assert custom_domain_of({"target": {"custom_domain": "WWW.example.com"}}) == "www.example.com"
+    assert custom_domain_of({"target": {}}) is None
+
+
+def test_the_first_deploy_requests_the_certificate_and_keeps_cloudfronts_domain():
+    compiled = static_site_resources(account_id=ACCOUNT, suffix="a" * 20, site=site(),
+                                     custom_domain=CustomDomainBinding(HOST))
+    kinds = [item["resource_type"] for item in compiled]
+    distribution = next(item for item in compiled if item["resource_type"] == "aws_cloudfront_distribution")
+
+    assert "aws_acm_certificate" in kinds and "aws_acm_certificate_validation" not in kinds
+    assert "aliases" not in distribution["arguments"]
+    assert distribution["arguments"]["viewer_certificate"] == [{"cloudfront_default_certificate": True}]
+
+
+def test_attaching_waits_for_the_certificate_then_serves_the_hostname():
+    compiled = static_site_resources(account_id=ACCOUNT, suffix="a" * 20, site=site(),
+                                     custom_domain=CustomDomainBinding(HOST, attach=True))
+    distribution = next(item for item in compiled if item["resource_type"] == "aws_cloudfront_distribution")
+
+    assert distribution["arguments"]["aliases"] == [HOST]
+    assert distribution["arguments"]["viewer_certificate"][0]["minimum_protocol_version"] == "TLSv1.2_2021"
+    assert "site-certificate-ready" in distribution["depends_on"]
+
+
+@pytest.mark.parametrize("phase", ["request", "attach"])
+def test_both_phases_pass_policy_with_only_reviews(phase):
+    assert findings(phase) == set()
+
+
+def test_policy_denies_a_hostname_the_proposal_does_not_approve():
+    document = plan("attach")
+    for address in ("aws_acm_certificate.site_certificate", "aws_cloudfront_distribution.site"):
+        item = next(entry for entry in resources(document) if entry["address"] == address)
+        key = "domain_name" if "certificate" in address else "aliases"
+        item["values"][key] = "evil.example.com" if key == "domain_name" else ["evil.example.com"]
+
+    assert "static_site_custom_domain_invalid" in findings("attach", document)
+
+
+def test_policy_denies_an_alias_without_the_validated_certificate():
+    document = plan("attach")
+    distribution = document["configuration"]["root_module"]["resources"]
+    configured = next(item for item in distribution if item["address"] == "aws_cloudfront_distribution.site")
+    configured["depends_on"] = [item for item in configured.get("depends_on", []) if "ready" not in item]
+
+    assert "static_site_edge_settings_invalid" in findings("attach", document)
+
+
+def test_policy_denies_an_attached_plan_for_a_request_only_approval():
+    assert "static_site_custom_domain_invalid" in findings("attach", plan("attach"), proposal("request"))
+
+
+def test_a_public_certificate_and_its_wait_are_free():
+    assert "aws_acm_certificate_validation" in ZERO_DIRECT_CHARGE_RESOURCE_TYPES
+
+
+def _scope(document: dict) -> BlueprintApplyScope:
+    bucket = change(document, "aws_s3_bucket.site_bucket")["change"]["after"]
+    flags = proposal_blueprint_flags({item["type"] for item in document["resource_changes"]})
+    assert flags["static_site_domain"]
+    return BlueprintApplyScope(name_suffix=bucket["bucket"].rsplit("-", 1)[1],
+                               project_tag=bucket["tags"]["DavDeployProject"], static_site=True,
+                               static_site_domain=True)
+
+
+@pytest.mark.parametrize("phase", ["request", "attach"])
+def test_the_session_reaches_only_the_tenants_tagged_certificates(phase):
+    document = plan(phase)
+    scope = _scope(document)
+    result = build_nova_apply_access_policy(document, account_id=ACCOUNT, region="us-east-1", blueprint_scope=scope)
+    targets = static_site_simulation_targets(result.document, role_arn=ROLE)
+    certificate = next(item for item in result.document["Statement"]
+                       if item.get("Resource") == f"arn:aws:acm:us-east-1:{ACCOUNT}:certificate/*")
+
+    assert len(json.dumps(result.document, separators=(",", ":"))) <= 2048
+    assert certificate["Condition"] == {"StringEquals": {"aws:ResourceTag/DavDeployProject": scope.project_tag}}
+    assert targets is not None and any(resource.startswith("arn:aws:acm:") for resource, *_ in targets)
+
+
+def test_the_session_refuses_an_alias_its_certificate_does_not_cover():
+    document = plan("attach")
+    change(document, "aws_cloudfront_distribution.site")["change"]["after"]["aliases"] = ["shop.example.com"]
+
+    with pytest.raises(NovaApplyAccessPolicyError):
+        build_nova_apply_access_policy(document, account_id=ACCOUNT, region="us-east-1",
+                                       blueprint_scope=_scope(plan("attach")))
+
+
+def test_the_ceiling_patterns_match_exactly_the_certificate_actions():
+    import fnmatch
+
+    matched = {action for action in ACM_ACTIONS
+               if any(fnmatch.fnmatchcase(action, pattern) for pattern in ACM_CEILING_PATTERNS)}
+
+    assert matched == ACM_CERTIFICATE_ACTIONS | {"acm:ListCertificates", "acm:RequestCertificate"}
+
+
+STATE = json.dumps({"resources": [
+    {"mode": "managed", "type": "aws_acm_certificate", "instances": [{"attributes": {
+        "domain_name": HOST, "status": "PENDING_VALIDATION", "domain_validation_options": [{
+            "domain_name": HOST, "resource_record_name": "_abc.calc.davdeploy.tech.",
+            "resource_record_type": "CNAME", "resource_record_value": "_xyz.acm-validations.aws."}]}}]},
+    {"mode": "managed", "type": "aws_cloudfront_distribution", "instances": [{"attributes": {
+        "domain_name": "d1abc.cloudfront.net", "aliases": []}}]},
+]})
+
+
+def test_the_stored_state_gives_the_records_to_add():
+    status = custom_domain_state(STATE, HOST)
+
+    assert [(item.name, item.value) for item in status.records()] == [
+        ("_abc.calc.davdeploy.tech", "_xyz.acm-validations.aws"), (HOST, "d1abc.cloudfront.net")]
+    assert not status.attached and status.certificate_status == "PENDING_VALIDATION"
+    assert custom_domain_state(None, HOST).records() == []
+
+
+def test_a_record_is_published_only_when_public_dns_answers_its_value():
+    record = DnsRecord("_abc.calc.davdeploy.tech", "CNAME", "_xyz.acm-validations.aws", "p")
+
+    assert record_published(record, lambda name: ["_xyz.acm-validations.aws."])
+    assert not record_published(record, lambda name: ["other.example.com."])
+
+    def broken(name):
+        raise OSError("offline")
+
+    assert not record_published(record, broken)
+
+
+def test_a_teardown_without_the_certificate_keeps_the_domain_scope():
+    document = deepcopy(plan("attach"))
+    document["resource_changes"] = [item for item in document["resource_changes"]
+                                    if item["type"] != "aws_acm_certificate"]
+    assert not proposal_blueprint_flags({item["type"] for item in document["resource_changes"]})["static_site_domain"]
+    assert proposal_blueprint_flags({item.resource_type for item in proposal("attach").resources})[
+        "static_site_domain"]

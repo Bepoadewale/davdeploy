@@ -14,6 +14,7 @@ import re
 import secrets
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from collections.abc import Callable
 from typing import Any
 
 from botocore.exceptions import BotoCoreError, ClientError
@@ -228,6 +229,23 @@ def credential_matches(
         return False
     candidate = hashlib.sha256(password.encode("utf-8")).hexdigest()
     return hmac.compare_digest(candidate, digest)
+
+
+def configured_terraform_state_reader(db: Session) -> Callable[[str], bytes | None] | None:
+    """Read stored states with the control plane's configured bucket and key, or None if unconfigured."""
+    import os
+
+    import boto3
+
+    try:
+        storage = TerraformStateStorage(
+            db, s3_client=boto3.client("s3"), bucket=os.getenv("DAVDEPLOY_TERRAFORM_STATE_BUCKET", ""),
+            kms_key_arn=os.getenv("DAVDEPLOY_TERRAFORM_STATE_KMS_KEY_ARN", ""),
+            expected_bucket_owner=os.getenv("DAVDEPLOY_NOVA_PLAN_BUCKET_OWNER", ""),
+        )
+    except TerraformStateError:
+        return None
+    return storage.read
 
 
 class TerraformStateStorage:

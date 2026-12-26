@@ -8,7 +8,7 @@ import secrets
 import threading
 import time
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -184,6 +184,15 @@ from davdeploy.nova_apply_role_profile import (
     NovaApplyRoleOutdatedError,
     NovaApplyRoleProfileError,
 )
+from davdeploy.nova_custom_domain import (
+    CustomDomainBinding,
+    CustomDomainState,
+    DnsRecord,
+    custom_domain_of,
+    custom_domain_state,
+    normalize_custom_domain,
+    record_published,
+)
 from davdeploy.nova_blueprint_selection import (
     NOVA_BLUEPRINT_SELECTION_PROMPT_VERSION,
     select_blueprint,
@@ -232,7 +241,11 @@ from davdeploy.terraform_generation import (
     generation_context_digest,
 )
 from davdeploy.terraform_provider_pins import aws_provider_pin_for
-from davdeploy.terraform_state import terraform_state_scope_digest
+from davdeploy.terraform_state import (
+    TerraformStateError,
+    configured_terraform_state_reader,
+    terraform_state_scope_digest,
+)
 from davdeploy.universal_execution import (
     compile_universal_execution_plan,
     lifecycle_work,
@@ -343,6 +356,7 @@ def _nova_blueprint_context(
     target: dict[str, Any],
     source_artifact_document: dict[str, Any] | None,
     plan_run_id: str | None = None,
+    custom_domain: CustomDomainBinding | None = None,
 ) -> BlueprintContext:
     revision_content = revision.content or {}
     architecture = revision_content.get("architecture") or {}
@@ -394,6 +408,7 @@ def _nova_blueprint_context(
         recovery=recovery,
         container_image=container_image,
         static_site=static_site,
+        custom_domain=custom_domain if static_site is not None else None,
         plan_run_id=plan_run_id,
     )
 
@@ -862,6 +877,10 @@ class ProductService:
             max_semantic_attempts=HOSTED_SEMANTIC_ATTEMPTS
         )
         self.generated_plan_artifact_store = generated_plan_artifact_store
+        # Reads a deployment's stored Terraform state by ID (tests inject one).
+        self.terraform_state_reader: Callable[[str], bytes | None] | None = None
+        # Checks one DNS record in public DNS (tests inject one).
+        self.dns_record_published: Callable[[DnsRecord], bool] = record_published
         self.nova_plan_dispatcher = nova_plan_dispatcher
         self.nova_apply_dispatcher = nova_apply_dispatcher
         self.nova_blueprint_selector = nova_blueprint_selector
@@ -1851,6 +1870,7 @@ class ProductService:
             else:
                 workload["ecs_express_pricing_usage_assumptions"] = usage_assumptions
                 next_constraints["ecs_express_pricing_usage_assumptions"] = usage_assumptions
+        ProductService._apply_custom_domain_constraint(constraints, target, next_constraints)
         if constraints.get("region"):
             workload["region_constraints"] = [constraints["region"]]
             target["region"] = constraints["region"]
@@ -1883,6 +1903,22 @@ class ProductService:
         updated["revision_diff"] = ProductService._revision_diff(content, updated)
         summary["status"] = "DRAFT - revised constraints; not submitted, approved, or deployed"
         return updated
+
+    @staticmethod
+    def _apply_custom_domain_constraint(
+        constraints: dict[str, Any], target: dict[str, Any], next_constraints: dict[str, Any]
+    ) -> None:
+        """Set (or, with "", remove) the static website's own hostname."""
+        value = constraints.get("custom_domain")
+        if value is None:
+            return
+        if value == "":
+            target.pop("custom_domain", None)
+            next_constraints.pop("custom_domain", None)
+            return
+        hostname = normalize_custom_domain(value)
+        target["custom_domain"] = hostname
+        next_constraints["custom_domain"] = hostname
 
     @staticmethod
     def _revision_diff(before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any]:
@@ -2045,6 +2081,27 @@ class ProductService:
             )
             if repository is None:
                 raise ValueError("selected repository is no longer connected to this project")
+
+    def custom_domain_detail(self, principal: Principal, revision_id: str) -> dict[str, Any]:
+        """The revision's custom domain: its stage and the DNS records to add, checked in public DNS."""
+        revision = self._infrastructure_revision(principal, revision_id)
+        plan = self._infrastructure_plan(principal, revision.infrastructure_plan_id)
+        if not self._is_workspace_administrator(principal) and plan.creator_subject != principal.subject:
+            raise PermissionError("infrastructure plan revision is not visible to this user")
+        status = self.custom_domain_status(principal, revision, plan.project_id)
+        if status is None:
+            return {"hostname": None, "stage": "NONE", "records": []}
+        records = [{**record.as_dict(), "published": self.dns_record_published(record)}
+                   for record in status.records()]
+        validation = next((item for item in records if item["purpose"].startswith("Lets AWS")), None)
+        stage = (
+            "ATTACHED" if status.attached
+            else "READY_TO_ATTACH" if validation and validation["published"]
+            else "AWAITING_DNS" if validation
+            else "DEPLOY_TO_REQUEST_CERTIFICATE"
+        )
+        return {"hostname": status.hostname, "stage": stage, "certificate_status": status.certificate_status,
+                "records": records}
 
     def infrastructure_plan_revision_detail(
         self, principal: Principal, revision_id: str
@@ -2940,6 +2997,52 @@ class ProductService:
             "plan_role_profile_version": NOVA_PLAN_ROLE_PROFILE_VERSION,
         }
         return any(field in document and document[field] != value for field, value in current.items())
+
+    def _environment_state(
+        self, organization_id: str, project_id: str, target: dict[str, Any]
+    ) -> bytes | None:
+        """The deployment's latest Terraform state, which DavDeploy stores, or None."""
+        environment_id = target.get("environment_id")
+        if not all(isinstance(value, str) and value for value in (
+            environment_id, target.get("account_id"), target.get("region")
+        )):
+            return None
+        scope = terraform_state_scope_digest(
+            organization_id=organization_id, project_id=project_id, environment_id=environment_id,
+            target_account_id=target["account_id"], region=target["region"],
+        )
+        state = self.db.scalar(select(TerraformRemoteState).where(TerraformRemoteState.scope_sha256 == scope))
+        if state is None:
+            return None
+        reader = self.terraform_state_reader or configured_terraform_state_reader(self.db)
+        return reader(state.id) if reader else None
+
+    def custom_domain_status(
+        self, principal: Principal, revision: InfrastructurePlanRevision, project_id: str
+    ) -> CustomDomainState | None:
+        """Where the revision's custom domain stands, read from the stored deployment state."""
+        hostname = custom_domain_of(revision.content)
+        if hostname is None:
+            return None
+        target = (revision.content or {}).get("target") or {}
+        try:
+            raw = self._environment_state(principal.organization_id, project_id, target)
+        except (TerraformStateError, ValueError):
+            raw = None
+        return custom_domain_state(raw, hostname)
+
+    def _custom_domain_binding(
+        self, principal: Principal, revision: InfrastructurePlanRevision, customer_plan: InfrastructurePlan,
+        target: dict[str, Any],
+    ) -> CustomDomainBinding | None:
+        """Attach the hostname once it is attached, or once its validation record resolves."""
+        status = self.custom_domain_status(principal, revision, customer_plan.project_id)
+        if status is None:
+            return None
+        published = status.attached or (
+            status.validation is not None and self.dns_record_published(status.validation)
+        )
+        return CustomDomainBinding(status.hostname, attach=published)
 
     def _rejected_result_replan_reason(self, run: GeneratedPlanRun) -> str | None:
         """A refused plan result is planned again only for the current revision, with no artifact."""
@@ -4997,6 +5100,7 @@ class ProductService:
                     target,
                     source_artifact_document,
                     plan_run_id=run.id,
+                    custom_domain=self._custom_domain_binding(principal, revision, customer_plan, target),
                 )
                 generated = self.nova_blueprint_selector(
                     gateway=getattr(self.terraform_generator, "gateway", None),

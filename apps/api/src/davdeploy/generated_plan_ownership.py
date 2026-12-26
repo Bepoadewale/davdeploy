@@ -41,6 +41,8 @@ UNTAGGABLE_RESOURCE_TYPES_WITH_STATE_OWNERSHIP = frozenset({
     "aws_apigatewayv2_route", "aws_apigatewayv2_integration", "aws_iam_role_policy",
     "aws_lambda_permission", "aws_route", "aws_route_table_association", *_S3_STATE_OWNED_CHILDREN,
     "aws_cloudfront_origin_access_control",
+    # Terraform waiting for ACM to issue a certificate; it creates nothing in AWS.
+    "aws_acm_certificate_validation",
 })
 
 
@@ -201,6 +203,10 @@ def _untagged_relationship_is_bound(resources: dict[str, Any], kind: str, argume
         return (_same_plan_reference(resources, arguments.get("subnet_id"), "aws_subnet", "id")
                 and _same_plan_reference(resources, arguments.get("route_table_id"), "aws_route_table", "id")
                 and set(arguments) <= {"subnet_id", "route_table_id"})
+    if kind == "aws_acm_certificate_validation":
+        # Waits on exactly one of this plan's certificates.
+        return (_same_plan_reference(resources, arguments.get("certificate_arn"), "aws_acm_certificate", "arn")
+                and set(arguments) == {"certificate_arn"})
     if kind == "aws_lambda_permission":
         return (arguments.get("principal") == "apigateway.amazonaws.com"
                 and arguments.get("action") == "lambda:InvokeFunction"

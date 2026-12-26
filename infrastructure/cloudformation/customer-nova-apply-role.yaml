@@ -129,6 +129,14 @@ Resources:
           Resource: '*'
         - Effect: Allow
           Action:
+          - acm:*Tags*
+          - acm:De*
+          - acm:List*
+          - acm:Request*
+          - acm:Update*
+          Resource: '*'
+        - Effect: Allow
+          Action:
           - elasticache:*ServerlessCache*
           - elasticache:*TagsF*
           - elasticache:*TagsT*
@@ -260,6 +268,14 @@ Resources:
           Condition:
             'Null':
               aws:ResourceTag/DavDeployProject: 'true'
+        - Effect: Deny
+          Action:
+          - acm:AddTagsToCertificate
+          - acm:RequestCertificate
+          Resource: '*'
+          Condition:
+            'Null':
+              aws:RequestTag/DavDeployProject: 'true'
         - Effect: Deny
           Action:
           - cloudfront:CreateDistribution
@@ -672,6 +688,7 @@ Resources:
             Resource: '*'
           - Effect: Deny
             NotAction:
+            - acm:*
             - apigateway:DELETE
             - apigateway:GET
             - apigateway:PATCH
