@@ -244,13 +244,28 @@ def public_sender(*, timeout_seconds: int = 15) -> Sender:
     return send
 
 
-def health_document(results: Sequence[ProbeResult]) -> dict[str, Any]:
+def is_public_endpoint(url: object) -> bool:
+    """Whether ``url`` has the shape of an endpoint a blueprint publishes: an API stage, a container service, or a site."""
+    if not isinstance(url, str) or len(url) > 200:
+        return False
+    return bool(
+        _INVOKE_URL.fullmatch(url)
+        or _CONTAINER_URL.fullmatch(url)
+        or (url.startswith("https://") and _SITE_DOMAIN.fullmatch(url.removeprefix("https://")))
+    )
+
+
+def health_document(results: Sequence[ProbeResult], *, endpoint: str | None = None) -> dict[str, Any]:
+    """The gate 5 record; ``endpoint`` is the address the probes called, shown to the customer."""
     healthy = bool(results) and all(result.passed for result in results)
-    return {
+    document = {
         "contract": HEALTH_CONTRACT,
         "status": "HEALTHY" if healthy else "UNHEALTHY",
         "probes": [result.document() for result in results],
     }
+    if endpoint is not None and is_public_endpoint(endpoint):
+        document["endpoint"] = endpoint
+    return document
 
 
 def run_blueprint_health(

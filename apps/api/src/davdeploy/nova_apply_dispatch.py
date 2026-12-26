@@ -15,6 +15,8 @@ from uuid import UUID
 import boto3
 from botocore.exceptions import BotoCoreError, ClientError
 
+from davdeploy.nova_health_probes import is_public_endpoint
+
 
 class NovaApplyDispatchError(RuntimeError):
     """An exact-plan apply build could not be safely started or reconciled."""
@@ -473,7 +475,11 @@ _HEALTH_PROBE_FIELDS = {"kind", "target_resource_id", "passed", "code"}
 
 def _valid_health_outcome(status: object, health: object) -> bool:
     """The gate 5 record must be well formed and agree with the execution status."""
-    if not isinstance(health, dict) or set(health) != {"contract", "status", "probes"}:
+    if not isinstance(health, dict) or not {"contract", "status", "probes"} <= set(health) <= {
+        "contract", "status", "probes", "endpoint",
+    }:
+        return False
+    if "endpoint" in health and not is_public_endpoint(health["endpoint"]):
         return False
     probes = health.get("probes")
     if (
