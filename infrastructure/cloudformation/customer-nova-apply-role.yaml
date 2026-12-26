@@ -192,17 +192,12 @@ Resources:
           Resource:
           - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/davdeployEcsInfrastructure-${ConnectionId}"
           - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/davdeployEcsTaskExecution-${ConnectionId}"
+          - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/davdeploy-*"
           Condition:
             StringEquals:
               iam:PassedToService:
               - ecs-tasks.amazonaws.com
               - ecs.amazonaws.com
-        - Effect: Allow
-          Action: iam:PassRole
-          Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/davdeploy-*"
-          Condition:
-            StringEquals:
-              iam:PassedToService: ecs-tasks.amazonaws.com
         - Effect: Allow
           Action: iam:CreateServiceLinkedRole
           Resource:

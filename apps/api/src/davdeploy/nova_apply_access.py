@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import Any
 
 NOVA_APPLY_ACCESS_POLICY_VERSION = "nova-apply-plan-scope.v15"
-NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v19"
+NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v20"
 APPLY_ROLE_POLICY_NAME = "davdeployNovaApplyBoundedExecution"
 APPLY_ROLE_ACCESS_TAG = "nova-apply-bounded-v1"
 MAX_SESSION_POLICY_BYTES = 2048
@@ -709,22 +709,18 @@ def build_nova_apply_container_policy(role_arn: str) -> dict[str, Any]:
                 "Resource": "*",
             },
             {
-                # Only the two ECS roles this stack creates, and only to ECS.
+                # The two ECS roles this stack creates and the tenant task roles
+                # (created only with the workload boundary), only to ECS. An Express
+                # service passes its roles as ecs.amazonaws.com; a task definition
+                # as ecs-tasks.amazonaws.com.
                 "Effect": "Allow",
                 "Action": _IAM_PASS_ROLE,
                 "Resource": [
                     f"arn:aws:iam::{account_id}:role/davdeployEcsInfrastructure-{connection_id}",
                     f"arn:aws:iam::{account_id}:role/davdeployEcsTaskExecution-{connection_id}",
+                    f"arn:aws:iam::{account_id}:role/{WORKLOAD_ROLE_PREFIX}*",
                 ],
                 "Condition": {"StringEquals": {"iam:PassedToService": list(ECS_PASSED_TO_SERVICES)}},
-            },
-            {
-                # The worker blueprint's tenant task role, only to ECS tasks; the
-                # inline ceiling lets it be created only with the workload boundary.
-                "Effect": "Allow",
-                "Action": _IAM_PASS_ROLE,
-                "Resource": f"arn:aws:iam::{account_id}:role/{WORKLOAD_ROLE_PREFIX}*",
-                "Condition": {"StringEquals": {"iam:PassedToService": "ecs-tasks.amazonaws.com"}},
             },
             {
                 "Effect": "Allow",
@@ -1766,6 +1762,9 @@ def container_simulation_targets(
              {"iam:PermissionsBoundary": boundary}),
             (f"arn:aws:iam::{account}:role/{prefix}-tasks", frozenset({_IAM_PASS_ROLE}),
              {"iam:PassedToService": "ecs-tasks.amazonaws.com"}),
+            # The web service's Express gateway passes the same task role as ECS itself.
+            (f"arn:aws:iam::{account}:role/{prefix}-tasks", frozenset({_IAM_PASS_ROLE}),
+             {"iam:PassedToService": ECS_SERVICE_NAME}),
             (f"{ecs}:service/default/{prefix}-worker",
              frozenset({"ecs:CreateService", "ecs:DeleteService", "ecs:DescribeServices", "ecs:UpdateService"}), {}),
             (f"{ecs}:task-definition/{prefix}-worker:1", frozenset({"ecs:RegisterTaskDefinition"}), {}),
