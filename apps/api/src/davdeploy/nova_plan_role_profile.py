@@ -14,7 +14,8 @@ from davdeploy.nova_plan_access import (
     plan_role_decrypt_statements,
 )
 
-NOVA_PLAN_ROLE_PROFILE_VERSION = "nova-plan-role-profile.v9"
+NOVA_PLAN_ROLE_PROFILE_VERSION = "nova-plan-role-profile.v10"
+# v10 added a live instance's tag read (refreshing the virtual machine).
 # v8 added the custom-domain certificate's reads.
 CACHE_PROFILE_VERSION = "nova-plan-role-profile.v7"
 # v7 added the container cache's and its endpoint parameter's reads.

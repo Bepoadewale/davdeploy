@@ -389,3 +389,15 @@ def test_ec2_may_use_the_managed_ebs_key_for_the_root_volume_and_nothing_else():
     probes = [context for resource, actions, context in vm_simulation_targets(access.document, role_arn=ROLE)
               if actions == EBS_KEY_ACTIONS]
     assert probes == [{"kms:ViaService": "ec2.us-east-1.amazonaws.com", "kms:ResourceAliases": [EBS_MANAGED_KEY_ALIAS]}]
+
+
+def test_the_plan_role_can_read_a_live_instances_launch_template_tag():
+    """A hosted teardown plan failed: refreshing the live instance calls ec2:DescribeTags."""
+    from pathlib import Path
+
+    from davdeploy.nova_plan_access import PLAN_VM_METADATA_ACTIONS
+
+    assert "ec2:DescribeTags" in PLAN_VM_METADATA_ACTIONS
+    template = (Path(__file__).resolve().parents[1]
+                / "infrastructure/cloudformation/customer-discovery-role.yaml").read_text()
+    assert template.count("- ec2:DescribeTags") == 2

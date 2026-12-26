@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from davdeploy.generated_deployment_contract import GeneratedDeploymentProposal, GeneratedResource
 from davdeploy.generated_plan_static_site_policy import publishes_static_site
 
-PLAN_ROLE_ACCESS_POLICY_VERSION = "nova-plan-read-v1.12"
+PLAN_ROLE_ACCESS_POLICY_VERSION = "nova-plan-read-v1.13"
 # Refreshing an Aurora cluster lists global clusters with no resource ARN.
 PLAN_RDS_UNSCOPED_READS = ("rds:DescribeGlobalClusters",)
 _MAPPING_GET = "lambda:GetEventSourceMapping"
@@ -46,6 +46,8 @@ PLAN_VM_METADATA_ACTIONS = (
     "ec2:DescribeLaunchTemplateVersions",
     "ec2:DescribeLaunchTemplates",
     "ec2:DescribeNetworkInterfaces",
+    # The provider reads a live instance's aws:ec2launchtemplate:id tag on refresh.
+    "ec2:DescribeTags",
     "ec2:DescribeVolumes",
 )
 SUPPORTED_PLAN_NETWORK_RESOURCE_TYPES = frozenset(
