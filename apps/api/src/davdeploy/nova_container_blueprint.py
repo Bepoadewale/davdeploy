@@ -45,7 +45,11 @@ DATABASE_USER = "davdeploy"
 
 
 # Revisions DavDeploy deploys as the container web service blueprint.
-CONTAINER_PROFILES = frozenset({"aws-app-runner", "aws-ecs-fargate"})
+CPU_INFERENCE_PROFILE = "aws-cpu-inference"
+CONTAINER_PROFILES = frozenset({"aws-app-runner", "aws-ecs-fargate", CPU_INFERENCE_PROFILE})
+# A self-hosted CPU model's service: one vCPU, and 4 GB (or 8 GB when asked for more memory).
+INFERENCE_CPU = 1024
+INFERENCE_MEMORY_MB = (4096, 8192)
 
 
 
@@ -62,6 +66,11 @@ def worker_egress(*, cache: bool) -> list[dict[str, Any]]:
 def is_container_revision(revision_content: object) -> bool:
     summary = revision_content.get("summary") if isinstance(revision_content, dict) else None
     return isinstance(summary, dict) and summary.get("selected_profile") in CONTAINER_PROFILES
+
+
+def is_cpu_inference_revision(revision_content: object) -> bool:
+    summary = revision_content.get("summary") if isinstance(revision_content, dict) else None
+    return isinstance(summary, dict) and summary.get("selected_profile") == CPU_INFERENCE_PROFILE
 
 
 def ecs_infrastructure_role_name(connection_id: str) -> str:

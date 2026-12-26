@@ -264,7 +264,7 @@ class NovaIntentProvider:
             environments=proposal.environments,
             availability_target=proposal.availability_target,
             region_constraints=proposal.region_constraints,
-            model_requirements={"runtime": proposal.runtime or "unknown"},
+            model_requirements={"runtime": proposal.runtime or "unknown", **_self_hosted_model(prompt_text)},
             integration_requirements=proposal.integration_requirements,
             runtime=proposal.runtime,
             containerized=proposal.containerized,
@@ -374,7 +374,7 @@ class DeterministicIntentProvider:
             environments=environments,
             availability_target="99.9%" if "99.9" in lower else None,
             region_constraints=["us-east-1"] if "us-east-1" in lower else [],
-            model_requirements={"runtime": "containerized"},
+            model_requirements={"runtime": "containerized", **_self_hosted_model(lower)},
             integration_requirements=["slack"] if "slack" in lower else [],
             runtime="containerized" if "container" in lower or workload_type != "unknown" else None,
             containerized=workload_type != "unknown",
@@ -453,6 +453,19 @@ def _safe_capabilities(capabilities: list[str]) -> list[str]:
 _VIRTUAL_MACHINE_REQUEST = re.compile(
     r"\b(?:virtual machines?|vms?|ec2|amazon ec2|host[- ]level|root access|my own server|a server i control)\b"
 )
+
+
+_SELF_HOSTED_MODEL_REQUEST = re.compile(
+    r"\b(?:self[- ]host(?:ed|s|ing)?|(?:my|our) own (?:[\w-]+ ){0,2}models?|open[- ](?:source|weights?) model"
+    r"|onnx|llama\.cpp|ollama|hugging ?face|sentence[- ]transformers|cpu inference|run (?:the|a|my) model)\b"
+)
+
+
+def _self_hosted_model(prompt: str) -> dict[str, bool]:
+    """The customer runs a model in their own container, not a managed endpoint."""
+    if _SELF_HOSTED_MODEL_REQUEST.search(prompt.lower()) is None:
+        return {}
+    return {"self_hosted_model": True, "allow_managed_model": False}
 
 
 def asks_for_virtual_machine(prompt: str) -> bool:

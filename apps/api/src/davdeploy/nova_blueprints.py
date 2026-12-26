@@ -26,6 +26,8 @@ from davdeploy.nova_container_blueprint import (
     CONTAINER_BLUEPRINT,
     CONTAINER_POSTGRES_BLUEPRINT,
     CONTAINER_WORKER_BLUEPRINT,
+    INFERENCE_CPU,
+    INFERENCE_MEMORY_MB,
     ContainerImageBinding,
     container_resources,
 )
@@ -77,6 +79,8 @@ class BlueprintContext:
     model_access: str | None = None
     # The revision runs its container image on a virtual machine (aws-ec2-managed).
     virtual_machine: bool = False
+    # The container serves a self-hosted CPU model (aws-cpu-inference): a larger task.
+    cpu_inference: bool = False
     # The plan run compiling this proposal: names what each deployment keeps
     # after teardown, so a redeploy of one revision never reuses those names.
     plan_run_id: str | None = None
@@ -470,7 +474,7 @@ def _compile_container(
         "context_digest": context.context_sha256, "requirements": context.requirements.model_dump(mode="json"),
         "resources": container_resources(
             account_id=context.account_id, region=context.region, connection_id=context.connection_id,
-            name=name, image=image, cpu=256, memory_mb=max(selection.memory_mb, 512),
+            name=name, image=image, **_container_size(selection, context),
             final_snapshot=f"{name}-final-{_deployment_token(context)}" if database else None,
             worker_boundary=(workload_boundary_arn(context.account_id, context.connection_id)
                              if worker and context.connection_id else None),
@@ -495,8 +499,19 @@ def _compile_container(
             *([("A Valkey cache (Redis-compatible) is reachable only from inside the service's VPC, over TLS, "
                 "at REDIS_HOST and REDIS_PORT (REDIS_TLS is true). It holds at most 1 GB and keeps no backups.")]
               if cache else []),
+            *([(f"The model runs on {INFERENCE_CPU // 1024} vCPU and {_container_size(selection, context)['memory_mb'] // 1024}"
+                " GB of memory, with no GPU; it must load within ten minutes of the task starting.")]
+              if context.cpu_inference else []),
         ],
     })
+
+
+def _container_size(selection: BlueprintSelection, context: BlueprintContext) -> dict[str, int]:
+    """One quarter vCPU for a web service; one vCPU and 4 or 8 GB for a self-hosted CPU model."""
+    if context.cpu_inference:
+        return {"cpu": INFERENCE_CPU,
+                "memory_mb": INFERENCE_MEMORY_MB[1] if selection.memory_mb >= 1024 else INFERENCE_MEMORY_MB[0]}
+    return {"cpu": 256, "memory_mb": max(selection.memory_mb, 512)}
 
 
 def _compile_vm(

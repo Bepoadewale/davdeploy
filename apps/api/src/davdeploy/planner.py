@@ -78,6 +78,13 @@ _NO_HOST_CONTROL = frozenset({
 })
 
 
+# Profiles that do not run a customer's own model (a virtual machine does only when asked for).
+_NO_SELF_HOSTED_MODEL = frozenset({
+    CandidateClass.STATIC, CandidateClass.SERVERLESS, CandidateClass.MANAGED_APPLICATION,
+    CandidateClass.MANAGED_CONTAINERS, CandidateClass.MANAGED_AI, CandidateClass.VIRTUAL_MACHINE,
+})
+
+
 def _host_control_rejections(spec: WorkloadSpec, klass: CandidateClass) -> list[str]:
     """A virtual machine only when asked for one (or for long-running execution), and then nothing else."""
     if klass == CandidateClass.VIRTUAL_MACHINE and not (
@@ -87,6 +94,10 @@ def _host_control_rejections(spec: WorkloadSpec, klass: CandidateClass) -> list[
         return ["host-level or long-running execution control is not required"]
     if spec.requires_host_control and klass in _NO_HOST_CONTROL:
         return ["the workload asks for a virtual machine it controls"]
+    if spec.model_requirements.get("self_hosted_model") and klass in _NO_SELF_HOSTED_MODEL and not (
+        spec.requires_host_control and klass == CandidateClass.VIRTUAL_MACHINE
+    ):
+        return ["the workload runs its own model, not an app or a managed model endpoint"]
     return []
 
 
@@ -342,8 +353,9 @@ class AwsV1Planner:
                 CandidateClass.CPU_INFERENCE,
                 "CPU self-hosted inference",
                 region,
-                180,
-                480,
+                # One always-on 1 vCPU / 4-8 GB Fargate task behind ECS Express's load balancer.
+                50,
+                150,
                 2,
                 ["ECS Fargate", "ECR"],
                 "Run a modest self-hosted CPU model when a managed endpoint is unsuitable.",
@@ -477,6 +489,7 @@ class AwsV1Planner:
             )
         if klass == CandidateClass.CPU_INFERENCE and (
             spec.requires_gpu or spec.model_requirements.get("allow_managed_model", False)
+            or not spec.model_requirements.get("self_hosted_model")
         ):
             rejected.append("CPU self-hosting is not the simplest permitted AI runtime")
         if spec.availability_target == "99.99%" and klass in {
