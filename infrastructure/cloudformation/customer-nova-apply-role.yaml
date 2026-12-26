@@ -607,6 +607,14 @@ Resources:
               ForAnyValue:StringEquals:
                 kms:ResourceAliases: alias/aws/dynamodb
           - Effect: Allow
+            Action: kms:DescribeKey
+            Resource: '*'
+            Condition:
+              StringLike:
+                kms:ViaService: acm.*.amazonaws.com
+              ForAnyValue:StringEquals:
+                kms:ResourceAliases: alias/aws/acm
+          - Effect: Allow
             Action:
             - kms:Decrypt
             - kms:Encrypt

@@ -46,6 +46,7 @@ variable "retained_template_keys" {
     "cloudformation/customer-discovery-role-741e7a45b8e0cd0779a034efb0946a3a728344dacd8e13bbe0f237635931e298.yaml",
     # Retained before it was published, so created empty (PR #855); no stack or link uses it. Kept because published keys are immutable.
     "cloudformation/customer-nova-apply-role-5583905f15cef43a1ad342fabc98a3f5d042edc851a918b8476f3b41540fd864.yaml",
+    "cloudformation/customer-nova-apply-role-419206b23a350a53d7857960ebba04573e49c98fce949412c3c99886b93153f3.yaml",
   ]
   description = "Immutable public template keys retained for existing CloudFormation stacks and setup links."
 
