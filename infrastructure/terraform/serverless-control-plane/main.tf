@@ -1,4 +1,12 @@
 locals {
+  # Builds of different customers' plans and applies run side by side; a limit
+  # of one refused every StartBuild while another customer's build ran, leaving
+  # that run uncertain. One deployment's applies still serialize on its
+  # Terraform state lock. The account allows 15 small Linux builds in all.
+  nova_runner_concurrent_builds = 5
+}
+
+locals {
   name = "davdeploy"
   common_tags = {
     Product     = "davdeploy"
@@ -1411,7 +1419,7 @@ resource "aws_codebuild_project" "nova_plan_only" {
   service_role           = aws_iam_role.nova_plan_only[0].arn
   build_timeout          = 15
   queued_timeout         = 5
-  concurrent_build_limit = 1
+  concurrent_build_limit = local.nova_runner_concurrent_builds
 
   artifacts { type = "NO_ARTIFACTS" }
 
@@ -1541,7 +1549,7 @@ resource "aws_codebuild_project" "nova_exact_plan_apply" {
   service_role           = aws_iam_role.nova_exact_plan_apply[0].arn
   build_timeout          = 120
   queued_timeout         = 5
-  concurrent_build_limit = 1
+  concurrent_build_limit = local.nova_runner_concurrent_builds
 
   artifacts { type = "NO_ARTIFACTS" }
 
