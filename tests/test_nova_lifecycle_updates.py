@@ -340,3 +340,22 @@ def test_a_failed_plan_is_planned_again_by_the_same_request_or_a_replan():
     # A run that has not failed is returned as it is.
     assert service.request_generated_plan_run(
         founder(), revision.id, revision.content_digest, "failed-key-0000003")["state"] == "QUEUED"
+
+
+def test_asking_to_deploy_again_after_a_teardown_plans_the_account_again():
+    service, db, _, _ = service_with_dispatcher()
+    project, _, revision = make_submitted_revision(service)
+    run, artifact = _ready_with_artifact(service, db, revision, "deploy-key-000101", expires_in=timedelta(days=5))
+    _apply(db, project, revision, artifact, state="APPLIED_HEALTHY", minutes=-30, index=1)
+    # While the deployment stands, the same request returns the same ready plan.
+    again = service.request_generated_plan_run(founder(), revision.id, revision.content_digest, "deploy-key-000102")
+    assert again["id"] == run.id and again["state"] == "PLAN_READY_REVIEW_ONLY"
+
+    _apply(db, project, revision, None, state="DESTROYED_VERIFIED", minutes=-5, index=2)
+    first_runner = run.runner_run_id
+    redeploy = service.request_generated_plan_run(
+        founder(), revision.id, revision.content_digest, "deploy-key-000103")
+    assert redeploy["id"] == run.id and redeploy["state"] == "QUEUED"
+    assert db.get(GeneratedPlanRun, run.id).runner_run_id != first_runner
+    event = db.scalar(select(AuditEvent).where(AuditEvent.action == "generated_plan_run.replan_requested"))
+    assert event.detail["reason"] == "DEPLOYMENT_TORN_DOWN"
