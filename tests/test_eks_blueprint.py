@@ -258,9 +258,13 @@ def test_the_ceiling_passes_only_the_stacks_roles_and_requires_the_tag():
     from davdeploy.nova_apply_access import build_nova_apply_kubernetes_policy
 
     statements = build_nova_apply_kubernetes_policy(ROLE)["Statement"]
-    passes = next(item for item in statements if item.get("Action") == "iam:PassRole")
-    assert passes["Condition"] == {"StringEquals": {"iam:PassedToService": "eks.amazonaws.com"}}
-    assert all(role.endswith("-3964addb-9f00-4c87-b829-2c3cd3b0b48c") for role in passes["Resource"])
+    passes = [item for item in statements if item.get("Action") == "iam:PassRole"]
+    assert [item["Condition"]["StringEquals"]["iam:PassedToService"] for item in passes] == [
+        "eks.amazonaws.com", "ec2.amazonaws.com"]
+    assert passes[1]["Resource"].endswith("davdeployEksNode-3964addb-9f00-4c87-b829-2c3cd3b0b48c")
+    owned_only = next(item for item in statements if item["Effect"] == "Deny"
+                      and "aws:ResourceTag/DavDeployProject" in item["Condition"]["Null"])
+    assert "eks:TagResource" not in owned_only["Action"]
     denies = [item for item in statements if item["Effect"] == "Deny"]
     assert any("eks:CreateCluster" in item["Action"] and "aws:RequestTag/DavDeployProject" in item["Condition"]["Null"]
                for item in denies)

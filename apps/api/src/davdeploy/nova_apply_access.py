@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import Any
 
 NOVA_APPLY_ACCESS_POLICY_VERSION = "nova-apply-plan-scope.v23"
-NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v30"
+NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v31"
 APPLY_ROLE_POLICY_NAME = "davdeployNovaApplyBoundedExecution"
 APPLY_ROLE_ACCESS_TAG = "nova-apply-bounded-v1"
 MAX_SESSION_POLICY_BYTES = 2048
@@ -771,11 +771,13 @@ EKS_NODE_ROLE_PREFIX = "davdeployEksNode-"
 EKS_SERVICE_NAME = "eks.amazonaws.com"
 ELB_SERVICE_NAME = "elasticloadbalancing.amazonaws.com"
 EKS_OWNED_ACTIONS = frozenset({
-    "eks:DeleteCluster", "eks:TagResource", "eks:UntagResource", "eks:UpdateClusterConfig",
-    "eks:UpdateClusterVersion",
+    "eks:DeleteCluster", "eks:UntagResource", "eks:UpdateClusterConfig", "eks:UpdateClusterVersion",
 })
+# A cluster created with tags is also authorized as TagResource on the new (untagged)
+# cluster, so tagging is not owned-only; the session pins the tag's value.
+EKS_TAG_ACTION = "eks:TagResource"
 EKS_READ_ACTIONS = frozenset({"eks:DescribeCluster", "eks:DescribeUpdate", "eks:ListTagsForResource"})
-EKS_CLUSTER_ACTIONS = EKS_OWNED_ACTIONS | EKS_READ_ACTIONS | {"eks:CreateCluster"}
+EKS_CLUSTER_ACTIONS = EKS_OWNED_ACTIONS | EKS_READ_ACTIONS | {"eks:CreateCluster", EKS_TAG_ACTION}
 ELB_CREATE_ACTIONS = frozenset({
     "elasticloadbalancing:CreateListener", "elasticloadbalancing:CreateLoadBalancer",
     "elasticloadbalancing:CreateTargetGroup",
@@ -819,12 +821,19 @@ def build_nova_apply_kubernetes_policy(role_arn: str) -> dict[str, Any]:
             {"Effect": "Allow", "Action": sorted(ELB_CREATE_ACTIONS | ELB_OWNED_ACTIONS | ELB_READ_ACTIONS
                                                  | {ELB_TAG_ACTION}), "Resource": "*"},
             {
-                # Only the stack's own cluster and node roles, and only to EKS.
+                # Only the stack's own cluster and node roles, to EKS; the node role also to EC2,
+                # which launches the nodes (the VM ceiling still pins any launch's instance profile).
                 "Effect": "Allow",
                 "Action": _IAM_PASS_ROLE,
                 "Resource": [f"arn:aws:iam::{account_id}:role/{EKS_CLUSTER_ROLE_PREFIX}{connection_id}",
                              f"arn:aws:iam::{account_id}:role/{EKS_NODE_ROLE_PREFIX}{connection_id}"],
                 "Condition": {"StringEquals": {"iam:PassedToService": EKS_SERVICE_NAME}},
+            },
+            {
+                "Effect": "Allow",
+                "Action": _IAM_PASS_ROLE,
+                "Resource": f"arn:aws:iam::{account_id}:role/{EKS_NODE_ROLE_PREFIX}{connection_id}",
+                "Condition": {"StringEquals": {"iam:PassedToService": EC2_SERVICE_NAME}},
             },
             {"Effect": "Allow", "Action": CREATE_SERVICE_LINKED_ROLE, "Resource": sorted(linked.values()),
              "Condition": {"StringEquals": {"iam:AWSServiceName": sorted(linked)}}},
@@ -2416,6 +2425,8 @@ def kubernetes_simulation_targets(
         (f"arn:aws:ecr:{region}:{account}:repository/{prefix}-app", ECR_ACTIONS, {}),
         ("*", frozenset({"eks:CreateCluster"}), request),
         (f"arn:aws:eks:{region}:{account}:cluster/{prefix}", EKS_OWNED_ACTIONS | EKS_READ_ACTIONS, dict(tags)),
+        # Creating the cluster with its tags: TagResource on the not-yet-tagged cluster.
+        (f"arn:aws:eks:{region}:{account}:cluster/{prefix}", frozenset({EKS_TAG_ACTION}), request),
         (balancer, frozenset({"elasticloadbalancing:CreateLoadBalancer", ELB_TAG_ACTION}), request),
         (group, frozenset({"elasticloadbalancing:CreateTargetGroup", ELB_TAG_ACTION}), request),
         # A listener is created on its (tagged) balancer; tagging it carries the request tag.
@@ -2438,9 +2449,10 @@ def kubernetes_simulation_targets(
                                                             "elasticloadbalancing:DescribeTags",
                                                             "sts:GetCallerIdentity"}, {}),
     ]
-    for role in (EKS_CLUSTER_ROLE_PREFIX, EKS_NODE_ROLE_PREFIX):
+    for role, service in ((EKS_CLUSTER_ROLE_PREFIX, EKS_SERVICE_NAME), (EKS_NODE_ROLE_PREFIX, EKS_SERVICE_NAME),
+                          (EKS_NODE_ROLE_PREFIX, EC2_SERVICE_NAME)):
         targets.append((f"arn:aws:iam::{account}:role/{role}{connection}", frozenset({_IAM_PASS_ROLE}),
-                        {"iam:PassedToService": EKS_SERVICE_NAME}))
+                        {"iam:PassedToService": service}))
     for service, linked in kubernetes_service_linked_role_arns(account).items():
         targets.append((linked, frozenset({CREATE_SERVICE_LINKED_ROLE}), {"iam:AWSServiceName": service}))
     return targets + _public_network_targets(f"arn:aws:ec2:{region}:{account}", tag)
