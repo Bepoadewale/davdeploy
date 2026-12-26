@@ -8,8 +8,8 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-NOVA_APPLY_ACCESS_POLICY_VERSION = "nova-apply-plan-scope.v19"
-NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v26"
+NOVA_APPLY_ACCESS_POLICY_VERSION = "nova-apply-plan-scope.v20"
+NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v27"
 APPLY_ROLE_POLICY_NAME = "davdeployNovaApplyBoundedExecution"
 APPLY_ROLE_ACCESS_TAG = "nova-apply-bounded-v1"
 MAX_SESSION_POLICY_BYTES = 2048
@@ -707,10 +707,17 @@ def build_nova_apply_vm_policy(role_arn: str) -> dict[str, Any]:
             {"Effect": "Allow", "Action": list(CONTAINER_POLICY_READ_ACTIONS),
              "Resource": vm_policy_arn(account_id, connection_id)},
             {
-                # Templates, instances and what they create carry the tenant tag from the start...
+                # Templates, instances and what they create carry the tenant tag from the start
+                # (a launch's request tags apply only to what it creates, not to its template)...
                 "Effect": "Deny",
-                "Action": sorted(VM_EC2_CREATE_ACTIONS),
-                "Resource": ["arn:aws:ec2:*:*:launch-template/*", *created],
+                "Action": "ec2:CreateLaunchTemplate",
+                "Resource": "arn:aws:ec2:*:*:launch-template/*",
+                "Condition": {"Null": {"aws:RequestTag/DavDeployProject": "true"}},
+            },
+            {
+                "Effect": "Deny",
+                "Action": "ec2:RunInstances",
+                "Resource": created,
                 "Condition": {"Null": {"aws:RequestTag/DavDeployProject": "true"}},
             },
             {
@@ -2140,6 +2147,7 @@ def vm_simulation_targets(
     prefix, connection = f"davdeploy-{suffix}", match.group("connection")
     tags = {"aws:RequestTag/DavDeployProject": tag, "aws:ResourceTag/DavDeployProject": tag}
     request = {"aws:RequestTag/DavDeployProject": tag}
+    owned = {"aws:ResourceTag/DavDeployProject": tag}
     ec2_arn = f"arn:aws:ec2:{region}:{account}"
     profile = vm_instance_profile_arn(account, connection)
     targets: list[tuple[str, frozenset[str], dict[str, Any]]] = [
@@ -2147,17 +2155,21 @@ def vm_simulation_targets(
         (f"arn:aws:logs:{region}:{account}:log-group:/davdeploy/vm/{prefix}",
          _LOGS_ACTIONS - {"logs:DescribeLogGroups"}, {}),
         (f"{ec2_arn}:launch-template/lt-{_PROBE}", frozenset({"ec2:CreateLaunchTemplate"}), request),
+        # A launch reads its template, subnet and group by their own tags; EC2 gives no
+        # request tags for them (they are only for what the launch creates).
         (f"{ec2_arn}:launch-template/lt-{_PROBE}-owned",
-         frozenset({"ec2:CreateLaunchTemplateVersion", "ec2:DeleteLaunchTemplate", "ec2:ModifyLaunchTemplate",
-                    "ec2:RunInstances"}), dict(tags)),
+         frozenset({"ec2:CreateLaunchTemplateVersion", "ec2:DeleteLaunchTemplate", "ec2:ModifyLaunchTemplate"}),
+         dict(tags)),
+        (f"{ec2_arn}:launch-template/lt-{_PROBE}-launch", frozenset({"ec2:RunInstances"}), owned),
         (f"{ec2_arn}:instance/i-{_PROBE}", frozenset({"ec2:RunInstances"}), {**request, "ec2:InstanceProfile": profile}),
         (f"{ec2_arn}:instance/i-{_PROBE}-owned", VM_EC2_OWNED_ACTIONS - {
             "ec2:CreateLaunchTemplateVersion", "ec2:DeleteLaunchTemplate", "ec2:ModifyLaunchTemplate"}, dict(tags)),
         (f"{ec2_arn}:volume/vol-{_PROBE}", frozenset({"ec2:RunInstances"}), request),
         (f"{ec2_arn}:network-interface/eni-{_PROBE}", frozenset({"ec2:RunInstances"}), request),
-        (f"{ec2_arn}:subnet/subnet-{_PROBE}", frozenset({"ec2:RunInstances"}), dict(tags)),
+        (f"{ec2_arn}:subnet/subnet-{_PROBE}", frozenset({"ec2:RunInstances"}), owned),
+        (f"{ec2_arn}:security-group/sg-{_PROBE}-launch", frozenset({"ec2:RunInstances"}), owned),
         (f"{ec2_arn}:security-group/sg-{_PROBE}",
-         frozenset({"ec2:RunInstances", "ec2:AuthorizeSecurityGroupEgress", "ec2:AuthorizeSecurityGroupIngress",
+         frozenset({"ec2:AuthorizeSecurityGroupEgress", "ec2:AuthorizeSecurityGroupIngress",
                     "ec2:RevokeSecurityGroupEgress", "ec2:RevokeSecurityGroupIngress", "ec2:DeleteSecurityGroup"}),
          dict(tags)),
         (f"{ec2_arn}:security-group/sg-{_PROBE}-new", frozenset({"ec2:CreateSecurityGroup"}), request),

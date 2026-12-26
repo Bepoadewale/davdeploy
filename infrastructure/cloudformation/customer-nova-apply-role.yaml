@@ -353,11 +353,14 @@ Resources:
           - iam:GetPolicyVersion
           Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/davdeployNovaApplyVms-${ConnectionId}"
         - Effect: Deny
-          Action:
-          - ec2:CreateLaunchTemplate
-          - ec2:RunInstances
+          Action: ec2:CreateLaunchTemplate
+          Resource: arn:aws:ec2:*:*:launch-template/*
+          Condition:
+            'Null':
+              aws:RequestTag/DavDeployProject: 'true'
+        - Effect: Deny
+          Action: ec2:RunInstances
           Resource:
-          - arn:aws:ec2:*:*:launch-template/*
           - arn:aws:ec2:*:*:instance/*
           - arn:aws:ec2:*:*:network-interface/*
           - arn:aws:ec2:*:*:volume/*
