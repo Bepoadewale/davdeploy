@@ -362,3 +362,30 @@ def test_a_launch_needs_no_request_tags_for_its_template_subnet_or_group():
     launch = [context for resource, actions, context in vm_simulation_targets(access.document, role_arn=ROLE)
               if "ec2:RunInstances" in actions and ":launch-template/" in resource]
     assert launch and all(not any(key.startswith("aws:RequestTag/") for key in context) for context in launch)
+
+
+def test_ec2_may_use_the_managed_ebs_key_for_the_root_volume_and_nothing_else():
+    """A hosted launch terminated with InvalidKMSKey.InvalidState: the ceiling denied the EBS key's use."""
+    from davdeploy.nova_apply_access import (
+        EBS_KEY_ACTIONS,
+        EBS_MANAGED_KEY_ALIAS,
+        build_nova_apply_role_policy,
+    )
+
+    ceiling = build_nova_apply_vm_policy(ROLE)
+    keys = [statement for statement in ceiling["Statement"]
+            if statement["Effect"] == "Allow" and set(EBS_KEY_ACTIONS) <= set(statement["Action"])]
+    assert len(keys) == 1
+    assert keys[0]["Condition"] == {"StringLike": {"kms:ViaService": "ec2.*.amazonaws.com"},
+                                    "ForAnyValue:StringEquals": {"kms:ResourceAliases": EBS_MANAGED_KEY_ALIAS}}
+    guard = next(statement for statement in build_nova_apply_role_policy(ROLE)["Statement"]
+                 if statement["Effect"] == "Deny" and statement.get("Resource") == "*" and "acm:*" in
+                 statement.get("NotAction", []))
+    assert {"kms:GenerateDataKey*", "kms:ReEncrypt*"} <= set(guard["NotAction"])
+
+    document = plan()
+    access = build_nova_apply_access_policy(document, account_id=ACCOUNT, region="us-east-1",
+                                            blueprint_scope=_scope(document))
+    probes = [context for resource, actions, context in vm_simulation_targets(access.document, role_arn=ROLE)
+              if actions == EBS_KEY_ACTIONS]
+    assert probes == [{"kms:ViaService": "ec2.us-east-1.amazonaws.com", "kms:ResourceAliases": [EBS_MANAGED_KEY_ALIAS]}]
