@@ -138,6 +138,7 @@ Resources:
           Action:
           - acm:*Tags*
           - acm:De*
+          - acm:GetCertificate
           - acm:List*
           - acm:Request*
           - acm:Update*

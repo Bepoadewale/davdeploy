@@ -381,3 +381,16 @@ def test_certificate_requests_are_probed_against_star_with_the_tenant_tag():
             if resource == "*" and "acm:RequestCertificate" in actions]
     assert star == [(frozenset({"acm:ListCertificates", "acm:RequestCertificate"}),
                      {"aws:RequestTag/DavDeployProject": scope.project_tag})]
+
+
+def test_cloudfront_may_read_the_certificate_it_is_given_as_the_caller():
+    from fnmatch import fnmatchcase
+
+    from davdeploy.nova_apply_access import ACM_CEILING_PATTERNS, ACM_CERTIFICATE_ACTIONS
+
+    assert "acm:GetCertificate" in ACM_CERTIFICATE_ACTIONS
+    assert any(fnmatchcase("acm:GetCertificate", pattern) for pattern in ACM_CEILING_PATTERNS)
+    document = build_nova_apply_access_policy(plan("attach"), account_id=ACCOUNT, region="us-east-1",
+                                              blueprint_scope=_scope(plan("attach"))).document
+    assert any("acm:GetCertificate" in actions
+               for _, actions, _ in static_site_simulation_targets(document, role_arn=ROLE))
