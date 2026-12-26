@@ -1,5 +1,6 @@
 # ticket827: plan browser-only frontends as static websites
 
+PR: https://github.com/Bepoadewale/davdeploy/pull/827
 Branch: `fix/static-frontend-wording`
 
 ## Problem / goal
