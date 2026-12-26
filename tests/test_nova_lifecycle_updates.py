@@ -315,3 +315,28 @@ def test_a_plan_bound_to_older_permissions_is_planned_again_as_a_fresh_request()
     assert fresh.id != run.id and fresh.state == "QUEUED"
     assert fresh.request_document["plan_mode"] == "destroy"
     assert not service._binds_older_permissions(fresh)
+
+
+def test_a_failed_plan_is_planned_again_by_the_same_request_or_a_replan():
+    """A hosted teardown plan failed on a since-fixed role; the same request kept returning the failed run."""
+    service, db, _, _ = service_with_dispatcher()
+    _, _, revision = make_submitted_revision(service)
+    view = service.request_generated_plan_run(founder(), revision.id, revision.content_digest, "failed-key-0000001")
+    run = db.get(GeneratedPlanRun, view["id"])
+    first_runner = run.runner_run_id
+    run.state, run.error_code = "FAILED", "CODEBUILD_FAILED"
+    db.commit()
+
+    again = service.request_generated_plan_run(founder(), revision.id, revision.content_digest, "failed-key-0000002")
+    assert again["id"] == run.id and again["state"] == "QUEUED"
+    assert db.get(GeneratedPlanRun, run.id).runner_run_id != first_runner
+    event = db.scalar(select(AuditEvent).where(AuditEvent.action == "generated_plan_run.replan_requested"))
+    assert event.detail["reason"] == "PLAN_FAILED"
+
+    run.state, run.error_code = "FAILED", "CODEBUILD_FAILED"
+    db.commit()
+    replanned = service.replan_generated_plan_run(founder(), run.id, "replan-key-00000020")
+    assert replanned["state"] == "QUEUED"
+    # A run that has not failed is returned as it is.
+    assert service.request_generated_plan_run(
+        founder(), revision.id, revision.content_digest, "failed-key-0000003")["state"] == "QUEUED"
