@@ -607,7 +607,9 @@ Resources:
               ForAnyValue:StringEquals:
                 kms:ResourceAliases: alias/aws/dynamodb
           - Effect: Allow
-            Action: kms:DescribeKey
+            Action:
+            - kms:CreateGrant
+            - kms:DescribeKey
             Resource: '*'
             Condition:
               StringLike:

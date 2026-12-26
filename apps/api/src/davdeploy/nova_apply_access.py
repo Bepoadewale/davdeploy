@@ -8,8 +8,8 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-NOVA_APPLY_ACCESS_POLICY_VERSION = "nova-apply-plan-scope.v17"
-NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v24"
+NOVA_APPLY_ACCESS_POLICY_VERSION = "nova-apply-plan-scope.v18"
+NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v25"
 APPLY_ROLE_POLICY_NAME = "davdeployNovaApplyBoundedExecution"
 APPLY_ROLE_ACCESS_TAG = "nova-apply-bounded-v1"
 MAX_SESSION_POLICY_BYTES = 2048
@@ -258,8 +258,8 @@ DYNAMODB_MANAGED_KEY_ALIAS = "alias/aws/dynamodb"
 LAMBDA_KEY_ACTIONS = frozenset({"kms:Decrypt", "kms:Encrypt"})
 LAMBDA_VIA_SERVICE = "lambda.*.amazonaws.com"
 LAMBDA_MANAGED_KEY_ALIAS = "alias/aws/lambda"
-# CloudFront has ACM check a viewer certificate as the caller, and ACM reads the
-# AWS managed key protecting the certificate's private key (DescribeKey only).
+# CloudFront has ACM check a viewer certificate as the caller: ACM reads the AWS
+# managed key protecting the certificate's private key and grants CloudFront its use.
 ACM_MANAGED_KEY_ALIAS = "alias/aws/acm"
 ACM_VIA_SERVICE = "acm.*.amazonaws.com"
 # Gate 5 signs health probes to the applied API, with a separate broker session
@@ -476,8 +476,9 @@ def build_nova_apply_role_policy(role_arn: str) -> dict[str, Any]:
                 "Condition": {"ForAnyValue:StringEquals": {"kms:ResourceAliases": DYNAMODB_MANAGED_KEY_ALIAS}},
             },
             {
+                # Only through ACM, on its own managed key (the inline ceiling is at IAM's size limit).
                 "Effect": "Allow",
-                "Action": "kms:DescribeKey",
+                "Action": ["kms:CreateGrant", "kms:DescribeKey"],
                 "Resource": "*",
                 "Condition": {
                     "StringLike": {"kms:ViaService": ACM_VIA_SERVICE},
@@ -1165,10 +1166,11 @@ def _static_site_domain_statements(scope: BlueprintApplyScope, certificates: str
         },
         # Reads only (listing authorizes against "*"), also of a deleted certificate,
         # which has no tags, so teardown can confirm it is gone.
-        # CloudFront has ACM check the certificate as the caller, and ACM reads its managed
-        # key; the role's ceiling allows that read only through ACM, of alias/aws/acm.
-        {"Effect": "Allow", "Action": sorted(ACM_CERTIFICATE_READ_ACTIONS | {"acm:ListCertificates", "kms:DescribeKey"}),
-         "Resource": "*"},
+        # CloudFront has ACM check the certificate as the caller: ACM reads its managed key
+        # and grants CloudFront its use. The role's ceiling allows both only through ACM,
+        # on alias/aws/acm.
+        {"Effect": "Allow", "Action": sorted(ACM_CERTIFICATE_READ_ACTIONS | {
+            "acm:ListCertificates", "kms:CreateGrant", "kms:DescribeKey"}), "Resource": "*"},
     ]
 
 
@@ -1214,7 +1216,7 @@ def _static_site_scope_policy(*, account_id: str, region: str, scope: BlueprintA
                 # Nothing but the tenant bucket, this account's CloudFront and its certificates.
                 "Effect": "Deny",
                 "NotAction": sorted([*star_creates, "sts:GetCallerIdentity",
-                                     *(["acm:ListCertificates", "acm:RequestCertificate", "kms:DescribeKey"]
+                                     *(["acm:ListCertificates", "acm:RequestCertificate", "kms:*"]
                                        if scope.static_site_domain else [])]),
                 "NotResource": [f"{cloudfront}:*", bucket_and_objects,
                                 *([certificates] if scope.static_site_domain else [])],
@@ -1972,8 +1974,9 @@ def _certificate_probes(
         (f"{certificate}-deleted", ACM_CERTIFICATE_READ_ACTIONS, {}),
         ("*", frozenset({"acm:ListCertificates", "acm:RequestCertificate"}),
          {"aws:RequestTag/DavDeployProject": tag}),
-        # ACM reading its managed key while CloudFront checks the certificate.
-        (f"arn:aws:kms:us-east-1:{account}:key/{_PROBE_KEY}", frozenset({"kms:DescribeKey"}),
+        # ACM reading its managed key, and granting CloudFront its use, while CloudFront
+        # checks the certificate.
+        (f"arn:aws:kms:us-east-1:{account}:key/{_PROBE_KEY}", frozenset({"kms:CreateGrant", "kms:DescribeKey"}),
          {"kms:ViaService": "acm.us-east-1.amazonaws.com", "kms:ResourceAliases": [ACM_MANAGED_KEY_ALIAS]}),
     ]
 

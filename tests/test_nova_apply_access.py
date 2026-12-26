@@ -32,7 +32,7 @@ def policy(*changes: dict):
 def test_apply_scope_binds_supported_create_to_exact_bucket_and_operations():
     result = policy(change("aws_s3_bucket", ["create"], after={"bucket": "pilot-data"}))
 
-    assert result.version == "nova-apply-plan-scope.v17"
+    assert result.version == "nova-apply-plan-scope.v18"
     assert result.version == NOVA_APPLY_ACCESS_POLICY_VERSION
     allows = [
         statement
@@ -430,9 +430,9 @@ def test_role_ceiling_bounds_stage_tagging_and_the_dynamodb_managed_key():
         "Resource": "*",
         "Condition": {"ForAnyValue:StringEquals": {"kms:ResourceAliases": "alias/aws/dynamodb"}},
     }, {
-        # ACM reading its managed key while CloudFront checks a viewer certificate.
+        # ACM reading its managed key, and granting CloudFront its use, while CloudFront checks a certificate.
         "Effect": "Allow",
-        "Action": "kms:DescribeKey",
+        "Action": ["kms:CreateGrant", "kms:DescribeKey"],
         "Resource": "*",
         "Condition": {
             "StringLike": {"kms:ViaService": "acm.*.amazonaws.com"},
