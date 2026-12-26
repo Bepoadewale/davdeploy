@@ -213,6 +213,12 @@ def _sorted_rules(rules: object) -> object:
         return rules
     return sorted(rules, key=lambda rule: json.dumps(rule, sort_keys=True))
 
+def _ecs_linked_role(account_id: str) -> tuple[str, str]:
+    """How ECS reports its own service-linked role on a created service (no role the plan chose)."""
+    path = "/aws-service-role/ecs.amazonaws.com/AWSServiceRoleForECS"
+    return path, f"arn:aws:iam::{account_id}:role{path}"
+
+
 # Container definition fields ECS fills in as empty lists after registration.
 _ECS_EMPTY_DEFAULT_FIELDS = frozenset({"mountPoints", "portMappings", "systemControls", "volumesFrom"})
 
@@ -469,7 +475,7 @@ class _Checker:
                 or worker.get("propagate_tags") != "SERVICE" or worker.get("enable_ecs_managed_tags") is not True
                 or worker.get("load_balancer") not in (None, []) or worker.get("service_registries") not in (None, [])
                 or worker.get("service_connect_configuration") not in (None, [])
-                or worker.get("iam_role") not in (None, "")
+                or worker.get("iam_role") not in (None, "", *_ecs_linked_role(self.account_id))
                 or network.get("assign_public_ip") is not True
                 or _references(self.document, WORKER_ADDRESS, "task_definition") != {
                     "aws_ecs_task_definition.worker_task.arn", "aws_ecs_task_definition.worker_task"}

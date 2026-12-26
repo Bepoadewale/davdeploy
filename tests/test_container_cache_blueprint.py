@@ -103,6 +103,7 @@ def _as_refreshed(document: dict) -> dict:
     definitions[0].update(mountPoints=[], portMappings=[], systemControls=[], volumesFrom=[])
     task["container_definitions"] = json.dumps(definitions)
     planned(document, CACHE_PARAMETER_ADDRESS)["key_id"] = ""
+    planned(document, "aws_ecs_service.worker")["iam_role"] = "/aws-service-role/ecs.amazonaws.com/AWSServiceRoleForECS"
     return document
 
 
@@ -131,6 +132,10 @@ def test_a_replan_still_refuses_another_inline_grant_or_container_setting():
     planned(document, "aws_iam_role.task_role")["inline_policy"][0]["policy"] = json.dumps(
         {"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Action": "*", "Resource": "*"}]})
     assert ("deny", "container_worker_role_invalid") in _findings("worker", document)
+
+    document = _as_refreshed(plan("worker"))
+    planned(document, "aws_ecs_service.worker")["iam_role"] = f"arn:aws:iam::{ACCOUNT}:role/someone-elses-role"
+    assert ("deny", "container_worker_service_invalid") in _findings("worker", document)
 
     document = _as_refreshed(plan("worker"))
     task = planned(document, "aws_ecs_task_definition.worker_task")
