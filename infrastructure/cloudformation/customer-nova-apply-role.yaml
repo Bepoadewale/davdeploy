@@ -425,6 +425,8 @@ Resources:
         Statement:
         - Effect: Allow
           Action:
+          - eks:AssociateAccessPolicy
+          - eks:CreateAccessEntry
           - eks:DeleteCluster
           - eks:DescribeCluster
           - eks:DescribeUpdate
@@ -433,7 +435,9 @@ Resources:
           - eks:UntagResource
           - eks:UpdateClusterConfig
           - eks:UpdateClusterVersion
-          Resource: !Sub "arn:${AWS::Partition}:eks:*:${AWS::AccountId}:cluster/davdeploy-*"
+          Resource:
+          - !Sub "arn:${AWS::Partition}:eks:*:${AWS::AccountId}:cluster/davdeploy-*"
+          - !Sub "arn:${AWS::Partition}:eks:*:${AWS::AccountId}:access-entry/davdeploy-*"
         - Effect: Allow
           Action: eks:CreateCluster
           Resource: '*'
