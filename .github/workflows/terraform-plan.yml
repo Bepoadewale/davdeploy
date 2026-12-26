@@ -123,6 +123,17 @@ jobs:
           done
           actual_account_id="$(aws sts get-caller-identity --query Account --output text)"
           test "${actual_account_id}" = "${EXPECTED_AWS_ACCOUNT_ID}" || { echo "AWS account mismatch" >&2; exit 1; }
+          # New customers' setup links install these templates; a stale URL hands them roles the current
+          # code refuses ("role allow policy differs from the reviewed profile").
+          require_current_template() {
+            local url="$1" file="$2" key
+            key="cloudformation/$(basename "${file}" .yaml)-$(sha256sum "${file}" | cut -d' ' -f1).yaml"
+            [[ "${url}" == */"${key}" ]] || { echo "Template URL does not serve the current ${file} (${key})" >&2; exit 1; }
+          }
+          require_current_template "${TF_VAR_aws_connection_template_url}" infrastructure/cloudformation/customer-discovery-role.yaml
+          if [ -n "${TF_VAR_nova_apply_role_template_url:-}" ]; then
+            require_current_template "${TF_VAR_nova_apply_role_template_url}" infrastructure/cloudformation/customer-nova-apply-role.yaml
+          fi
 
       - name: Safely inspect control-plane Lambda KMS metadata
         shell: bash
