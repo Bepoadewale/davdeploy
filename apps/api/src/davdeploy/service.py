@@ -189,7 +189,7 @@ from davdeploy.nova_blueprint_selection import (
     select_blueprint,
 )
 from davdeploy.nova_blueprints import BlueprintContext, blueprint_name_suffix
-from davdeploy.nova_container_blueprint import is_container_revision
+from davdeploy.nova_container_blueprint import is_container_revision, is_cpu_inference_revision
 from davdeploy.nova_container_image_build import ARTIFACT_KIND as CONTAINER_IMAGE_ARTIFACT_KIND
 from davdeploy.nova_container_image_build import IMAGE_ARCHIVE_NAME, verify_built_image
 from davdeploy.nova_custom_domain import (
@@ -416,6 +416,7 @@ def _nova_blueprint_context(
         static_site=static_site,
         custom_domain=custom_domain if static_site is not None else None,
         virtual_machine=is_vm_revision(revision_content),
+        cpu_inference=is_cpu_inference_revision(revision_content),
         model_access=(model_access_of(revision_content)
                       if container_image is None and static_site is None else None),
         plan_run_id=plan_run_id,

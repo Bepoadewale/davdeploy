@@ -271,3 +271,80 @@ def test_a_create_is_probed_as_aws_evaluates_it_with_only_request_tags():
               if statement["Effect"] == "Deny" and "ec2:CreateRouteTable" in statement["Action"]
               and "aws:ResourceTag/DavDeployProject" in statement["Condition"]["Null"]]
     assert [statement["Resource"] for statement in denies] == ["arn:aws:ec2:*:*:vpc/*"]
+
+
+@pytest.mark.parametrize(("memory_mb", "expected"), [(512, "4096"), (1024, "8192")])
+def test_a_self_hosted_cpu_model_gets_one_vcpu_and_four_or_eight_gb(memory_mb, expected):
+    selection = BlueprintSelection(blueprint="container-web-service-v1", memory_mb=memory_mb, rationale="A model.")
+    result = compile_blueprint(selection, context(cpu_inference=True))
+
+    service = next(r for r in result.resources if r.resource_type == "aws_ecs_express_gateway_service")
+    assert (service.arguments["cpu"], service.arguments["memory"]) == ("1024", expected)
+    assert any("no GPU" in item for item in result.limitations)
+    web = next(r for r in compile_blueprint(SELECTION, context()).resources
+               if r.resource_type == "aws_ecs_express_gateway_service")
+    assert (web.arguments["cpu"], web.arguments["memory"]) == ("256", "512")
+
+
+def _resized(document: dict, cpu: str, memory: str) -> dict:
+    document = deepcopy(document)
+    for item in [*resources(document), *(change["change"]["after"] for change in document["resource_changes"]
+                                         if change["address"] == SERVICE_ADDRESS)]:
+        values = item.get("values", item)
+        if item.get("address", SERVICE_ADDRESS) == SERVICE_ADDRESS and "cpu" in values:
+            values["cpu"], values["memory"] = cpu, memory
+    return document
+
+
+def test_the_cpu_inference_service_passes_policy_and_prices_above_the_web_service():
+    from davdeploy.generated_plan_pricing import (
+        AwsPriceListCatalog,
+        evaluate_generated_plan_pricing,
+    )
+    from test_generated_plan_pricing import CAPTURED_AT, FakeBatchPriceList
+
+    document, value = _resized(plan(), "1024", "4096"), proposal()
+    findings, _ = check_container_blueprint(
+        document, resources(document), account_id=ACCOUNT, region="us-east-1",
+        proposal=value, trusted_configuration=_configuration(value),
+    )
+    assert {severity for severity, *_rest in findings} == {"review"}
+
+    def price(doc, profile):
+        return evaluate_generated_plan_pricing(
+            doc, trusted_context=_context_for(_revision(profile, monthly_budget_usd=300)),
+            catalog=AwsPriceListCatalog(FakeBatchPriceList(), cache_ttl_seconds=0), captured_at=CAPTURED_AT,
+        )
+
+    inference, web = price(document, "aws-cpu-inference"), price(plan(), "aws-app-runner")
+    assert inference.status.value == "COMPLETE", [item.code for item in inference.findings]
+    assert inference.monthly_high_minor > web.monthly_high_minor
+
+
+def test_a_layer_is_streamed_in_parts_and_never_completed_on_a_digest_mismatch(tmp_path):
+    import hashlib
+    import io
+    import tarfile
+
+    from davdeploy import container_image_archive as archive_module
+
+    data = b"x" * (archive_module._UPLOAD_PART_BYTES + 10)
+    digest = "sha256:" + hashlib.sha256(data).hexdigest()
+    path = tmp_path / "image.tar"
+    with tarfile.open(path, "w") as archive:
+        info = tarfile.TarInfo(f"blobs/sha256/{digest.removeprefix('sha256:')}")
+        info.size = len(data)
+        archive.addfile(info, io.BytesIO(data))
+    parts = []
+
+    class Ecr:
+        def upload_layer_part(self, **kwargs):
+            parts.append((kwargs["partFirstByte"], kwargs["partLastByte"]))
+            return {}
+
+    with tarfile.open(path) as archive:
+        archive_module._upload_blob(archive, digest, Ecr(), "repo", "upload")
+        assert parts == [(0, archive_module._UPLOAD_PART_BYTES - 1),
+                         (archive_module._UPLOAD_PART_BYTES, len(data) - 1)]
+        with pytest.raises(Exception, match="does not match its digest"):
+            archive_module._upload_blob(archive, "sha256:" + "0" * 64, Ecr(), "repo", "upload")

@@ -18,7 +18,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Any
 
-MAX_IMAGE_ARCHIVE_BYTES = 400 * 1024 * 1024
+# Room for a self-hosted CPU model: a runtime such as PyTorch and its weights.
+MAX_IMAGE_ARCHIVE_BYTES = 2 * 1024 * 1024 * 1024
 MAX_IMAGE_LAYERS = 64
 _MAX_METADATA_BYTES = 256 * 1024
 _BLOB_RE = re.compile(r"blobs/sha256/([a-f0-9]{64})\Z")
@@ -266,6 +267,24 @@ def _blob(archive: tarfile.TarFile, digest: str) -> bytes:
     return data
 
 
+def _upload_blob(archive: tarfile.TarFile, digest: str, ecr: Any, repository: str, upload_id: str) -> None:
+    """Stream one blob in parts (a model layer can be over a gigabyte), then check its digest
+    before the upload is completed: a mismatched layer is never stored."""
+    try:
+        handle = archive.extractfile(f"blobs/sha256/{digest.removeprefix('sha256:')}")
+    except KeyError:
+        handle = None
+    if handle is None:
+        raise _fail("image archive blob does not match its digest")
+    hasher, start = hashlib.sha256(), 0
+    while part := handle.read(_UPLOAD_PART_BYTES):
+        hasher.update(part)
+        _upload_part(ecr, repository, upload_id, start, part)
+        start += len(part)
+    if f"sha256:{hasher.hexdigest()}" != digest:
+        raise _fail("image archive blob does not match its digest")
+
+
 def _upload_part(ecr: Any, repository: str, upload_id: str, start: int, part: bytes) -> None:
     """Retry one part: a dropped connection must not fail the whole apply."""
     for attempt in range(_UPLOAD_ATTEMPTS):
@@ -304,11 +323,8 @@ def push_image_archive(path: Path, *, ecr: Any, repository: str, expected_manife
         for digest in dict.fromkeys(blobs):
             if digest in available:
                 continue
-            data = _blob(archive, digest)
             upload_id = ecr.initiate_layer_upload(repositoryName=repository)["uploadId"]
-            for start in range(0, len(data), _UPLOAD_PART_BYTES):
-                part = data[start:start + _UPLOAD_PART_BYTES]
-                _upload_part(ecr, repository, upload_id, start, part)
+            _upload_blob(archive, digest, ecr, repository, upload_id)
             completed = ecr.complete_layer_upload(repositoryName=repository, uploadId=upload_id,
                                                   layerDigests=[digest])
             if completed.get("layerDigest") != digest:

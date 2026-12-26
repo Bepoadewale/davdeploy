@@ -16,6 +16,7 @@ from typing import Any
 import boto3
 from botocore.exceptions import BotoCoreError, ClientError
 
+from davdeploy.container_image_archive import MAX_IMAGE_ARCHIVE_BYTES
 from davdeploy.generated_deployment_contract import GeneratedDeploymentProposal
 from davdeploy.generated_plan_ownership import (
     UNTAGGABLE_RESOURCE_TYPES_WITH_STATE_OWNERSHIP,
@@ -560,7 +561,7 @@ def validate_container_image_evidence(
         or not isinstance(document.get("version_id"), str)
         or document["version_id"] in {"", "null"}
         or type(size) is not int
-        or not 0 < size <= 400 * 1024 * 1024
+        or not 0 < size <= MAX_IMAGE_ARCHIVE_BYTES
         or not isinstance(key, str)
         or not re.fullmatch(
             r"davdeploy/customer/[A-Za-z0-9_-]{1,80}/projects/[A-Za-z0-9_-]{1,80}/artifacts/"

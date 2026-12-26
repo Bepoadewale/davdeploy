@@ -371,3 +371,36 @@ def test_the_prompt_names_a_virtual_machine_outright(prompt, asks):
     from davdeploy.intent import asks_for_virtual_machine
 
     assert asks_for_virtual_machine(prompt) is asks
+
+
+SELF_HOSTED = {"runtime": "containerized", "self_hosted_model": True, "allow_managed_model": False}
+
+
+@pytest.mark.parametrize("budget", [1000, 300, 200])
+def test_a_self_hosted_cpu_model_selects_cpu_inference(budget):
+    assert selected(workload_type="ai_api", model_requirements=SELF_HOSTED, monthly_budget_usd=budget) \
+        == "aws-cpu-inference"
+
+
+def test_an_ordinary_ai_api_is_not_self_hosted():
+    assert selected(workload_type="ai_api") != "aws-cpu-inference"
+
+
+def test_a_self_hosted_model_on_a_virtual_machine_it_asked_for_runs_there():
+    assert selected(model_requirements=SELF_HOSTED, requires_host_control=True) == "aws-ec2-managed"
+
+
+def test_a_self_hosted_gpu_model_is_not_cpu_inference():
+    assert selected(model_requirements=SELF_HOSTED, requires_gpu=True, monthly_budget_usd=3000) != "aws-cpu-inference"
+
+
+@pytest.mark.parametrize(("prompt", "hosted"), [
+    ("Self-host a sentence-transformers embedding model behind an API", True),
+    ("Serve my own ONNX model on CPU", True),
+    ("Run our own fine-tuned model, not a managed endpoint", True),
+    ("A chatbot that calls Amazon Bedrock", False),
+])
+def test_the_prompt_asks_to_self_host_a_model(prompt, hosted):
+    from davdeploy.intent import _self_hosted_model
+
+    assert bool(_self_hosted_model(prompt)) is hosted

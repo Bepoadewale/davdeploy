@@ -124,7 +124,7 @@ def test_a_container_plan_has_its_own_manifest_version():
     ("revision_sha256", "e" * 64),
     ("key", KEY.replace("run-1", "run-2")),
     ("version_id", "null"),
-    ("artifact_size_bytes", 401 * 1024 * 1024),
+    ("artifact_size_bytes", 2 * 1024 * 1024 * 1024 + 1),
 ])
 def test_approved_image_evidence_is_bound_to_its_revision_and_plan_digest(field, value):
     evidence = {**container_image_evidence(binding(), receipt()), field: value}
