@@ -12,6 +12,7 @@ without an import cycle.
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Any
 
@@ -44,6 +45,14 @@ _HOST_REFERENCES = {"aws_rds_cluster.records.endpoint", "aws_rds_cluster.records
 _SECRET_REFERENCES = {"aws_rds_cluster.records.master_user_secret[0].secret_arn",
                       "aws_rds_cluster.records.master_user_secret[0]",
                       "aws_rds_cluster.records.master_user_secret", "aws_rds_cluster.records"}
+# The container worker blueprint adds a job queue and a Fargate worker.
+WORKER_ADDRESS = "aws_ecs_service.worker"
+_WORKER_ADDRESSES = {
+    "aws_sqs_queue.jobs", "aws_sqs_queue.jobs_dead_letter", "aws_iam_role.task_role",
+    "aws_iam_role_policy.task_queue_access", "aws_security_group.worker_security",
+    "aws_ecs_task_definition.worker_task", WORKER_ADDRESS,
+}
+_QUEUE_ACTIONS = ["sqs:DeleteMessage", "sqs:GetQueueAttributes", "sqs:ReceiveMessage", "sqs:SendMessage"]
 _NAME_RE = re.compile(r"davdeploy-[a-f0-9]{20}")
 _HEALTH_RE = re.compile(r"/[A-Za-z0-9._~/-]{0,127}")
 _ROLE_RE = r"arn:aws:iam::{account}:role/{prefix}-[A-Za-z0-9-]{{8,40}}"
@@ -56,6 +65,8 @@ def is_container_blueprint_plan(resources: tuple[dict[str, Any], ...]) -> bool:
 
 def container_unknown_paths(address: Any, document: dict[str, Any]) -> frozenset[tuple[str | int, ...]]:
     """Subnet IDs are unknown until apply; allow them only as this plan's own subnets."""
+    if address == WORKER_ADDRESS:
+        return _worker_unknown_paths(document)
     if address != SERVICE_ADDRESS:
         return frozenset()
     expression = _configured(document).get(SERVICE_ADDRESS, {}).get("expressions", {}).get("network_configuration")
@@ -68,6 +79,16 @@ def container_unknown_paths(address: Any, document: dict[str, Any]) -> frozenset
         allowed |= {("primary_container", 0, "environment", 0, "value"),
                     ("primary_container", 0, "secret", 0, "value_from")}
     return frozenset(allowed)
+
+
+def _worker_unknown_paths(document: dict[str, Any]) -> frozenset[tuple[str | int, ...]]:
+    """The worker's subnets, security group and task revision exist only after apply."""
+    if _block_references(document, WORKER_ADDRESS, "network_configuration") != _WORKER_NETWORK_REFERENCES or _references(
+            document, WORKER_ADDRESS, "task_definition") != {
+            "aws_ecs_task_definition.worker_task.arn", "aws_ecs_task_definition.worker_task"}:
+        return frozenset()
+    return frozenset({("network_configuration", 0, "subnets"), ("network_configuration", 0, "security_groups"),
+                      ("task_definition",)})
 
 
 def _container_expression(document: dict[str, Any]) -> dict[str, Any]:
@@ -125,6 +146,29 @@ def _references(document: dict[str, Any], address: str, field: str) -> set[str]:
     return set(expression.get("references", [])) if isinstance(expression, dict) else set()
 
 
+_WORKER_NETWORK_REFERENCES = {
+    *{f"aws_subnet.service_subnet_{label}{suffix}" for label in ("a", "b") for suffix in ("", ".id")},
+    "aws_security_group.worker_security.id", "aws_security_group.worker_security",
+}
+
+
+def _block_references(document: dict[str, Any], address: str, field: str) -> set[str]:
+    """Every reference inside the one nested block ``field`` of ``address``."""
+    blocks = _configured(document).get(address, {}).get("expressions", {}).get(field)
+    block = blocks[0] if isinstance(blocks, list) and len(blocks) == 1 and isinstance(blocks[0], dict) else {}
+    return {reference for value in block.values() if isinstance(value, dict)
+            for reference in value.get("references", [])}
+
+
+def _json_value(value: Any) -> Any:
+    if not isinstance(value, str):
+        return None
+    try:
+        return json.loads(value)
+    except ValueError:
+        return None
+
+
 def _one(values: Any) -> dict[str, Any]:
     return values[0] if isinstance(values, list) and len(values) == 1 and isinstance(values[0], dict) else {}
 
@@ -139,6 +183,7 @@ class _Checker:
             self.by_type.setdefault(str(item.get("type")), []).append(item)
         self.findings: list[Finding] = []
         self.database = DATABASE_ADDRESS in self.by_address
+        self.worker = WORKER_ADDRESS in self.by_address
 
     def deny(self, code: str, address: str | None, message: str) -> None:
         self.findings.append(("deny", code, address, message))
@@ -153,7 +198,10 @@ class _Checker:
     def inventory(self, *, require_push: bool = True) -> bool:
         addresses = set(self.by_address)
         data = {address for address in addresses if str(address).startswith("terraform_data.")}
-        expected = _EXPECTED_ADDRESSES | (_DATABASE_ADDRESSES if self.database else set())
+        expected = (_EXPECTED_ADDRESSES | (_DATABASE_ADDRESSES if self.database else set())
+                    | (_WORKER_ADDRESSES if self.worker else set()))
+        if self.database and self.worker:
+            expected = set()  # The worker cannot reach the database yet; not offered together.
         if addresses - data != expected or not (
             data == {_GUARD_ADDRESS, IMAGE_PUSH_ADDRESS} if require_push else data <= {_GUARD_ADDRESS, IMAGE_PUSH_ADDRESS}
         ):
@@ -178,7 +226,8 @@ class _Checker:
                 or not isinstance(values.get("health_check_path"), str)
                 or _HEALTH_RE.fullmatch(values["health_check_path"]) is None
                 or values.get("wait_for_steady_state") is not True
-                or values.get("task_role_arn") not in (None, "")
+                or values.get("task_role_arn") != (self.task_role(name) if self.worker else None)
+                and not (not self.worker and values.get("task_role_arn") == "")
                 or values.get("cluster") not in (None, "default")
                 or values.get("cpu_architecture") not in (None, "X86_64")
                 or values.get("region") not in (None, self.region) or not roles_ok):
@@ -191,6 +240,12 @@ class _Checker:
             self.deny("container_scaling_invalid", SERVICE_ADDRESS, "The service runs exactly one task.")
         return name if isinstance(name, str) and _NAME_RE.fullmatch(name) else None
 
+    def task_role(self, name: Any) -> str:
+        return f"arn:aws:iam::{self.account_id}:role/{name}-tasks"
+
+    def queue_url(self, name: str) -> str:
+        return f"https://sqs.{self.region}.amazonaws.com/{self.account_id}/{name}-jobs"
+
     def container(self, name: str) -> None:
         values = self.values(SERVICE_ADDRESS)
         container = _one(values.get("primary_container"))
@@ -198,11 +253,13 @@ class _Checker:
         image_re = (rf"{self.account_id}\.dkr\.ecr\.{re.escape(self.region)}\.amazonaws\.com/"
                     rf"{name}-app@sha256:[a-f0-9]{{64}}")
         port = container.get("container_port")
+        queue = [{"name": "QUEUE_URL", "value": self.queue_url(name)}] if self.worker else []
         environment_ok = (
             _database_settings_match(container, self.values(DATABASE_ADDRESS))
             and _database_bindings_proven(self.document)
         ) if self.database else (
-            container.get("environment") in (None, []) and container.get("secret") in (None, [])
+            container.get("environment") in ((None, []) if not queue else (queue,))
+            and container.get("secret") in (None, [])
         )
         if (not isinstance(image, str) or re.fullmatch(image_re, image) is None
                 or not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 65535
@@ -215,6 +272,92 @@ class _Checker:
                       "The container must run the approved digest from the plan's own repository, with no "
                       "environment or secrets beyond its own database's connection settings, no command override "
                       "or registry credentials, logging to its own group.")
+
+    def worker_queue(self, name: str) -> None:
+        """The job queue and its dead-letter queue: encrypted, the plan's own, redriving after five receives."""
+        queue_arn = f"arn:aws:sqs:{self.region}:{self.account_id}:{name}-jobs"
+        jobs, dead = self.values("aws_sqs_queue.jobs"), self.values("aws_sqs_queue.jobs_dead_letter")
+        if (jobs.get("name") != f"{name}-jobs" or jobs.get("sqs_managed_sse_enabled") is not True
+                or jobs.get("fifo_queue") is True or jobs.get("kms_master_key_id")
+                or jobs.get("visibility_timeout_seconds") != 300 or jobs.get("message_retention_seconds") != 345600
+                or _json_value(jobs.get("redrive_policy")) != {"deadLetterTargetArn": f"{queue_arn}-dlq",
+                                                               "maxReceiveCount": 5}
+                or jobs.get("policy") not in (None, "")
+                or dead.get("name") != f"{name}-jobs-dlq" or dead.get("sqs_managed_sse_enabled") is not True
+                or dead.get("fifo_queue") is True or dead.get("kms_master_key_id")
+                or dead.get("message_retention_seconds") != 1209600 or dead.get("policy") not in (None, "")
+                or _json_value(dead.get("redrive_allow_policy")) != {"redrivePermission": "byQueue",
+                                                                     "sourceQueueArns": [queue_arn]}):
+            self.deny("container_worker_queue_invalid", "aws_sqs_queue.jobs",
+                      "The job queue and its dead-letter queue are the plan's own encrypted queues.")
+        role, access = self.values("aws_iam_role.task_role"), self.values("aws_iam_role_policy.task_queue_access")
+        execution = str(self.values(SERVICE_ADDRESS).get("execution_role_arn") or "")
+        connection = execution.removeprefix(f"arn:aws:iam::{self.account_id}:role/davdeployEcsTaskExecution-")
+        trust = {"Version": "2012-10-17", "Statement": [{
+            "Effect": "Allow", "Action": "sts:AssumeRole", "Principal": {"Service": "ecs-tasks.amazonaws.com"},
+            "Condition": {"StringEquals": {"aws:SourceAccount": self.account_id}}}]}
+        grant = {"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Action": _QUEUE_ACTIONS,
+                                                          "Resource": queue_arn}]}
+        if (role.get("name") != f"{name}-tasks" or role.get("path") not in (None, "/")
+                or role.get("permissions_boundary")
+                != f"arn:aws:iam::{self.account_id}:policy/davdeployNovaWorkloadBoundary-{connection}"
+                or connection == execution or _json_value(role.get("assume_role_policy")) != trust
+                or role.get("managed_policy_arns") not in (None, []) or role.get("inline_policy") not in (None, [])
+                or access.get("name") != f"{name}-tasks-queue" or access.get("role") != f"{name}-tasks"
+                or _json_value(access.get("policy")) != grant):
+            self.deny("container_worker_role_invalid", "aws_iam_role.task_role",
+                      "The task role is the plan's own boundary-limited role that may use only the job queue.")
+
+    def worker_task(self, name: str) -> None:
+        """One worker container from the approved image, with the queue's URL, logging to the service's group."""
+        task, service = self.values("aws_ecs_task_definition.worker_task"), self.values(SERVICE_ADDRESS)
+        definitions = _json_value(task.get("container_definitions"))
+        definition = definitions[0] if isinstance(definitions, list) and len(definitions) == 1 else {}
+        image = _one(service.get("primary_container")).get("image")
+        command = definition.get("command") if isinstance(definition, dict) else None
+        from davdeploy.container_image_archive import valid_worker_command
+
+        if (task.get("family") != f"{name}-worker" or task.get("cpu") != "256" or task.get("memory") != "512"
+                or task.get("network_mode") != "awsvpc" or task.get("requires_compatibilities") != ["FARGATE"]
+                or task.get("execution_role_arn") != service.get("execution_role_arn")
+                or task.get("task_role_arn") != self.task_role(name)
+                or task.get("runtime_platform") != [{"cpu_architecture": "X86_64", "operating_system_family": "LINUX"}]
+                or task.get("volume") not in (None, []) or task.get("pid_mode") or task.get("ipc_mode")
+                or not isinstance(definition, dict) or set(definition) != {
+                    "name", "essential", "image", "command", "environment", "logConfiguration"}
+                or definition.get("name") != "worker" or definition.get("essential") is not True
+                or not isinstance(image, str) or definition.get("image") != image
+                or not valid_worker_command(command)
+                or definition.get("environment") != [{"name": "QUEUE_URL", "value": self.queue_url(name)}]
+                or definition.get("logConfiguration") != {"logDriver": "awslogs", "options": {
+                    "awslogs-group": f"/aws/ecs/{name}", "awslogs-region": self.region,
+                    "awslogs-stream-prefix": "worker"}}):
+            self.deny("container_worker_task_invalid", "aws_ecs_task_definition.worker_task",
+                      "The worker runs the approved image's own command with only the queue's URL, "
+                      "the customer stack's execution role and the plan's task role.")
+        worker = self.values(WORKER_ADDRESS)
+        network = _one(worker.get("network_configuration"))
+        security = self.values("aws_security_group.worker_security")
+        if (worker.get("name") != f"{name}-worker" or worker.get("cluster") != "default"
+                or worker.get("launch_type") != "FARGATE" or worker.get("desired_count") != 1
+                or worker.get("enable_execute_command") is not False or worker.get("wait_for_steady_state") is not True
+                or worker.get("propagate_tags") != "SERVICE" or worker.get("enable_ecs_managed_tags") is not True
+                or worker.get("load_balancer") not in (None, []) or worker.get("service_registries") not in (None, [])
+                or worker.get("service_connect_configuration") not in (None, [])
+                or worker.get("iam_role") not in (None, "")
+                or network.get("assign_public_ip") is not True
+                or _references(self.document, WORKER_ADDRESS, "task_definition") != {
+                    "aws_ecs_task_definition.worker_task.arn", "aws_ecs_task_definition.worker_task"}
+                or _block_references(self.document, WORKER_ADDRESS, "network_configuration") != _WORKER_NETWORK_REFERENCES
+                or security.get("name") != f"{name}-worker" or security.get("ingress") not in (None, [])
+                or not self.refers("aws_security_group.worker_security", "vpc_id", "aws_vpc.service_vpc")
+                or security.get("egress") != [{
+                    "cidr_blocks": ["0.0.0.0/0"], "description": "HTTPS to AWS APIs", "from_port": 443,
+                    "ipv6_cidr_blocks": [], "prefix_list_ids": [], "protocol": "tcp", "security_groups": [],
+                    "self": False, "to_port": 443}]):
+            self.deny("container_worker_service_invalid", WORKER_ADDRESS,
+                      "The worker is one Fargate task in the plan's subnets, behind its own egress-only "
+                      "security group, with no load balancer, command execution or other role.")
 
     def database_network(self, name: str) -> None:
         """Private subnets on the VPC's local-only main route table; PostgreSQL from the VPC only."""
@@ -341,6 +484,9 @@ def container_blueprint_shape_valid(
     checker.network()
     if checker.database:
         checker.database_network(name)
+    if checker.worker:
+        checker.worker_queue(name)
+        checker.worker_task(name)
     return not any(severity == "deny" for severity, *_rest in checker.findings)
 
 
@@ -372,6 +518,15 @@ DEFAULT_CONTAINER_RDS_USAGE = {
     "aurora_monthly_cross_region_transfer_gb": {"minimum": 0, "maximum": 0},
     "aurora_monthly_internet_egress_gb": {"minimum": 0, "maximum": 0},
 }
+# The worker long-polls (about 130,000 receives a month) and the web service
+# sends; generous so the estimate's maximum is not optimistic.
+DEFAULT_CONTAINER_SQS_USAGE = {
+    "monthly_standard_request_units": {"minimum": 0, "maximum": 2_000_000},
+    "monthly_fifo_request_units": {"minimum": 0, "maximum": 0},
+    "monthly_fair_queue_request_units": {"minimum": 0, "maximum": 0},
+    "monthly_cross_region_transfer_gb": {"minimum": 0, "maximum": 0},
+    "monthly_internet_egress_gb": {"minimum": 0, "maximum": 0},
+}
 DEFAULT_CONTAINER_ECR_USAGE = {
     "repositories": {"aws_ecr_repository.image_repository": {"monthly_stored_gb": {"minimum": 0, "maximum": 5}}},
 }
@@ -392,6 +547,9 @@ def check_container_blueprint(
         repository = checker.storage(name)
         if checker.database:
             checker.database_network(name)
+        if checker.worker:
+            checker.worker_queue(name)
+            checker.worker_task(name)
     checker.network()
     expected_push = container_image_push_block(proposal)
     configured = ((trusted_configuration or {}).get("resource") or {}).get("terraform_data", {})

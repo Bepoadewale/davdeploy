@@ -38,7 +38,9 @@ from davdeploy.domain import (
 from davdeploy.generated_plan_container_policy import (
     DEFAULT_CONTAINER_ECR_USAGE,
     DEFAULT_CONTAINER_RDS_USAGE,
+    DEFAULT_CONTAINER_SQS_USAGE,
     DEFAULT_CONTAINER_USAGE,
+    WORKER_ADDRESS,
     container_blueprint_shape_valid,
     is_container_blueprint_plan,
 )
@@ -561,6 +563,7 @@ class TrustedPlanPricingContext:
                 raise PlanPricingError(
                     "persisted customer revision has invalid pricing usage assumptions"
                 ) from None
+        raw_sqs_usage_assumptions = _container_sqs_usage_or_default(revision_content, raw_sqs_usage_assumptions)
         if raw_sqs_usage_assumptions is None:
             sqs_usage_assumptions = None
         else:
@@ -1374,6 +1377,8 @@ ZERO_DIRECT_CHARGE_RESOURCE_TYPES = frozenset(
         "aws_batch_compute_environment",
         "aws_batch_job_queue",
         "aws_batch_job_definition",
+        # A task definition is free; its tasks are priced with the service that runs them.
+        "aws_ecs_task_definition",
     }
 )
 
@@ -1458,14 +1463,24 @@ def _is_container_default(document: Any, default: dict[str, Any]) -> bool:
     return document == default
 
 
-def _container_rds_usage_or_default(revision_content: dict[str, Any], rds: Any) -> Any:
-    """A container revision with PostgreSQL the customer has not sized gets DavDeploy's Aurora bounds."""
+def _container_capability(revision_content: dict[str, Any], capability: str) -> bool:
     architecture = revision_content.get("architecture") if isinstance(revision_content, dict) else None
     capabilities = architecture.get("required_capabilities") if isinstance(architecture, dict) else None
-    if rds is not None or not is_container_revision(revision_content) or not isinstance(capabilities, list) \
-            or "relational_data" not in capabilities:
+    return is_container_revision(revision_content) and isinstance(capabilities, list) and capability in capabilities
+
+
+def _container_rds_usage_or_default(revision_content: dict[str, Any], rds: Any) -> Any:
+    """A container revision with PostgreSQL the customer has not sized gets DavDeploy's Aurora bounds."""
+    if rds is not None or not _container_capability(revision_content, "relational_data"):
         return rds
     return DEFAULT_CONTAINER_RDS_USAGE
+
+
+def _container_sqs_usage_or_default(revision_content: dict[str, Any], sqs: Any) -> Any:
+    """A container revision with background jobs the customer has not sized gets DavDeploy's queue bounds."""
+    if sqs is not None or not _container_capability(revision_content, "jobs"):
+        return sqs
+    return DEFAULT_CONTAINER_SQS_USAGE
 
 
 def _container_usage_or_defaults(revision_content: dict[str, Any], ecr: Any, ecs: Any) -> tuple[Any, Any]:
@@ -1716,6 +1731,7 @@ def evaluate_generated_plan_pricing(
     _price_ecs_express_services(
         run,
         ecs_express_services=groups.ecs_express_services,
+        ecs_workers=groups.ecs_workers,
         ecs_express_shape_valid=ecs_express_shape_valid,
         ecs_express_usage_document=ecs_express_usage_document,
         region=region,
@@ -1921,6 +1937,8 @@ class _PlanResourceGroups:
     lambda_log_groups: list[dict[str, Any]] = field(default_factory=list)
     ecr_repositories: list[dict[str, Any]] = field(default_factory=list)
     ecs_express_services: list[dict[str, Any]] = field(default_factory=list)
+    # The container worker blueprint's one Fargate worker service.
+    ecs_workers: list[dict[str, Any]] = field(default_factory=list)
     cloudfront_distributions: list[dict[str, Any]] = field(default_factory=list)
     priced_ecr_addresses: set[str] = field(default_factory=set)
 
@@ -2022,11 +2040,14 @@ def _group_priced_resources(
         if resource_type == "aws_cloudwatch_log_group":
             lambda_log_groups.append(resource)
             continue
-        if resource_type == "aws_ecr_repository":
-            ecr_repositories.append(resource)
-            continue
-        if resource_type == "aws_ecs_express_gateway_service":
-            ecs_express_services.append(resource)
+        # The container blueprint's resources; its worker service is known by address.
+        container_group = {
+            "aws_ecr_repository": ecr_repositories,
+            "aws_ecs_express_gateway_service": ecs_express_services,
+            WORKER_ADDRESS: groups.ecs_workers,
+        }.get(address if resource_type == "aws_ecs_service" else resource_type)
+        if container_group is not None:
+            container_group.append(resource)
             continue
         if resource_type == "aws_apigatewayv2_api":
             http_apis.append(resource)
@@ -2220,6 +2241,7 @@ def _price_ecs_express_services(
     ecs_express_shape_valid: bool,
     ecs_express_usage_document: dict[str, Any] | None,
     region: str,
+    ecs_workers: list[dict[str, Any]] | None = None,
 ) -> None:
     lines = run.lines
     findings = run.findings
@@ -2276,6 +2298,7 @@ def _price_ecs_express_services(
                             pricing_catalog.fargate_linux_x86_rate(region, dimension="memory"),
                             3_686_400,
                         ),
+                        *_worker_rates(ecs_workers or [], usage, pricing_catalog, region),
                         (
                             "AWS ECS Express Application Load Balancer hours",
                             usage.monthly_alb_billed_hours.minimum,
@@ -2366,9 +2389,10 @@ def _price_ecs_express_services(
                     for description, low_quantity, high_quantity, unit, rate, divisor in rates:
                         unit_rate = Decimal(rate.unit_price_usd) / divisor
                         low_rate = Decimal(rate.low_unit_price_usd or rate.unit_price_usd) / divisor
+                        worker_line = description.startswith(_WORKER_LINE_PREFIX)
                         lines.append(PlanCostLine(
-                            address=address,
-                            resource_type="aws_ecs_express_gateway_service",
+                            address=WORKER_ADDRESS if worker_line else address,
+                            resource_type="aws_ecs_service" if worker_line else "aws_ecs_express_gateway_service",
                             description=description,
                             quantity=low_quantity,
                             quantity_max=high_quantity,
@@ -2393,6 +2417,28 @@ def _price_ecs_express_services(
         ))
     run.catalog = pricing_catalog
     run.unavailable = unavailable
+
+
+_WORKER_LINE_PREFIX = "AWS Fargate worker"
+
+
+def _worker_rates(workers: list[dict[str, Any]], usage: Any, catalog: Any, region: str) -> list[tuple]:
+    """One always-on worker task of the blueprint's fixed size, running as long as the web task."""
+    if not workers:
+        return []
+    from davdeploy.nova_container_blueprint import WORKER_CPU, WORKER_MEMORY_MB
+
+    runtime_low = usage.monthly_task_starts.minimum * max(60, usage.average_billed_task_runtime_seconds.minimum)
+    runtime_high = usage.monthly_task_starts.maximum * max(60, usage.average_billed_task_runtime_seconds.maximum)
+    return [
+        (f"{_WORKER_LINE_PREFIX} Linux/x86 vCPU", runtime_low * WORKER_CPU, runtime_high * WORKER_CPU,
+         "milli-vCPU-seconds", catalog.fargate_linux_x86_rate(region, dimension="vcpu"), 3_600_000),
+        (f"{_WORKER_LINE_PREFIX} Linux/x86 memory", runtime_low * WORKER_MEMORY_MB,
+         runtime_high * WORKER_MEMORY_MB, "MiB-seconds",
+         catalog.fargate_linux_x86_rate(region, dimension="memory"), 3_686_400),
+        (f"{_WORKER_LINE_PREFIX} task public IPv4 address", runtime_low, runtime_high, "IPv4-address-seconds",
+         catalog.public_ipv4_in_use_rate(region), 3_600),
+    ]
 
 
 def _price_batch(

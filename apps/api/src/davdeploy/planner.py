@@ -71,6 +71,11 @@ def hosts_statically(spec: WorkloadSpec) -> bool:
     )
 
 
+def _runs_container_jobs(spec: WorkloadSpec) -> bool:
+    """A container image whose background jobs run in a long-lived worker beside the service."""
+    return bool(spec.containerized and "jobs" in (spec.capability_requirements or []))
+
+
 class AwsV1Planner:
     """A small, deterministic AWS decision catalogue.
 
@@ -421,12 +426,14 @@ class AwsV1Planner:
             candidate.satisfies.append("GPU scheduling through an isolated accelerator node group")
         if klass == CandidateClass.STATIC and not hosts_statically(spec):
             rejected.append("workload needs a runtime, not static hosting")
-        if klass == CandidateClass.SERVERLESS and not (
+        container_jobs = _runs_container_jobs(spec)
+        if klass == CandidateClass.SERVERLESS and (container_jobs or not (
             spec.event_driven or (not spec.containerized and spec.peak_rps <= 20)
-        ):
+        )):
             rejected.append("workload is not a short stateless event/API handler")
         if klass == CandidateClass.MANAGED_APPLICATION and (
-            spec.event_driven or spec.requires_gpu or spec.multi_service or spec.peak_rps > 50
+            (spec.event_driven and not container_jobs)
+            or spec.requires_gpu or spec.multi_service or spec.peak_rps > 50
         ):
             rejected.append(
                 "managed application profile cannot satisfy the requested workload shape"

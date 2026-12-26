@@ -34,6 +34,10 @@ LAYER_MEDIA_TYPES = frozenset({
 HEALTH_PATH_LABEL = "tech.davdeploy.health-path"
 DEFAULT_HEALTH_PATH = "/healthz"
 _HEALTH_PATH_RE = re.compile(r"/[A-Za-z0-9._~/-]{0,127}\Z")
+# A JSON array naming the command a background worker runs from the same image.
+WORKER_COMMAND_LABEL = "tech.davdeploy.worker-command"
+MAX_WORKER_COMMAND_ARGS = 16
+_WORKER_ARG_RE = re.compile(r"[\x20-\x7e]{1,256}\Z")
 _UPLOAD_PART_BYTES = 8 * 1024 * 1024
 _UPLOAD_ATTEMPTS = 4
 
@@ -53,6 +57,15 @@ class VerifiedContainerImage:
     # What the service runs on, read from the image config.
     container_port: int
     health_path: str
+    # The worker's command, when the image names one.
+    worker_command: tuple[str, ...] | None = None
+
+
+def valid_worker_command(value: object) -> bool:
+    """A short list of printable arguments, with no Terraform or shell interpolation markers."""
+    return (isinstance(value, (list, tuple)) and 0 < len(value) <= MAX_WORKER_COMMAND_ARGS
+            and all(isinstance(item, str) and _WORKER_ARG_RE.fullmatch(item) and "${" not in item
+                    and "%{" not in item for item in value))
 
 
 def _fail(message: str) -> ContainerImageArchiveError:
@@ -179,6 +192,19 @@ def _image_manifest(scan: _ArchiveScan) -> tuple[str, dict[str, Any]]:
     return manifest_digest, manifest
 
 
+def _worker_command(labels: dict[str, Any]) -> tuple[str, ...] | None:
+    raw = labels.get(WORKER_COMMAND_LABEL)
+    if raw is None:
+        return None
+    try:
+        command = json.loads(raw) if isinstance(raw, str) else None
+    except ValueError:
+        command = None
+    if not valid_worker_command(command):
+        raise _fail("image worker-command label must be a JSON array of 1 to 16 printable arguments")
+    return tuple(command)
+
+
 def _runtime_settings(config: dict[str, Any]) -> tuple[int, str]:
     """The one TCP port the image exposes and the path its health check probes."""
     runtime = config.get("config") if isinstance(config.get("config"), dict) else {}
@@ -212,6 +238,9 @@ def verify_image_archive(stream: IO[bytes], *, max_bytes: int = MAX_IMAGE_ARCHIV
     if config.get("architecture") != "amd64" or config.get("os") != "linux":
         raise _fail("image must be built for linux/amd64")
     port, health_path = _runtime_settings(config)
+    runtime = config.get("config") if isinstance(config.get("config"), dict) else {}
+    labels = runtime.get("Labels") if isinstance(runtime.get("Labels"), dict) else {}
+    worker_command = _worker_command(labels)
     return VerifiedContainerImage(
         manifest_digest=manifest_digest,
         config_digest=config_digest,
@@ -221,6 +250,7 @@ def verify_image_archive(stream: IO[bytes], *, max_bytes: int = MAX_IMAGE_ARCHIV
         image_bytes=config_size + sum(size for _digest, size in layer_descriptors),
         container_port=port,
         health_path=health_path,
+        worker_command=worker_command,
     )
 
 

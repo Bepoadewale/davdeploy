@@ -14,7 +14,9 @@ from davdeploy.nova_plan_access import (
     plan_role_decrypt_statements,
 )
 
-NOVA_PLAN_ROLE_PROFILE_VERSION = "nova-plan-role-profile.v5"
+NOVA_PLAN_ROLE_PROFILE_VERSION = "nova-plan-role-profile.v6"
+# v6 added the container worker's service and task-definition reads.
+STATIC_SITE_PROFILE_VERSION = "nova-plan-role-profile.v5"
 # v4 added the container web service's refresh reads and v5 the static
 # website's. A connection whose stack still has an older role keeps every plan
 # it had; it cannot refresh the newer blueprints' resources.
@@ -24,14 +26,19 @@ CONTAINER_PLAN_READ_ACTIONS = frozenset({
     "ec2:DescribeInternetGateways", "ecr:DescribeRepositories", "ecr:ListTagsForResource",
     "ecs:DescribeExpressGatewayService", "ecs:ListTagsForResource",
 })
+WORKER_PLAN_READ_ACTIONS = frozenset({"ecs:DescribeServices", "ecs:DescribeTaskDefinition"})
 STATIC_SITE_PLAN_READ_ACTIONS = frozenset({
     "cloudfront:GetDistribution", "cloudfront:GetOriginAccessControl", "cloudfront:ListTagsForResource",
 })
 _PROFILE_ACTIONS = {
     NOVA_PLAN_ROLE_PROFILE_VERSION: frozenset(PLAN_ROLE_READ_ACTIONS),
-    CONTAINER_PROFILE_VERSION: frozenset(PLAN_ROLE_READ_ACTIONS) - STATIC_SITE_PLAN_READ_ACTIONS,
+    STATIC_SITE_PROFILE_VERSION: frozenset(PLAN_ROLE_READ_ACTIONS) - WORKER_PLAN_READ_ACTIONS,
+    CONTAINER_PROFILE_VERSION: (
+        frozenset(PLAN_ROLE_READ_ACTIONS) - WORKER_PLAN_READ_ACTIONS - STATIC_SITE_PLAN_READ_ACTIONS
+    ),
     PREVIOUS_PLAN_ROLE_PROFILE_VERSION: (
-        frozenset(PLAN_ROLE_READ_ACTIONS) - STATIC_SITE_PLAN_READ_ACTIONS - CONTAINER_PLAN_READ_ACTIONS
+        frozenset(PLAN_ROLE_READ_ACTIONS) - WORKER_PLAN_READ_ACTIONS - STATIC_SITE_PLAN_READ_ACTIONS
+        - CONTAINER_PLAN_READ_ACTIONS
     ),
 }
 PLAN_ROLE_POLICY_NAME = "davdeployNovaPlanReadOnlyProfile"

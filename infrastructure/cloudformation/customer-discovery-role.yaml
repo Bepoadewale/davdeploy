@@ -128,6 +128,8 @@ Resources:
                   - ecr:DescribeRepositories
                   - ecr:ListTagsForResource
                   - ecs:DescribeExpressGatewayService
+                  - ecs:DescribeServices
+                  - ecs:DescribeTaskDefinition
                   - ecs:ListTagsForResource
                   - iam:Get*
                   - iam:List*
@@ -190,6 +192,8 @@ Resources:
                   - ecr:DescribeRepositories
                   - ecr:ListTagsForResource
                   - ecs:DescribeExpressGatewayService
+                  - ecs:DescribeServices
+                  - ecs:DescribeTaskDefinition
                   - ecs:ListTagsForResource
                   - iam:Get*
                   - iam:List*

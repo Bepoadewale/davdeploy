@@ -91,18 +91,23 @@ Resources:
           - ecs:CreateCluster
           - ecs:CreateExpressGatewayService
           - ecs:CreateGateway
+          - ecs:CreateService
           - ecs:DeleteExpressGatewayService
+          - ecs:DeleteService
+          - ecs:DeregisterTaskDefinition
           - ecs:DescribeClusters
           - ecs:DescribeExpressGatewayService
           - ecs:DescribeServiceDeployments
           - ecs:DescribeServiceRevisions
           - ecs:DescribeServices
+          - ecs:DescribeTaskDefinition
           - ecs:ListServiceDeployments
           - ecs:ListTagsForResource
           - ecs:RegisterTaskDefinition
           - ecs:TagResource
           - ecs:UntagResource
           - ecs:UpdateExpressGatewayService
+          - ecs:UpdateService
           Resource: '*'
         - Effect: Allow
           Action:
@@ -152,6 +157,12 @@ Resources:
               iam:PassedToService:
               - ecs-tasks.amazonaws.com
               - ecs.amazonaws.com
+        - Effect: Allow
+          Action: iam:PassRole
+          Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/davdeploy-*"
+          Condition:
+            StringEquals:
+              iam:PassedToService: ecs-tasks.amazonaws.com
         - Effect: Allow
           Action: iam:CreateServiceLinkedRole
           Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/aws-service-role/ecs.amazonaws.com/AWSServiceRoleForECS"

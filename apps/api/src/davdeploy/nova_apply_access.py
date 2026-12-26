@@ -8,8 +8,8 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-NOVA_APPLY_ACCESS_POLICY_VERSION = "nova-apply-plan-scope.v13"
-NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v16"
+NOVA_APPLY_ACCESS_POLICY_VERSION = "nova-apply-plan-scope.v14"
+NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v17"
 APPLY_ROLE_POLICY_NAME = "davdeployNovaApplyBoundedExecution"
 APPLY_ROLE_ACCESS_TAG = "nova-apply-bounded-v1"
 MAX_SESSION_POLICY_BYTES = 2048
@@ -577,7 +577,12 @@ ECS_SERVICE_ACTIONS = frozenset({
     "ecs:ListServiceDeployments", "ecs:ListTagsForResource", "ecs:TagResource", "ecs:UntagResource",
     "ecs:UpdateExpressGatewayService",
 })
-ECS_ACTIONS = ECS_SERVICE_ACTIONS | ECS_EXPRESS_CREATE_DEPENDENCIES
+# The worker: a plain Fargate service and its task definition, whose reads and
+# deregistration AWS authorizes only against "*".
+ECS_TASK_DEFINITION_STAR_ACTIONS = frozenset({"ecs:DeregisterTaskDefinition", "ecs:DescribeTaskDefinition"})
+ECS_WORKER_ACTIONS = frozenset({"ecs:CreateService", "ecs:DeleteService", "ecs:UpdateService"}) | (
+    ECS_TASK_DEFINITION_STAR_ACTIONS)
+ECS_ACTIONS = ECS_SERVICE_ACTIONS | ECS_EXPRESS_CREATE_DEPENDENCIES | ECS_WORKER_ACTIONS
 ECR_ACTIONS = frozenset({
     "ecr:BatchCheckLayerAvailability", "ecr:BatchGetImage", "ecr:CompleteLayerUpload", "ecr:CreateRepository",
     "ecr:DeleteRepository", "ecr:DescribeImages", "ecr:DescribeRepositories", "ecr:InitiateLayerUpload",
@@ -650,6 +655,14 @@ def build_nova_apply_container_policy(role_arn: str) -> dict[str, Any]:
                     f"arn:aws:iam::{account_id}:role/davdeployEcsTaskExecution-{connection_id}",
                 ],
                 "Condition": {"StringEquals": {"iam:PassedToService": list(ECS_PASSED_TO_SERVICES)}},
+            },
+            {
+                # The worker blueprint's tenant task role, only to ECS tasks; the
+                # inline ceiling lets it be created only with the workload boundary.
+                "Effect": "Allow",
+                "Action": _IAM_PASS_ROLE,
+                "Resource": f"arn:aws:iam::{account_id}:role/{WORKLOAD_ROLE_PREFIX}*",
+                "Condition": {"StringEquals": {"iam:PassedToService": "ecs-tasks.amazonaws.com"}},
             },
             {
                 "Effect": "Allow",
@@ -842,13 +855,17 @@ class BlueprintApplyScope:
     static_site: bool = False
     # With ``container``: the container + PostgreSQL blueprint's private Aurora cluster.
     container_database: bool = False
+    # With ``container``: the worker blueprint's job queue, task role and worker service.
+    container_worker: bool = False
 
     def __post_init__(self) -> None:
         flags = (self.relational, self.container, self.static_site)
         if not re.fullmatch(r"[a-f0-9]{20}", self.name_suffix or "") or not re.fullmatch(
             r"sha256:[a-f0-9]{64}", self.project_tag or ""
-        ) or not all(isinstance(flag, bool) for flag in (*flags, self.container_database)) or sum(flags) > 1 or (
-            self.container_database and not self.container
+        ) or not all(isinstance(flag, bool) for flag in (*flags, self.container_database, self.container_worker)) or (
+            sum(flags) > 1
+        ) or ((self.container_database or self.container_worker) and not self.container) or (
+            self.container_database and self.container_worker
         ):
             raise NovaApplyAccessPolicyError("blueprint apply scope is invalid")
 
@@ -890,6 +907,10 @@ CONTAINER_BLUEPRINT_TYPES = frozenset(
         "aws_vpc",
     }
 )
+CONTAINER_WORKER_TYPES = frozenset({
+    "aws_ecs_service", "aws_ecs_task_definition", "aws_iam_role", "aws_iam_role_policy", "aws_security_group",
+    "aws_sqs_queue",
+})
 STATIC_SITE_BLUEPRINT_TYPES = frozenset(
     {
         "aws_cloudfront_distribution",
@@ -952,6 +973,12 @@ def _blueprint_change_in_scope(
     if resource_type == "aws_ecs_express_gateway_service":
         # The service is named the tenant prefix itself, in the default cluster.
         return values.get("service_name") == prefix and values.get("cluster") in {None, "default"}
+    if resource_type == "aws_ecs_service":
+        # The worker service, in the default cluster beside the web service.
+        return values.get("name") == f"{prefix}-worker" and values.get("cluster") in {"default"} or str(
+            values.get("cluster") or "").endswith(":cluster/default") and values.get("name") == f"{prefix}-worker"
+    if resource_type == "aws_ecs_task_definition":
+        return values.get("family") == f"{prefix}-worker"
     if resource_type in _BLUEPRINT_NAME_FIELDS:
         field, path = _BLUEPRINT_NAME_FIELDS[resource_type]
         name = values.get(field)
@@ -1052,6 +1079,16 @@ def _container_scope_policy(*, account_id: str, region: str, scope: BlueprintApp
         f"arn:{partition}:logs:{region}:{account_id}:log-group:/aws/ecs/{prefix}*",
     ]
     star_allows = list(star_reads)
+    extra_not_resource: list[str] = []
+    if scope.container_worker:
+        # The job queues and the boundary-limited task role carry the tenant
+        # prefix; task definitions authorize only against "*".
+        actions += ["iam:*", "sqs:*"]
+        tenant_roles = f"arn:{partition}:iam::{account_id}:role/{prefix}-*"
+        named += [f"arn:{partition}:sqs:{region}:{account_id}:{prefix}-*", tenant_roles]
+        extra_not_resource.append(tenant_roles)
+        star_reads = [*star_reads, *sorted(ECS_TASK_DEFINITION_STAR_ACTIONS)]
+        star_allows = list(star_reads)
     if scope.container_database:
         # The cluster, writer, subnet group and final snapshot carry the tenant
         # prefix. The role ceiling binds the managed secret and managed keys to
@@ -1096,7 +1133,8 @@ def _container_scope_policy(*, account_id: str, region: str, scope: BlueprintApp
                 # roles and the ECS service-linked role.
                 "Effect": "Deny",
                 "NotAction": sorted(star_reads),
-                "NotResource": sorted([f"arn:{partition}:*:{region}:{account_id}:*", stack_roles, ecs_linked_role]),
+                "NotResource": sorted([f"arn:{partition}:*:{region}:{account_id}:*", stack_roles, ecs_linked_role,
+                                       *extra_not_resource]),
             },
         ],
     }
@@ -1254,9 +1292,15 @@ def _build_blueprint_apply_access_policy(
     )
     # The container + PostgreSQL blueprint: the service's own private cluster.
     container_database = container and any(item["type"].startswith(("aws_rds_", "aws_db_")) for item in changes)
-    if container_database and any(
-        item["type"] in _BLUEPRINT_ONLY_TYPES - {"aws_cloudwatch_log_group"} for item in changes
-    ):
+    # The container worker blueprint: its queue, task role and worker service.
+    container_worker = container and any(
+        item["type"] in {"aws_ecs_service", "aws_ecs_task_definition", "aws_sqs_queue"} for item in changes)
+    if container_database and container_worker:
+        raise NovaApplyAccessPolicyError("saved plan mixes the container database and worker blueprints")
+    if (container_database or container_worker) and any(
+        item["type"] in _BLUEPRINT_ONLY_TYPES - {"aws_cloudwatch_log_group", "aws_iam_role", "aws_iam_role_policy"}
+        for item in changes
+    ) or (container_database and any(item["type"].startswith("aws_iam_") for item in changes)):
         raise NovaApplyAccessPolicyError("saved plan mixes the relational and container blueprints")
     relational = relational and not container
     # A static website plan always changes its distribution: its comment names the site.
@@ -1269,10 +1313,11 @@ def _build_blueprint_apply_access_policy(
     if relational or container or static_site:
         scope = BlueprintApplyScope(name_suffix=scope.name_suffix, project_tag=scope.project_tag,
                                     relational=relational, container=container, static_site=static_site,
-                                    container_database=container_database)
+                                    container_database=container_database, container_worker=container_worker)
     supported = (
         CONTAINER_BLUEPRINT_TYPES | {"terraform_data"}
         | (RELATIONAL_BLUEPRINT_TYPES if container_database else frozenset())
+        | (CONTAINER_WORKER_TYPES if container_worker else frozenset())
     ) if container else (
         (STATIC_SITE_BLUEPRINT_TYPES | {"terraform_data"}) if static_site else (
             set(_RESOURCE_PROFILES) | _BLUEPRINT_ONLY_TYPES | {"terraform_data"}
@@ -1533,9 +1578,10 @@ def container_simulation_targets(
         return None
     region, account, suffix = found[1], found[2], found[3]
     database = isinstance(first.get("Action"), list) and "rds:*" in first["Action"]
+    worker = isinstance(first.get("Action"), list) and "sqs:*" in first["Action"]
     try:
         scope = BlueprintApplyScope(name_suffix=suffix, project_tag=tag, container=True,
-                                    container_database=database)
+                                    container_database=database, container_worker=worker)
     except NovaApplyAccessPolicyError:
         return None
     if session_policy != _container_scope_policy(account_id=account, region=region, scope=scope):
@@ -1564,6 +1610,22 @@ def container_simulation_targets(
          {"iam:AWSServiceName": ECS_SERVICE_NAME}),
         ("*", EC2_READ_ACTIONS | EC2_PUBLIC_READ_ACTIONS | {"logs:DescribeLogGroups", "sts:GetCallerIdentity"}, {}),
     ]
+    if worker:
+        boundary = workload_boundary_arn(account, connection)
+        targets.extend([
+            (f"arn:aws:sqs:{region}:{account}:{prefix}-jobs", frozenset(_ROLE_ACTIONS_BY_SERVICE["sqs"]), {}),
+            (f"arn:aws:iam::{account}:role/{prefix}-tasks", frozenset(_IAM_ROLE_ACTIONS - {_IAM_PASS_ROLE}),
+             {"iam:PermissionsBoundary": boundary}),
+            (f"arn:aws:iam::{account}:role/{prefix}-tasks", frozenset({_IAM_PASS_ROLE}),
+             {"iam:PassedToService": "ecs-tasks.amazonaws.com"}),
+            (f"{ecs}:service/default/{prefix}-worker",
+             frozenset({"ecs:CreateService", "ecs:DeleteService", "ecs:DescribeServices", "ecs:UpdateService"}), {}),
+            (f"{ecs}:task-definition/{prefix}-worker:1", frozenset({"ecs:RegisterTaskDefinition"}), {}),
+            ("*", ECS_TASK_DEFINITION_STAR_ACTIONS, {}),
+            (f"arn:aws:ec2:{region}:{account}:security-group/security-group-{_PROBE}",
+             frozenset({"ec2:AuthorizeSecurityGroupEgress", "ec2:CreateSecurityGroup", "ec2:DeleteSecurityGroup",
+                        "ec2:RevokeSecurityGroupEgress"}), dict(tags)),
+        ])
     if database:
         targets.extend(_tag_bound_probes("rds", f"arn:aws:rds:{region}:{account}:*:{prefix}-*", _RDS_ACTIONS, {}))
         targets.extend(_tag_bound_probes("ec2", f"arn:aws:ec2:{region}:{account}:*",
