@@ -2903,6 +2903,12 @@ class ProductService:
         # approvable, and planning only reads the customer's account, so it may
         # be planned again (for instance once the refusing check is fixed).
         rejected = run.state == "RECONCILIATION_REQUIRED" and run.error_code == "PLAN_RESULT_RECONCILIATION_REQUIRED"
+        if self._binds_older_permissions(run):
+            # The runner refuses a request bound to older permission versions;
+            # planning again is the same revision and mode as a new request.
+            mode = "destroy" if (run.request_document or {}).get("plan_mode") == "destroy" else "apply"
+            return self.request_generated_plan_run(
+                principal, run.revision_id, run.revision_sha256, idempotency_key, mode=mode)
         if run.state != "PLAN_READY_REVIEW_ONLY" and not rejected:
             raise ValueError("only a ready plan, or one whose result was refused, can be planned again")
         reason = self._rejected_result_replan_reason(run) if rejected else self._replan_reason(run)
@@ -2921,6 +2927,18 @@ class ProductService:
             attempt_number=len(events) + 1,
             detail={"reason": reason},
         )
+
+    @staticmethod
+    def _binds_older_permissions(run: GeneratedPlanRun) -> bool:
+        """The request names permission versions that are no longer current."""
+        document = run.request_document if isinstance(run.request_document, dict) else {}
+        current = {
+            "apply_access_policy_version": NOVA_APPLY_ACCESS_POLICY_VERSION,
+            "apply_role_profile_version": NOVA_APPLY_ROLE_PROFILE_VERSION,
+            "plan_access_policy_version": PLAN_ROLE_ACCESS_POLICY_VERSION,
+            "plan_role_profile_version": NOVA_PLAN_ROLE_PROFILE_VERSION,
+        }
+        return any(field in document and document[field] != value for field, value in current.items())
 
     def _rejected_result_replan_reason(self, run: GeneratedPlanRun) -> str | None:
         """A refused plan result is planned again only for the current revision, with no artifact."""
