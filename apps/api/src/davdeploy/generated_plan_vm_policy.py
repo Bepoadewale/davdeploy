@@ -93,9 +93,11 @@ def _one(values: Any) -> dict[str, Any]:
 
 
 def _metadata_is_imdsv2_only(options: dict[str, Any]) -> bool:
-    """The blueprint's IMDSv2 settings; the provider may add IPv6 access, which must stay off."""
+    """The blueprint's IMDSv2 settings; the provider may add IPv6 access, which must stay off.
+
+    A refreshed launch template reports the unset IPv6 endpoint as "" (off)."""
     rest = {key: value for key, value in options.items() if key != "http_protocol_ipv6"}
-    return rest == VM_METADATA_OPTIONS and options.get("http_protocol_ipv6") in (None, "disabled")
+    return rest == VM_METADATA_OPTIONS and options.get("http_protocol_ipv6") in (None, "", "disabled")
 
 
 class _Checker:

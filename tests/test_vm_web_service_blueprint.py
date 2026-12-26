@@ -325,3 +325,20 @@ def test_waiting_for_launch_authorization_gives_up_at_its_deadline():
                                            monotonic=lambda: next(clock)) is False
     with pytest.raises(Exception, match="launch template ID is invalid"):
         wait_until_launch_is_authorized(ec2, "lt-x; reboot")
+
+
+def test_a_refreshed_template_reports_its_unset_ipv6_metadata_endpoint_as_empty():
+    """A hosted replan after a partial apply was denied: the refreshed template had http_protocol_ipv6 ""."""
+    document = plan()
+    for item in resources(document):
+        if item["address"] == TEMPLATE_ADDRESS:
+            item["values"]["metadata_options"][0]["http_protocol_ipv6"] = ""
+
+    findings, _ = _check(document)
+    assert {severity for severity, *_ in findings} == {"review"}
+
+    for item in resources(document):
+        if item["address"] == TEMPLATE_ADDRESS:
+            item["values"]["metadata_options"][0]["http_protocol_ipv6"] = "enabled"
+    findings, _ = _check(document)
+    assert "deny" in {severity for severity, *_ in findings}
