@@ -21,6 +21,7 @@ from davdeploy.container_image_archive import MAX_IMAGE_ARCHIVE_BYTES
 from davdeploy.generated_terraform_plan import MAX_LAMBDA_ARTIFACT_BYTES, LambdaSourceArtifact
 from davdeploy.nova_container_blueprint import ContainerImageBinding
 from davdeploy.nova_static_site_blueprint import StaticSiteBinding
+from davdeploy.static_site_archive import MAX_SITE_ARCHIVE_BYTES
 
 _CONTAINER_IMAGE_FIELDS = {"manifest_digest", "container_port", "health_path"}
 
@@ -138,12 +139,32 @@ def check_bound_container_image(s3: Any, binding: ArtifactBuildBinding, receipt:
         raise ValueError("container image version no longer matches its verified build")
 
 
+def static_site_evidence(binding: ArtifactBuildBinding, receipt: dict[str, Any]) -> dict[str, Any]:
+    """The exact site archive the plan approves; apply restores and publishes only this version."""
+    site = static_site_binding(binding, receipt)
+    size_bytes = receipt["detail"].get("artifact_size_bytes")
+    if type(size_bytes) is not int or not 0 < size_bytes <= MAX_SITE_ARCHIVE_BYTES:
+        raise ValueError("static site size evidence is invalid")
+    return {
+        "build_run_id": binding.run_id,
+        "repository": binding.repository,
+        "source_commit": binding.source_commit,
+        "revision_id": binding.revision_id,
+        "revision_sha256": binding.revision_sha256,
+        "bucket": binding.bucket,
+        "bucket_owner": binding.bucket_owner,
+        "key": _artifact_key(binding, receipt),
+        "version_id": binding.version_id,
+        "artifact_sha256": binding.artifact_sha256,
+        "artifact_size_bytes": size_bytes,
+        "manifest_digest": site.manifest_digest,
+        "index_sha256": site.index_sha256,
+    }
+
+
 def check_bound_static_site(s3: Any, binding: ArtifactBuildBinding, receipt: dict[str, Any]) -> None:
     """Confirm the exact verified site version still exists; apply re-verifies its bytes."""
-    static_site_binding(binding, receipt)
-    size = receipt["detail"].get("artifact_size_bytes")
-    if type(size) is not int or size < 1:
-        raise ValueError("static site size evidence is invalid")
+    size = static_site_evidence(binding, receipt)["artifact_size_bytes"]
     try:
         response = s3.head_object(Bucket=binding.bucket, Key=_artifact_key(binding, receipt),
                                   VersionId=binding.version_id, ExpectedBucketOwner=binding.bucket_owner)

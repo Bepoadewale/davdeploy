@@ -829,7 +829,7 @@ def test_schema_generation_failure_exposes_only_bounded_diagnostics():
         "failure_code": "proposal_invalid",
         "provider_error_category": "provider_service_error",
         "model": "fixture-nova-model",
-        "prompt_version": "nova-blueprint-selection-v5",
+        "prompt_version": "nova-blueprint-selection-v6",
         "attempt_count": 2,
         "retry_count": 1,
         "input_tokens": 40,

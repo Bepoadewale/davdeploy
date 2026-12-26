@@ -171,6 +171,8 @@ class GeneratedTerraformPlan:
     source_artifact: dict[str, Any] | None = None
     # The exact verified image archive an ECS Express plan pushes at apply.
     container_image: dict[str, Any] | None = None
+    # The exact verified site archive a static website plan publishes at apply.
+    static_site: dict[str, Any] | None = None
 
 
 class GeneratedTerraformPlanRunner:
@@ -223,6 +225,7 @@ class GeneratedTerraformPlanRunner:
         lambda_source_artifact: LambdaSourceArtifact | None = None,
         destroy: bool = False,
         container_image_artifact: dict[str, Any] | None = None,
+        static_site_artifact: dict[str, Any] | None = None,
     ) -> GeneratedTerraformPlan:
         """Validate and plan; never apply, destroy, or return resource values.
 
@@ -472,6 +475,7 @@ class GeneratedTerraformPlanRunner:
                 else None
             ),
             container_image=container_image_artifact,
+            static_site=static_site_artifact,
         )
 
     def _run(

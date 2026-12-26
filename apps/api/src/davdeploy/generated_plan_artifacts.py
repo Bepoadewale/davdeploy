@@ -27,6 +27,7 @@ from davdeploy.generated_plan_pricing import (
     pricing_evidence_is_fresh,
     pricing_evidence_safe_summary,
 )
+from davdeploy.generated_plan_static_site_policy import publishes_static_site
 from davdeploy.generated_provider_validation import (
     GeneratedProviderSchemaError,
     validate_provider_schema_format_version,
@@ -40,6 +41,8 @@ from davdeploy.nova_apply_access import (
     NOVA_APPLY_ACCESS_POLICY_VERSION,
 )
 from davdeploy.nova_container_image_push import container_image_digest
+from davdeploy.nova_static_site_blueprint import static_site_digest
+from davdeploy.static_site_archive import MAX_SITE_ARCHIVE_BYTES
 
 MAX_SAVED_PLAN_BYTES = 128 * 1024 * 1024
 NOVA_PLAN_OBJECT_PREFIX = "plans/nova-generated"
@@ -513,8 +516,10 @@ def source_artifact_code_hash(document: object, revision_id: str, revision_sha25
 
 def generated_plan_manifest_version(
     *, has_source_artifact: bool, has_untagged_resources: bool, has_remote_state: bool,
-    has_pricing: bool, has_container_image: bool = False,
+    has_pricing: bool, has_container_image: bool = False, has_static_site: bool = False,
 ) -> int:
+    if has_static_site:
+        return 25
     if has_container_image:
         return 24
     if has_source_artifact:
@@ -566,6 +571,61 @@ def validate_container_image_evidence(
     ):
         raise GeneratedPlanArtifactError("container image provenance is malformed")
     return document
+
+
+STATIC_SITE_EVIDENCE_FIELDS = CONTAINER_IMAGE_EVIDENCE_FIELDS | {"index_sha256"}
+
+
+def validate_static_site_evidence(
+    document: object, revision_id: str, revision_sha256: object, manifest_digest: object,
+) -> dict[str, Any]:
+    """The approved site archive identity, bound to its revision and the plan's digest."""
+    if not isinstance(document, dict) or set(document) != STATIC_SITE_EVIDENCE_FIELDS:
+        raise GeneratedPlanArtifactError("static site provenance is malformed")
+    size = document.get("artifact_size_bytes")
+    key = document.get("key")
+    if (
+        document.get("revision_id") != revision_id
+        or document.get("revision_sha256") != revision_sha256
+        or document.get("manifest_digest") != manifest_digest
+        or not isinstance(manifest_digest, str)
+        or not re.fullmatch(r"sha256:[a-f0-9]{64}", manifest_digest)
+        or not all(
+            isinstance(document.get(name), str) and re.fullmatch(r"[a-f0-9]{64}", document[name])
+            for name in ("artifact_sha256", "index_sha256")
+        )
+        or not isinstance(document.get("source_commit"), str)
+        or not re.fullmatch(r"[a-f0-9]{40}", document["source_commit"])
+        or not isinstance(document.get("bucket_owner"), str)
+        or not re.fullmatch(r"[0-9]{12}", document["bucket_owner"])
+        or not isinstance(document.get("version_id"), str)
+        or document["version_id"] in {"", "null"}
+        or type(size) is not int
+        or not 0 < size <= MAX_SITE_ARCHIVE_BYTES
+        or not isinstance(key, str)
+        or not re.fullmatch(
+            r"davdeploy/customer/[A-Za-z0-9_-]{1,80}/projects/[A-Za-z0-9_-]{1,80}/artifacts/"
+            + re.escape(str(revision_sha256))
+            + "/" + re.escape(str(document.get("build_run_id"))) + "/site.tar",
+            key,
+        )
+    ):
+        raise GeneratedPlanArtifactError("static site provenance is malformed")
+    return document
+
+
+def _validated_static_site_for_proposal(
+    proposal: GeneratedDeploymentProposal,
+    plan: GeneratedTerraformPlan,
+    revision_id: str,
+    revision_sha256: str,
+) -> dict[str, Any] | None:
+    digest = static_site_digest(proposal) if publishes_static_site(proposal) else None
+    if (digest is None) != (plan.static_site is None):
+        raise GeneratedPlanArtifactError("static site provenance is incomplete")
+    if digest is None:
+        return None
+    return validate_static_site_evidence(plan.static_site, revision_id, revision_sha256, digest)
 
 
 def _validated_container_image_for_proposal(
@@ -719,6 +779,7 @@ def generated_plan_manifest(
     container_image = _validated_container_image_for_proposal(
         proposal, plan, revision_id, revision_sha256
     )
+    static_site = _validated_static_site_for_proposal(proposal, plan, revision_id, revision_sha256)
     untagged_resources = plan.untagged_resource_ownership
     if untagged_resources and remote_state is None:
         raise GeneratedPlanArtifactError(
@@ -744,6 +805,7 @@ def generated_plan_manifest(
             has_remote_state=remote_state is not None,
             has_pricing=pricing_document is not None,
             has_container_image=container_image is not None,
+            has_static_site=static_site is not None,
         ),
         "tenant": {
             "organization_id": organization_id,
@@ -798,6 +860,7 @@ def generated_plan_manifest(
         },
         **({"source_artifact": source_artifact} if source_artifact is not None else {}),
         **({"container_image": container_image} if container_image is not None else {}),
+        **({"static_site": static_site} if static_site is not None else {}),
         "summary": {
             "create_count": plan.summary.create_count,
             "update_count": plan.summary.update_count,
