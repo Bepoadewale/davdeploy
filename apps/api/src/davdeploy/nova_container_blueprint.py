@@ -12,12 +12,17 @@ permissions.
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
 
 CONTAINER_BLUEPRINT = "container-web-service-v1"
 # The same service plus a private Aurora PostgreSQL database in its VPC.
 CONTAINER_POSTGRES_BLUEPRINT = "container-postgres-v1"
+# The same service plus a job queue and a background worker from the same image.
+CONTAINER_WORKER_BLUEPRINT = "container-worker-queue-v1"
+WORKER_CPU, WORKER_MEMORY_MB = 256, 512
+QUEUE_VISIBILITY_SECONDS = 300
 # Fargate CPU units and the memory sizes each allows (MiB), kept to small services.
 FARGATE_SIZES = {256: (512, 1024, 2048), 512: (1024, 2048, 4096), 1024: (2048, 4096, 8192)}
 DEFAULT_HEALTH_PATH = "/healthz"
@@ -56,8 +61,16 @@ class ContainerImageBinding:
     manifest_digest: str
     container_port: int
     health_path: str = DEFAULT_HEALTH_PATH
+    # The command a background worker runs from the same image, if any.
+    worker_command: tuple[str, ...] | None = None
 
     def __post_init__(self) -> None:
+        from davdeploy.container_image_archive import valid_worker_command
+
+        if self.worker_command is not None and (
+            not isinstance(self.worker_command, tuple) or not valid_worker_command(self.worker_command)
+        ):
+            raise ValueError("container worker command is invalid")
         if not re.fullmatch(r"sha256:[a-f0-9]{64}", self.manifest_digest or ""):
             raise ValueError("container image digest is invalid")
         if (not isinstance(self.container_port, int) or isinstance(self.container_port, bool)
@@ -66,6 +79,19 @@ class ContainerImageBinding:
         if not isinstance(self.health_path, str) or not _HEALTH_PATH_RE.fullmatch(self.health_path) \
                 or "//" in self.health_path or "/../" in f"{self.health_path}/":
             raise ValueError("container health path is invalid")
+
+
+def task_role_name(name: str) -> str:
+    """The tenant's own ECS task role; it can carry only the workload boundary's permissions."""
+    return f"{name}-tasks"
+
+
+def queue_name(name: str) -> str:
+    return f"{name}-jobs"
+
+
+def queue_url(account_id: str, region: str, name: str) -> str:
+    return f"https://sqs.{region}.amazonaws.com/{account_id}/{queue_name(name)}"
 
 
 def image_repository_name(name: str) -> str:
@@ -96,8 +122,9 @@ def _output(name: str, value_type: str) -> dict:
 
 def container_resources(*, account_id: str, region: str, connection_id: str, name: str,
                         image: ContainerImageBinding, cpu: int, memory_mb: int,
-                        final_snapshot: str | None = None) -> list[dict]:
-    """The service; with ``final_snapshot``, also its private PostgreSQL database."""
+                        final_snapshot: str | None = None, worker_boundary: str | None = None) -> list[dict]:
+    """The service; with ``final_snapshot``, also its private PostgreSQL database;
+    with ``worker_boundary``, also a job queue and a worker bound by that boundary."""
     if region != "us-east-1":
         raise ValueError("the container blueprint currently supports us-east-1 only")
     if memory_mb not in FARGATE_SIZES.get(cpu, ()):
@@ -125,6 +152,13 @@ def container_resources(*, account_id: str, region: str, connection_id: str, nam
         # appears in the plan, state or task definition.
         container["secret"] = [{"name": "DATABASE_SECRET",
                                 "value_from": _ref("records", "master_user_secret[0].secret_arn", "secret_reference")}]
+    worker = worker_boundary is not None
+    if worker and not image.worker_command:
+        raise ValueError("the worker blueprint needs the image's tech.davdeploy.worker-command label")
+    if worker:
+        container["environment"] = [*container.get("environment", []),
+                                    {"name": "QUEUE_URL", "value": queue_url(account_id, region, name)}]
+    task_role = ({"task_role_arn": role_base + task_role_name(name)} if worker else {})
     return [
         _resource("service-vpc", "aws_vpc", {
             "cidr_block": _VPC_CIDR, "enable_dns_support": True, "enable_dns_hostnames": True,
@@ -160,6 +194,7 @@ def container_resources(*, account_id: str, region: str, connection_id: str, nam
             "infrastructure_role_arn": role_base + ecs_infrastructure_role_name(connection_id),
             "cpu": str(cpu), "memory": str(memory_mb),
             "health_check_path": image.health_path, "wait_for_steady_state": True,
+            **task_role,
             "primary_container": [container],
             # ECS Express makes the service's security group when none is named.
             "network_configuration": [{"security_groups": None, "subnets": [
@@ -168,9 +203,87 @@ def container_resources(*, account_id: str, region: str, connection_id: str, nam
             "scaling_target": [{"auto_scaling_metric": "AVERAGE_CPU", "auto_scaling_target_value": 70,
                                 "min_task_count": 1, "max_task_count": 1}],
         }, depends_on=("image-repository", "service-logs", "service-internet-route", "service-route-a",
-                       "service-route-b", *(("records", "database-writer") if database else ())),
+                       "service-route-b", *(("records", "database-writer") if database else ()),
+                       *(("task-role", "task-queue-access", "jobs") if worker else ())),
             outputs=[_output("service_arn", "aws_arn")]),
         *(_database_resources(name, region, final_snapshot) if final_snapshot is not None else []),
+        *(_worker_resources(account_id=account_id, region=region, connection_id=connection_id, name=name,
+                            image=image, environment=container["environment"], boundary=worker_boundary)
+          if worker_boundary is not None else []),
+    ]
+
+
+def _worker_resources(*, account_id: str, region: str, connection_id: str, name: str,
+                      image: ContainerImageBinding, environment: list[dict], boundary: str) -> list[dict]:
+    """A Fargate worker running the image's worker command against the tenant's job queue."""
+    queue_arn = f"arn:aws:sqs:{region}:{account_id}:{queue_name(name)}"
+    dead_arn = f"{queue_arn}-dlq"
+    trust = json.dumps({"Version": "2012-10-17", "Statement": [{
+        "Effect": "Allow", "Action": "sts:AssumeRole", "Principal": {"Service": "ecs-tasks.amazonaws.com"},
+        "Condition": {"StringEquals": {"aws:SourceAccount": account_id}},
+    }]}, sort_keys=True, separators=(",", ":"))
+    queue_policy = json.dumps({"Version": "2012-10-17", "Statement": [{
+        "Effect": "Allow", "Resource": queue_arn,
+        "Action": ["sqs:DeleteMessage", "sqs:GetQueueAttributes", "sqs:ReceiveMessage", "sqs:SendMessage"],
+    }]}, sort_keys=True, separators=(",", ":"))
+    # The worker cannot read a reference inside its JSON definition, so it gets
+    # only the constant settings: the database host is the web service's alone.
+    constant = [item for item in environment if isinstance(item.get("value"), str)]
+    definition = json.dumps([{
+        "name": "worker", "essential": True,
+        "image": f"{image_repository_url(account_id, region, name)}@{image.manifest_digest}",
+        "command": list(image.worker_command or ()),
+        "environment": constant,
+        "logConfiguration": {"logDriver": "awslogs", "options": {
+            "awslogs-group": f"/aws/ecs/{name}", "awslogs-region": region, "awslogs-stream-prefix": "worker"}},
+    }], sort_keys=True, separators=(",", ":"))
+    return [
+        _resource("jobs-dead-letter", "aws_sqs_queue", {
+            "name": f"{queue_name(name)}-dlq", "sqs_managed_sse_enabled": True,
+            "message_retention_seconds": 1209600, "visibility_timeout_seconds": QUEUE_VISIBILITY_SECONDS,
+            "redrive_allow_policy": json.dumps({"redrivePermission": "byQueue", "sourceQueueArns": [queue_arn]}),
+        }),
+        _resource("jobs", "aws_sqs_queue", {
+            "name": queue_name(name), "sqs_managed_sse_enabled": True,
+            "visibility_timeout_seconds": QUEUE_VISIBILITY_SECONDS, "message_retention_seconds": 345600,
+            "redrive_policy": json.dumps({"deadLetterTargetArn": dead_arn, "maxReceiveCount": 5}),
+        }, depends_on=("jobs-dead-letter",), outputs=(_output("arn", "aws_arn"),)),
+        _resource("task-role", "aws_iam_role", {
+            "name": task_role_name(name), "assume_role_policy": trust, "permissions_boundary": boundary,
+        }, outputs=[_output("name", "resource_name"), _output("arn", "aws_arn")]),
+        _resource("task-queue-access", "aws_iam_role_policy", {
+            "name": f"{name}-tasks-queue", "role": _ref("task-role", "name", "resource_name"), "policy": queue_policy,
+        }),
+        _resource("worker-security", "aws_security_group", {
+            "name": f"{name}-worker", "description": "The worker reaches AWS APIs over HTTPS and accepts nothing.",
+            "vpc_id": _ref("service-vpc", "id", "resource_name"), "ingress": [],
+            "egress": [{"description": "HTTPS to AWS APIs", "protocol": "tcp", "from_port": 443, "to_port": 443,
+                        "cidr_blocks": ["0.0.0.0/0"], "ipv6_cidr_blocks": [], "prefix_list_ids": [],
+                        "security_groups": [], "self": False}],
+        }, outputs=[_output("id", "resource_name")]),
+        _resource("worker-task", "aws_ecs_task_definition", {
+            "family": f"{name}-worker", "cpu": str(WORKER_CPU), "memory": str(WORKER_MEMORY_MB),
+            "network_mode": "awsvpc", "requires_compatibilities": ["FARGATE"],
+            "execution_role_arn": f"arn:aws:iam::{account_id}:role/{ecs_task_execution_role_name(connection_id)}",
+            "task_role_arn": f"arn:aws:iam::{account_id}:role/{task_role_name(name)}",
+            "runtime_platform": [{"operating_system_family": "LINUX", "cpu_architecture": "X86_64"}],
+            "container_definitions": definition,
+        }, depends_on=("task-role", "service-logs"), outputs=[_output("arn", "aws_arn")]),
+        _resource("worker", "aws_ecs_service", {
+            "name": f"{name}-worker", "cluster": "default", "launch_type": "FARGATE",
+            "task_definition": _ref("worker-task", "arn", "aws_arn"), "desired_count": 1,
+            "enable_execute_command": False, "wait_for_steady_state": True,
+            # Each task carries the service's ownership tags.
+            "propagate_tags": "SERVICE", "enable_ecs_managed_tags": True,
+            "deployment_minimum_healthy_percent": 0, "deployment_maximum_percent": 100,
+            "network_configuration": [{
+                "subnets": [_ref(f"service-subnet-{label}", "id", "resource_name") for label, _cidr in _SUBNETS],
+                "security_groups": [_ref("worker-security", "id", "resource_name")],
+                # Public subnets without NAT: the task's own address reaches SQS, ECR and logs.
+                "assign_public_ip": True,
+            }],
+        }, depends_on=("service", "task-queue-access", "jobs", "service-internet-route",
+                       "service-route-a", "service-route-b")),
     ]
 
 

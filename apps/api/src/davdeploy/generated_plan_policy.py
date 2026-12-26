@@ -1155,7 +1155,7 @@ def _allowed_policy_unknown_paths(
         return _lambda_unknown_paths(proposal, document).get(address, frozenset())
     if kind == "aws_sqs_queue":
         return _unconfigured_sqs_redrive_unknown_paths(address, change, document)
-    if kind == "aws_ecs_express_gateway_service":
+    if kind in {"aws_ecs_express_gateway_service", "aws_ecs_service"}:
         return container_unknown_paths(address, document)
     if kind == "aws_rds_cluster" and _new_private_aurora_cluster(document, address):
         # Provider v6 computes this Multi-AZ-only flag; Aurora reaches the

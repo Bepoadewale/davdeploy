@@ -25,6 +25,7 @@ from davdeploy.nova_apply_access import workload_boundary_arn
 from davdeploy.nova_container_blueprint import (
     CONTAINER_BLUEPRINT,
     CONTAINER_POSTGRES_BLUEPRINT,
+    CONTAINER_WORKER_BLUEPRINT,
     ContainerImageBinding,
     container_resources,
 )
@@ -39,7 +40,7 @@ class BlueprintSelection(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
     blueprint: Literal["serverless-api-data-async-v1", "serverless-api-postgres-async-v1", "container-web-service-v1",
-                       "container-postgres-v1", "static-website-v1"]
+                       "container-postgres-v1", "container-worker-queue-v1", "static-website-v1"]
     memory_mb: Literal[128, 256, 512, 1024] = 256
     timeout_seconds: int = Field(default=30, ge=1, le=120)
     rationale: str = Field(min_length=1, max_length=500)
@@ -100,6 +101,20 @@ def _output(name: str, value_type: str) -> dict:
     return {"name": name, "value_type": value_type}
 
 
+def _validate_container_context(context: BlueprintContext, required: set[str]) -> None:
+    """One web container, optionally with one PostgreSQL database and its
+    backups, or with a job queue and a worker from the same image."""
+    if not isinstance(context.container_image, ContainerImageBinding) or not (
+        not required or ("relational_data" in required and required <= {"relational_data", "backup_recovery"})
+        or required == {"jobs"}
+    ):
+        raise ValueError("workload requirements are not supported by this blueprint")
+    if "jobs" in required and not context.container_image.worker_command:
+        raise ValueError("a container with background jobs needs the image's worker-command label")
+    if "backup_recovery" in required:
+        _require_recovery_objectives(context)
+
+
 def validate_blueprint_context(context: BlueprintContext) -> None:
     if not re.fullmatch(r"[0-9]{12}", context.account_id):
         raise ValueError("trusted blueprint account is invalid")
@@ -128,13 +143,7 @@ def validate_blueprint_context(context: BlueprintContext) -> None:
             raise ValueError("workload requirements are not supported by this blueprint")
         return
     if context.container_image is not None:
-        # One web container, optionally with one PostgreSQL database and its backups.
-        if not isinstance(context.container_image, ContainerImageBinding) or not (
-            not required or ("relational_data" in required and required <= {"relational_data", "backup_recovery"})
-        ):
-            raise ValueError("workload requirements are not supported by this blueprint")
-        if "backup_recovery" in required:
-            _require_recovery_objectives(context)
+        _validate_container_context(context, required)
         return
     if ("file_storage" not in required or not required.intersection({"jobs", "events"})
             or len(required.intersection({"nosql_data", "relational_data"})) != 1
@@ -362,13 +371,16 @@ def _postgres_resources(context: BlueprintContext, name: str) -> list[dict]:
 def compile_blueprint(selection: BlueprintSelection, context: BlueprintContext) -> GeneratedDeploymentProposal:
     """Compile one explicitly selected profile; never infer unsupported requirements."""
     validate_blueprint_context(context)
-    container_blueprint = selection.blueprint in {CONTAINER_BLUEPRINT, CONTAINER_POSTGRES_BLUEPRINT}
+    container_blueprint = selection.blueprint in {
+        CONTAINER_BLUEPRINT, CONTAINER_POSTGRES_BLUEPRINT, CONTAINER_WORKER_BLUEPRINT}
     if (container_blueprint != (context.container_image is not None)
             or (selection.blueprint == STATIC_SITE_BLUEPRINT) != (context.static_site is not None)):
         raise ValueError("selected blueprint does not match the packaged artifact")
-    if container_blueprint and (selection.blueprint == CONTAINER_POSTGRES_BLUEPRINT) != (
-            "relational_data" in context.required_capabilities):
-        raise ValueError("selected blueprint does not match the required database")
+    if container_blueprint and (
+        (selection.blueprint == CONTAINER_POSTGRES_BLUEPRINT) != ("relational_data" in context.required_capabilities)
+        or (selection.blueprint == CONTAINER_WORKER_BLUEPRINT) != ("jobs" in context.required_capabilities)
+    ):
+        raise ValueError("selected blueprint does not match the required database or jobs")
     if context.container_image is not None:
         return _compile_container(selection, context, context.container_image)
     if context.static_site is not None:
@@ -412,6 +424,9 @@ def _compile_container(
                                    context.project_id, context.environment_id)
     name = f"davdeploy-{suffix}"
     database = selection.blueprint == CONTAINER_POSTGRES_BLUEPRINT
+    worker = selection.blueprint == CONTAINER_WORKER_BLUEPRINT
+    if worker and not context.connection_id:
+        raise ValueError("the worker blueprint needs the connection's workload boundary")
     return GeneratedDeploymentProposal.model_validate({
         "contract_version": "1.1", "source_revision": context.revision_id,
         "context_digest": context.context_sha256, "requirements": context.requirements.model_dump(mode="json"),
@@ -419,6 +434,8 @@ def _compile_container(
             account_id=context.account_id, region=context.region, connection_id=context.connection_id,
             name=name, image=image, cpu=256, memory_mb=max(selection.memory_mb, 512),
             final_snapshot=f"{name}-final-{_deployment_token(context)}" if database else None,
+            worker_boundary=(workload_boundary_arn(context.account_id, context.connection_id)
+                             if worker and context.connection_id else None),
         ),
         "health_assertions": [
             {"kind": "http_response", "target_resource_id": "service", "path": image.health_path,
@@ -433,6 +450,9 @@ def _compile_container(
             *([("PostgreSQL is reachable only from inside the service's VPC. The app reads DATABASE_HOST, "
                "DATABASE_PORT, DATABASE_NAME and DATABASE_USER, and the password from the JSON in DATABASE_SECRET."),
                "Teardown keeps a final database snapshot in the customer's account."] if database else []),
+            *([("A worker task runs the image's tech.davdeploy.worker-command against the job queue named by "
+                "QUEUE_URL; both containers may send, receive and delete its messages and nothing else. "
+                "After five failed receives a message moves to the dead-letter queue.")] if worker else []),
         ],
     })
 

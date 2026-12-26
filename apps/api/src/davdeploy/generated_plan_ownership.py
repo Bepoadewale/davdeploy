@@ -229,7 +229,16 @@ def _origin_access_control_is_bound(
 def _has_unproven_child_ownership(kind: str, resources: dict[str, Any], instances: Any) -> bool:
     return (kind in RESOURCE_TYPES_WITH_UNPROVEN_CHILD_OWNERSHIP and not (
         kind == "aws_lambda_function" and _lambda_log_group_ownership_is_explicit(resources, instances)
-    ))
+    ) and not (kind == "aws_ecs_service" and _ecs_service_tags_propagate(instances)))
+
+
+def _ecs_service_tags_propagate(instances: Any) -> bool:
+    """An ECS service's tasks are its only children; ECS copies the service's tags onto each."""
+    return isinstance(instances, dict) and bool(instances) and all(
+        isinstance(block, dict) and block.get("propagate_tags") == "SERVICE"
+        and block.get("enable_ecs_managed_tags") is True
+        for block in instances.values()
+    )
 
 
 def _validate_untagged_state(resource_type: str, remote_state_id: str | None,

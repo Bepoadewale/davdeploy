@@ -156,6 +156,15 @@ def _container_item(kind: str, values: dict[str, Any], service_name: str, prefix
         ):
             raise NovaTeardownError("applied state holds a resource outside the tenant scope")
         return "services", service_name
+    if kind == "aws_ecs_service":
+        # The worker beside the web service. Its task definitions stay
+        # describable as INACTIVE after deregistration and cost nothing.
+        cluster = str(values.get("cluster") or "default")
+        if values.get("name") != f"{service_name}-worker" or not (
+            cluster == "default" or cluster.endswith(":cluster/default")
+        ):
+            raise NovaTeardownError("applied state holds a resource outside the tenant scope")
+        return "services", values["name"]
     if kind == "aws_cloudwatch_log_group" and values.get("name") == f"/aws/ecs/{service_name}":
         return "log_groups", values["name"]
     if kind == "aws_ecr_repository":

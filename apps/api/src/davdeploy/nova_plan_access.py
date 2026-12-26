@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from davdeploy.generated_deployment_contract import GeneratedDeploymentProposal, GeneratedResource
 from davdeploy.generated_plan_static_site_policy import publishes_static_site
 
-PLAN_ROLE_ACCESS_POLICY_VERSION = "nova-plan-read-v1.9"
+PLAN_ROLE_ACCESS_POLICY_VERSION = "nova-plan-read-v1.10"
 # Refreshing an Aurora cluster lists global clusters with no resource ARN.
 PLAN_RDS_UNSCOPED_READS = ("rds:DescribeGlobalClusters",)
 _MAPPING_GET = "lambda:GetEventSourceMapping"
@@ -61,6 +61,8 @@ PLAN_ROLE_READ_ACTIONS = (
     # Refreshing the container web service and its image repository.
     *("ecr:DescribeRepositories", "ecr:ListTagsForResource"),
     *("ecs:DescribeExpressGatewayService", "ecs:ListTagsForResource"),
+    # Refreshing the container worker's service and task definition.
+    *("ecs:DescribeServices", "ecs:DescribeTaskDefinition"),
     "iam:Get*",
     "iam:List*",
     # Refreshing existing resources: DynamoDB SSE key metadata and log groups.
@@ -180,6 +182,8 @@ SUPPORTED_PLAN_RESOURCE_TYPES = frozenset(
         "aws_cloudfront_origin_access_control",
         "aws_ecr_repository",
         "aws_ecs_express_gateway_service",
+        "aws_ecs_service",
+        "aws_ecs_task_definition",
         "aws_iam_policy",
         "aws_iam_role",
         "aws_iam_role_policy",
@@ -211,7 +215,8 @@ SUPPORTED_PLAN_RESOURCE_TYPES = frozenset(
 # generation is never offered these types.
 BLUEPRINT_ONLY_PLAN_RESOURCE_TYPES = frozenset({
     "aws_cloudfront_distribution", "aws_cloudfront_origin_access_control",
-    "aws_ecr_repository", "aws_ecs_express_gateway_service", "aws_internet_gateway", "aws_route",
+    "aws_ecr_repository", "aws_ecs_express_gateway_service", "aws_ecs_service", "aws_ecs_task_definition",
+    "aws_internet_gateway", "aws_route",
     "aws_route_table", "aws_route_table_association",
 })
 MODEL_PLAN_RESOURCE_TYPES = SUPPORTED_PLAN_RESOURCE_TYPES - BLUEPRINT_ONLY_PLAN_RESOURCE_TYPES
@@ -396,6 +401,8 @@ def _refresh_metadata_access(
         resources.add(f"arn:{partition}:logs:{region}:{account_id}:log-group:*")
     if "aws_ecs_express_gateway_service" in kinds:
         actions.update({"ecs:DescribeExpressGatewayService", "ecs:ListTagsForResource"})
+    if "aws_ecs_service" in kinds:
+        actions.update({"ecs:DescribeServices", "ecs:ListTagsForResource"})
     if "aws_ecr_repository" in kinds:
         actions.update({"ecr:DescribeRepositories", "ecr:ListTagsForResource"})
     if "aws_cloudfront_distribution" in kinds:
@@ -434,6 +441,7 @@ def _container_plan_resources(
         field, family, arn = {
             "aws_ecs_express_gateway_service": (
                 "service_name", "ecs-service", f"arn:{partition}:ecs:{region}:{account_id}:service/default/"),
+            "aws_ecs_service": ("name", "ecs-service", f"arn:{partition}:ecs:{region}:{account_id}:service/default/"),
             "aws_ecr_repository": ("name", "ecr-repository", f"arn:{partition}:ecr:{region}:{account_id}:repository/"),
         }.get(resource.resource_type, (None, None, None))
         if field is None:
@@ -452,9 +460,11 @@ def _policy_bytes(statements: list[dict[str, object]]) -> int:
     return len(json.dumps(document, sort_keys=True, separators=(",", ":")).encode())
 
 
-def _unscoped_reads(proposal_families: set[str]) -> list[str]:
+def _unscoped_reads(proposal_families: set[str], kinds: set[str] | frozenset[str] = frozenset()) -> list[str]:
     """Reads with no resource ARN that a proposal's refresh needs."""
-    return list(PLAN_RDS_UNSCOPED_READS) if "rds-cluster" in proposal_families else []
+    reads = list(PLAN_RDS_UNSCOPED_READS) if "rds-cluster" in proposal_families else []
+    # ECS authorizes DescribeTaskDefinition only against "*".
+    return reads + (["ecs:DescribeTaskDefinition"] if "aws_ecs_task_definition" in kinds else [])
 
 
 def _unscoped_read_allows(actions: list[str]) -> list[dict[str, object]]:
@@ -481,7 +491,8 @@ def _fit_session_policy(
         # "*" resource while keeping every other action explicitly denied.
         scope_deny["NotAction"] = [
             "ec2:*", "sts:*",
-            *(item for item in scope_deny["NotAction"] if item == _MAPPING_GET or item in PLAN_RDS_UNSCOPED_READS),
+            *(item for item in scope_deny["NotAction"] if item == _MAPPING_GET or item in PLAN_RDS_UNSCOPED_READS
+              or item == "ecs:DescribeTaskDefinition"),
         ]
         scope_deny.pop("Condition", None)
         statements.append({
@@ -959,7 +970,7 @@ def build_nova_plan_access_policy(
         or (action.startswith("sqs:") and "sqs" in proposal_families)
     }
     proposal_scoped_actions -= set(PLAN_RDS_UNSCOPED_READS)
-    unscoped_reads = _unscoped_reads(proposal_families)
+    unscoped_reads = _unscoped_reads(proposal_families, {item.resource_type for item in proposal.resources})
     if not scoped_resources:
         proposal_scoped_actions.clear()
     if scoped_resources:

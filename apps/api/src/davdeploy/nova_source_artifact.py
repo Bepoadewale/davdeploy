@@ -24,6 +24,8 @@ from davdeploy.nova_static_site_blueprint import StaticSiteBinding
 from davdeploy.static_site_archive import MAX_SITE_ARCHIVE_BYTES
 
 _CONTAINER_IMAGE_FIELDS = {"manifest_digest", "container_port", "health_path"}
+# Present only when the image names a background worker command.
+_OPTIONAL_CONTAINER_IMAGE_FIELDS = {"worker_command"}
 
 
 @dataclass(frozen=True)
@@ -98,9 +100,14 @@ def container_image_binding(binding: ArtifactBuildBinding, receipt: dict[str, An
     """The image facts the control plane itself verified when the build completed."""
     _validate_binding(binding, receipt)
     image = receipt["detail"]["container_image"]
+    return _image_binding(image)
+
+
+def _image_binding(image: dict[str, Any]) -> ContainerImageBinding:
+    command = image.get("worker_command")
     return ContainerImageBinding(
         manifest_digest=image["manifest_digest"], container_port=image["container_port"],
-        health_path=image["health_path"],
+        health_path=image["health_path"], worker_command=tuple(command) if isinstance(command, list) else command,
     )
 
 
@@ -377,10 +384,11 @@ def _validate_binding(binding: ArtifactBuildBinding, receipt: dict[str, Any]) ->
         raise ValueError("source artifact receipt does not match the durable build")
     if is_container_receipt(receipt):
         image = detail["container_image"]
-        if not isinstance(image, dict) or set(image) != _CONTAINER_IMAGE_FIELDS:
+        if not isinstance(image, dict) or not (
+            _CONTAINER_IMAGE_FIELDS <= set(image) <= _CONTAINER_IMAGE_FIELDS | _OPTIONAL_CONTAINER_IMAGE_FIELDS
+        ) or ("worker_command" in image and not isinstance(image["worker_command"], list)):
             raise ValueError("container image receipt is invalid")
-        ContainerImageBinding(manifest_digest=image["manifest_digest"],
-                              container_port=image["container_port"], health_path=image["health_path"])
+        _image_binding(image)
     if is_static_site_receipt(receipt):
         if is_container_receipt(receipt):
             raise ValueError("source artifact receipt names two artifact kinds")

@@ -169,3 +169,20 @@ def test_a_draining_service_or_a_kept_log_group_is_a_survivor():
     assert {(item["kind"], item["code"]) for item in _survivor_items()} == {
         ("service", "STILL_PRESENT"), ("log_group", "STILL_PRESENT"),
     }
+
+
+def test_teardown_records_the_worker_service_its_queues_and_task_role():
+    worker = [
+        _resource("aws_ecs_service", name=f"{NAME}-worker", cluster="arn:aws:ecs:us-east-1:654654474502:cluster/default"),
+        _resource("aws_sqs_queue", name=f"{NAME}-jobs"),
+        _resource("aws_sqs_queue", name=f"{NAME}-jobs-dead-letter"),
+        _resource("aws_iam_role", name=f"{NAME}-tasks"),
+        _resource("aws_ecs_task_definition", family=f"{NAME}-worker"),
+    ]
+    resources = blueprint_resources(state(*worker), account_id="654654474502", name_suffix=SUFFIX)
+    assert resources.services == (NAME, f"{NAME}-worker")
+    assert resources.queues == (f"{NAME}-jobs", f"{NAME}-jobs-dead-letter")
+    assert resources.roles == (f"{NAME}-tasks",)
+    with pytest.raises(NovaTeardownError):
+        blueprint_resources(state(_resource("aws_ecs_service", name="someone-else-worker", cluster="default")),
+                            account_id="654654474502", name_suffix=SUFFIX)
