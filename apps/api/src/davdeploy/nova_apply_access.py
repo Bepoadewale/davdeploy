@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import Any
 
 NOVA_APPLY_ACCESS_POLICY_VERSION = "nova-apply-plan-scope.v16"
-NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v22"
+NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v23"
 APPLY_ROLE_POLICY_NAME = "davdeployNovaApplyBoundedExecution"
 APPLY_ROLE_ACCESS_TAG = "nova-apply-bounded-v1"
 MAX_SESSION_POLICY_BYTES = 2048
@@ -1007,8 +1007,12 @@ CONTAINER_WORKER_TYPES = frozenset({
 ACM_CERTIFICATE_ACTIONS = frozenset({
     "acm:AddTagsToCertificate", "acm:DeleteCertificate", "acm:DescribeCertificate", "acm:ListTagsForCertificate",
     "acm:RemoveTagsFromCertificate", "acm:UpdateCertificateOptions",
+    # CloudFront reads the certificate and its chain as the caller when a
+    # distribution is given it; without this, UpdateDistribution fails with
+    # InvalidViewerCertificate.
+    "acm:GetCertificate",
 })
-ACM_CEILING_PATTERNS = ("acm:*Tags*", "acm:De*", "acm:List*", "acm:Request*", "acm:Update*")
+ACM_CEILING_PATTERNS = ("acm:*Tags*", "acm:De*", "acm:GetCertificate", "acm:List*", "acm:Request*", "acm:Update*")
 ACM_CERTIFICATE_READ_ACTIONS = frozenset({"acm:DescribeCertificate", "acm:ListTagsForCertificate"})
 # The static website's custom domain: its certificate and Terraform's wait for it.
 STATIC_SITE_DOMAIN_TYPES = frozenset({"aws_acm_certificate", "aws_acm_certificate_validation"})
