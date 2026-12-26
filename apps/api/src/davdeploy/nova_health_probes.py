@@ -147,6 +147,81 @@ def run_container_health(
     return results
 
 
+_SITE_DOMAIN = re.compile(r"[a-z0-9]{8,20}\.cloudfront\.net")
+# The largest file a published site may hold; the index is read at most this far.
+_SITE_MAX_FILE_BYTES = 50 * 1024 * 1024
+ContentSender = Callable[[str, dict[str, str]], tuple[int, bytes]]
+
+
+def site_endpoint(state: dict[str, Any]) -> str:
+    """Return the one CloudFront distribution's own HTTPS domain from ``terraform show -json`` state."""
+    module = (state.get("values") or {}).get("root_module") or {}
+    distributions = [
+        resource.get("values") or {}
+        for resource in module.get("resources") or ()
+        if isinstance(resource, dict)
+        and resource.get("mode") == "managed"
+        and resource.get("type") == "aws_cloudfront_distribution"
+    ]
+    domain = distributions[0].get("domain_name") if len(distributions) == 1 else None
+    if not isinstance(domain, str) or _SITE_DOMAIN.fullmatch(domain) is None:
+        raise NovaHealthProbeError("applied state does not hold exactly one CloudFront domain")
+    return f"https://{domain}"
+
+
+def run_site_health(
+    assertions: Sequence[dict[str, Any]],
+    *,
+    endpoint: str,
+    index_sha256: str,
+    fetch: ContentSender,
+    sleep: Callable[[float], None] = time.sleep,
+    monotonic: Callable[[], float] = time.monotonic,
+    warmup_seconds: float = _CONTAINER_WARMUP_SECONDS,
+) -> list[ProbeResult]:
+    """GET the site root until CloudFront serves exactly the approved index page."""
+    results: list[ProbeResult] = []
+    for assertion in assertions:
+        kind = str(assertion.get("kind"))
+        target = str(assertion.get("target_resource_id"))
+        if kind != "http_response" or assertion.get("path") != "/":
+            results.append(ProbeResult(kind, target, False, "UNSUPPORTED_ASSERTION"))
+            continue
+        deadline = monotonic() + warmup_seconds
+        while True:
+            try:
+                status, body = fetch(f"{endpoint}/", {"accept": "text/html", "accept-encoding": "identity"})
+                code = (f"HTTP_{status}" if status != 200
+                        else "PASSED" if hashlib.sha256(body).hexdigest() == index_sha256 else "CONTENT_MISMATCH")
+            except (OSError, ValueError):
+                code = "PROBE_TRANSPORT_FAILED"
+            if code == "PASSED" or monotonic() + _CONTAINER_RETRY_SECONDS > deadline:
+                break
+            sleep(_CONTAINER_RETRY_SECONDS)
+        results.append(ProbeResult(kind, target, code == "PASSED", code))
+    return results
+
+
+def public_content_sender(*, timeout_seconds: int = 15, max_bytes: int = _SITE_MAX_FILE_BYTES) -> ContentSender:
+    """An unsigned HTTPS GET that returns a bounded body and never follows a redirect."""
+    opener = urllib.request.build_opener(_NoRedirect)
+
+    def fetch(url: str, headers: dict[str, str]) -> tuple[int, bytes]:
+        if not url.startswith("https://"):
+            raise ValueError("health probes use HTTPS only")
+        request = urllib.request.Request(url, method="GET", headers=dict(headers))
+        try:
+            with opener.open(request, timeout=timeout_seconds) as response:
+                body = response.read(max_bytes + 1)
+                if len(body) > max_bytes:
+                    raise ValueError("site page exceeds the published file limit")
+                return response.status, body
+        except urllib.error.HTTPError as error:
+            return error.code, b""
+
+    return fetch
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args: Any, **kwargs: Any) -> None:
         return None

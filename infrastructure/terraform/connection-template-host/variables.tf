@@ -20,6 +20,7 @@ variable "retained_template_keys" {
     "cloudformation/customer-discovery-role-8c5d1c82682b3bb90ff1f45d121b475e7b33b484f556feabafbf387c335aea4e.yaml",
     "cloudformation/customer-discovery-role-067561b0f2ab8c09b3a4f696392b1657775497e67d31ed3d28f1980503638576.yaml",
     "cloudformation/customer-discovery-role-49b325021d94ce244e96fa8fd65a6ea472278f38964b3a0a3a06f743ddec3548.yaml",
+    "cloudformation/customer-discovery-role-7e0c9f54f090f667e500478a9389b519c7fb2d6edacb1547b754b11a5006c7dd.yaml",
     "cloudformation/customer-nova-apply-role-dc3a395673fdb26340d3c699df5b3072faf773a629e8ad084825b7aecf75cdf7.yaml",
     "cloudformation/customer-nova-apply-role-3800f4f91f974c219792d2e7b3ed89058dce71d08a2c735cccf0ee638505c2af.yaml",
     "cloudformation/customer-nova-apply-role-120fae085b9275e313bac3f38d236e11ef63430ce7953e26caa1418233cf05ab.yaml",
@@ -32,6 +33,7 @@ variable "retained_template_keys" {
     # Published by mistake: IAM rejects it (PR #809). Kept because published keys are immutable.
     "cloudformation/customer-nova-apply-role-281ccbea46df37b58fd81253e08fdd87dc2d69c9ec6f76935fac7d586b762b4f.yaml",
     "cloudformation/customer-nova-apply-role-d63e24c4a61a09d63649f4d6427e08be2575a2e88cf81daae20103f7210e83c8.yaml",
+    "cloudformation/customer-nova-apply-role-a4745575f725f36cf0cbcf3d7b47269a1ab57294f4175549b61fa40f588c502d.yaml",
   ]
   description = "Immutable public template keys retained for existing CloudFormation stacks and setup links."
 

@@ -106,7 +106,7 @@ def test_exact_plan_role_profile_verifies_and_returns_only_a_digest():
 
     assert result.account_id == ACCOUNT
     assert result.role_arn == ROLE_ARN
-    assert result.version == "nova-plan-role-profile.v4"
+    assert result.version == "nova-plan-role-profile.v5"
     assert len(result.sha256) == 64
     assert EXTERNAL_ID not in result.sha256
 
@@ -220,9 +220,13 @@ def _with_actions(actions: list[str]) -> FakeIam:
 
 
 def test_a_connection_still_on_the_v3_role_keeps_its_verified_profile():
-    from davdeploy.nova_plan_role_profile import CONTAINER_PLAN_READ_ACTIONS
+    from davdeploy.nova_plan_role_profile import (
+        CONTAINER_PLAN_READ_ACTIONS,
+        STATIC_SITE_PLAN_READ_ACTIONS,
+    )
 
-    previous = [action for action in PLAN_ROLE_READ_ACTIONS if action not in CONTAINER_PLAN_READ_ACTIONS]
+    previous = [action for action in PLAN_ROLE_READ_ACTIONS
+                if action not in CONTAINER_PLAN_READ_ACTIONS | STATIC_SITE_PLAN_READ_ACTIONS]
     result = verify(_with_actions(previous))
     assert result.version == "nova-plan-role-profile.v3"
     assert result.sha256 != verify(FakeIam()).sha256
@@ -241,3 +245,10 @@ def test_the_customer_template_grants_exactly_the_current_profile():
     granted = {line.strip()[2:] for line in section.splitlines()
                if line.strip().startswith("- ") and ":" in line and " " not in line.strip()[2:]}
     assert granted == set(PLAN_ROLE_READ_ACTIONS)
+
+
+def test_a_connection_still_on_the_v4_role_keeps_its_container_profile():
+    from davdeploy.nova_plan_role_profile import STATIC_SITE_PLAN_READ_ACTIONS
+
+    result = verify(_with_actions([a for a in PLAN_ROLE_READ_ACTIONS if a not in STATIC_SITE_PLAN_READ_ACTIONS]))
+    assert result.version == "nova-plan-role-profile.v4"

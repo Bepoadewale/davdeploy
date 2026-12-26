@@ -8,8 +8,8 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-NOVA_APPLY_ACCESS_POLICY_VERSION = "nova-apply-plan-scope.v12"
-NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v13"
+NOVA_APPLY_ACCESS_POLICY_VERSION = "nova-apply-plan-scope.v13"
+NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v14"
 APPLY_ROLE_POLICY_NAME = "davdeployNovaApplyBoundedExecution"
 APPLY_ROLE_ACCESS_TAG = "nova-apply-bounded-v1"
 MAX_SESSION_POLICY_BYTES = 2048
@@ -509,9 +509,13 @@ def build_nova_apply_role_policy(role_arn: str) -> dict[str, Any]:
                 # managed policy (CONTAINER_POLICY_PREFIX), as are its own two
                 # reads; the inline policy is at IAM's size limit. (IAM refuses a
                 # wildcard in the service prefix, so the three are listed.)
+                # CloudFront and the publish step's object write are the managed
+                # policy's too; the bucket-setting reads share one pattern here.
                 "NotAction": sorted(
-                    {action for action in _ROLE_ALLOWED_ACTIONS if action.split(":", 1)[0] not in {"ec2", "rds"}}
-                    | {"ec2:*", "ecr:*", "ecs:*", "iam:GetPolicy*", "rds:*"}
+                    {action for action in _ROLE_ALLOWED_ACTIONS
+                     if action.split(":", 1)[0] not in {"ec2", "rds"} and not action.startswith("s3:GetBucket")}
+                    | {"cloudfront:*", "ec2:*", "ecr:*", "ecs:*", "iam:GetPolicy*", "rds:*", "s3:GetBucket*",
+                       STATIC_SITE_OBJECT_WRITE}
                 ),
                 "Resource": "*",
             },
@@ -588,6 +592,19 @@ EC2_PUBLIC_OWNED_ACTIONS = frozenset({
     "ec2:ReplaceRoute",
 })
 EC2_PUBLIC_READ_ACTIONS = frozenset({"ec2:DescribeInternetGateways"})
+# The static website blueprint: one tagged distribution, its untaggable origin
+# access control, and the objects the publish step writes to the tenant bucket.
+CLOUDFRONT_DISTRIBUTION_OWNED_ACTIONS = frozenset({
+    "cloudfront:CreateInvalidation", "cloudfront:DeleteDistribution", "cloudfront:UntagResource",
+    "cloudfront:UpdateDistribution",
+})
+CLOUDFRONT_ACTIONS = CLOUDFRONT_DISTRIBUTION_OWNED_ACTIONS | {
+    "cloudfront:CreateDistribution", "cloudfront:CreateOriginAccessControl", "cloudfront:DeleteOriginAccessControl",
+    "cloudfront:GetDistribution", "cloudfront:GetDistributionConfig", "cloudfront:GetInvalidation",
+    "cloudfront:GetOriginAccessControl", "cloudfront:GetOriginAccessControlConfig",
+    "cloudfront:ListTagsForResource", "cloudfront:TagResource", "cloudfront:UpdateOriginAccessControl",
+}
+STATIC_SITE_OBJECT_WRITE = "s3:PutObject"
 ECS_SERVICE_NAME = "ecs.amazonaws.com"
 ECS_PASSED_TO_SERVICES = ("ecs-tasks.amazonaws.com", "ecs.amazonaws.com")
 
@@ -601,7 +618,7 @@ def container_policy_arn(account_id: str, connection_id: str) -> str:
 
 
 def build_nova_apply_container_policy(role_arn: str) -> dict[str, Any]:
-    """The container blueprint's fixed ceiling, attached to the apply role."""
+    """The container and static website blueprints' fixed ceiling, attached to the apply role."""
     match = _APPLY_ROLE_ARN.fullmatch(role_arn) if isinstance(role_arn, str) else None
     if match is None:
         raise NovaApplyAccessPolicyError("dedicated Nova apply role ARN is invalid")
@@ -612,6 +629,13 @@ def build_nova_apply_container_policy(role_arn: str) -> dict[str, Any]:
         "Statement": [
             {"Effect": "Allow", "Action": sorted(ECR_ACTIONS), "Resource": "*"},
             {"Effect": "Allow", "Action": sorted(ECS_ACTIONS), "Resource": "*"},
+            {"Effect": "Allow", "Action": sorted(CLOUDFRONT_ACTIONS), "Resource": "*"},
+            {
+                # The publish step writes only into DavDeploy's own tenant buckets.
+                "Effect": "Allow",
+                "Action": STATIC_SITE_OBJECT_WRITE,
+                "Resource": f"arn:aws:s3:::{WORKLOAD_ROLE_PREFIX}{account_id}-*/*",
+            },
             {
                 "Effect": "Allow",
                 "Action": sorted(EC2_PUBLIC_CREATE_ACTIONS | EC2_PUBLIC_OWNED_ACTIONS | EC2_PUBLIC_READ_ACTIONS),
@@ -658,6 +682,20 @@ def build_nova_apply_container_policy(role_arn: str) -> dict[str, Any]:
                 "Effect": "Deny",
                 "Action": "ec2:CreateRouteTable",
                 "Resource": "arn:aws:ec2:*:*:vpc/*",
+                "Condition": {"Null": {tag: "true"}},
+            },
+            {
+                # A distribution is created, and tagged, only with the tenant tag...
+                "Effect": "Deny",
+                "Action": ["cloudfront:CreateDistribution", "cloudfront:TagResource"],
+                "Resource": "*",
+                "Condition": {"Null": {"aws:RequestTag/DavDeployProject": "true"}},
+            },
+            {
+                # ...and changed, invalidated or deleted only while it carries one.
+                "Effect": "Deny",
+                "Action": sorted(CLOUDFRONT_DISTRIBUTION_OWNED_ACTIONS),
+                "Resource": "arn:aws:cloudfront::*:distribution/*",
                 "Condition": {"Null": {tag: "true"}},
             },
         ],
@@ -797,13 +835,14 @@ class BlueprintApplyScope:
     relational: bool = False
     # The container blueprint's scope: ECS Express, its ECR repository and VPC.
     container: bool = False
+    # The static website blueprint's scope: its bucket and one CloudFront distribution.
+    static_site: bool = False
 
     def __post_init__(self) -> None:
+        flags = (self.relational, self.container, self.static_site)
         if not re.fullmatch(r"[a-f0-9]{20}", self.name_suffix or "") or not re.fullmatch(
             r"sha256:[a-f0-9]{64}", self.project_tag or ""
-        ) or not isinstance(self.relational, bool) or not isinstance(self.container, bool) or (
-            self.relational and self.container
-        ):
+        ) or not all(isinstance(flag, bool) for flag in flags) or sum(flags) > 1:
             raise NovaApplyAccessPolicyError("blueprint apply scope is invalid")
 
 
@@ -844,6 +883,18 @@ CONTAINER_BLUEPRINT_TYPES = frozenset(
         "aws_vpc",
     }
 )
+STATIC_SITE_BLUEPRINT_TYPES = frozenset(
+    {
+        "aws_cloudfront_distribution",
+        "aws_cloudfront_origin_access_control",
+        "aws_s3_bucket",
+        "aws_s3_bucket_ownership_controls",
+        "aws_s3_bucket_policy",
+        "aws_s3_bucket_public_access_block",
+        "aws_s3_bucket_server_side_encryption_configuration",
+    }
+)
+_STATIC_SITE_COMMENT_PREFIX = "DavDeploy static site sha256:"
 # The two ECS roles the customer's apply-role stack creates; a plan only passes them.
 ECS_STACK_ROLE_PREFIX = "davdeployEcs"
 # EC2 resources have provider-assigned IDs; each must carry the tenant's tag.
@@ -871,6 +922,8 @@ def _blueprint_change_in_scope(
 ) -> bool:
     if resource_type == "terraform_data":
         return True  # Terraform-internal; makes no AWS call.
+    if resource_type.startswith("aws_cloudfront_"):
+        return _cloudfront_change_in_scope(resource_type, values, prefix=prefix, project_tag=project_tag)
     if resource_type in _TAG_BOUND_TYPES:
         tags = values.get("tags")
         if not isinstance(tags, dict) or tags.get("DavDeployProject") != project_tag:
@@ -908,6 +961,72 @@ def _blueprint_change_in_scope(
         # A route and an association live on the tag-bound route table and subnet.
         "aws_route",
         "aws_route_table_association",
+    }
+
+
+def _cloudfront_change_in_scope(resource_type: str, values: dict[str, Any], *, prefix: str, project_tag: str) -> bool:
+    """CloudFront IDs are AWS-assigned: the distribution is bound by its tag and comment, the
+    access control (untaggable) by its exact tenant name."""
+    if resource_type == "aws_cloudfront_origin_access_control":
+        return values.get("name") == prefix
+    tags = values.get("tags_all") or values.get("tags")
+    return (
+        resource_type == "aws_cloudfront_distribution"
+        and isinstance(tags, dict) and tags.get("DavDeployProject") == project_tag
+        and str(values.get("comment") or "").startswith(_STATIC_SITE_COMMENT_PREFIX)
+        and not values.get("aliases")
+    )
+
+
+def _static_site_scope_policy(*, account_id: str, region: str, scope: BlueprintApplyScope) -> dict[str, Any]:
+    """The tenant's site bucket and objects, and its tagged CloudFront distribution."""
+    partition = _aws_partition(region)
+    cloudfront = f"arn:{partition}:cloudfront::{account_id}"
+    bucket_and_objects = f"arn:{partition}:s3:::davdeploy-{account_id}-{scope.name_suffix}*"
+    # These two authorize only against "*"; the distribution create must carry the tenant tag.
+    star_creates = ["cloudfront:CreateDistribution", "cloudfront:CreateOriginAccessControl"]
+    return {
+        "Version": "2012-10-17",
+        "Statement": [
+            {"Effect": "Allow", "Action": "s3:*", "Resource": bucket_and_objects},
+            {
+                "Effect": "Allow",
+                "Action": "cloudfront:*",
+                "Resource": f"{cloudfront}:distribution/*",
+                "Condition": {
+                    "StringEqualsIfExists": {
+                        "aws:RequestTag/DavDeployProject": scope.project_tag,
+                        "aws:ResourceTag/DavDeployProject": scope.project_tag,
+                    }
+                },
+            },
+            {
+                # Untaggable; the plan names the tenant's one control, owned through state.
+                "Effect": "Allow",
+                "Action": "cloudfront:*OriginAccessControl*",
+                "Resource": f"{cloudfront}:origin-access-control/*",
+            },
+            {
+                "Effect": "Allow",
+                "Action": "cloudfront:CreateDistribution",
+                "Resource": "*",
+                "Condition": {"StringEquals": {"aws:RequestTag/DavDeployProject": scope.project_tag}},
+            },
+            {"Effect": "Allow", "Action": ["cloudfront:CreateOriginAccessControl", "sts:GetCallerIdentity"],
+             "Resource": "*"},
+            {
+                # Nothing but the tenant bucket and this account's CloudFront.
+                "Effect": "Deny",
+                "NotAction": sorted([*star_creates, "sts:GetCallerIdentity"]),
+                "NotResource": [f"{cloudfront}:*", bucket_and_objects],
+            },
+            {
+                "Effect": "Deny",
+                "Action": "s3:*",
+                "Resource": "*",
+                "Condition": {"StringNotEquals": {"aws:ResourceAccount": account_id}},
+            },
+        ],
     }
 
 
@@ -969,6 +1088,8 @@ def _blueprint_scope_policy(
 ) -> dict[str, Any]:
     if scope.container:
         return _container_scope_policy(account_id=account_id, region=region, scope=scope)
+    if scope.static_site:
+        return _static_site_scope_policy(account_id=account_id, region=region, scope=scope)
     partition = _aws_partition(region)
     prefix = f"davdeploy-{scope.name_suffix}"
     function = f"arn:{partition}:lambda:{region}:{account_id}:function:{prefix}-*"
@@ -1115,12 +1236,21 @@ def _build_blueprint_apply_access_policy(
     if container and any(item["type"].startswith(("aws_rds_", "aws_db_")) for item in changes):
         raise NovaApplyAccessPolicyError("saved plan mixes the relational and container blueprints")
     relational = relational and not container
-    if relational or container:
+    # A static website plan always changes its distribution: its comment names the site.
+    static_site = any(
+        item["type"].startswith("aws_cloudfront_") and _MUTATING_ACTIONS.intersection(item["change"]["actions"])
+        for item in changes
+    )
+    if static_site and (container or relational):
+        raise NovaApplyAccessPolicyError("saved plan mixes the static website with another blueprint")
+    if relational or container or static_site:
         scope = BlueprintApplyScope(name_suffix=scope.name_suffix, project_tag=scope.project_tag,
-                                    relational=relational, container=container)
+                                    relational=relational, container=container, static_site=static_site)
     supported = (CONTAINER_BLUEPRINT_TYPES | {"terraform_data"}) if container else (
-        set(_RESOURCE_PROFILES) | _BLUEPRINT_ONLY_TYPES | {"terraform_data"}
-        | (RELATIONAL_BLUEPRINT_TYPES if relational else frozenset())
+        (STATIC_SITE_BLUEPRINT_TYPES | {"terraform_data"}) if static_site else (
+            set(_RESOURCE_PROFILES) | _BLUEPRINT_ONLY_TYPES | {"terraform_data"}
+            | (RELATIONAL_BLUEPRINT_TYPES if relational else frozenset())
+        )
     )
     if relational and any(item["type"] == "aws_dynamodb_table" for item in changes):
         raise NovaApplyAccessPolicyError("saved plan mixes the relational and key-value blueprints")
@@ -1209,6 +1339,7 @@ def _needs_blueprint_scope(changes: list[Any]) -> bool:
     return any(
         isinstance(item, dict)
         and item.get("type") in _BLUEPRINT_ONLY_TYPES | RELATIONAL_BLUEPRINT_TYPES | CONTAINER_BLUEPRINT_TYPES
+        | {"aws_cloudfront_distribution", "aws_cloudfront_origin_access_control"}
         and _MUTATING_ACTIONS.intersection((item.get("change") or {}).get("actions") or ())
         for item in changes
     )
@@ -1421,6 +1552,56 @@ def container_simulation_targets(
     return targets
 
 
+_STATIC_SITE_BUCKET_ACTIONS = frozenset({
+    "s3:CreateBucket", "s3:DeleteBucket", "s3:DeleteBucketPolicy", "s3:GetBucketOwnershipControls",
+    "s3:GetBucketPolicy", "s3:GetBucketPublicAccessBlock", "s3:GetBucketTagging", "s3:GetEncryptionConfiguration",
+    "s3:ListBucket", "s3:ListBucketVersions", "s3:PutBucketOwnershipControls", "s3:PutBucketPolicy",
+    "s3:PutBucketPublicAccessBlock", "s3:PutBucketTagging", "s3:PutEncryptionConfiguration",
+})
+_STATIC_SITE_OBJECT_ACTIONS = frozenset({"s3:DeleteObject", "s3:DeleteObjectVersion", STATIC_SITE_OBJECT_WRITE})
+
+
+def static_site_simulation_targets(
+    session_policy: object, *, role_arn: str
+) -> list[tuple[str, frozenset[str], dict[str, str]]] | None:
+    """Concrete probes for a static website session, or None if it is not exactly one.
+
+    Recognised only when it equals the policy recomputed from its own tenant suffix and tag.
+    """
+    match = _APPLY_ROLE_ARN.fullmatch(role_arn) if isinstance(role_arn, str) else None
+    statements = session_policy.get("Statement") if isinstance(session_policy, dict) else None
+    if match is None or not isinstance(statements, list) or len(statements) != 7:
+        return None
+    first, tagged = statements[0], statements[1]
+    bucket = first.get("Resource") if isinstance(first, dict) else None
+    found = re.fullmatch(r"arn:aws:s3:::davdeploy-(\d{12})-([a-f0-9]{20})\*", bucket if isinstance(bucket, str) else "")
+    tag = (((tagged.get("Condition") or {}).get("StringEqualsIfExists") or {}).get("aws:ResourceTag/DavDeployProject")
+           if isinstance(tagged, dict) else None)
+    if found is None or found[1] != match.group("account") or not isinstance(tag, str):
+        return None
+    account, suffix = found[1], found[2]
+    try:
+        scope = BlueprintApplyScope(name_suffix=suffix, project_tag=tag, static_site=True)
+    except NovaApplyAccessPolicyError:
+        return None
+    # The blueprint is offered only in us-east-1; the policy names no region.
+    if session_policy != _static_site_scope_policy(account_id=account, region="us-east-1", scope=scope):
+        return None
+    name = f"arn:aws:s3:::davdeploy-{account}-{suffix}"
+    cloudfront = f"arn:aws:cloudfront::{account}"
+    tags = {"aws:RequestTag/DavDeployProject": tag, "aws:ResourceTag/DavDeployProject": tag}
+    return [
+        (name, _STATIC_SITE_BUCKET_ACTIONS, {}),
+        (f"{name}/{_PROBE}", _STATIC_SITE_OBJECT_ACTIONS, {}),
+        (f"{cloudfront}:distribution/{_PROBE}",
+         CLOUDFRONT_ACTIONS - {"cloudfront:CreateDistribution"} - _OAC_ACTIONS, dict(tags)),
+        (f"{cloudfront}:origin-access-control/{_PROBE}", _OAC_ACTIONS - {"cloudfront:CreateOriginAccessControl"}, {}),
+        ("*", frozenset({"cloudfront:CreateDistribution"}), {"aws:RequestTag/DavDeployProject": tag}),
+        ("*", frozenset({"cloudfront:CreateOriginAccessControl", "sts:GetCallerIdentity"}), {}),
+    ]
+
+
+_OAC_ACTIONS = frozenset(action for action in CLOUDFRONT_ACTIONS if "OriginAccessControl" in action)
 _EC2_CREATES_BY_KIND = {
     "vpc": "ec2:CreateVpc", "subnet": "ec2:CreateSubnet", "internet-gateway": "ec2:CreateInternetGateway",
     "route-table": "ec2:CreateRouteTable",

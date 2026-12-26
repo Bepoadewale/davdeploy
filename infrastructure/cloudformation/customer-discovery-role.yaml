@@ -113,6 +113,9 @@ Resources:
               - Effect: Allow
                 Action:
                   - apigateway:GET
+                  - cloudfront:GetDistribution
+                  - cloudfront:GetOriginAccessControl
+                  - cloudfront:ListTagsForResource
                   - dynamodb:Describe*
                   - dynamodb:ListTagsOfResource
                   - ec2:DescribeInternetGateways
@@ -172,6 +175,9 @@ Resources:
               - Effect: Deny
                 NotAction:
                   - apigateway:GET
+                  - cloudfront:GetDistribution
+                  - cloudfront:GetOriginAccessControl
+                  - cloudfront:ListTagsForResource
                   - dynamodb:Describe*
                   - dynamodb:ListTagsOfResource
                   - ec2:DescribeInternetGateways

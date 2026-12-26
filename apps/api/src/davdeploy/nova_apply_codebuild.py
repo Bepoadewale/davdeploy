@@ -52,10 +52,13 @@ from davdeploy.nova_health_probes import (
     blueprint_endpoint,
     container_endpoint,
     health_document,
+    public_content_sender,
     public_sender,
     run_blueprint_health,
     run_container_health,
+    run_site_health,
     sigv4_sender,
+    site_endpoint,
 )
 from davdeploy.nova_teardown import (
     BlueprintResources,
@@ -654,6 +657,7 @@ def _verify_blueprint_teardown(
         ecs=session.client("ecs"),
         ecr=session.client("ecr"),
         logs=session.client("logs"),
+        cloudfront=session.client("cloudfront"),
     )
 
 
@@ -681,6 +685,31 @@ def _container_health_gate(
     ))
 
 
+def _static_site_health_gate(
+    request: NovaApplyRequest,
+    assertions: list[Any],
+    *,
+    root: Path,
+    runner: Callable[..., subprocess.CompletedProcess],
+    terraform_binary: str,
+    env: dict[str, str],
+    timeout: int,
+    fetch: Any = None,
+) -> dict[str, Any]:
+    """The site is public: CloudFront must serve exactly the approved index page."""
+    try:
+        shown = runner(terraform_binary, ["show", "-json", "-no-color"], cwd=root, env=env, timeout=timeout)
+        if shown.returncode != 0:
+            raise ValueError("terraform show failed")
+        endpoint = site_endpoint(json.loads(shown.stdout))
+    except (OSError, subprocess.TimeoutExpired, TypeError, ValueError, NovaHealthProbeError):
+        return health_document([ProbeResult("endpoint", "site", False, "ENDPOINT_UNAVAILABLE")])
+    return health_document(run_site_health(
+        [item for item in assertions if isinstance(item, dict)], endpoint=endpoint,
+        index_sha256=str(request.manifest["static_site"].get("index_sha256")), fetch=fetch or public_content_sender(),
+    ))
+
+
 def _blueprint_health_gate(
     request: NovaApplyRequest,
     *,
@@ -704,6 +733,9 @@ def _blueprint_health_gate(
     if request.manifest.get("container_image") is not None:
         return _container_health_gate(request, assertions, root=root, runner=runner,
                                       terraform_binary=terraform_binary, env=env, timeout=timeout)
+    if request.manifest.get("static_site") is not None:
+        return _static_site_health_gate(request, assertions, root=root, runner=runner,
+                                        terraform_binary=terraform_binary, env=env, timeout=timeout)
     try:
         shown = runner(terraform_binary, ["show", "-json", "-no-color"], cwd=root, env=env, timeout=timeout)
         if shown.returncode != 0:
