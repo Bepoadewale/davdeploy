@@ -394,3 +394,38 @@ def test_cloudfront_may_read_the_certificate_it_is_given_as_the_caller():
                                               blueprint_scope=_scope(plan("attach"))).document
     assert any("acm:GetCertificate" in actions
                for _, actions, _ in static_site_simulation_targets(document, role_arn=ROLE))
+
+
+def _state(aliases=None):
+    from davdeploy.nova_custom_domain import custom_domain_state
+
+    document = json.loads(STATE)
+    if aliases is not None:
+        document["resources"][1]["instances"][0]["attributes"]["aliases"] = aliases
+    return custom_domain_state(json.dumps(document), HOST)
+
+
+@pytest.mark.parametrize("aliases,published,serves,stage", [
+    ([HOST], True, True, "ATTACHED"),
+    # A failed attach apply can leave the alias in state; the site is not served.
+    ([HOST], True, False, "ATTACHING"),
+    (None, True, False, "READY_TO_ATTACH"),
+    (None, False, False, "AWAITING_DNS"),
+    (None, None, False, "DEPLOY_TO_REQUEST_CERTIFICATE"),
+])
+def test_the_stage_says_attached_only_when_the_hostname_serves_https(aliases, published, serves, stage):
+    from davdeploy.nova_custom_domain import custom_domain_stage
+
+    assert custom_domain_stage(_state(aliases), published, lambda hostname: serves) == stage
+
+
+def test_serving_https_needs_a_certificate_naming_the_hostname():
+    from davdeploy.nova_custom_domain import serves_https
+
+    assert serves_https(HOST, lambda hostname: [HOST, f"www.{HOST}"])
+    assert not serves_https(HOST, lambda hostname: ["dvvfaifhx4jg5.cloudfront.net", "*.cloudfront.net"])
+
+    def refused(hostname):
+        raise OSError("connection refused")
+
+    assert not serves_https(HOST, refused)
