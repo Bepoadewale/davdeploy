@@ -238,6 +238,17 @@ def _context_entries(
     ]
 
 
+# For a "*" probe of a create action (acm:RequestCertificate), IAM reports the
+# action's own resource template instead of "*".
+_IAM_RESOURCE_TEMPLATE = re.compile(r"arn:\$\{Partition\}:[a-z0-9-]+:\$region:\$\{Account\}:[a-z-]+/\*")
+
+
+def _same_resource(evaluated: object, resource: str) -> bool:
+    return evaluated == resource or (
+        resource == "*" and isinstance(evaluated, str) and _IAM_RESOURCE_TEMPLATE.fullmatch(evaluated) is not None
+    )
+
+
 def _record_simulation_result(
     result: dict[str, Any],
     resource: str,
@@ -247,7 +258,9 @@ def _record_simulation_result(
 ) -> None:
     """File one simulation result as verified or missing; keep going so every gap is reported."""
     action = result.get("EvalActionName")
-    if not isinstance(action, str) or action not in remaining or result.get("EvalResourceName") != resource:
+    if not isinstance(action, str) or action not in remaining or not _same_resource(
+        result.get("EvalResourceName"), resource
+    ):
         raise NovaApplyRoleProfileError("IAM permission simulation response is invalid")
     remaining.remove(action)
     decision = result.get("EvalDecision")
