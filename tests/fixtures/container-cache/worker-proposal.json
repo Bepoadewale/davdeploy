@@ -586,17 +586,30 @@
     "ingress": [],
     "egress": [
      {
-      "description": "HTTPS to AWS APIs",
+      "ipv6_cidr_blocks": [],
+      "prefix_list_ids": [],
+      "security_groups": [],
+      "self": false,
       "protocol": "tcp",
+      "description": "HTTPS to AWS APIs",
       "from_port": 443,
       "to_port": 443,
       "cidr_blocks": [
        "0.0.0.0/0"
-      ],
+      ]
+     },
+     {
       "ipv6_cidr_blocks": [],
       "prefix_list_ids": [],
       "security_groups": [],
-      "self": false
+      "self": false,
+      "protocol": "tcp",
+      "description": "The cache, inside the tenant network",
+      "from_port": 6379,
+      "to_port": 6380,
+      "cidr_blocks": [
+       "10.206.0.0/16"
+      ]
      }
     ]
    },

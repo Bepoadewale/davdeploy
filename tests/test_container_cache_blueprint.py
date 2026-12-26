@@ -116,6 +116,16 @@ def test_a_replan_accepts_what_aws_reports_back_for_the_created_worker():
     assert {severity for severity, _ in _findings("worker", document)} == {"review"}
 
 
+def test_the_worker_reaches_the_cache_only_inside_the_tenant_network():
+    egress = planned(plan("worker"), "aws_security_group.worker_security")["egress"]
+    assert sorted((rule["from_port"], rule["to_port"], tuple(rule["cidr_blocks"])) for rule in egress) == [
+        (443, 443, ("0.0.0.0/0",)), (6379, 6380, ("10.206.0.0/16",))]
+
+    document = plan("worker")
+    planned(document, "aws_security_group.worker_security")["egress"][-1]["cidr_blocks"] = ["0.0.0.0/0"]
+    assert ("deny", "container_worker_service_invalid") in _findings("worker", document)
+
+
 def test_a_replan_still_refuses_another_inline_grant_or_container_setting():
     document = _as_refreshed(plan("worker"))
     planned(document, "aws_iam_role.task_role")["inline_policy"][0]["policy"] = json.dumps(
