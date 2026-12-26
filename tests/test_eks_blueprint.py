@@ -313,3 +313,14 @@ def test_teardown_records_the_cluster_balancer_and_target_group_and_waits_for_th
     foreign["values"]["root_module"]["resources"][0]["values"]["name"] = "davdeploy-ffffffffffffffffffff"
     with pytest.raises(Exception, match="outside the tenant scope"):
         blueprint_resources(foreign, account_id=ACCOUNT, name_suffix=CLUSTER.removeprefix("davdeploy-"))
+
+
+def test_the_role_inspection_session_can_read_the_kubernetes_ceiling():
+    from davdeploy.nova_apply_access import (
+        build_nova_apply_role_inspection_policy,
+        kubernetes_policy_arn,
+    )
+
+    statements = build_nova_apply_role_inspection_policy(ROLE)["Statement"]
+    readable = {arn for item in statements if isinstance(item["Resource"], list) for arn in item["Resource"]}
+    assert kubernetes_policy_arn(ACCOUNT, "3964addb-9f00-4c87-b829-2c3cd3b0b48c") in readable

@@ -1023,12 +1023,12 @@ def build_nova_apply_role_inspection_policy(role_arn: str) -> dict[str, Any]:
                 "Resource": role_arn,
             },
             {
-                # The role's two managed ceilings: containers and virtual machines.
+                # The role's three managed ceilings: containers, virtual machines and Kubernetes.
                 "Effect": "Allow",
                 "Action": list(CONTAINER_POLICY_READ_ACTIONS),
                 "Resource": [
-                    container_policy_arn(*role_arn.split(":")[4:5], role_arn.split("davdeployNovaApply-")[1]),
-                    vm_policy_arn(*role_arn.split(":")[4:5], role_arn.split("davdeployNovaApply-")[1]),
+                    arn(role_arn.split(":")[4], role_arn.split("davdeployNovaApply-")[1])
+                    for arn in (container_policy_arn, vm_policy_arn, kubernetes_policy_arn)
                 ],
             },
             {"Effect": "Allow", "Action": "sts:GetCallerIdentity", "Resource": "*"},
