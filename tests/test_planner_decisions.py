@@ -329,3 +329,26 @@ def test_a_runtime_workload_is_never_static_hosting():
 
     assert not is_static_workload("statistics_api") and not is_static_workload(None)
     assert selected(workload_type="web_api", containerized=False, peak_rps=5) != "aws-s3-cloudfront-static"
+
+
+@pytest.mark.parametrize(
+    "workload_type", ["web_frontend", "frontend", "single-page app", "React SPA", "vite_spa", "jamstack_site"]
+)
+def test_a_browser_only_frontend_is_static_hosting(workload_type):
+    """A Vite React SPA was refused at 50 USD: the model called it ``web_frontend``, not ``static_*``."""
+    assert selected(
+        workload_type=workload_type, containerized=False, data_classification="public",
+        average_rps=1, peak_rps=5, monthly_budget_usd=50,
+    ) == "aws-s3-cloudfront-static"
+
+
+@pytest.mark.parametrize("signal", ["containerized", "stateful", "event_driven", "multi_service"])
+def test_a_frontend_with_a_runtime_signal_is_not_static_hosting(signal):
+    from davdeploy.planner import is_client_frontend_workload
+
+    assert is_client_frontend_workload("web_frontend")
+    assert not is_client_frontend_workload("frontend_api") and not is_client_frontend_workload("web_app")
+    assert not is_client_frontend_workload("page_server") and not is_client_frontend_workload(None)
+    overrides = {"containerized": False, signal: True}
+    choice = selected(workload_type="web_frontend", peak_rps=5, monthly_budget_usd=500, **overrides)
+    assert choice != "aws-s3-cloudfront-static"

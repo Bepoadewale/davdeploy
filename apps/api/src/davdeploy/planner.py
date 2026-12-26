@@ -20,11 +20,55 @@ from davdeploy.module_contracts import module_contracts
 from davdeploy.module_execution import module_execution_contracts
 from davdeploy.operational_readiness import operational_readiness
 
+_FRONTEND_MARKERS = frozenset({"frontend", "spa", "jamstack"})
+_FRONTEND_WORDS = _FRONTEND_MARKERS | frozenset(
+    {
+        "web",
+        "app",
+        "application",
+        "site",
+        "website",
+        "client",
+        "single",
+        "page",
+        "react",
+        "vue",
+        "vite",
+        "svelte",
+        "angular",
+    }
+)
+
+
+def _workload_words(workload_type: str | None) -> list[str]:
+    words = (workload_type or "").strip().lower().replace("-", "_").replace(" ", "_")
+    return [word for word in words.split("_") if word]
+
 
 def is_static_workload(workload_type: str | None) -> bool:
     """``static_site``, ``static website``, ``static-web-app``: the model words it many ways."""
-    words = (workload_type or "").strip().lower().replace("-", "_").replace(" ", "_")
-    return words == "static" or words.startswith("static_")
+    words = _workload_words(workload_type)
+    return bool(words) and words[0] == "static"
+
+
+def is_client_frontend_workload(workload_type: str | None) -> bool:
+    """``web_frontend``, ``single-page app``, ``React SPA``: a browser-only build, worded as a frontend."""
+    words = set(_workload_words(workload_type))
+    single_page = {"single", "page"} <= words
+    return (
+        bool(words)
+        and words <= _FRONTEND_WORDS
+        and (bool(words & _FRONTEND_MARKERS) or single_page)
+    )
+
+
+def hosts_statically(spec: WorkloadSpec) -> bool:
+    """Static hosting fits a static site, or a frontend with no runtime, state or events."""
+    if is_static_workload(spec.workload_type):
+        return True
+    return is_client_frontend_workload(spec.workload_type) and not (
+        spec.containerized or spec.stateful or spec.event_driven or spec.multi_service
+    )
 
 
 class AwsV1Planner:
@@ -375,7 +419,7 @@ class AwsV1Planner:
             rejected.append("Kubernetes-specific capability is not required")
         if klass == CandidateClass.KUBERNETES and spec.requires_gpu:
             candidate.satisfies.append("GPU scheduling through an isolated accelerator node group")
-        if klass == CandidateClass.STATIC and not is_static_workload(spec.workload_type):
+        if klass == CandidateClass.STATIC and not hosts_statically(spec):
             rejected.append("workload needs a runtime, not static hosting")
         if klass == CandidateClass.SERVERLESS and not (
             spec.event_driven or (not spec.containerized and spec.peak_rps <= 20)
