@@ -21,6 +21,12 @@ from davdeploy.module_execution import module_execution_contracts
 from davdeploy.operational_readiness import operational_readiness
 
 
+def is_static_workload(workload_type: str | None) -> bool:
+    """``static_site``, ``static website``, ``static-web-app``: the model words it many ways."""
+    words = (workload_type or "").strip().lower().replace("-", "_").replace(" ", "_")
+    return words == "static" or words.startswith("static_")
+
+
 class AwsV1Planner:
     """A small, deterministic AWS decision catalogue.
 
@@ -369,10 +375,7 @@ class AwsV1Planner:
             rejected.append("Kubernetes-specific capability is not required")
         if klass == CandidateClass.KUBERNETES and spec.requires_gpu:
             candidate.satisfies.append("GPU scheduling through an isolated accelerator node group")
-        if klass == CandidateClass.STATIC and spec.workload_type not in {
-            "static_site",
-            "static_application",
-        }:
+        if klass == CandidateClass.STATIC and not is_static_workload(spec.workload_type):
             rejected.append("workload needs a runtime, not static hosting")
         if klass == CandidateClass.SERVERLESS and not (
             spec.event_driven or (not spec.containerized and spec.peak_rps <= 20)
@@ -414,7 +417,9 @@ class AwsV1Planner:
             rejected.append(
                 "availability target needs a stronger multi-component resilience design"
             )
-        if candidate.cost_estimate.monthly_high + 50 > spec.monthly_budget_usd:
+        # Static hosting has no runtime to monitor, so it carries no monitoring stack.
+        monitoring = 0 if klass == CandidateClass.STATIC else 50
+        if candidate.cost_estimate.monthly_high + monitoring > spec.monthly_budget_usd:
             rejected.append(
                 "estimated upper cost including required Prometheus/Grafana monitoring exceeds the hard monthly budget"
             )
