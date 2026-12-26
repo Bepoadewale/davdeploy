@@ -682,7 +682,7 @@ def _container_health_gate(
         return health_document([ProbeResult("endpoint", "service", False, "ENDPOINT_UNAVAILABLE")])
     return health_document(run_container_health(
         [item for item in assertions if isinstance(item, dict)], endpoint=endpoint, send=send or public_sender(),
-    ))
+    ), endpoint=endpoint)
 
 
 def _static_site_health_gate(
@@ -707,7 +707,7 @@ def _static_site_health_gate(
     return health_document(run_site_health(
         [item for item in assertions if isinstance(item, dict)], endpoint=endpoint,
         index_sha256=str(request.manifest["static_site"].get("index_sha256")), fetch=fetch or public_content_sender(),
-    ))
+    ), endpoint=endpoint)
 
 
 def _blueprint_health_gate(
@@ -759,7 +759,7 @@ def _blueprint_health_gate(
         send=sigv4_sender(signer_credentials, request.region),
         run_id=request.run_id,
     )
-    return health_document(results)
+    return health_document(results, endpoint=endpoint)
 
 
 def _put_result(
