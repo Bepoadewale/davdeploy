@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
+from typing import Any
 
 CONTAINER_BLUEPRINT = "container-web-service-v1"
 # The same service plus a private Aurora PostgreSQL database in its VPC.
@@ -46,6 +47,17 @@ DATABASE_USER = "davdeploy"
 # Revisions DavDeploy deploys as the container web service blueprint.
 CONTAINER_PROFILES = frozenset({"aws-app-runner", "aws-ecs-fargate"})
 
+
+
+def worker_egress(*, cache: bool) -> list[dict[str, Any]]:
+    """HTTPS to AWS APIs and, with the cache add-on, the cache's ports inside the tenant network."""
+    rule = {"ipv6_cidr_blocks": [], "prefix_list_ids": [], "security_groups": [], "self": False, "protocol": "tcp"}
+    rules = [{**rule, "description": "HTTPS to AWS APIs", "from_port": 443, "to_port": 443,
+              "cidr_blocks": ["0.0.0.0/0"]}]
+    if cache:
+        rules.append({**rule, "description": "The cache, inside the tenant network", "from_port": CACHE_PORT,
+                      "to_port": CACHE_READER_PORT, "cidr_blocks": [_VPC_CIDR]})
+    return rules
 
 def is_container_revision(revision_content: object) -> bool:
     summary = revision_content.get("summary") if isinstance(revision_content, dict) else None
@@ -329,9 +341,7 @@ def _worker_resources(*, account_id: str, region: str, connection_id: str, name:
         _resource("worker-security", "aws_security_group", {
             "name": f"{name}-worker", "description": "The worker reaches AWS APIs over HTTPS and accepts nothing.",
             "vpc_id": _ref("service-vpc", "id", "resource_name"), "ingress": [],
-            "egress": [{"description": "HTTPS to AWS APIs", "protocol": "tcp", "from_port": 443, "to_port": 443,
-                        "cidr_blocks": ["0.0.0.0/0"], "ipv6_cidr_blocks": [], "prefix_list_ids": [],
-                        "security_groups": [], "self": False}],
+            "egress": worker_egress(cache=cache),
         }, outputs=[_output("id", "resource_name")]),
         _resource("worker-task", "aws_ecs_task_definition", {
             "family": f"{name}-worker", "cpu": str(WORKER_CPU), "memory": str(WORKER_MEMORY_MB),

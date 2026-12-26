@@ -17,7 +17,7 @@ import re
 from typing import Any
 
 from davdeploy.generated_deployment_contract import GeneratedDeploymentProposal
-from davdeploy.nova_container_blueprint import FARGATE_SIZES
+from davdeploy.nova_container_blueprint import FARGATE_SIZES, worker_egress
 from davdeploy.nova_container_image_push import container_image_push_block
 
 SERVICE_ADDRESS = "aws_ecs_express_gateway_service.service"
@@ -205,6 +205,13 @@ def _one(values: Any) -> dict[str, Any]:
     return values[0] if isinstance(values, list) and len(values) == 1 and isinstance(values[0], dict) else {}
 
 
+
+
+def _sorted_rules(rules: object) -> object:
+    """Security group rules in a fixed order (Terraform plans a set)."""
+    if not isinstance(rules, list) or not all(isinstance(rule, dict) for rule in rules):
+        return rules
+    return sorted(rules, key=lambda rule: json.dumps(rule, sort_keys=True))
 
 # Container definition fields ECS fills in as empty lists after registration.
 _ECS_EMPTY_DEFAULT_FIELDS = frozenset({"mountPoints", "portMappings", "systemControls", "volumesFrom"})
@@ -469,10 +476,7 @@ class _Checker:
                 or _block_references(self.document, WORKER_ADDRESS, "network_configuration") != _WORKER_NETWORK_REFERENCES
                 or security.get("name") != f"{name}-worker" or security.get("ingress") not in (None, [])
                 or not self.refers("aws_security_group.worker_security", "vpc_id", "aws_vpc.service_vpc")
-                or security.get("egress") != [{
-                    "cidr_blocks": ["0.0.0.0/0"], "description": "HTTPS to AWS APIs", "from_port": 443,
-                    "ipv6_cidr_blocks": [], "prefix_list_ids": [], "protocol": "tcp", "security_groups": [],
-                    "self": False, "to_port": 443}]):
+                or _sorted_rules(security.get("egress")) != _sorted_rules(worker_egress(cache=self.cache))):
             self.deny("container_worker_service_invalid", WORKER_ADDRESS,
                       "The worker is one Fargate task in the plan's subnets, behind its own egress-only "
                       "security group, with no load balancer, command execution or other role.")
