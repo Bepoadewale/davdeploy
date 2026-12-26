@@ -474,3 +474,18 @@ def test_container_teardown_reads_its_tenant_suffix_from_the_service_scope():
     ).document
     request.manifest["customer_apply_access"] = {"session_policy": approved}
     assert _teardown_suffix(request) == "d" * 20
+
+
+@pytest.mark.parametrize("flags", [{"vm": True}, {"static_site": True}, {}])
+def test_every_blueprints_destroy_session_names_its_tenant(flags):
+    """A hosted VM teardown refused to start: its session names only the image repository."""
+    from davdeploy.nova_apply_access import BlueprintApplyScope, blueprint_apply_access_policy
+    from davdeploy.nova_apply_codebuild import _teardown_suffix
+
+    request = _request()
+    approved = blueprint_apply_access_policy(
+        account_id=request.target_account_id, region=request.region,
+        scope=BlueprintApplyScope(name_suffix="d" * 20, project_tag="sha256:" + "c" * 64, **flags),
+    ).document
+    request.manifest["customer_apply_access"] = {"session_policy": approved}
+    assert _teardown_suffix(request) == "d" * 20
