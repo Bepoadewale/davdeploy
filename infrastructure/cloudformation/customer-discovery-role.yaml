@@ -120,11 +120,20 @@ Resources:
                   - cloudfront:ListTagsForResource
                   - dynamodb:Describe*
                   - dynamodb:ListTagsOfResource
+                  - ec2:DescribeImages
+                  - ec2:DescribeInstanceAttribute
+                  - ec2:DescribeInstanceCreditSpecifications
+                  - ec2:DescribeInstanceTypes
+                  - ec2:DescribeInstances
                   - ec2:DescribeInternetGateways
+                  - ec2:DescribeLaunchTemplateVersions
+                  - ec2:DescribeLaunchTemplates
                   - ec2:DescribeNetworkAcls
+                  - ec2:DescribeNetworkInterfaces
                   - ec2:DescribeRouteTables
                   - ec2:DescribeSecurityGroups
                   - ec2:DescribeSubnets
+                  - ec2:DescribeVolumes
                   - ec2:DescribeVpcAttribute
                   - ec2:DescribeVpcs
                   - ecr:DescribeRepositories
@@ -192,11 +201,20 @@ Resources:
                   - cloudfront:ListTagsForResource
                   - dynamodb:Describe*
                   - dynamodb:ListTagsOfResource
+                  - ec2:DescribeImages
+                  - ec2:DescribeInstanceAttribute
+                  - ec2:DescribeInstanceCreditSpecifications
+                  - ec2:DescribeInstanceTypes
+                  - ec2:DescribeInstances
                   - ec2:DescribeInternetGateways
+                  - ec2:DescribeLaunchTemplateVersions
+                  - ec2:DescribeLaunchTemplates
                   - ec2:DescribeNetworkAcls
+                  - ec2:DescribeNetworkInterfaces
                   - ec2:DescribeRouteTables
                   - ec2:DescribeSecurityGroups
                   - ec2:DescribeSubnets
+                  - ec2:DescribeVolumes
                   - ec2:DescribeVpcAttribute
                   - ec2:DescribeVpcs
                   - ecr:DescribeRepositories

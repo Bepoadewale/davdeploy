@@ -235,7 +235,38 @@ def _origin_access_control_is_bound(
 def _has_unproven_child_ownership(kind: str, resources: dict[str, Any], instances: Any) -> bool:
     return (kind in RESOURCE_TYPES_WITH_UNPROVEN_CHILD_OWNERSHIP and not (
         kind == "aws_lambda_function" and _lambda_log_group_ownership_is_explicit(resources, instances)
-    ) and not (kind == "aws_ecs_service" and _ecs_service_tags_propagate(instances)))
+    ) and not (kind == "aws_ecs_service" and _ecs_service_tags_propagate(instances))
+        and not (kind == "aws_launch_template" and _launch_template_specs_are_trusted(instances))
+        and not (kind == "aws_instance" and _instances_launch_from_planned_templates(resources, instances)))
+
+
+# What an instance launched from a template creates; the tagger tags each at launch.
+LAUNCH_TAGGED_CHILDREN = ("instance", "network-interface", "volume")
+_INSTANCE_CHILD_BLOCKS = ("ebs_block_device", "network_interface", "root_block_device", "volume_tags",
+                          "ami", "subnet_id", "vpc_security_group_ids", "security_groups")
+
+
+def _launch_template_specs_are_trusted(instances: Any) -> bool:
+    """A launch template's only children are what it launches; the proposal may not tag them itself."""
+    return isinstance(instances, dict) and bool(instances) and all(
+        isinstance(block, dict) and "tag_specifications" not in block for block in instances.values()
+    )
+
+
+def _instances_launch_from_planned_templates(resources: dict[str, Any], instances: Any) -> bool:
+    """Each instance launches from a template in this plan and creates no volume or interface of its own."""
+    templates = resources.get("aws_launch_template")
+    names = set(templates) if isinstance(templates, dict) else set()
+    if not isinstance(instances, dict) or not instances or not names:
+        return False
+    for block in instances.values():
+        launch = block.get("launch_template") if isinstance(block, dict) else None
+        reference = launch[0].get("id") if isinstance(launch, list) and len(launch) == 1 \
+            and isinstance(launch[0], dict) else None
+        match = re.fullmatch(r"\$\{aws_launch_template\.([A-Za-z0-9_-]+)\.id\}", reference or "")
+        if match is None or match.group(1) not in names or any(key in block for key in _INSTANCE_CHILD_BLOCKS):
+            return False
+    return True
 
 
 def _ecs_service_tags_propagate(instances: Any) -> bool:
@@ -345,6 +376,11 @@ def inject_trusted_ownership_tags(
             if any(key.casefold().startswith("davdeploy") for key in current):
                 raise PlanOwnershipError("proposal attempted to set reserved ownership tags")
             arguments["tags"] = {**current, **reserved_tags}
+            if resource_type == "aws_launch_template":
+                # The instance, its volumes and network interfaces carry the same tags from launch.
+                arguments["tag_specifications"] = [
+                    {"resource_type": child, "tags": dict(reserved_tags)} for child in LAUNCH_TAGGED_CHILDREN
+                ]
             aws_resources += 1
 
     if aws_resources == 0:

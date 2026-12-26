@@ -8,8 +8,8 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-NOVA_APPLY_ACCESS_POLICY_VERSION = "nova-apply-plan-scope.v18"
-NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v25"
+NOVA_APPLY_ACCESS_POLICY_VERSION = "nova-apply-plan-scope.v19"
+NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v26"
 APPLY_ROLE_POLICY_NAME = "davdeployNovaApplyBoundedExecution"
 APPLY_ROLE_ACCESS_TAG = "nova-apply-bounded-v1"
 MAX_SESSION_POLICY_BYTES = 2048
@@ -653,6 +653,94 @@ def ecs_service_linked_role_arn(account_id: str) -> str:
     return f"arn:aws:iam::{account_id}:role/aws-service-role/{ECS_SERVICE_NAME}/AWSServiceRoleForECS"
 
 
+# The virtual machine blueprint: one instance from a tagged launch template,
+# running as the instance role the same stack creates. Its ceiling is a second
+# managed policy: the container one is at IAM's size limit.
+VM_POLICY_PREFIX = "davdeployNovaApplyVms-"
+EC2_INSTANCE_ROLE_PREFIX = "davdeployEc2Instance-"
+VM_EC2_CREATE_ACTIONS = frozenset({"ec2:CreateLaunchTemplate", "ec2:RunInstances"})
+VM_EC2_OWNED_ACTIONS = frozenset({
+    "ec2:CreateLaunchTemplateVersion", "ec2:DeleteLaunchTemplate", "ec2:ModifyInstanceAttribute",
+    "ec2:ModifyInstanceMetadataOptions", "ec2:ModifyLaunchTemplate", "ec2:StartInstances", "ec2:StopInstances",
+    "ec2:TerminateInstances",
+})
+VM_EC2_READ_ACTIONS = frozenset({
+    "ec2:DescribeImages", "ec2:DescribeInstanceAttribute", "ec2:DescribeInstanceCreditSpecifications",
+    "ec2:DescribeInstanceTypes", "ec2:DescribeInstances", "ec2:DescribeLaunchTemplateVersions",
+    "ec2:DescribeLaunchTemplates", "ec2:DescribeVolumes",
+})
+# EC2 resolves the template's image from AWS's public Amazon Linux parameter as the caller.
+VM_IMAGE_PARAMETER_ACTIONS = frozenset({"ssm:GetParameter", "ssm:GetParameters"})
+VM_IMAGE_PARAMETERS = "arn:aws:ssm:*::parameter/aws/service/ami-amazon-linux-latest/*"
+EC2_SERVICE_NAME = "ec2.amazonaws.com"
+
+
+def vm_policy_arn(account_id: str, connection_id: str) -> str:
+    return f"arn:aws:iam::{account_id}:policy/{VM_POLICY_PREFIX}{connection_id}"
+
+
+def vm_instance_profile_arn(account_id: str, connection_id: str) -> str:
+    return f"arn:aws:iam::{account_id}:instance-profile/{EC2_INSTANCE_ROLE_PREFIX}{connection_id}"
+
+
+def build_nova_apply_vm_policy(role_arn: str) -> dict[str, Any]:
+    """The virtual machine blueprint's fixed ceiling, attached to the apply role."""
+    match = _APPLY_ROLE_ARN.fullmatch(role_arn) if isinstance(role_arn, str) else None
+    if match is None:
+        raise NovaApplyAccessPolicyError("dedicated Nova apply role ARN is invalid")
+    account_id, connection_id = match.group("account"), match.group("connection")
+    tag = "aws:ResourceTag/DavDeployProject"
+    created = ["arn:aws:ec2:*:*:instance/*", "arn:aws:ec2:*:*:network-interface/*", "arn:aws:ec2:*:*:volume/*"]
+    return {
+        "Version": "2012-10-17",
+        "Statement": [
+            {"Effect": "Allow", "Action": sorted(VM_EC2_READ_ACTIONS), "Resource": "*"},
+            {"Effect": "Allow", "Action": sorted(VM_EC2_CREATE_ACTIONS | VM_EC2_OWNED_ACTIONS), "Resource": "*"},
+            {"Effect": "Allow", "Action": sorted(VM_IMAGE_PARAMETER_ACTIONS), "Resource": VM_IMAGE_PARAMETERS},
+            {
+                # Only the stack's own instance role, and only to EC2.
+                "Effect": "Allow",
+                "Action": _IAM_PASS_ROLE,
+                "Resource": f"arn:aws:iam::{account_id}:role/{EC2_INSTANCE_ROLE_PREFIX}{connection_id}",
+                "Condition": {"StringEquals": {"iam:PassedToService": EC2_SERVICE_NAME}},
+            },
+            {"Effect": "Allow", "Action": list(CONTAINER_POLICY_READ_ACTIONS),
+             "Resource": vm_policy_arn(account_id, connection_id)},
+            {
+                # Templates, instances and what they create carry the tenant tag from the start...
+                "Effect": "Deny",
+                "Action": sorted(VM_EC2_CREATE_ACTIONS),
+                "Resource": ["arn:aws:ec2:*:*:launch-template/*", *created],
+                "Condition": {"Null": {"aws:RequestTag/DavDeployProject": "true"}},
+            },
+            {
+                # ...launch only from a tagged template into a tagged subnet and group...
+                "Effect": "Deny",
+                "Action": "ec2:RunInstances",
+                "Resource": ["arn:aws:ec2:*:*:launch-template/*", "arn:aws:ec2:*:*:security-group/*",
+                             "arn:aws:ec2:*:*:subnet/*"],
+                "Condition": {"Null": {tag: "true"}},
+            },
+            {
+                # ...with the stack's instance profile, never an SSH key...
+                "Effect": "Deny",
+                "Action": "ec2:RunInstances",
+                "Resource": "arn:aws:ec2:*:*:instance/*",
+                "Condition": {"StringNotEquals": {"ec2:InstanceProfile": vm_instance_profile_arn(
+                    account_id, connection_id)}},
+            },
+            {"Effect": "Deny", "Action": "ec2:RunInstances", "Resource": "arn:aws:ec2:*:*:key-pair/*"},
+            {
+                # ...and change or remove only tagged ones.
+                "Effect": "Deny",
+                "Action": sorted(VM_EC2_OWNED_ACTIONS),
+                "Resource": "*",
+                "Condition": {"Null": {tag: "true"}},
+            },
+        ],
+    }
+
+
 def container_policy_arn(account_id: str, connection_id: str) -> str:
     return f"arn:aws:iam::{account_id}:policy/{CONTAINER_POLICY_PREFIX}{connection_id}"
 
@@ -956,9 +1044,11 @@ class BlueprintApplyScope:
     container_cache: bool = False
     # With ``static_site``: the custom domain's ACM certificate.
     static_site_domain: bool = False
+    # The virtual machine blueprint's scope: its instance, template, VPC, repository and distribution.
+    vm: bool = False
 
     def __post_init__(self) -> None:
-        flags = (self.relational, self.container, self.static_site)
+        flags = (self.relational, self.container, self.static_site, self.vm)
         if not re.fullmatch(r"[a-f0-9]{20}", self.name_suffix or "") or not re.fullmatch(
             r"sha256:[a-f0-9]{64}", self.project_tag or ""
         ) or not all(isinstance(flag, bool) for flag in (
@@ -966,7 +1056,7 @@ class BlueprintApplyScope:
             self.static_site_domain)) or (
             sum(flags) > 1
         ) or ((self.container_database or self.container_worker or self.container_cache) and not self.container) or (
-            self.static_site_domain and (self.relational or self.container)  # static_site may come later, from the plan
+            self.static_site_domain and (self.relational or self.container or self.vm)  # static_site may come later
         ) or (
             self.container_database and self.container_worker
         ):
@@ -1042,10 +1132,16 @@ STATIC_SITE_BLUEPRINT_TYPES = frozenset(
     }
 )
 _STATIC_SITE_COMMENT_PREFIX = "DavDeploy static site sha256:"
+VM_BLUEPRINT_TYPES = frozenset({
+    "aws_cloudfront_distribution", "aws_cloudwatch_log_group", "aws_ecr_repository", "aws_instance",
+    "aws_internet_gateway", "aws_launch_template", "aws_route", "aws_route_table", "aws_route_table_association",
+    "aws_security_group", "aws_subnet", "aws_vpc",
+})
 # The two ECS roles the customer's apply-role stack creates; a plan only passes them.
 ECS_STACK_ROLE_PREFIX = "davdeployEcs"
 # EC2 resources have provider-assigned IDs; each must carry the tenant's tag.
-_TAG_BOUND_TYPES = frozenset({"aws_internet_gateway", "aws_route_table", "aws_security_group", "aws_subnet", "aws_vpc"})
+_TAG_BOUND_TYPES = frozenset({"aws_internet_gateway", "aws_route_table", "aws_security_group", "aws_subnet", "aws_vpc",
+                              "aws_instance", "aws_launch_template"})
 # Planned identity field per type; a None prefix means the value is the exact bucket.
 _BLUEPRINT_NAME_FIELDS: dict[str, tuple[str, str | None]] = {
     "aws_sqs_queue": ("name", ""),
@@ -1072,6 +1168,33 @@ def _internal_or_certificate_in_scope(resource_type: str, values: dict[str, Any]
     return isinstance(tags, dict) and tags.get("DavDeployProject") == project_tag
 
 
+# Blueprint resources named exactly from the tenant prefix: (field, suffix).
+_EXACT_TENANT_NAMES = {
+    "aws_ecs_task_definition": ("family", "-worker"),
+    "aws_elasticache_serverless_cache": ("name", "-cache"),
+    "aws_ssm_parameter": ("name", "-cache-host"),
+}
+_TENANT_LOG_PATHS = ("/aws/ecs/", "/davdeploy/vm/")
+
+
+def _tag_bound_change_in_scope(resource_type: str, values: dict[str, Any], *, prefix: str, project_tag: str) -> bool:
+    tags = values.get("tags")
+    if not isinstance(tags, dict) or tags.get("DavDeployProject") != project_tag:
+        return False
+    if resource_type == "aws_launch_template":
+        return values.get("name") == f"{prefix}-vm"
+    if resource_type == "aws_security_group":
+        return _named_in_scope(resource_type, values, prefix=prefix)
+    return True
+
+
+def _named_in_scope(resource_type: str, values: dict[str, Any], *, prefix: str) -> bool:
+    field, path = _BLUEPRINT_NAME_FIELDS[resource_type]
+    name = values.get(field)
+    return isinstance(name, str) and name.startswith(f"{path}{prefix}-") and _exact_name(
+        name.removeprefix(path)) is not None
+
+
 def _blueprint_change_in_scope(
     resource_type: str, values: dict[str, Any], *, prefix: str, bucket: str, project_tag: str = ""
 ) -> bool:
@@ -1080,11 +1203,7 @@ def _blueprint_change_in_scope(
     if resource_type.startswith("aws_cloudfront_"):
         return _cloudfront_change_in_scope(resource_type, values, prefix=prefix, project_tag=project_tag)
     if resource_type in _TAG_BOUND_TYPES:
-        tags = values.get("tags")
-        if not isinstance(tags, dict) or tags.get("DavDeployProject") != project_tag:
-            return False
-        if resource_type in {"aws_vpc", "aws_subnet", "aws_internet_gateway", "aws_route_table"}:
-            return True
+        return _tag_bound_change_in_scope(resource_type, values, prefix=prefix, project_tag=project_tag)
     if resource_type in _RESOURCE_PROFILES and _RESOURCE_PROFILES[resource_type][0] == "s3":
         # A bucket setting references its bucket, which is unknown until apply;
         # the session policy still confines every S3 call to the tenant bucket.
@@ -1095,8 +1214,8 @@ def _blueprint_change_in_scope(
         # An inline policy lives on its role; the session reaches only tenant roles.
         role = values.get("role")
         return isinstance(role, str) and role.startswith(f"{prefix}-") and _exact_name(role) is not None
-    if resource_type == "aws_cloudwatch_log_group" and str(values.get("name", "")).startswith("/aws/ecs/"):
-        return values["name"] == f"/aws/ecs/{prefix}"
+    if resource_type == "aws_cloudwatch_log_group" and str(values.get("name", "")).startswith(_TENANT_LOG_PATHS):
+        return values["name"] in {f"{path}{prefix}" for path in _TENANT_LOG_PATHS}
     if resource_type == "aws_ecs_express_gateway_service":
         # The service is named the tenant prefix itself, in the default cluster.
         return values.get("service_name") == prefix and values.get("cluster") in {None, "default"}
@@ -1104,18 +1223,11 @@ def _blueprint_change_in_scope(
         # The worker service, in the default cluster beside the web service.
         return values.get("name") == f"{prefix}-worker" and values.get("cluster") in {"default"} or str(
             values.get("cluster") or "").endswith(":cluster/default") and values.get("name") == f"{prefix}-worker"
-    if resource_type == "aws_ecs_task_definition":
-        return values.get("family") == f"{prefix}-worker"
-    if resource_type == "aws_elasticache_serverless_cache":
-        return values.get("name") == f"{prefix}-cache"
-    if resource_type == "aws_ssm_parameter":
-        return values.get("name") == f"{prefix}-cache-host"
+    if resource_type in _EXACT_TENANT_NAMES:
+        field, suffix = _EXACT_TENANT_NAMES[resource_type]
+        return values.get(field) == f"{prefix}{suffix}"
     if resource_type in _BLUEPRINT_NAME_FIELDS:
-        field, path = _BLUEPRINT_NAME_FIELDS[resource_type]
-        name = values.get(field)
-        return isinstance(name, str) and name.startswith(f"{path}{prefix}-") and _exact_name(
-            name.removeprefix(path)
-        ) is not None
+        return _named_in_scope(resource_type, values, prefix=prefix)
     # Integrations, routes, stages and event-source mappings have only
     # provider-assigned identities; the session policy binds them by parent.
     return resource_type in {
@@ -1138,7 +1250,8 @@ def _cloudfront_change_in_scope(resource_type: str, values: dict[str, Any], *, p
     return (
         resource_type == "aws_cloudfront_distribution"
         and isinstance(tags, dict) and tags.get("DavDeployProject") == project_tag
-        and str(values.get("comment") or "").startswith(_STATIC_SITE_COMMENT_PREFIX)
+        and (str(values.get("comment") or "").startswith(_STATIC_SITE_COMMENT_PREFIX)
+             or values.get("comment") == f"{prefix} virtual machine")
         # At most the custom domain; CloudFront serves it only with a valid certificate
         # for it, and the plan policy binds it to the approved hostname.
         and (not values.get("aliases") or (isinstance(values["aliases"], list) and len(values["aliases"]) == 1))
@@ -1323,6 +1436,50 @@ def _container_scope_policy(*, account_id: str, region: str, scope: BlueprintApp
     }
 
 
+def _vm_scope_policy(*, account_id: str, region: str, scope: BlueprintApplyScope) -> dict[str, Any]:
+    """The instance, its template and tag-pinned VPC, repository, logs and distribution for one tenant."""
+    partition = _aws_partition(region)
+    prefix = f"davdeploy-{scope.name_suffix}"
+    tags = {"aws:RequestTag/DavDeployProject": scope.project_tag,
+            "aws:ResourceTag/DavDeployProject": scope.project_tag}
+    images = f"arn:{partition}:ec2:{region}::image/*"
+    parameters = f"arn:{partition}:ssm:{region}::parameter/aws/service/ami-amazon-linux-latest/*"
+    instance_roles = f"arn:{partition}:iam::{account_id}:role/{EC2_INSTANCE_ROLE_PREFIX}*"
+    cloudfront = f"arn:{partition}:cloudfront::{account_id}:*"
+    star = ["ec2:Describe*", "logs:DescribeLogGroups", "sts:GetCallerIdentity"]
+    return {
+        "Version": "2012-10-17",
+        "Statement": [
+            {
+                "Effect": "Allow",
+                "Action": ["ecr:*", "logs:*"],
+                "Resource": [f"arn:{partition}:ecr:{region}:{account_id}:repository/{prefix}-*",
+                             f"arn:{partition}:logs:{region}:{account_id}:log-group:/davdeploy/vm/{prefix}*"],
+            },
+            {"Effect": "Allow", "Action": "ec2:*", "Resource": f"arn:{partition}:ec2:{region}:{account_id}:*",
+             "Condition": {"StringEqualsIfExists": tags}},
+            {"Effect": "Allow", "Action": "cloudfront:*", "Resource": cloudfront,
+             "Condition": {"StringEqualsIfExists": tags}},
+            # Amazon Linux, resolved from AWS's public parameter; the role's ceiling passes
+            # only the stack's instance role, only to EC2.
+            {"Effect": "Allow", "Action": ["ec2:RunInstances", "ssm:GetParameter*", "iam:PassRole"],
+             "Resource": [images, parameters, instance_roles]},
+            {"Effect": "Allow", "Action": star, "Resource": "*"},
+            # A distribution is created (against "*") only with the tenant tag.
+            {"Effect": "Allow", "Action": "cloudfront:CreateDistribution", "Resource": "*",
+             "Condition": {"StringEquals": {"aws:RequestTag/DavDeployProject": scope.project_tag}}},
+            {
+                # Nothing outside this account and region but the image, its parameter,
+                # the instance roles and CloudFront.
+                "Effect": "Deny",
+                "NotAction": ["cloudfront:CreateDistribution", *star],
+                "NotResource": [f"arn:{partition}:*:{region}:{account_id}:*", images, parameters,
+                                instance_roles, cloudfront],
+            },
+        ],
+    }
+
+
 def _blueprint_scope_policy(
     *, account_id: str, region: str, scope: BlueprintApplyScope
 ) -> dict[str, Any]:
@@ -1330,6 +1487,8 @@ def _blueprint_scope_policy(
         return _container_scope_policy(account_id=account_id, region=region, scope=scope)
     if scope.static_site:
         return _static_site_scope_policy(account_id=account_id, region=region, scope=scope)
+    if scope.vm:
+        return _vm_scope_policy(account_id=account_id, region=region, scope=scope)
     partition = _aws_partition(region)
     prefix = f"davdeploy-{scope.name_suffix}"
     function = f"arn:{partition}:lambda:{region}:{account_id}:function:{prefix}-*"
@@ -1462,6 +1621,16 @@ def _build_blueprint_apply_access_policy(
     """Bound a vetted blueprint plan to its tenant's name prefix (ADR-015 option 1)."""
     prefix = f"davdeploy-{scope.name_suffix}"
     bucket = f"davdeploy-{account_id}-{scope.name_suffix}"
+    build = _build_vm_apply_access_policy if scope.vm or any(
+        item["type"] in {"aws_instance", "aws_launch_template"} for item in changes
+    ) else _build_named_blueprint_apply_access_policy
+    return build(changes, account_id=account_id, region=region, scope=scope, prefix=prefix, bucket=bucket)
+
+
+def _build_named_blueprint_apply_access_policy(
+    changes: list[Any], *, account_id: str, region: str, scope: BlueprintApplyScope, prefix: str, bucket: str,
+) -> NovaApplyAccessPolicy:
+    """The serverless, relational, container and static website blueprints."""
     relational = any(
         item["type"] in RELATIONAL_BLUEPRINT_TYPES and _MUTATING_ACTIONS.intersection(item["change"]["actions"])
         for item in changes
@@ -1544,6 +1713,34 @@ def _build_blueprint_apply_access_policy(
     return blueprint_apply_access_policy(account_id=account_id, region=region, scope=scope)
 
 
+def _build_vm_apply_access_policy(
+    changes: list[Any], *, account_id: str, region: str, scope: BlueprintApplyScope, prefix: str, bucket: str,
+) -> NovaApplyAccessPolicy:
+    """The virtual machine blueprint: only its own types, each inside the tenant's scope."""
+    if scope.relational or scope.container or scope.static_site:
+        raise NovaApplyAccessPolicyError("saved plan mixes the virtual machine with another blueprint")
+    mutating = 0
+    for item in changes:
+        resource_type, actions = item["type"], item["change"]["actions"]
+        if not _MUTATING_ACTIONS.intersection(actions):
+            continue
+        if resource_type not in VM_BLUEPRINT_TYPES | {"terraform_data"}:
+            raise NovaApplyAccessPolicyError("saved plan contains an unsupported apply resource type")
+        for field in ("before", "after"):
+            values = item["change"].get(field)
+            if values is None:
+                continue
+            if not isinstance(values, dict) or not _blueprint_change_in_scope(
+                resource_type, values, prefix=prefix, bucket=bucket, project_tag=scope.project_tag
+            ) or (resource_type == "aws_cloudfront_distribution" and values.get("aliases")):
+                raise NovaApplyAccessPolicyError("saved plan changes a resource outside its tenant prefix")
+        mutating += 1
+    if mutating == 0:
+        raise NovaApplyAccessPolicyError("saved plan has no supported resource changes to apply")
+    vm_scope = BlueprintApplyScope(name_suffix=scope.name_suffix, project_tag=scope.project_tag, vm=True)
+    return blueprint_apply_access_policy(account_id=account_id, region=region, scope=vm_scope)
+
+
 def _aliases_are_certified(changes: list[dict[str, Any]]) -> bool:
     """A distribution's alias is only the hostname of a certificate in the same plan."""
     def values(item: dict[str, Any]) -> list[dict[str, Any]]:
@@ -1566,6 +1763,7 @@ def proposal_blueprint_flags(resource_types: set[str] | frozenset[str]) -> dict[
     container = "aws_ecs_express_gateway_service" in resource_types
     database = "aws_rds_cluster" in resource_types
     return {
+        "vm": "aws_launch_template" in resource_types,
         "relational": database and not container,
         "container": container,
         "container_database": container and database,
@@ -1638,7 +1836,7 @@ def _needs_blueprint_scope(changes: list[Any]) -> bool:
     return any(
         isinstance(item, dict)
         and item.get("type") in _BLUEPRINT_ONLY_TYPES | RELATIONAL_BLUEPRINT_TYPES | CONTAINER_BLUEPRINT_TYPES
-        | {"aws_cloudfront_distribution", "aws_cloudfront_origin_access_control"}
+        | VM_BLUEPRINT_TYPES | {"aws_cloudfront_distribution", "aws_cloudfront_origin_access_control"}
         and _MUTATING_ACTIONS.intersection((item.get("change") or {}).get("actions") or ())
         for item in changes
     )
@@ -1909,6 +2107,82 @@ def container_simulation_targets(
         creates = {action for action in actions if action == _EC2_CREATES_BY_KIND[kind]}
         targets.append((arn, frozenset(actions - creates), dict(tags)))
         targets.append((arn, frozenset(creates), {"aws:RequestTag/DavDeployProject": tag}))
+    return targets
+
+
+def vm_simulation_targets(
+    session_policy: object, *, role_arn: str
+) -> list[tuple[str, frozenset[str], dict[str, Any]]] | None:
+    """Concrete probes for a virtual machine session, or None if it is not exactly one."""
+    match = _APPLY_ROLE_ARN.fullmatch(role_arn) if isinstance(role_arn, str) else None
+    statements = session_policy.get("Statement") if isinstance(session_policy, dict) else None
+    if match is None or not isinstance(statements, list) or len(statements) != 7:
+        return None
+    first, ec2 = statements[0], statements[1]
+    resources = first.get("Resource") if isinstance(first, dict) else None
+    repository = resources[0] if isinstance(resources, list) and resources else ""
+    found = re.fullmatch(r"arn:aws:ecr:([a-z0-9-]+):(\d{12}):repository/davdeploy-([a-f0-9]{20})-\*", repository)
+    tag = (((ec2.get("Condition") or {}).get("StringEqualsIfExists") or {}).get("aws:ResourceTag/DavDeployProject")
+           if isinstance(ec2, dict) else None)
+    if found is None or found[2] != match.group("account") or not isinstance(tag, str):
+        return None
+    region, account, suffix = found[1], found[2], found[3]
+    try:
+        scope = BlueprintApplyScope(name_suffix=suffix, project_tag=tag, vm=True)
+    except NovaApplyAccessPolicyError:
+        return None
+    if session_policy != _vm_scope_policy(account_id=account, region=region, scope=scope):
+        return None
+    prefix, connection = f"davdeploy-{suffix}", match.group("connection")
+    tags = {"aws:RequestTag/DavDeployProject": tag, "aws:ResourceTag/DavDeployProject": tag}
+    request = {"aws:RequestTag/DavDeployProject": tag}
+    ec2_arn = f"arn:aws:ec2:{region}:{account}"
+    profile = vm_instance_profile_arn(account, connection)
+    targets: list[tuple[str, frozenset[str], dict[str, Any]]] = [
+        (f"arn:aws:ecr:{region}:{account}:repository/{prefix}-app", ECR_ACTIONS, {}),
+        (f"arn:aws:logs:{region}:{account}:log-group:/davdeploy/vm/{prefix}",
+         _LOGS_ACTIONS - {"logs:DescribeLogGroups"}, {}),
+        (f"{ec2_arn}:launch-template/lt-{_PROBE}", frozenset({"ec2:CreateLaunchTemplate"}), request),
+        (f"{ec2_arn}:launch-template/lt-{_PROBE}-owned",
+         frozenset({"ec2:CreateLaunchTemplateVersion", "ec2:DeleteLaunchTemplate", "ec2:ModifyLaunchTemplate",
+                    "ec2:RunInstances"}), dict(tags)),
+        (f"{ec2_arn}:instance/i-{_PROBE}", frozenset({"ec2:RunInstances"}), {**request, "ec2:InstanceProfile": profile}),
+        (f"{ec2_arn}:instance/i-{_PROBE}-owned", VM_EC2_OWNED_ACTIONS - {
+            "ec2:CreateLaunchTemplateVersion", "ec2:DeleteLaunchTemplate", "ec2:ModifyLaunchTemplate"}, dict(tags)),
+        (f"{ec2_arn}:volume/vol-{_PROBE}", frozenset({"ec2:RunInstances"}), request),
+        (f"{ec2_arn}:network-interface/eni-{_PROBE}", frozenset({"ec2:RunInstances"}), request),
+        (f"{ec2_arn}:subnet/subnet-{_PROBE}", frozenset({"ec2:RunInstances"}), dict(tags)),
+        (f"{ec2_arn}:security-group/sg-{_PROBE}",
+         frozenset({"ec2:RunInstances", "ec2:AuthorizeSecurityGroupEgress", "ec2:AuthorizeSecurityGroupIngress",
+                    "ec2:RevokeSecurityGroupEgress", "ec2:RevokeSecurityGroupIngress", "ec2:DeleteSecurityGroup"}),
+         dict(tags)),
+        (f"{ec2_arn}:security-group/sg-{_PROBE}-new", frozenset({"ec2:CreateSecurityGroup"}), request),
+        (f"arn:aws:ec2:{region}::image/ami-{_PROBE}", frozenset({"ec2:RunInstances"}), {}),
+        (f"arn:aws:ssm:{region}::parameter/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64",
+         VM_IMAGE_PARAMETER_ACTIONS, {}),
+        (f"arn:aws:iam::{account}:role/{EC2_INSTANCE_ROLE_PREFIX}{connection}", frozenset({_IAM_PASS_ROLE}),
+         {"iam:PassedToService": EC2_SERVICE_NAME}),
+        (f"arn:aws:cloudfront::{account}:distribution/{_PROBE}",
+         CLOUDFRONT_DISTRIBUTION_OWNED_ACTIONS | {"cloudfront:GetDistribution", "cloudfront:GetDistributionConfig",
+                                                  "cloudfront:ListTagsForResource", "cloudfront:TagResource"},
+         dict(tags)),
+        ("*", frozenset({"cloudfront:CreateDistribution"}), request),
+        ("*", EC2_READ_ACTIONS | EC2_PUBLIC_READ_ACTIONS | VM_EC2_READ_ACTIONS
+         | {"logs:DescribeLogGroups", "sts:GetCallerIdentity"}, {}),
+    ]
+    for kind, actions in (
+        ("vpc", {"ec2:CreateVpc", "ec2:DeleteVpc", "ec2:ModifyVpcAttribute", "ec2:CreateTags",
+                 "ec2:AttachInternetGateway", "ec2:CreateRouteTable", "ec2:CreateSubnet", "ec2:CreateSecurityGroup"}),
+        ("subnet", {"ec2:CreateSubnet", "ec2:DeleteSubnet", "ec2:ModifySubnetAttribute", "ec2:AssociateRouteTable"}),
+        ("internet-gateway", {"ec2:CreateInternetGateway", "ec2:AttachInternetGateway", "ec2:DetachInternetGateway",
+                              "ec2:DeleteInternetGateway"}),
+        ("route-table", {"ec2:CreateRouteTable", "ec2:CreateRoute", "ec2:DeleteRoute", "ec2:AssociateRouteTable",
+                         "ec2:DisassociateRouteTable", "ec2:DeleteRouteTable"}),
+    ):
+        arn = f"{ec2_arn}:{kind}/{kind}-{_PROBE}"
+        creates = {action for action in actions if action == _EC2_CREATES_BY_KIND[kind]}
+        targets.append((arn, frozenset(actions - creates), dict(tags)))
+        targets.append((arn, frozenset(creates), request))
     return targets
 
 

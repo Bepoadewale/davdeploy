@@ -25,13 +25,17 @@ from davdeploy.nova_apply_access import (
     RDS_STAR_READ_ACTIONS,
     RELATIONAL_STAR_SCOPE_ACTIONS,
     STAR_SCOPE_ACTIONS,
+    VM_POLICY_PREFIX,
     NovaApplyAccessPolicyError,
     blueprint_simulation_targets,
     build_nova_apply_container_policy,
     build_nova_apply_role_policy,
+    build_nova_apply_vm_policy,
     container_policy_arn,
     container_simulation_targets,
     static_site_simulation_targets,
+    vm_policy_arn,
+    vm_simulation_targets,
 )
 
 
@@ -286,6 +290,8 @@ def _seed_container_targets(
     if container is None:
         container = static_site_simulation_targets(session_policy, role_arn=role_arn)
     if container is None:
+        container = vm_simulation_targets(session_policy, role_arn=role_arn)
+    if container is None:
         return statements
     for resource, concrete, context in container:
         actions_by_resource.setdefault(resource, set()).update(concrete)
@@ -391,27 +397,31 @@ def _simulate_plan_permissions(
 def _verify_container_policy(
     iam: Any, role_name: str, role_arn: str, account_id: str, connection_id: str
 ) -> None:
-    """The only attached policy is the stack's container ceiling, exactly."""
-    if _policy_names(iam, "list_attached_role_policies", role_name) != [CONTAINER_POLICY_PREFIX + connection_id]:
+    """The only attached policies are the stack's container and virtual machine ceilings, exactly."""
+    if sorted(_policy_names(iam, "list_attached_role_policies", role_name)) != sorted(
+        [CONTAINER_POLICY_PREFIX + connection_id, VM_POLICY_PREFIX + connection_id]
+    ):
         raise NovaApplyRoleOutdatedError(
             "dedicated customer apply role managed policies differ from profile",
             missing_actions=[],
         )
-    arn = container_policy_arn(account_id, connection_id)
-    try:
-        policy = iam.get_policy(PolicyArn=arn)["Policy"]
-        version = iam.get_policy_version(PolicyArn=arn, VersionId=policy["DefaultVersionId"])
-        document = _document(version["PolicyVersion"]["Document"])
-    except NovaApplyRoleProfileError:
-        raise
-    except Exception as error:
-        raise NovaApplyRoleProfileError("dedicated customer apply container policy is unavailable") from error
-    expected = build_nova_apply_container_policy(role_arn)
-    if _canonical(document) != _canonical(expected):
-        raise NovaApplyRoleOutdatedError(
-            "dedicated customer apply container policy differs from profile",
-            missing_actions=sorted(_policy_actions(expected) - _policy_actions(document)),
-        )
+    for arn, expected, kind in (
+        (container_policy_arn(account_id, connection_id), build_nova_apply_container_policy(role_arn), "container"),
+        (vm_policy_arn(account_id, connection_id), build_nova_apply_vm_policy(role_arn), "virtual machine"),
+    ):
+        try:
+            policy = iam.get_policy(PolicyArn=arn)["Policy"]
+            version = iam.get_policy_version(PolicyArn=arn, VersionId=policy["DefaultVersionId"])
+            document = _document(version["PolicyVersion"]["Document"])
+        except NovaApplyRoleProfileError:
+            raise
+        except Exception as error:
+            raise NovaApplyRoleProfileError(f"dedicated customer apply {kind} policy is unavailable") from error
+        if _canonical(document) != _canonical(expected):
+            raise NovaApplyRoleOutdatedError(
+                f"dedicated customer apply {kind} policy differs from profile",
+                missing_actions=sorted(_policy_actions(expected) - _policy_actions(document)),
+            )
 
 
 def verify_nova_apply_role_profile(
@@ -530,8 +540,10 @@ def verify_nova_apply_role_profile(
                 "tags": expected_tags,
                 "max_session_duration": 3600,
                 "permissions_boundary": None,
-                "managed_policy_arns": [container_policy_arn(account_id, connection_id)],
+                "managed_policy_arns": sorted([container_policy_arn(account_id, connection_id),
+                                               vm_policy_arn(account_id, connection_id)]),
                 "container_policy": _canonical(build_nova_apply_container_policy(expected_arn)),
+                "vm_policy": _canonical(build_nova_apply_vm_policy(expected_arn)),
                 "trust": _canonical(redacted_trust),
                 "inline_policy_name": APPLY_ROLE_POLICY_NAME,
                 "inline_policy": _canonical(policy_document),

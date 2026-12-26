@@ -1,0 +1,230 @@
+"""The virtual machine blueprint: the customer's image on one EC2 instance.
+
+For applications that need a whole host: long-running processes, local disk,
+or software that does not fit a managed container service. The image is the
+same verified build the container blueprints use, pushed during apply into an
+ECR repository in the customer's own account. One Amazon Linux 2023 instance
+runs it with Docker and restarts it if it stops.
+
+CloudFront is the only way in: it gives the service an HTTPS endpoint, and the
+instance's security group admits HTTP only from CloudFront's origin-facing
+addresses. Nothing listens for SSH. The instance role and its instance profile
+come from the customer's apply-role stack, never from the plan: they can pull
+images from the tenant's repositories and write the tenant's logs, nothing else.
+"""
+
+from __future__ import annotations
+
+import base64
+import re
+from typing import Any
+
+from davdeploy.nova_container_blueprint import (
+    ContainerImageBinding,
+    image_repository_name,
+    image_repository_url,
+)
+
+VM_BLUEPRINT = "vm-web-service-v1"
+# Revisions DavDeploy deploys as the virtual machine blueprint.
+VM_PROFILES = frozenset({"aws-ec2-managed"})
+# Instance type for the selected memory (MiB): burstable x86, the smallest that fits.
+VM_SIZES = {512: "t3.micro", 1024: "t3.small", 2048: "t3.medium"}
+VM_ROOT_VOLUME_GB = 20
+# Amazon Linux 2023, resolved by EC2 at launch, so each new instance starts patched.
+VM_IMAGE_PARAMETER = "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64"
+VM_HTTP_PORT = 80
+# CloudFront's origin-facing managed prefix list, per region.
+CLOUDFRONT_ORIGIN_PREFIX_LISTS = {"us-east-1": "pl-3b927c52"}
+# AWS managed CloudFront policies: no caching, and every viewer header except Host.
+CACHING_DISABLED_POLICY_ID = "4135ea2d-6df8-44a3-9df3-4b5a84be39ad"
+ALL_VIEWER_EXCEPT_HOST_POLICY_ID = "b689b0a8-53d0-40ab-baf2-68738e2966ac"
+# Instance metadata needs IMDSv2 tokens; two hops so the container can reach it.
+VM_METADATA_OPTIONS = {"http_endpoint": "enabled", "http_tokens": "required",
+                     "http_put_response_hop_limit": 2, "instance_metadata_tags": "disabled"}
+VM_VPC_CIDR = "10.207.0.0/16"
+VM_SUBNET_CIDR = "10.207.0.0/24"
+# The launch template's description names what the runner's boot script runs;
+# proposals may not carry user_data, so the runner writes it from these facts.
+_DESCRIPTION = re.compile(
+    r"DavDeploy virtual machine: image (?P<image>\d{12}\.dkr\.ecr\.(?P<region>[a-z0-9-]+)\.amazonaws\.com/"
+    r"[a-z0-9-]{1,200}@sha256:[a-f0-9]{64}), port (?P<port>\d{1,5}), logs (?P<logs>/davdeploy/vm/[a-z0-9-]{1,200})\Z"
+)
+
+
+def is_vm_revision(revision_content: object) -> bool:
+    summary = revision_content.get("summary") if isinstance(revision_content, dict) else None
+    return isinstance(summary, dict) and summary.get("selected_profile") in VM_PROFILES
+
+
+def vm_instance_profile_name(connection_id: str) -> str:
+    """The instance profile (and role) the customer's apply-role stack provides."""
+    return f"davdeployEc2Instance-{connection_id}"
+
+
+def vm_log_group(name: str) -> str:
+    return f"/davdeploy/vm/{name}"
+
+
+def vm_description(*, account_id: str, region: str, name: str, image: ContainerImageBinding) -> str:
+    return (f"DavDeploy virtual machine: image {image_repository_url(account_id, region, name)}@"
+            f"{image.manifest_digest}, port {image.container_port}, logs {vm_log_group(name)}")
+
+
+def vm_launch(description: object) -> tuple[str, str, int, str] | None:
+    """(image, region, container port, log group) from a launch template description, or None."""
+    match = _DESCRIPTION.fullmatch(description) if isinstance(description, str) else None
+    if match is None or not 1 <= int(match["port"]) <= 65535:
+        return None
+    return match["image"], match["region"], int(match["port"]), match["logs"]
+
+
+def vm_user_data(description: object) -> str:
+    """The boot script for a launch template description, base64 encoded as EC2 expects."""
+    launch = vm_launch(description)
+    if launch is None:
+        raise ValueError("the launch template does not describe a DavDeploy virtual machine")
+    image, region, port, logs = launch
+    registry = image.split("/", 1)[0]
+    script = "\n".join([
+        "#!/bin/bash",
+        "# Written by DavDeploy: run the approved image and keep it running.",
+        "set -euo pipefail",
+        f"IMAGE='{image}'",
+        "dnf install -y docker",
+        "systemctl enable --now docker",
+        "until aws ecr get-login-password --region " + region
+        + f" | docker login --username AWS --password-stdin {registry}; do sleep 5; done",
+        'until docker pull "$IMAGE"; do sleep 5; done',
+        ("docker run --detach --restart=always --name app"
+         f" --publish {VM_HTTP_PORT}:{port} --env PORT={port}"
+         f" --log-driver=awslogs --log-opt awslogs-region={region}"
+         f" --log-opt awslogs-group={logs} --log-opt awslogs-stream=app"
+         ' "$IMAGE"'),
+        "",
+    ])
+    return base64.b64encode(script.encode("utf-8")).decode("ascii")
+
+
+VM_ADDRESSES = frozenset({
+    "aws_vpc.vm_vpc", "aws_internet_gateway.vm_gateway", "aws_subnet.vm_subnet", "aws_route_table.vm_routes",
+    "aws_route.vm_internet_route", "aws_route_table_association.vm_route", "aws_security_group.vm_firewall",
+    "aws_ecr_repository.image_repository", "aws_cloudwatch_log_group.vm_logs",
+    "aws_launch_template.vm_template", "aws_instance.vm", "aws_cloudfront_distribution.vm_edge",
+})
+
+
+def _ref(resource_id: str, output_name: str, value_type: str) -> dict[str, str]:
+    return {"kind": "resource_reference", "resource_id": resource_id,
+            "output_name": output_name, "value_type": value_type}
+
+
+def _resource(resource_id: str, kind: str, arguments: dict, *, depends_on=(), outputs=()) -> dict:
+    return {
+        "resource_id": resource_id, "resource_type": kind,
+        "name": resource_id.replace("-", "_"), "arguments": arguments,
+        "depends_on": list(depends_on), "outputs": list(outputs),
+        "rationale": "Implements the selected virtual machine web service.",
+    }
+
+
+def _output(name: str, value_type: str) -> dict:
+    return {"name": name, "value_type": value_type}
+
+
+def vm_resources(*, account_id: str, region: str, connection_id: str, name: str,
+                 image: ContainerImageBinding, memory_mb: int) -> list[dict[str, Any]]:
+    """The network, the instance and the CloudFront distribution in front of it."""
+    if region not in CLOUDFRONT_ORIGIN_PREFIX_LISTS:
+        raise ValueError("the virtual machine blueprint currently supports us-east-1 only")
+    if memory_mb not in VM_SIZES:
+        raise ValueError("virtual machine memory is not a supported size")
+    vpc = _ref("vm-vpc", "id", "resource_name")
+    subnet = _ref("vm-subnet", "id", "resource_name")
+    routes = _ref("vm-routes", "id", "resource_name")
+    rule = {"ipv6_cidr_blocks": [], "security_groups": [], "self": False, "protocol": "tcp"}
+    return [
+        _resource("vm-vpc", "aws_vpc", {
+            "cidr_block": VM_VPC_CIDR, "enable_dns_support": True, "enable_dns_hostnames": True,
+        }, outputs=[_output("id", "resource_name")]),
+        _resource("vm-gateway", "aws_internet_gateway", {"vpc_id": vpc}, outputs=[_output("id", "resource_name")]),
+        _resource("vm-subnet", "aws_subnet", {
+            "vpc_id": vpc, "cidr_block": VM_SUBNET_CIDR, "availability_zone": f"{region}a",
+            "map_public_ip_on_launch": False,
+        }, outputs=[_output("id", "resource_name")]),
+        _resource("vm-routes", "aws_route_table", {"vpc_id": vpc}, outputs=[_output("id", "resource_name")]),
+        _resource("vm-internet-route", "aws_route", {
+            "route_table_id": routes, "destination_cidr_block": "0.0.0.0/0",
+            "gateway_id": _ref("vm-gateway", "id", "resource_name"),
+        }),
+        _resource("vm-route", "aws_route_table_association", {"subnet_id": subnet, "route_table_id": routes}),
+        _resource("vm-firewall", "aws_security_group", {
+            "name": f"{name}-vm", "description": "HTTP from CloudFront only; HTTPS out to AWS and package mirrors.",
+            "vpc_id": vpc,
+            "ingress": [{**rule, "description": "HTTP from CloudFront", "from_port": VM_HTTP_PORT,
+                         "to_port": VM_HTTP_PORT, "cidr_blocks": [],
+                         "prefix_list_ids": [CLOUDFRONT_ORIGIN_PREFIX_LISTS[region]]}],
+            "egress": [{**rule, "description": "HTTPS out", "from_port": 443, "to_port": 443,
+                        "cidr_blocks": ["0.0.0.0/0"], "prefix_list_ids": []}],
+        }, outputs=[_output("id", "resource_name")]),
+        _resource("image-repository", "aws_ecr_repository", {
+            "name": image_repository_name(name), "image_tag_mutability": "IMMUTABLE",
+            # Teardown removes the images DavDeploy pushed with the repository.
+            "force_delete": True,
+            "image_scanning_configuration": [{"scan_on_push": True}],
+            "encryption_configuration": [{"encryption_type": "AES256"}],
+        }, outputs=[_output("repository_url", "resource_name")]),
+        _resource("vm-logs", "aws_cloudwatch_log_group", {
+            "name": vm_log_group(name), "retention_in_days": 30, "log_group_class": "STANDARD",
+        }),
+        _resource("vm-template", "aws_launch_template", {
+            "name": f"{name}-vm", "image_id": f"resolve:ssm:{VM_IMAGE_PARAMETER}",
+            "update_default_version": True,
+            # Standard T3 credits: the instance slows when it runs out, and never bills surplus credits.
+            "credit_specification": [{"cpu_credits": "standard"}],
+            # Names what the instance runs; the runner writes the boot script from it.
+            "description": vm_description(account_id=account_id, region=region, name=name, image=image),
+            "iam_instance_profile": [{"name": vm_instance_profile_name(connection_id)}],
+            "metadata_options": [VM_METADATA_OPTIONS],
+            "block_device_mappings": [{"device_name": "/dev/xvda", "ebs": [{
+                "volume_size": VM_ROOT_VOLUME_GB, "volume_type": "gp3", "encrypted": "true",
+                "delete_on_termination": "true",
+            }]}],
+            "network_interfaces": [{
+                "device_index": 0, "subnet_id": subnet, "associate_public_ip_address": "true",
+                "security_groups": [_ref("vm-firewall", "id", "resource_name")], "delete_on_termination": "true",
+            }],
+        }, outputs=[_output("id", "resource_name")]),
+        _resource("vm", "aws_instance", {
+            "launch_template": [{"id": _ref("vm-template", "id", "resource_name"), "version": "$Latest"}],
+            "instance_type": VM_SIZES[memory_mb],
+            # The same IMDSv2-only settings as the template, so the plan shows them.
+            "metadata_options": [VM_METADATA_OPTIONS],
+            # The runner adds user_data: the fixed boot script for the template's
+            # description. A new image is a new script, which replaces the instance.
+            "user_data_replace_on_change": True,
+        }, depends_on=("image-repository", "vm-logs", "vm-internet-route", "vm-route"),
+            outputs=[_output("id", "resource_name"), _output("public_dns", "resource_name")]),
+        _resource("vm-edge", "aws_cloudfront_distribution", {
+            "enabled": True, "is_ipv6_enabled": True, "comment": f"{name} virtual machine",
+            "price_class": "PriceClass_100", "http_version": "http2and3",
+            "wait_for_deployment": True, "retain_on_delete": False,
+            "origin": [{
+                "origin_id": "vm", "domain_name": _ref("vm", "public_dns", "resource_name"),
+                "connection_attempts": 3, "connection_timeout": 10,
+                "custom_origin_config": [{"http_port": VM_HTTP_PORT, "https_port": 443,
+                                          "origin_protocol_policy": "http-only",
+                                          "origin_ssl_protocols": ["TLSv1.2"],
+                                          "origin_read_timeout": 60, "origin_keepalive_timeout": 5}],
+            }],
+            "default_cache_behavior": [{
+                "target_origin_id": "vm", "viewer_protocol_policy": "redirect-to-https",
+                "allowed_methods": ["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT"],
+                "cached_methods": ["GET", "HEAD"],
+                "cache_policy_id": CACHING_DISABLED_POLICY_ID,
+                "origin_request_policy_id": ALL_VIEWER_EXCEPT_HOST_POLICY_ID, "compress": True,
+            }],
+            "restrictions": [{"geo_restriction": [{"restriction_type": "none", "locations": []}]}],
+            "viewer_certificate": [{"cloudfront_default_certificate": True}],
+        }, outputs=[_output("id", "resource_name"), _output("domain_name", "resource_name")]),
+    ]

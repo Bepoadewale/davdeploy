@@ -620,6 +620,8 @@ class WorkloadSpec(BaseModel):
     requires_gpu: bool = False
     multi_service: bool = False
     execution_duration_minutes: int | None = Field(default=None, ge=1)
+    # The customer asked for a virtual machine (EC2, host-level control) by name.
+    requires_host_control: bool = False
     capability_requirements: list[str] = Field(default_factory=list, max_length=40)
     recovery_requirements: RecoveryRequirement | None = None
     existing_approved_resources: list[str] = Field(default_factory=list)

@@ -20,9 +20,12 @@ from davdeploy.nova_apply_access import (
     APPLY_ROLE_ACCESS_TAG,
     APPLY_ROLE_POLICY_NAME,
     CONTAINER_POLICY_PREFIX,
+    EC2_INSTANCE_ROLE_PREFIX,
+    VM_POLICY_PREFIX,
     WORKLOAD_BOUNDARY_POLICY_PREFIX,
     build_nova_apply_container_policy,
     build_nova_apply_role_policy,
+    build_nova_apply_vm_policy,
     build_nova_workload_boundary_policy,
 )
 
@@ -107,6 +110,51 @@ _CACHE_HOST_READ = {
 }
 
 
+# The virtual machine blueprint's instance: pull DavDeploy images, write DavDeploy logs, nothing else.
+_INSTANCE_ACCESS = [{
+    "PolicyName": "davdeployInstanceAccess",
+    "PolicyDocument": {
+        "Version": "2012-10-17",
+        "Statement": [
+            {"Effect": "Allow", "Action": "ecr:GetAuthorizationToken", "Resource": "*"},
+            {
+                "Effect": "Allow",
+                "Action": ["ecr:BatchCheckLayerAvailability", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer"],
+                "Resource": SUB + "arn:${AWS::Partition}:ecr:*:${AWS::AccountId}:repository/davdeploy-*",
+            },
+            {
+                "Effect": "Allow",
+                "Action": ["logs:CreateLogStream", "logs:PutLogEvents"],
+                "Resource": SUB + "arn:${AWS::Partition}:logs:*:${AWS::AccountId}:log-group:/davdeploy/vm/davdeploy-*",
+            },
+        ],
+    },
+}]
+
+
+def _instance_role() -> dict:
+    return {
+        "Type": "AWS::IAM::Role",
+        "Properties": {
+            "RoleName": SUB + EC2_INSTANCE_ROLE_PREFIX + "${ConnectionId}",
+            "Description": "Runs the virtual machine blueprint's image: pulls it from ECR and writes its logs.",
+            "Tags": [
+                {"Key": "ManagedBy", "Value": "davdeploy"},
+                {"Key": "ConnectionId", "Value": "__REF__ConnectionId"},
+            ],
+            "AssumeRolePolicyDocument": {
+                "Version": "2012-10-17",
+                "Statement": [{
+                    "Effect": "Allow",
+                    "Principal": {"Service": "ec2.amazonaws.com"},
+                    "Action": "sts:AssumeRole",
+                }],
+            },
+            "Policies": _INSTANCE_ACCESS,
+        },
+    }
+
+
 def render() -> str:
     role_policy = build_nova_apply_role_policy(
         f"arn:aws:iam::{ACCOUNT}:role/davdeployNovaApply-{CONNECTION}"
@@ -141,6 +189,25 @@ def render() -> str:
                     "PolicyDocument": _substitute(build_nova_apply_container_policy(
                         f"arn:aws:iam::{ACCOUNT}:role/davdeployNovaApply-{CONNECTION}"
                     )),
+                },
+            },
+            "NovaApplyVmPolicy": {
+                "Type": "AWS::IAM::ManagedPolicy",
+                "Properties": {
+                    "ManagedPolicyName": SUB + VM_POLICY_PREFIX + "${ConnectionId}",
+                    "Description": "The apply role's ceiling for the virtual machine blueprint.",
+                    "Roles": ["__REF__NovaApplyRole"],
+                    "PolicyDocument": _substitute(build_nova_apply_vm_policy(
+                        f"arn:aws:iam::{ACCOUNT}:role/davdeployNovaApply-{CONNECTION}"
+                    )),
+                },
+            },
+            "Ec2InstanceRole": _instance_role(),
+            "Ec2InstanceProfile": {
+                "Type": "AWS::IAM::InstanceProfile",
+                "Properties": {
+                    "InstanceProfileName": SUB + EC2_INSTANCE_ROLE_PREFIX + "${ConnectionId}",
+                    "Roles": ["__REF__Ec2InstanceRole"],
                 },
             },
             "EcsTaskExecutionRole": _ecs_role(

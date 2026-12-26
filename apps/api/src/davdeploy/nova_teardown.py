@@ -62,6 +62,9 @@ class BlueprintResources:
     access_controls: tuple[str, ...] = ()
     # Its custom domain's certificate, recorded by ARN.
     certificates: tuple[str, ...] = ()
+    # The virtual machine blueprint's instance and launch template, recorded by ID.
+    vm_instances: tuple[str, ...] = ()
+    launch_templates: tuple[str, ...] = ()
 
 
 def blueprint_resources(
@@ -85,7 +88,8 @@ def blueprint_resources(
     }
     # EC2 resources are recorded by ID; they must carry DavDeploy's management tag.
     by_id = {"aws_security_group": "security_groups", "aws_vpc": "vpcs", "aws_subnet": "subnets",
-             "aws_internet_gateway": "internet_gateways", "aws_route_table": "route_tables"}
+             "aws_internet_gateway": "internet_gateways", "aws_route_table": "route_tables",
+             "aws_instance": "vm_instances", "aws_launch_template": "launch_templates"}
     # The container service is named exactly its tenant name, and so is its log group.
     service_name = f"davdeploy-{name_suffix}"
     module = (state.get("values") or {}).get("root_module") or {}
@@ -96,11 +100,13 @@ def blueprint_resources(
         if resource.get("type") in by_id:
             identifier = values.get("id")
             tags = values.get("tags_all") or values.get("tags") or {}
-            if not isinstance(identifier, str) or not re.fullmatch(r"(?:vpc|subnet|sg|igw|rtb)-[a-f0-9]{8,17}", identifier) or (
+            if not isinstance(identifier, str) or not re.fullmatch(r"(?:vpc|subnet|sg|igw|rtb|i|lt)-[a-f0-9]{8,17}", identifier) or (
                 not isinstance(tags, dict) or tags.get("DavDeployManagedBy") != "davdeploy"
             ):
                 raise NovaTeardownError("applied state holds a resource outside the tenant scope")
-            if resource["type"] == "aws_security_group" and not str(values.get("name", "")).startswith(prefix):
+            if resource["type"] in {"aws_security_group", "aws_launch_template"} and not str(
+                values.get("name", "")
+            ).startswith(prefix):
                 raise NovaTeardownError("applied state holds a resource outside the tenant scope")
             found[by_id[resource["type"]]].append(identifier)
             continue
@@ -148,7 +154,8 @@ def _static_site_item(
         identifier = values.get("id")
         if not isinstance(identifier, str) or not re.fullmatch(r"E[A-Z0-9]{8,20}", identifier) or (
             not isinstance(tags, dict) or tags.get("DavDeployManagedBy") != "davdeploy"
-            or not str(values.get("comment") or "").startswith("DavDeploy static site ")
+            or not (str(values.get("comment") or "").startswith("DavDeploy static site ")
+                    or values.get("comment") == f"{tenant_name} virtual machine")
         ):
             raise NovaTeardownError("applied state holds a resource outside the tenant scope")
         return "distributions", identifier
@@ -186,7 +193,9 @@ def _container_item(kind: str, values: dict[str, Any], service_name: str, prefix
         if values.get("name") != cache_kinds[kind][1]:
             raise NovaTeardownError("applied state holds a resource outside the tenant scope")
         return cache_kinds[kind]
-    if kind == "aws_cloudwatch_log_group" and values.get("name") == f"/aws/ecs/{service_name}":
+    if kind == "aws_cloudwatch_log_group" and values.get("name") in {
+        f"/aws/ecs/{service_name}", f"/davdeploy/vm/{service_name}"
+    }:
         return "log_groups", values["name"]
     if kind == "aws_ecr_repository":
         if not str(values.get("name", "")).startswith(prefix):
@@ -298,6 +307,14 @@ def _require_log_group(logs: Any, name: str) -> None:
         raise _absent("DescribeLogGroups")
 
 
+def _require_live_instance(ec2: Any, identifier: str) -> None:
+    """A terminated instance stays describable for a while; only that, or none, is absent."""
+    reservations = ec2.describe_instances(InstanceIds=[identifier]).get("Reservations") or []
+    if not any(item.get("InstanceId") == identifier and (item.get("State") or {}).get("Name") != "terminated"
+               for reservation in reservations for item in reservation.get("Instances") or ()):
+        raise _absent("DescribeInstances")
+
+
 def verify_blueprint_teardown(
     resources: BlueprintResources,
     *,
@@ -360,6 +377,10 @@ def verify_blueprint_teardown(
            ("NoSuchOriginAccessControl",)) for name in resources.access_controls],
         *[("certificate", name, lambda n=name: acm.describe_certificate(CertificateArn=n),
            ("ResourceNotFoundException",)) for name in resources.certificates],
+        *[("instance", name, lambda n=name: _require_live_instance(ec2, n),
+           (_ABSENT, "InvalidInstanceID.NotFound")) for name in resources.vm_instances],
+        *[("launch_template", name, lambda n=name: ec2.describe_launch_templates(LaunchTemplateIds=[n]),
+           ("InvalidLaunchTemplateId.NotFound",)) for name in resources.launch_templates],
     ]
     survivors: list[dict[str, str]] = []
     for kind, name, probe, absent_codes in checks:
