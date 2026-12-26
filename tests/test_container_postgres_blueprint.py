@@ -322,7 +322,8 @@ def test_the_default_bounds_price_the_planned_service_and_database_completely():
     from davdeploy.generated_plan_pricing import pricing_evidence_is_approval_eligible
 
     assert pricing_evidence_is_approval_eligible(
-        evidence.as_manifest_document(), trusted_context=_context_for(_revision()),
+        evidence.as_manifest_document(),
+        trusted_context=_context_for(_revision()),
         now=CAPTURED_AT + timedelta(minutes=1),
     )
 
@@ -368,3 +369,24 @@ def test_apply_access_refuses_a_database_cluster_outside_the_tenant():
     change["change"]["after"]["cluster_identifier"] = "davdeploy-ffffffffffffffffffff-database"
     with pytest.raises(NovaApplyAccessPolicyError, match="outside its tenant prefix"):
         _apply_policy(document)
+
+
+def test_the_ceiling_authorizes_security_group_rules_only_on_tagged_groups():
+    from davdeploy.nova_apply_access import build_nova_apply_container_policy
+
+    statements = build_nova_apply_container_policy(ROLE)["Statement"]
+    allowed = {
+        action for item in statements if item["Effect"] == "Allow" for action in item["Action"]
+    }
+    assert {"ec2:AuthorizeSecurityGroupIngress", "ec2:AuthorizeSecurityGroupEgress"} <= allowed
+    deny = next(
+        item
+        for item in statements
+        if item["Effect"] == "Deny" and "ec2:AuthorizeSecurityGroupIngress" in item["Action"]
+    )
+    assert "arn:aws:ec2:*:*:security-group/*" in deny["Resource"]
+    assert deny["Condition"] == {"Null": {"aws:ResourceTag/DavDeployProject": "true"}}
+    targets = container_simulation_targets(_apply_policy(plan()).document, role_arn=ROLE)
+    assert any(
+        "ec2:AuthorizeSecurityGroupIngress" in actions for _resource, actions, _context in targets
+    )
