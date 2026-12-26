@@ -20,6 +20,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 from davdeploy.container_image_archive import MAX_IMAGE_ARCHIVE_BYTES
 from davdeploy.generated_terraform_plan import MAX_LAMBDA_ARTIFACT_BYTES, LambdaSourceArtifact
 from davdeploy.nova_container_blueprint import ContainerImageBinding
+from davdeploy.nova_static_site_blueprint import StaticSiteBinding
 
 _CONTAINER_IMAGE_FIELDS = {"manifest_digest", "container_port", "health_path"}
 
@@ -59,8 +60,35 @@ def is_container_receipt(receipt: object) -> bool:
     return isinstance(detail, dict) and "container_image" in detail
 
 
+def is_static_site_receipt(receipt: object) -> bool:
+    """A site build's receipt names its verified site; no other build's does."""
+    detail = receipt.get("detail") if isinstance(receipt, dict) else None
+    return isinstance(detail, dict) and "static_site" in detail
+
+
+def is_packaged_receipt(receipt: object) -> bool:
+    """Built by an isolated builder (an image or a site), never a Lambda package."""
+    return is_container_receipt(receipt) or is_static_site_receipt(receipt)
+
+
+def _refuse_non_lambda(receipt: dict[str, Any]) -> None:
+    if is_container_receipt(receipt):
+        raise ValueError("a container image is not a Lambda source artifact")
+    if is_static_site_receipt(receipt):
+        raise ValueError("a static site is not a Lambda source artifact")
+
+
+def static_site_binding(binding: ArtifactBuildBinding, receipt: dict[str, Any]) -> StaticSiteBinding:
+    """The site facts the control plane itself verified when the build completed."""
+    _validate_binding(binding, receipt)
+    if not is_static_site_receipt(receipt):
+        raise ValueError("source artifact is not a static site")
+    return StaticSiteBinding.from_receipt(receipt["detail"]["static_site"])
+
+
 def _artifact_key(binding: ArtifactBuildBinding, receipt: dict[str, Any]) -> str:
-    name = "image.tar" if is_container_receipt(receipt) else "lambda.zip"
+    name = ("image.tar" if is_container_receipt(receipt)
+            else "site.tar" if is_static_site_receipt(receipt) else "lambda.zip")
     return (f"davdeploy/customer/{binding.connection_id}/projects/{binding.project_id}/"
             f"artifacts/{binding.revision_sha256}/{binding.run_id}/{name}")
 
@@ -110,13 +138,28 @@ def check_bound_container_image(s3: Any, binding: ArtifactBuildBinding, receipt:
         raise ValueError("container image version no longer matches its verified build")
 
 
+def check_bound_static_site(s3: Any, binding: ArtifactBuildBinding, receipt: dict[str, Any]) -> None:
+    """Confirm the exact verified site version still exists; apply re-verifies its bytes."""
+    static_site_binding(binding, receipt)
+    size = receipt["detail"].get("artifact_size_bytes")
+    if type(size) is not int or size < 1:
+        raise ValueError("static site size evidence is invalid")
+    try:
+        response = s3.head_object(Bucket=binding.bucket, Key=_artifact_key(binding, receipt),
+                                  VersionId=binding.version_id, ExpectedBucketOwner=binding.bucket_owner)
+    except (BotoCoreError, ClientError, OSError, TypeError) as error:
+        raise ValueError("static site could not be read safely") from error
+    if (not isinstance(response, dict) or response.get("VersionId") != binding.version_id
+            or response.get("ContentLength") != size):
+        raise ValueError("static site version no longer matches its verified build")
+
+
 def read_bound_source_artifact(
     s3: Any, binding: ArtifactBuildBinding, receipt: dict[str, Any],
 ) -> LambdaSourceArtifact:
     """Read the exact version and verify its receipt, tenant scope and bytes."""
     _validate_binding(binding, receipt)
-    if is_container_receipt(receipt):
-        raise ValueError("a container image is not a Lambda source artifact")
+    _refuse_non_lambda(receipt)
     key = (f"davdeploy/customer/{binding.connection_id}/projects/{binding.project_id}/"
            f"artifacts/{binding.revision_sha256}/{binding.run_id}/lambda.zip")
     try:
@@ -159,8 +202,7 @@ def read_staged_source_artifact(
 ) -> LambdaSourceArtifact:
     """Read the exact encrypted copy staged for one Nova plan build."""
     _validate_binding(binding, receipt)
-    if is_container_receipt(receipt):
-        raise ValueError("a container image is not a Lambda source artifact")
+    _refuse_non_lambda(receipt)
     expected_key = f"plans/nova-generated/builds/{build_arn}/source-artifact.zip"
     if (
         not isinstance(staged_object, dict)
@@ -243,8 +285,7 @@ def source_artifact_evidence(
 ) -> dict[str, Any]:
     """Return the non-secret source identity committed into the plan manifest."""
     _validate_binding(binding, receipt)
-    if is_container_receipt(receipt):
-        raise ValueError("a container image is not a Lambda source artifact")
+    _refuse_non_lambda(receipt)
     detail = receipt.get("detail")
     size_bytes = detail.get("artifact_size_bytes") if isinstance(detail, dict) else None
     if type(size_bytes) is not int or not 0 < size_bytes <= MAX_LAMBDA_ARTIFACT_BYTES:
@@ -308,7 +349,7 @@ def _validate_binding(binding: ArtifactBuildBinding, receipt: dict[str, Any]) ->
         "artifact_s3_uri": f"s3://{binding.bucket}/{key}", "artifact_sha256": binding.artifact_sha256,
         "artifact_version_id": binding.version_id, "source_repository": binding.repository,
         "source_commit": binding.source_commit,
-        **({} if is_container_receipt(receipt) else {"handler": "index.handler", "runtime": "python3.12"}),
+        **({} if is_packaged_receipt(receipt) else {"handler": "index.handler", "runtime": "python3.12"}),
     }
     if (not isinstance(detail, dict) or any(receipt.get(key) != value for key, value in expected.items())
             or any(detail.get(key) != value for key, value in expected_detail.items())):
@@ -319,6 +360,10 @@ def _validate_binding(binding: ArtifactBuildBinding, receipt: dict[str, Any]) ->
             raise ValueError("container image receipt is invalid")
         ContainerImageBinding(manifest_digest=image["manifest_digest"],
                               container_port=image["container_port"], health_path=image["health_path"])
+    if is_static_site_receipt(receipt):
+        if is_container_receipt(receipt):
+            raise ValueError("source artifact receipt names two artifact kinds")
+        StaticSiteBinding.from_receipt(detail["static_site"])
 
 
 def _valid_artifact_identity(binding: ArtifactBuildBinding) -> bool:

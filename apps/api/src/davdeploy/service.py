@@ -202,13 +202,18 @@ from davdeploy.nova_plan_role_profile import NOVA_PLAN_ROLE_PROFILE_VERSION
 from davdeploy.nova_source_artifact import (
     ArtifactBuildBinding,
     check_bound_container_image,
+    check_bound_static_site,
     container_image_binding,
     container_image_evidence,
     is_container_receipt,
+    is_static_site_receipt,
     read_bound_source_artifact,
     source_artifact_document_parts,
     source_artifact_evidence,
 )
+from davdeploy.nova_static_site_blueprint import is_static_site_revision
+from davdeploy.nova_static_site_build import ARTIFACT_KIND as STATIC_SITE_ARTIFACT_KIND
+from davdeploy.nova_static_site_build import SITE_ARCHIVE_NAME, verify_built_site
 from davdeploy.planner import AwsV1Planner
 from davdeploy.policy import PolicyClient
 from davdeploy.security import IdentityClaims, Principal
@@ -556,12 +561,14 @@ def _execution_result(run: CloudExecutionRun, evidence: dict[str, Any], result_u
     is verified here and the result is written from that verification.
     """
     environment = evidence.get("execution_environment")
-    if isinstance(environment, dict) and environment.get("DAVDEPLOY_ARTIFACT_KIND") == CONTAINER_IMAGE_ARTIFACT_KIND:
+    kind = environment.get("DAVDEPLOY_ARTIFACT_KIND") if isinstance(environment, dict) else None
+    if isinstance(environment, dict) and kind in {CONTAINER_IMAGE_ARTIFACT_KIND, STATIC_SITE_ARTIFACT_KIND}:
         uri = str(environment.get("DAVDEPLOY_SERVERLESS_ARTIFACT_S3_URI") or "")
         if not uri.startswith("s3://"):
-            raise ValueError("image artifact URI is missing")
+            raise ValueError("packaged artifact URI is missing")
         bucket, key = uri[5:].split("/", 1)
-        receipt = verify_built_image(boto3.client("s3"), bucket=bucket, key=key)
+        verify = verify_built_image if kind == CONTAINER_IMAGE_ARTIFACT_KIND else verify_built_site
+        receipt = verify(boto3.client("s3"), bucket=bucket, key=key)
         return {
             "schema_version": "davdeploy.customer_execution_result.v1",
             "run_id": run.id,
@@ -605,8 +612,8 @@ def _check_serverless_certification_modules(content: dict[str, Any], operation: 
     """
     module_payload = (content.get("architecture") or {}).get("modules") or []
     module_ids = [module.get("identifier") for module in module_payload if isinstance(module, dict)]
-    if operation == "build-artifact" and is_container_revision(content):
-        return  # a container image is built from the repository's Dockerfile
+    if operation == "build-artifact" and (is_container_revision(content) or is_static_site_revision(content)):
+        return  # an image or a site is built from the repository by its isolated builder
     if operation == "build-artifact":
         if "aws-serverless-api" not in module_ids:
             raise ValueError("a source-artifact build requires a Lambda API module")
@@ -4698,12 +4705,13 @@ class ProductService:
         if not bucket or not re.fullmatch(r"[0-9]{12}", bucket_owner):
             raise ValueError("the trusted customer artifact bucket owner is not configured")
         container = is_container_revision(revision.content or {})
-        if container != is_container_receipt(receipt):
+        static_site = is_static_site_revision(revision.content or {})
+        if container != is_container_receipt(receipt) or static_site != is_static_site_receipt(receipt):
             raise ValueError("the source-artifact build does not match the approved revision")
         expected_key = (
             f"davdeploy/customer/{connection.id}/projects/{customer_plan.project_id}/"
             f"artifacts/{revision.content_digest}/{artifact_run.id}/"
-            + (IMAGE_ARCHIVE_NAME if container else "lambda.zip")
+            + (IMAGE_ARCHIVE_NAME if container else SITE_ARCHIVE_NAME if static_site else "lambda.zip")
         )
         expected_uri = f"s3://{bucket}/{expected_key}"
         source_commit = str(environment.get("DAVDEPLOY_CUSTOMER_SOURCE_COMMIT") or "")
@@ -4746,6 +4754,12 @@ class ProductService:
                 check_bound_container_image(s3, binding, receipt)
             except ValueError:
                 raise ValueError("the exact container image could not be verified") from None
+            return source_artifact_document or {"binding": asdict(binding), "receipt": receipt}, b""
+        if static_site:
+            try:
+                check_bound_static_site(s3, binding, receipt)
+            except ValueError:
+                raise ValueError("the exact static site could not be verified") from None
             return source_artifact_document or {"binding": asdict(binding), "receipt": receipt}, b""
         try:
             source = read_bound_source_artifact(s3, binding, receipt)
@@ -9788,8 +9802,9 @@ class ProductService:
             raise ValueError("stale serverless certification request: approved digest changed")
         content = revision.content
         container = is_container_revision(content)
+        static_site = is_static_site_revision(content)
         if (content.get("summary") or {}).get("selected_profile") != "aws-lambda-api" and not (
-            container and operation == "build-artifact"
+            (container or static_site) and operation == "build-artifact"
         ):
             raise ValueError("serverless certification requires an approved Lambda API plan")
         _check_serverless_certification_modules(content, operation)
@@ -10050,7 +10065,7 @@ class ProductService:
         self.db.flush()
         if operation == "build-artifact":
             artifact_uri = f"{prefix}artifacts/{content_digest}/{run.id}/" + (
-                IMAGE_ARCHIVE_NAME if container else "lambda.zip"
+                IMAGE_ARCHIVE_NAME if container else SITE_ARCHIVE_NAME if static_site else "lambda.zip"
             )
         if operation in {"plan", "destroy-plan"}:
             saved_plan_uri = f"{digest_prefix}{plan_kind}/{run.id}.tfplan"
@@ -10077,9 +10092,11 @@ class ProductService:
             "DAVDEPLOY_CUSTOMER_SOURCE_REPOSITORY": repository_url,
             "DAVDEPLOY_CUSTOMER_SOURCE_COMMIT": source_commit.lower(),
         }
-        if container:
-            # The isolated image builder runs this, not the customer executor.
-            environment["DAVDEPLOY_ARTIFACT_KIND"] = CONTAINER_IMAGE_ARTIFACT_KIND
+        if container or static_site:
+            # The isolated image or site builder runs this, not the customer executor.
+            environment["DAVDEPLOY_ARTIFACT_KIND"] = (
+                CONTAINER_IMAGE_ARTIFACT_KIND if container else STATIC_SITE_ARTIFACT_KIND
+            )
         run.evidence = {
             "result_s3_uri": environment["DAVDEPLOY_EXECUTION_RESULT_S3_URI"],
             "execution_environment": environment,
