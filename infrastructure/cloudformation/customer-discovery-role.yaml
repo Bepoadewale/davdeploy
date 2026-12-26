@@ -131,6 +131,8 @@ Resources:
                   - ecs:DescribeServices
                   - ecs:DescribeTaskDefinition
                   - ecs:ListTagsForResource
+                  - elasticache:DescribeServerlessCaches
+                  - elasticache:ListTagsForResource
                   - iam:Get*
                   - iam:List*
                   - kms:DescribeKey
@@ -149,6 +151,10 @@ Resources:
                   - s3:ListBucket
                   - sqs:Get*
                   - sqs:ListQueueTags
+                  - ssm:DescribeParameters
+                  - ssm:GetParameter
+                  - ssm:GetParameters
+                  - ssm:ListTagsForResource
                   - sts:GetCallerIdentity
                 Resource: "*"
               # Lambda decrypts function environments as the caller on reads; allow
@@ -195,6 +201,8 @@ Resources:
                   - ecs:DescribeServices
                   - ecs:DescribeTaskDefinition
                   - ecs:ListTagsForResource
+                  - elasticache:DescribeServerlessCaches
+                  - elasticache:ListTagsForResource
                   - iam:Get*
                   - iam:List*
                   - kms:Decrypt
@@ -214,6 +222,10 @@ Resources:
                   - s3:ListBucket
                   - sqs:Get*
                   - sqs:ListQueueTags
+                  - ssm:DescribeParameters
+                  - ssm:GetParameter
+                  - ssm:GetParameters
+                  - ssm:ListTagsForResource
                   - sts:GetCallerIdentity
                 Resource: "*"
   ExecutionRole:

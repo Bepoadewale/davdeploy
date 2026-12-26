@@ -12635,8 +12635,10 @@ class ProductService:
         capabilities: set[str] = set()
         if any(token in hints for token in ("postgres", "mysql", "prisma", "sqlalchemy")):
             capabilities.add("relational_data")
-        if any(token in hints for token in ("redis", "dynamodb", "mongodb")):
+        if any(token in hints for token in ("dynamodb", "mongodb")):
             capabilities.add("nosql_data")
+        if any(token in hints for token in ("redis", "valkey", "memcached")):
+            capabilities.add("cache")
         if any(token in hints for token in ("websocket", "socket.io", "graphql")):
             capabilities.add("realtime")
         if any(token in hints for token in ("celery", "bull", "rq", "worker")):

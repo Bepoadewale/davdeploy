@@ -1,0 +1,501 @@
+{
+ "contract_version": "1.1",
+ "source_revision": "33b2c67b-6686-4915-8aa7-0aa729b2b5f0",
+ "context_digest": "5e87e8dbeb799165cec8d4f6c323420fb9eb6d5858f62c7b1f52116f8d2f3587",
+ "resources": [
+  {
+   "resource_id": "service-vpc",
+   "resource_type": "aws_vpc",
+   "name": "service_vpc",
+   "arguments": {
+    "cidr_block": "10.206.0.0/16",
+    "enable_dns_support": true,
+    "enable_dns_hostnames": true
+   },
+   "depends_on": [],
+   "outputs": [
+    {
+     "name": "id",
+     "value_type": "resource_name",
+     "sensitive": false
+    }
+   ],
+   "rationale": "Implements the selected container web service."
+  },
+  {
+   "resource_id": "service-gateway",
+   "resource_type": "aws_internet_gateway",
+   "name": "service_gateway",
+   "arguments": {
+    "vpc_id": {
+     "kind": "resource_reference",
+     "resource_id": "service-vpc",
+     "output_name": "id",
+     "value_type": "resource_name"
+    }
+   },
+   "depends_on": [],
+   "outputs": [
+    {
+     "name": "id",
+     "value_type": "resource_name",
+     "sensitive": false
+    }
+   ],
+   "rationale": "Implements the selected container web service."
+  },
+  {
+   "resource_id": "service-subnet-a",
+   "resource_type": "aws_subnet",
+   "name": "service_subnet_a",
+   "arguments": {
+    "vpc_id": {
+     "kind": "resource_reference",
+     "resource_id": "service-vpc",
+     "output_name": "id",
+     "value_type": "resource_name"
+    },
+    "cidr_block": "10.206.0.0/24",
+    "availability_zone": "us-east-1a",
+    "map_public_ip_on_launch": false
+   },
+   "depends_on": [],
+   "outputs": [
+    {
+     "name": "id",
+     "value_type": "resource_name",
+     "sensitive": false
+    }
+   ],
+   "rationale": "Implements the selected container web service."
+  },
+  {
+   "resource_id": "service-subnet-b",
+   "resource_type": "aws_subnet",
+   "name": "service_subnet_b",
+   "arguments": {
+    "vpc_id": {
+     "kind": "resource_reference",
+     "resource_id": "service-vpc",
+     "output_name": "id",
+     "value_type": "resource_name"
+    },
+    "cidr_block": "10.206.1.0/24",
+    "availability_zone": "us-east-1b",
+    "map_public_ip_on_launch": false
+   },
+   "depends_on": [],
+   "outputs": [
+    {
+     "name": "id",
+     "value_type": "resource_name",
+     "sensitive": false
+    }
+   ],
+   "rationale": "Implements the selected container web service."
+  },
+  {
+   "resource_id": "service-routes",
+   "resource_type": "aws_route_table",
+   "name": "service_routes",
+   "arguments": {
+    "vpc_id": {
+     "kind": "resource_reference",
+     "resource_id": "service-vpc",
+     "output_name": "id",
+     "value_type": "resource_name"
+    }
+   },
+   "depends_on": [],
+   "outputs": [
+    {
+     "name": "id",
+     "value_type": "resource_name",
+     "sensitive": false
+    }
+   ],
+   "rationale": "Implements the selected container web service."
+  },
+  {
+   "resource_id": "service-internet-route",
+   "resource_type": "aws_route",
+   "name": "service_internet_route",
+   "arguments": {
+    "route_table_id": {
+     "kind": "resource_reference",
+     "resource_id": "service-routes",
+     "output_name": "id",
+     "value_type": "resource_name"
+    },
+    "destination_cidr_block": "0.0.0.0/0",
+    "gateway_id": {
+     "kind": "resource_reference",
+     "resource_id": "service-gateway",
+     "output_name": "id",
+     "value_type": "resource_name"
+    }
+   },
+   "depends_on": [],
+   "outputs": [],
+   "rationale": "Implements the selected container web service."
+  },
+  {
+   "resource_id": "service-route-a",
+   "resource_type": "aws_route_table_association",
+   "name": "service_route_a",
+   "arguments": {
+    "subnet_id": {
+     "kind": "resource_reference",
+     "resource_id": "service-subnet-a",
+     "output_name": "id",
+     "value_type": "resource_name"
+    },
+    "route_table_id": {
+     "kind": "resource_reference",
+     "resource_id": "service-routes",
+     "output_name": "id",
+     "value_type": "resource_name"
+    }
+   },
+   "depends_on": [],
+   "outputs": [],
+   "rationale": "Implements the selected container web service."
+  },
+  {
+   "resource_id": "service-route-b",
+   "resource_type": "aws_route_table_association",
+   "name": "service_route_b",
+   "arguments": {
+    "subnet_id": {
+     "kind": "resource_reference",
+     "resource_id": "service-subnet-b",
+     "output_name": "id",
+     "value_type": "resource_name"
+    },
+    "route_table_id": {
+     "kind": "resource_reference",
+     "resource_id": "service-routes",
+     "output_name": "id",
+     "value_type": "resource_name"
+    }
+   },
+   "depends_on": [],
+   "outputs": [],
+   "rationale": "Implements the selected container web service."
+  },
+  {
+   "resource_id": "image-repository",
+   "resource_type": "aws_ecr_repository",
+   "name": "image_repository",
+   "arguments": {
+    "name": "davdeploy-c17534630b5dfcafebe9-app",
+    "image_tag_mutability": "IMMUTABLE",
+    "force_delete": true,
+    "image_scanning_configuration": [
+     {
+      "scan_on_push": true
+     }
+    ],
+    "encryption_configuration": [
+     {
+      "encryption_type": "AES256"
+     }
+    ]
+   },
+   "depends_on": [],
+   "outputs": [
+    {
+     "name": "repository_url",
+     "value_type": "resource_name",
+     "sensitive": false
+    }
+   ],
+   "rationale": "Implements the selected container web service."
+  },
+  {
+   "resource_id": "service-logs",
+   "resource_type": "aws_cloudwatch_log_group",
+   "name": "service_logs",
+   "arguments": {
+    "name": "/aws/ecs/davdeploy-c17534630b5dfcafebe9",
+    "retention_in_days": 30,
+    "log_group_class": "STANDARD"
+   },
+   "depends_on": [],
+   "outputs": [],
+   "rationale": "Implements the selected container web service."
+  },
+  {
+   "resource_id": "service",
+   "resource_type": "aws_ecs_express_gateway_service",
+   "name": "service",
+   "arguments": {
+    "service_name": "davdeploy-c17534630b5dfcafebe9",
+    "execution_role_arn": "arn:aws:iam::654654474502:role/davdeployEcsTaskExecution-3964addb-9f00-4c87-b829-2c3cd3b0b48c",
+    "infrastructure_role_arn": "arn:aws:iam::654654474502:role/davdeployEcsInfrastructure-3964addb-9f00-4c87-b829-2c3cd3b0b48c",
+    "cpu": "256",
+    "memory": "512",
+    "health_check_path": "/healthz",
+    "wait_for_steady_state": true,
+    "primary_container": [
+     {
+      "image": "654654474502.dkr.ecr.us-east-1.amazonaws.com/davdeploy-c17534630b5dfcafebe9-app@sha256:5109d629cc3514d8f76c678344bc5b5c77b18a32cb5be7bb73ed2f15a456a60b",
+      "container_port": 8000,
+      "aws_logs_configuration": [
+       {
+        "log_group": "/aws/ecs/davdeploy-c17534630b5dfcafebe9",
+        "log_stream_prefix": "app"
+       }
+      ],
+      "environment": [
+       {
+        "name": "REDIS_HOST",
+        "value": {
+         "kind": "resource_reference",
+         "resource_id": "cache",
+         "output_name": "endpoint[0].address",
+         "value_type": "resource_name"
+        }
+       },
+       {
+        "name": "REDIS_PORT",
+        "value": "6379"
+       },
+       {
+        "name": "REDIS_TLS",
+        "value": "true"
+       }
+      ]
+     }
+    ],
+    "network_configuration": [
+     {
+      "security_groups": null,
+      "subnets": [
+       {
+        "kind": "resource_reference",
+        "resource_id": "service-subnet-a",
+        "output_name": "id",
+        "value_type": "resource_name"
+       },
+       {
+        "kind": "resource_reference",
+        "resource_id": "service-subnet-b",
+        "output_name": "id",
+        "value_type": "resource_name"
+       }
+      ]
+     }
+    ],
+    "scaling_target": [
+     {
+      "auto_scaling_metric": "AVERAGE_CPU",
+      "auto_scaling_target_value": 70,
+      "min_task_count": 1,
+      "max_task_count": 1
+     }
+    ]
+   },
+   "depends_on": [
+    "image-repository",
+    "service-logs",
+    "service-internet-route",
+    "service-route-a",
+    "service-route-b",
+    "cache"
+   ],
+   "outputs": [
+    {
+     "name": "service_arn",
+     "value_type": "aws_arn",
+     "sensitive": false
+    }
+   ],
+   "rationale": "Implements the selected container web service."
+  },
+  {
+   "resource_id": "cache-subnet-a",
+   "resource_type": "aws_subnet",
+   "name": "cache_subnet_a",
+   "arguments": {
+    "vpc_id": {
+     "kind": "resource_reference",
+     "resource_id": "service-vpc",
+     "output_name": "id",
+     "value_type": "resource_name"
+    },
+    "cidr_block": "10.206.20.0/24",
+    "availability_zone": "us-east-1a",
+    "map_public_ip_on_launch": false
+   },
+   "depends_on": [],
+   "outputs": [
+    {
+     "name": "id",
+     "value_type": "resource_name",
+     "sensitive": false
+    }
+   ],
+   "rationale": "Implements the selected container web service."
+  },
+  {
+   "resource_id": "cache-subnet-b",
+   "resource_type": "aws_subnet",
+   "name": "cache_subnet_b",
+   "arguments": {
+    "vpc_id": {
+     "kind": "resource_reference",
+     "resource_id": "service-vpc",
+     "output_name": "id",
+     "value_type": "resource_name"
+    },
+    "cidr_block": "10.206.21.0/24",
+    "availability_zone": "us-east-1b",
+    "map_public_ip_on_launch": false
+   },
+   "depends_on": [],
+   "outputs": [
+    {
+     "name": "id",
+     "value_type": "resource_name",
+     "sensitive": false
+    }
+   ],
+   "rationale": "Implements the selected container web service."
+  },
+  {
+   "resource_id": "cache-security",
+   "resource_type": "aws_security_group",
+   "name": "cache_security",
+   "arguments": {
+    "name": "davdeploy-c17534630b5dfcafebe9-cache",
+    "description": "Valkey reachable only from its own VPC.",
+    "vpc_id": {
+     "kind": "resource_reference",
+     "resource_id": "service-vpc",
+     "output_name": "id",
+     "value_type": "resource_name"
+    },
+    "ingress": [
+     {
+      "description": "Valkey from the service VPC",
+      "protocol": "tcp",
+      "from_port": 6379,
+      "to_port": 6380,
+      "cidr_blocks": [
+       "10.206.0.0/16"
+      ],
+      "ipv6_cidr_blocks": [],
+      "prefix_list_ids": [],
+      "security_groups": [],
+      "self": false
+     }
+    ],
+    "egress": []
+   },
+   "depends_on": [],
+   "outputs": [
+    {
+     "name": "id",
+     "value_type": "resource_name",
+     "sensitive": false
+    }
+   ],
+   "rationale": "Implements the selected container web service."
+  },
+  {
+   "resource_id": "cache",
+   "resource_type": "aws_elasticache_serverless_cache",
+   "name": "cache",
+   "arguments": {
+    "name": "davdeploy-c17534630b5dfcafebe9-cache",
+    "engine": "valkey",
+    "major_engine_version": "8",
+    "description": "DavDeploy cache for the container service.",
+    "subnet_ids": [
+     {
+      "kind": "resource_reference",
+      "resource_id": "cache-subnet-a",
+      "output_name": "id",
+      "value_type": "resource_name"
+     },
+     {
+      "kind": "resource_reference",
+      "resource_id": "cache-subnet-b",
+      "output_name": "id",
+      "value_type": "resource_name"
+     }
+    ],
+    "security_group_ids": [
+     {
+      "kind": "resource_reference",
+      "resource_id": "cache-security",
+      "output_name": "id",
+      "value_type": "resource_name"
+     }
+    ],
+    "snapshot_retention_limit": 0,
+    "cache_usage_limits": [
+     {
+      "data_storage": [
+       {
+        "maximum": 1,
+        "unit": "GB"
+       }
+      ],
+      "ecpu_per_second": [
+       {
+        "maximum": 1000
+       }
+      ]
+     }
+    ]
+   },
+   "depends_on": [],
+   "outputs": [
+    {
+     "name": "endpoint[0].address",
+     "value_type": "resource_name",
+     "sensitive": false
+    }
+   ],
+   "rationale": "Implements the selected container web service."
+  }
+ ],
+ "requirements": {
+  "region": "us-east-1",
+  "monthly_budget_minor": 35000,
+  "currency": "USD",
+  "data_residency": [],
+  "availability": null,
+  "downtime_tolerance": null
+ },
+ "health_assertions": [
+  {
+   "target_resource_id": "service",
+   "description": "The container answers its health path over HTTPS.",
+   "kind": "http_response",
+   "path": "/healthz",
+   "method": "GET",
+   "expected_status_code": 200,
+   "max_response_bytes": 4096,
+   "timeout_seconds": 15
+  }
+ ],
+ "recovery": {
+  "backup_required": false,
+  "recovery_point_objective_minutes": null,
+  "recovery_time_objective_minutes": null,
+  "destructive_change_notes": null
+ },
+ "cost_assumptions": [],
+ "assumptions": [
+  "local replay",
+  "The image serves HTTP on port 8000 and answers /healthz."
+ ],
+ "limitations": [
+  "This blueprint requires a verified container image and exact-plan review before execution.",
+  "The service runs one task with a public HTTPS endpoint and no AWS permissions of its own.",
+  "A Valkey cache (Redis-compatible) is reachable only from inside the service's VPC, over TLS, at REDIS_HOST and REDIS_PORT (REDIS_TLS is true). It holds at most 1 GB and keeps no backups."
+ ]
+}

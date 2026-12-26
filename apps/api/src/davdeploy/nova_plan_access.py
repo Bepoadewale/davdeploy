@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from davdeploy.generated_deployment_contract import GeneratedDeploymentProposal, GeneratedResource
 from davdeploy.generated_plan_static_site_policy import publishes_static_site
 
-PLAN_ROLE_ACCESS_POLICY_VERSION = "nova-plan-read-v1.10"
+PLAN_ROLE_ACCESS_POLICY_VERSION = "nova-plan-read-v1.11"
 # Refreshing an Aurora cluster lists global clusters with no resource ARN.
 PLAN_RDS_UNSCOPED_READS = ("rds:DescribeGlobalClusters",)
 _MAPPING_GET = "lambda:GetEventSourceMapping"
@@ -63,6 +63,8 @@ PLAN_ROLE_READ_ACTIONS = (
     *("ecs:DescribeExpressGatewayService", "ecs:ListTagsForResource"),
     # Refreshing the container worker's service and task definition.
     *("ecs:DescribeServices", "ecs:DescribeTaskDefinition"),
+    # Refreshing the container cache and the worker's cache-endpoint parameter.
+    *("elasticache:DescribeServerlessCaches", "elasticache:ListTagsForResource"),
     "iam:Get*",
     "iam:List*",
     # Refreshing existing resources: DynamoDB SSE key metadata and log groups.
@@ -82,6 +84,7 @@ PLAN_ROLE_READ_ACTIONS = (
     "s3:ListBucket",
     "sqs:Get*",
     "sqs:ListQueueTags",
+    *("ssm:DescribeParameters", "ssm:GetParameter", "ssm:GetParameters", "ssm:ListTagsForResource"),
     "sts:GetCallerIdentity",
 )
 # Reading a function's environment makes Lambda decrypt it as the caller; when
@@ -184,6 +187,7 @@ SUPPORTED_PLAN_RESOURCE_TYPES = frozenset(
         "aws_ecs_express_gateway_service",
         "aws_ecs_service",
         "aws_ecs_task_definition",
+        "aws_elasticache_serverless_cache",
         "aws_iam_policy",
         "aws_iam_role",
         "aws_iam_role_policy",
@@ -206,6 +210,7 @@ SUPPORTED_PLAN_RESOURCE_TYPES = frozenset(
         "aws_s3_bucket_versioning",
         "aws_sqs_queue",
         "aws_sqs_queue_policy",
+        "aws_ssm_parameter",
         *SUPPORTED_PLAN_NETWORK_RESOURCE_TYPES,
     }
 )
@@ -216,7 +221,7 @@ SUPPORTED_PLAN_RESOURCE_TYPES = frozenset(
 BLUEPRINT_ONLY_PLAN_RESOURCE_TYPES = frozenset({
     "aws_cloudfront_distribution", "aws_cloudfront_origin_access_control",
     "aws_ecr_repository", "aws_ecs_express_gateway_service", "aws_ecs_service", "aws_ecs_task_definition",
-    "aws_internet_gateway", "aws_route",
+    "aws_elasticache_serverless_cache", "aws_internet_gateway", "aws_route", "aws_ssm_parameter",
     "aws_route_table", "aws_route_table_association",
 })
 MODEL_PLAN_RESOURCE_TYPES = SUPPORTED_PLAN_RESOURCE_TYPES - BLUEPRINT_ONLY_PLAN_RESOURCE_TYPES
@@ -403,6 +408,10 @@ def _refresh_metadata_access(
         actions.update({"ecs:DescribeExpressGatewayService", "ecs:ListTagsForResource"})
     if "aws_ecs_service" in kinds:
         actions.update({"ecs:DescribeServices", "ecs:ListTagsForResource"})
+    if "aws_elasticache_serverless_cache" in kinds:
+        actions.update({"elasticache:DescribeServerlessCaches", "elasticache:ListTagsForResource"})
+    if "aws_ssm_parameter" in kinds:
+        actions.update({"ssm:GetParameter", "ssm:GetParameters", "ssm:ListTagsForResource"})
     if "aws_ecr_repository" in kinds:
         actions.update({"ecr:DescribeRepositories", "ecr:ListTagsForResource"})
     if "aws_cloudfront_distribution" in kinds:
@@ -436,12 +445,16 @@ def _container_plan_resources(
     proposal: GeneratedDeploymentProposal, partition: str, region: str, account_id: str
 ) -> dict[str, set[str]]:
     """Exact ARNs of the container service (default cluster) and its repository."""
-    found: dict[str, set[str]] = {"ecs-service": set(), "ecr-repository": set()}
+    found: dict[str, set[str]] = {"ecs-service": set(), "ecr-repository": set(), "elasticache": set(),
+                                  "ssm-parameter": set()}
     for resource in proposal.resources:
         field, family, arn = {
             "aws_ecs_express_gateway_service": (
                 "service_name", "ecs-service", f"arn:{partition}:ecs:{region}:{account_id}:service/default/"),
             "aws_ecs_service": ("name", "ecs-service", f"arn:{partition}:ecs:{region}:{account_id}:service/default/"),
+            "aws_elasticache_serverless_cache": (
+                "name", "elasticache", f"arn:{partition}:elasticache:{region}:{account_id}:serverlesscache:"),
+            "aws_ssm_parameter": ("name", "ssm-parameter", f"arn:{partition}:ssm:{region}:{account_id}:parameter/"),
             "aws_ecr_repository": ("name", "ecr-repository", f"arn:{partition}:ecr:{region}:{account_id}:repository/"),
         }.get(resource.resource_type, (None, None, None))
         if field is None:
@@ -463,8 +476,9 @@ def _policy_bytes(statements: list[dict[str, object]]) -> int:
 def _unscoped_reads(proposal_families: set[str], kinds: set[str] | frozenset[str] = frozenset()) -> list[str]:
     """Reads with no resource ARN that a proposal's refresh needs."""
     reads = list(PLAN_RDS_UNSCOPED_READS) if "rds-cluster" in proposal_families else []
-    # ECS authorizes DescribeTaskDefinition only against "*".
-    return reads + (["ecs:DescribeTaskDefinition"] if "aws_ecs_task_definition" in kinds else [])
+    # ECS authorizes DescribeTaskDefinition, and SSM DescribeParameters, only against "*".
+    return reads + (["ecs:DescribeTaskDefinition"] if "aws_ecs_task_definition" in kinds else []) + (
+        ["ssm:DescribeParameters"] if "aws_ssm_parameter" in kinds else [])
 
 
 def _unscoped_read_allows(actions: list[str]) -> list[dict[str, object]]:
@@ -492,7 +506,7 @@ def _fit_session_policy(
         scope_deny["NotAction"] = [
             "ec2:*", "sts:*",
             *(item for item in scope_deny["NotAction"] if item == _MAPPING_GET or item in PLAN_RDS_UNSCOPED_READS
-              or item == "ecs:DescribeTaskDefinition"),
+              or item in {"ecs:DescribeTaskDefinition", "ssm:DescribeParameters"}),
         ]
         scope_deny.pop("Condition", None)
         statements.append({

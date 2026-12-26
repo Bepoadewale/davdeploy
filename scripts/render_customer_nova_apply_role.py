@@ -92,6 +92,21 @@ _DATABASE_SECRET_READ = [{
 }]
 
 
+# With a worker, the container cache add-on hands the worker its endpoint
+# through a parameter ECS reads at task start.
+_CACHE_HOST_READ = {
+    "PolicyName": "davdeployCacheHostRead",
+    "PolicyDocument": {
+        "Version": "2012-10-17",
+        "Statement": [{
+            "Effect": "Allow",
+            "Action": "ssm:GetParameters",
+            "Resource": SUB + "arn:${AWS::Partition}:ssm:*:${AWS::AccountId}:parameter/davdeploy-*-cache-host",
+        }],
+    },
+}
+
+
 def render() -> str:
     role_policy = build_nova_apply_role_policy(
         f"arn:aws:iam::{ACCOUNT}:role/davdeployNovaApply-{CONNECTION}"
@@ -132,7 +147,7 @@ def render() -> str:
                 "davdeployEcsTaskExecution-${ConnectionId}", "ecs-tasks.amazonaws.com",
                 "service-role/AmazonECSTaskExecutionRolePolicy",
                 "Pulls the container blueprint's image, writes its logs and reads its database secret.",
-                _DATABASE_SECRET_READ,
+                [*_DATABASE_SECRET_READ, _CACHE_HOST_READ],
             ),
             "EcsInfrastructureRole": _ecs_role(
                 "davdeployEcsInfrastructure-${ConnectionId}", "ecs.amazonaws.com",

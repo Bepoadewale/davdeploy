@@ -33,6 +33,12 @@ _SUBNETS = (("a", "10.206.0.0/24"), ("b", "10.206.1.0/24"))
 # Database subnets keep the VPC's main route table: local routes only, no internet.
 _DATABASE_SUBNETS = (("a", "10.206.10.0/24"), ("b", "10.206.11.0/24"))
 POSTGRES_PORT = 5432
+# The cache add-on: ElastiCache Serverless for Valkey in its own private subnets.
+_CACHE_SUBNETS = (("a", "10.206.20.0/24"), ("b", "10.206.21.0/24"))
+CACHE_PORT, CACHE_READER_PORT = 6379, 6380
+CACHE_ENGINE, CACHE_ENGINE_VERSION = "valkey", "8"
+# Usage limits bound the monthly cost: at most this much data and this ECPU rate.
+CACHE_MAX_DATA_GB, CACHE_MAX_ECPU_PER_SECOND = 1, 1000
 DATABASE_NAME = "application"
 DATABASE_USER = "davdeploy"
 
@@ -86,6 +92,15 @@ def task_role_name(name: str) -> str:
     return f"{name}-tasks"
 
 
+def cache_name(name: str) -> str:
+    return f"{name}-cache"
+
+
+def cache_host_parameter_arn(account_id: str, region: str, name: str) -> str:
+    """The parameter holding the cache endpoint, read by ECS into the worker at task start."""
+    return f"arn:aws:ssm:{region}:{account_id}:parameter/{name}-cache-host"
+
+
 def queue_name(name: str) -> str:
     return f"{name}-jobs"
 
@@ -122,9 +137,11 @@ def _output(name: str, value_type: str) -> dict:
 
 def container_resources(*, account_id: str, region: str, connection_id: str, name: str,
                         image: ContainerImageBinding, cpu: int, memory_mb: int,
-                        final_snapshot: str | None = None, worker_boundary: str | None = None) -> list[dict]:
+                        final_snapshot: str | None = None, worker_boundary: str | None = None,
+                        cache: bool = False) -> list[dict]:
     """The service; with ``final_snapshot``, also its private PostgreSQL database;
-    with ``worker_boundary``, also a job queue and a worker bound by that boundary."""
+    with ``worker_boundary``, also a job queue and a worker bound by that boundary;
+    with ``cache``, also a private Valkey cache."""
     if region != "us-east-1":
         raise ValueError("the container blueprint currently supports us-east-1 only")
     if memory_mb not in FARGATE_SIZES.get(cpu, ()):
@@ -152,6 +169,13 @@ def container_resources(*, account_id: str, region: str, connection_id: str, nam
         # appears in the plan, state or task definition.
         container["secret"] = [{"name": "DATABASE_SECRET",
                                 "value_from": _ref("records", "master_user_secret[0].secret_arn", "secret_reference")}]
+    if cache:
+        # Serverless Valkey accepts only TLS connections.
+        container["environment"] = [
+            *container.get("environment", []),
+            {"name": "REDIS_HOST", "value": _ref("cache", "endpoint[0].address", "resource_name")},
+            *_cache_environment(),
+        ]
     worker = worker_boundary is not None
     if worker and not image.worker_command:
         raise ValueError("the worker blueprint needs the image's tech.davdeploy.worker-command label")
@@ -204,17 +228,61 @@ def container_resources(*, account_id: str, region: str, connection_id: str, nam
                                 "min_task_count": 1, "max_task_count": 1}],
         }, depends_on=("image-repository", "service-logs", "service-internet-route", "service-route-a",
                        "service-route-b", *(("records", "database-writer") if database else ()),
-                       *(("task-role", "task-queue-access", "jobs") if worker else ())),
+                       *(("task-role", "task-queue-access", "jobs") if worker else ()),
+                       *(("cache",) if cache else ())),
             outputs=[_output("service_arn", "aws_arn")]),
         *(_database_resources(name, region, final_snapshot) if final_snapshot is not None else []),
+        *(_cache_resources(name, region, parameter=worker) if cache else []),
         *(_worker_resources(account_id=account_id, region=region, connection_id=connection_id, name=name,
-                            image=image, environment=container["environment"], boundary=worker_boundary)
+                            image=image, environment=container["environment"], boundary=worker_boundary,
+                            cache=cache)
           if worker_boundary is not None else []),
     ]
 
 
+def _cache_environment() -> list[dict]:
+    return [{"name": "REDIS_PORT", "value": str(CACHE_PORT)}, {"name": "REDIS_TLS", "value": "true"}]
+
+
+def _cache_resources(name: str, region: str, *, parameter: bool) -> list[dict]:
+    """Serverless Valkey reachable only from inside the service's VPC, over TLS."""
+    vpc = _ref("service-vpc", "id", "resource_name")
+    endpoint = _ref("cache", "endpoint[0].address", "resource_name")
+    return [
+        *[_resource(f"cache-subnet-{label}", "aws_subnet", {
+            "vpc_id": vpc, "cidr_block": cidr, "availability_zone": f"{region}{label}",
+            "map_public_ip_on_launch": False,
+        }, outputs=[_output("id", "resource_name")]) for label, cidr in _CACHE_SUBNETS],
+        _resource("cache-security", "aws_security_group", {
+            "name": f"{name}-cache", "description": "Valkey reachable only from its own VPC.",
+            "vpc_id": vpc,
+            "ingress": [{"description": "Valkey from the service VPC", "protocol": "tcp",
+                         "from_port": CACHE_PORT, "to_port": CACHE_READER_PORT, "cidr_blocks": [_VPC_CIDR],
+                         "ipv6_cidr_blocks": [], "prefix_list_ids": [], "security_groups": [], "self": False}],
+            "egress": [],
+        }, outputs=[_output("id", "resource_name")]),
+        _resource("cache", "aws_elasticache_serverless_cache", {
+            "name": cache_name(name), "engine": CACHE_ENGINE, "major_engine_version": CACHE_ENGINE_VERSION,
+            "description": "DavDeploy cache for the container service.",
+            "subnet_ids": [_ref(f"cache-subnet-{label}", "id", "resource_name") for label, _cidr in _CACHE_SUBNETS],
+            "security_group_ids": [_ref("cache-security", "id", "resource_name")],
+            # A cache keeps no backups; its data can be rebuilt.
+            "snapshot_retention_limit": 0,
+            "cache_usage_limits": [{
+                "data_storage": [{"maximum": CACHE_MAX_DATA_GB, "unit": "GB"}],
+                "ecpu_per_second": [{"maximum": CACHE_MAX_ECPU_PER_SECOND}],
+            }],
+        }, outputs=[_output("endpoint[0].address", "resource_name")]),
+        *([_resource("cache-host", "aws_ssm_parameter", {
+            "name": f"{name}-cache-host", "type": "String", "tier": "Standard", "data_type": "text",
+            "description": "The cache endpoint, for the worker.", "value": endpoint,
+        })] if parameter else []),
+    ]
+
+
 def _worker_resources(*, account_id: str, region: str, connection_id: str, name: str,
-                      image: ContainerImageBinding, environment: list[dict], boundary: str) -> list[dict]:
+                      image: ContainerImageBinding, environment: list[dict], boundary: str,
+                      cache: bool = False) -> list[dict]:
     """A Fargate worker running the image's worker command against the tenant's job queue."""
     queue_arn = f"arn:aws:sqs:{region}:{account_id}:{queue_name(name)}"
     dead_arn = f"{queue_arn}-dlq"
@@ -228,12 +296,16 @@ def _worker_resources(*, account_id: str, region: str, connection_id: str, name:
     }]}, sort_keys=True, separators=(",", ":"))
     # The worker cannot read a reference inside its JSON definition, so it gets
     # only the constant settings: the database host is the web service's alone.
-    constant = [item for item in environment if isinstance(item.get("value"), str)]
+    # Sorted by name, as the provider normalizes it.
+    constant = sorted((item for item in environment if isinstance(item.get("value"), str)), key=lambda item: item["name"])
     definition = json.dumps([{
         "name": "worker", "essential": True,
         "image": f"{image_repository_url(account_id, region, name)}@{image.manifest_digest}",
         "command": list(image.worker_command or ()),
         "environment": constant,
+        # ECS reads the cache endpoint from its parameter when the task starts.
+        **({"secrets": [{"name": "REDIS_HOST", "valueFrom": cache_host_parameter_arn(account_id, region, name)}]}
+           if cache else {}),
         "logConfiguration": {"logDriver": "awslogs", "options": {
             "awslogs-group": f"/aws/ecs/{name}", "awslogs-region": region, "awslogs-stream-prefix": "worker"}},
     }], sort_keys=True, separators=(",", ":"))
@@ -268,7 +340,8 @@ def _worker_resources(*, account_id: str, region: str, connection_id: str, name:
             "task_role_arn": f"arn:aws:iam::{account_id}:role/{task_role_name(name)}",
             "runtime_platform": [{"operating_system_family": "LINUX", "cpu_architecture": "X86_64"}],
             "container_definitions": definition,
-        }, depends_on=("task-role", "service-logs"), outputs=[_output("arn", "aws_arn")]),
+        }, depends_on=("task-role", "service-logs", *(("cache-host",) if cache else ())),
+            outputs=[_output("arn", "aws_arn")]),
         _resource("worker", "aws_ecs_service", {
             "name": f"{name}-worker", "cluster": "default", "launch_type": "FARGATE",
             "task_definition": _ref("worker-task", "arn", "aws_arn"), "desired_count": 1,
