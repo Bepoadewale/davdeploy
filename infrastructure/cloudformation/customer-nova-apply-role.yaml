@@ -465,6 +465,12 @@ Resources:
             StringEquals:
               iam:PassedToService: eks.amazonaws.com
         - Effect: Allow
+          Action: iam:PassRole
+          Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/davdeployEksNode-${ConnectionId}"
+          Condition:
+            StringEquals:
+              iam:PassedToService: ec2.amazonaws.com
+        - Effect: Allow
           Action: iam:CreateServiceLinkedRole
           Resource:
           - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/aws-service-role/eks.amazonaws.com/AWSServiceRoleForAmazonEKS"
@@ -492,7 +498,6 @@ Resources:
         - Effect: Deny
           Action:
           - eks:DeleteCluster
-          - eks:TagResource
           - eks:UntagResource
           - eks:UpdateClusterConfig
           - eks:UpdateClusterVersion
