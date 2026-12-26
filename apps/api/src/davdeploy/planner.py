@@ -365,10 +365,11 @@ class AwsV1Planner:
                 CandidateClass.GPU_INFERENCE,
                 "GPU inference",
                 region,
-                780,
-                1650,
+                # One always-on g4dn.xlarge (~$384), its disk and address, CloudFront and logs.
+                390,
+                480,
                 4,
-                ["GPU compute", "ECR", "ALB"],
+                ["GPU compute", "ECR", "CloudFront"],
                 "Run an accelerator-backed model only when requirements justify it.",
             ),
         ]

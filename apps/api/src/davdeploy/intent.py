@@ -342,7 +342,7 @@ class DeterministicIntentProvider:
         workload_type = (
             "rag_application" if "rag" in lower else "ai_api" if "api" in lower else "unknown"
         )
-        requires_gpu = any(word in lower for word in ("gpu", "accelerator", "cuda"))
+        requires_gpu = any(word in lower for word in ("gpu", "accelerator", "cuda", "nvidia"))
         requires_kubernetes = "kubernetes" in lower and any(
             word in lower for word in ("required", "must", "need")
         )

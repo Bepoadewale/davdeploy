@@ -354,7 +354,7 @@ Resources:
           Action:
           - ssm:GetParameter
           - ssm:GetParameters
-          Resource: arn:aws:ssm:*::parameter/aws/service/ami-amazon-linux-latest/*
+          Resource: arn:aws:ssm:*::parameter/aws/service/*
         - Effect: Allow
           Action: iam:PassRole
           Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/davdeployEc2Instance-${ConnectionId}"

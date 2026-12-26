@@ -8,8 +8,8 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-NOVA_APPLY_ACCESS_POLICY_VERSION = "nova-apply-plan-scope.v21"
-NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v28"
+NOVA_APPLY_ACCESS_POLICY_VERSION = "nova-apply-plan-scope.v22"
+NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v29"
 APPLY_ROLE_POLICY_NAME = "davdeployNovaApplyBoundedExecution"
 APPLY_ROLE_ACCESS_TAG = "nova-apply-bounded-v1"
 MAX_SESSION_POLICY_BYTES = 2048
@@ -678,7 +678,9 @@ VM_EC2_READ_ACTIONS = frozenset({
 })
 # EC2 resolves the template's image from AWS's public Amazon Linux parameter as the caller.
 VM_IMAGE_PARAMETER_ACTIONS = frozenset({"ssm:GetParameter", "ssm:GetParameters"})
-VM_IMAGE_PARAMETERS = "arn:aws:ssm:*::parameter/aws/service/ami-amazon-linux-latest/*"
+# AWS's public parameters (Amazon Linux, and the ECS GPU image): public data. Plan
+# policy pins the one each launch template resolves.
+VM_IMAGE_PARAMETERS = "arn:aws:ssm:*::parameter/aws/service/*"
 EC2_SERVICE_NAME = "ec2.amazonaws.com"
 
 
@@ -1464,7 +1466,7 @@ def _vm_scope_policy(*, account_id: str, region: str, scope: BlueprintApplyScope
     tags = {"aws:RequestTag/DavDeployProject": scope.project_tag,
             "aws:ResourceTag/DavDeployProject": scope.project_tag}
     images = f"arn:{partition}:ec2:{region}::image/*"
-    parameters = f"arn:{partition}:ssm:{region}::parameter/aws/service/ami-amazon-linux-latest/*"
+    parameters = f"arn:{partition}:ssm:{region}::parameter/aws/service/*"
     instance_roles = f"arn:{partition}:iam::{account_id}:role/{EC2_INSTANCE_ROLE_PREFIX}*"
     cloudfront = f"arn:{partition}:cloudfront::{account_id}:*"
     star = ["ec2:Describe*", "logs:DescribeLogGroups", "sts:GetCallerIdentity"]
@@ -2190,6 +2192,8 @@ def vm_simulation_targets(
         (f"{ec2_arn}:security-group/sg-{_PROBE}-new", frozenset({"ec2:CreateSecurityGroup"}), request),
         (f"arn:aws:ec2:{region}::image/ami-{_PROBE}", frozenset({"ec2:RunInstances"}), {}),
         (f"arn:aws:ssm:{region}::parameter/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64",
+         VM_IMAGE_PARAMETER_ACTIONS, {}),
+        (f"arn:aws:ssm:{region}::parameter/aws/service/ecs/optimized-ami/amazon-linux-2023/gpu/recommended/image_id",
          VM_IMAGE_PARAMETER_ACTIONS, {}),
         (f"arn:aws:iam::{account}:role/{EC2_INSTANCE_ROLE_PREFIX}{connection}", frozenset({_IAM_PASS_ROLE}),
          {"iam:PassedToService": EC2_SERVICE_NAME}),

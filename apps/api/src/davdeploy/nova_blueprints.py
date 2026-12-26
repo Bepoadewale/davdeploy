@@ -79,6 +79,8 @@ class BlueprintContext:
     model_access: str | None = None
     # The revision runs its container image on a virtual machine (aws-ec2-managed).
     virtual_machine: bool = False
+    # ...on the NVIDIA GPU instance (aws-gpu-inference).
+    gpu: bool = False
     # The container serves a self-hosted CPU model (aws-cpu-inference): a larger task.
     cpu_inference: bool = False
     # The plan run compiling this proposal: names what each deployment keeps
@@ -527,7 +529,7 @@ def _compile_vm(
         "context_digest": context.context_sha256, "requirements": context.requirements.model_dump(mode="json"),
         "resources": vm_resources(
             account_id=context.account_id, region=context.region, connection_id=context.connection_id,
-            name=name, image=image, memory_mb=max(selection.memory_mb, 512),
+            name=name, image=image, memory_mb=max(selection.memory_mb, 512), gpu=context.gpu,
         ),
         "health_assertions": [
             {"kind": "http_response", "target_resource_id": "vm-edge", "path": image.health_path,
@@ -542,8 +544,19 @@ def _compile_vm(
              "cache its responses. There is no SSH access; the instance can pull its images and write its logs only."),
             ("A new image replaces the instance, so anything written to its disk is lost and the service is briefly "
              "unavailable during an update; keep lasting data elsewhere."),
+            *_gpu_limitations(context.gpu),
         ],
     })
+
+
+def _gpu_limitations(gpu: bool) -> list[str]:
+    if not gpu:
+        return []
+    return [("The model runs on one g4dn.xlarge: an NVIDIA T4 with 16 GB of GPU memory, 4 vCPUs and 16 GB of "
+             "memory, with the container started with every GPU attached (docker --gpus all). It bills every hour "
+             "it runs, and AWS accounts need a G-instance vCPU quota of at least 4 in the region."),
+            ("The image should use a CUDA 12 base and load its weights at start-up; a 60 GB disk holds the "
+             "operating system, the image and the weights.")]
 
 
 def _custom_domain_limitations(domain: CustomDomainBinding | None) -> list[str]:

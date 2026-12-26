@@ -11,6 +11,10 @@ instance's security group admits HTTP only from CloudFront's origin-facing
 addresses. Nothing listens for SSH. The instance role and its instance profile
 come from the customer's apply-role stack, never from the plan: they can pull
 images from the tenant's repositories and write the tenant's logs, nothing else.
+
+GPU inference is the same blueprint on one NVIDIA T4 instance (g4dn.xlarge),
+from AWS's ECS GPU-optimized Amazon Linux 2023 image, which carries the NVIDIA
+driver and container toolkit; the container runs with every GPU attached.
 """
 
 from __future__ import annotations
@@ -27,12 +31,19 @@ from davdeploy.nova_container_blueprint import (
 
 VM_BLUEPRINT = "vm-web-service-v1"
 # Revisions DavDeploy deploys as the virtual machine blueprint.
-VM_PROFILES = frozenset({"aws-ec2-managed"})
+GPU_PROFILE = "aws-gpu-inference"
+VM_PROFILES = frozenset({"aws-ec2-managed", GPU_PROFILE})
 # Instance type for the selected memory (MiB): burstable x86, the smallest that fits.
 VM_SIZES = {512: "t3.micro", 1024: "t3.small", 2048: "t3.medium"}
 VM_ROOT_VOLUME_GB = 20
 # Amazon Linux 2023, resolved by EC2 at launch, so each new instance starts patched.
 VM_IMAGE_PARAMETER = "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64"
+# One NVIDIA T4 (16 GB), 4 vCPUs and 16 GB: the smallest current GPU instance.
+GPU_INSTANCE_TYPE = "g4dn.xlarge"
+# The NVIDIA driver and container toolkit come with AWS's ECS GPU image; its own
+# snapshot is 30 GB, and CUDA images and model weights need room beside it.
+GPU_IMAGE_PARAMETER = "/aws/service/ecs/optimized-ami/amazon-linux-2023/gpu/recommended/image_id"
+GPU_ROOT_VOLUME_GB = 60
 VM_HTTP_PORT = 80
 # CloudFront's origin-facing managed prefix list, per region.
 CLOUDFRONT_ORIGIN_PREFIX_LISTS = {"us-east-1": "pl-3b927c52"}
@@ -47,7 +58,7 @@ VM_SUBNET_CIDR = "10.207.0.0/24"
 # The launch template's description names what the runner's boot script runs;
 # proposals may not carry user_data, so the runner writes it from these facts.
 _DESCRIPTION = re.compile(
-    r"DavDeploy virtual machine: image (?P<image>\d{12}\.dkr\.ecr\.(?P<region>[a-z0-9-]+)\.amazonaws\.com/"
+    r"DavDeploy (?P<kind>virtual|GPU) machine: image (?P<image>\d{12}\.dkr\.ecr\.(?P<region>[a-z0-9-]+)\.amazonaws\.com/"
     r"[a-z0-9-]{1,200}@sha256:[a-f0-9]{64}), port (?P<port>\d{1,5}), logs (?P<logs>/davdeploy/vm/[a-z0-9-]{1,200})\Z"
 )
 
@@ -55,6 +66,11 @@ _DESCRIPTION = re.compile(
 def is_vm_revision(revision_content: object) -> bool:
     summary = revision_content.get("summary") if isinstance(revision_content, dict) else None
     return isinstance(summary, dict) and summary.get("selected_profile") in VM_PROFILES
+
+
+def is_gpu_revision(revision_content: object) -> bool:
+    summary = revision_content.get("summary") if isinstance(revision_content, dict) else None
+    return isinstance(summary, dict) and summary.get("selected_profile") == GPU_PROFILE
 
 
 def vm_instance_profile_name(connection_id: str) -> str:
@@ -66,9 +82,17 @@ def vm_log_group(name: str) -> str:
     return f"/davdeploy/vm/{name}"
 
 
-def vm_description(*, account_id: str, region: str, name: str, image: ContainerImageBinding) -> str:
-    return (f"DavDeploy virtual machine: image {image_repository_url(account_id, region, name)}@"
+def vm_description(*, account_id: str, region: str, name: str, image: ContainerImageBinding,
+                   gpu: bool = False) -> str:
+    # EC2 keeps at most 255 characters; the GPU host is named in the prefix.
+    return (f"DavDeploy {'GPU' if gpu else 'virtual'} machine: image {image_repository_url(account_id, region, name)}@"
             f"{image.manifest_digest}, port {image.container_port}, logs {vm_log_group(name)}")
+
+
+def vm_runs_gpu(description: object) -> bool:
+    """Whether a launch template description is for the GPU instance."""
+    match = _DESCRIPTION.fullmatch(description) if isinstance(description, str) else None
+    return match is not None and match["kind"] == "GPU"
 
 
 def vm_launch(description: object) -> tuple[str, str, int, str] | None:
@@ -85,18 +109,22 @@ def vm_user_data(description: object) -> str:
     if launch is None:
         raise ValueError("the launch template does not describe a DavDeploy virtual machine")
     image, region, port, logs = launch
+    gpu = vm_runs_gpu(description)
     registry = image.split("/", 1)[0]
     script = "\n".join([
         "#!/bin/bash",
         "# Written by DavDeploy: run the approved image and keep it running.",
         "set -euo pipefail",
         f"IMAGE='{image}'",
-        "dnf install -y docker",
+        # The GPU image has Docker and the NVIDIA runtime; its ECS agent has no cluster here.
+        *(["systemctl disable --now ecs || true", "command -v aws >/dev/null || dnf install -y awscli-2"]
+          if gpu else ["dnf install -y docker"]),
         "systemctl enable --now docker",
         "until aws ecr get-login-password --region " + region
         + f" | docker login --username AWS --password-stdin {registry}; do sleep 5; done",
         'until docker pull "$IMAGE"; do sleep 5; done',
         ("docker run --detach --restart=always --name app"
+         + (" --gpus all" if gpu else "") +
          f" --publish {VM_HTTP_PORT}:{port} --env PORT={port}"
          f" --log-driver=awslogs --log-opt awslogs-region={region}"
          f" --log-opt awslogs-group={logs} --log-opt awslogs-stream=app"
@@ -133,12 +161,17 @@ def _output(name: str, value_type: str) -> dict:
 
 
 def vm_resources(*, account_id: str, region: str, connection_id: str, name: str,
-                 image: ContainerImageBinding, memory_mb: int) -> list[dict[str, Any]]:
+                 image: ContainerImageBinding, memory_mb: int, gpu: bool = False) -> list[dict[str, Any]]:
     """The network, the instance and the CloudFront distribution in front of it."""
     if region not in CLOUDFRONT_ORIGIN_PREFIX_LISTS:
         raise ValueError("the virtual machine blueprint currently supports us-east-1 only")
-    if memory_mb not in VM_SIZES:
+    if not gpu and memory_mb not in VM_SIZES:
         raise ValueError("virtual machine memory is not a supported size")
+    host = ({"image_id": f"resolve:ssm:{GPU_IMAGE_PARAMETER}"} if gpu else {
+        "image_id": f"resolve:ssm:{VM_IMAGE_PARAMETER}",
+        # Standard T3 credits: the instance slows when it runs out, and never bills surplus credits.
+        "credit_specification": [{"cpu_credits": "standard"}],
+    })
     vpc = _ref("vm-vpc", "id", "resource_name")
     subnet = _ref("vm-subnet", "id", "resource_name")
     routes = _ref("vm-routes", "id", "resource_name")
@@ -178,16 +211,14 @@ def vm_resources(*, account_id: str, region: str, connection_id: str, name: str,
             "name": vm_log_group(name), "retention_in_days": 30, "log_group_class": "STANDARD",
         }),
         _resource("vm-template", "aws_launch_template", {
-            "name": f"{name}-vm", "image_id": f"resolve:ssm:{VM_IMAGE_PARAMETER}",
+            "name": f"{name}-vm", **host,
             "update_default_version": True,
-            # Standard T3 credits: the instance slows when it runs out, and never bills surplus credits.
-            "credit_specification": [{"cpu_credits": "standard"}],
             # Names what the instance runs; the runner writes the boot script from it.
-            "description": vm_description(account_id=account_id, region=region, name=name, image=image),
+            "description": vm_description(account_id=account_id, region=region, name=name, image=image, gpu=gpu),
             "iam_instance_profile": [{"name": vm_instance_profile_name(connection_id)}],
             "metadata_options": [VM_METADATA_OPTIONS],
             "block_device_mappings": [{"device_name": "/dev/xvda", "ebs": [{
-                "volume_size": VM_ROOT_VOLUME_GB, "volume_type": "gp3", "encrypted": "true",
+                "volume_size": GPU_ROOT_VOLUME_GB if gpu else VM_ROOT_VOLUME_GB, "volume_type": "gp3", "encrypted": "true",
                 "delete_on_termination": "true",
             }]}],
             "network_interfaces": [{
@@ -197,7 +228,7 @@ def vm_resources(*, account_id: str, region: str, connection_id: str, name: str,
         }, outputs=[_output("id", "resource_name")]),
         _resource("vm", "aws_instance", {
             "launch_template": [{"id": _ref("vm-template", "id", "resource_name"), "version": "$Latest"}],
-            "instance_type": VM_SIZES[memory_mb],
+            "instance_type": GPU_INSTANCE_TYPE if gpu else VM_SIZES[memory_mb],
             # The same IMDSv2-only settings as the template, so the plan shows them.
             "metadata_options": [VM_METADATA_OPTIONS],
             # The runner adds user_data: the fixed boot script for the template's
