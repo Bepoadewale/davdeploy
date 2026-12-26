@@ -238,6 +238,45 @@ class NovaExactPlanApplyDispatcher:
             ) from None
         return result, version_id, digest
 
+    # The apply build's fixed vocabulary: "<service> <operation> <status> <code>" or a state phrase.
+    _FAILURE_LINE = re.compile(
+        r"[A-Za-z0-9 ]{1,40} [A-Za-z0-9]{1,64} \d{3} [A-Za-z0-9]{1,64}"
+        r"|Failed to save state|Failed to persist state|Error saving state"
+    )
+
+    def read_failure(self, run_id: str, expected_build_id: str, expected_build_arn: str) -> tuple[str, ...]:
+        """The fixed-vocabulary diagnostics a failed build left in its result object, or ()."""
+        run_id = _canonical_run_id(run_id)
+        expected_build_arn = _validate_build_arn(expected_build_arn, expected_build_id)
+        if self.s3 is None or not self.artifact_bucket or not self.expected_bucket_owner:
+            return ()
+        try:
+            response = self.s3.get_object(
+                Bucket=self.artifact_bucket, Key=self.result_key(expected_build_arn),
+                ExpectedBucketOwner=self.expected_bucket_owner, ChecksumMode="ENABLED",
+            )
+            body = response["Body"]
+            try:
+                raw = body.read(self._MAX_RESULT_BYTES + 1)
+            finally:
+                body.close()
+            document = json.loads(raw) if len(raw) <= self._MAX_RESULT_BYTES else None
+        except (BotoCoreError, ClientError, OSError, ValueError, TypeError, AttributeError, KeyError):
+            return ()
+        lines = document.get("diagnostics") if isinstance(document, dict) else None
+        if (
+            not isinstance(document, dict)
+            or set(document) != {"contract", "run_id", "codebuild_build_id", "diagnostics"}
+            or document["contract"] != "davdeploy.nova-apply-failure.v1"
+            or document["run_id"] != run_id
+            or document["codebuild_build_id"] != expected_build_id
+            or not isinstance(lines, list)
+            or len(lines) > 8
+            or not all(isinstance(line, str) and self._FAILURE_LINE.fullmatch(line) for line in lines)
+        ):
+            return ()
+        return tuple(lines)
+
     @staticmethod
     def result_key(build_arn: str) -> str:
         validated = _validate_build_arn(build_arn, build_arn.rsplit("/", 1)[-1])
