@@ -558,7 +558,7 @@ def test_eks_desired_state_package_contains_gitops_contract_only_when_profile_re
     service, _ = make_service()
     approved = approved_customer_review(
         service,
-        "Deploy this multi-service AI inference API in AWS. GPU acceleration is required. Kubernetes is required for GPU scheduling, isolation and controlled rollouts. Support 20 requests per second and peak at 100 requests per second. Keep monthly infrastructure under $1500. Create staging and production.",
+        "Deploy this multi-service API in AWS. Kubernetes is required for scheduling, isolation and controlled rollouts. Support 20 requests per second and peak at 100 requests per second. Keep monthly infrastructure under $1500. Create staging and production.",
     )
 
     publication = service.create_desired_state_publication_for_revision(
@@ -615,7 +615,7 @@ def test_eks_plan_uses_nova_generated_plan_only_renderer_not_an_app_runner_modul
     )
     approved = approved_customer_review(
         service,
-        "Deploy this multi-service AI inference API in AWS. GPU acceleration is required. Kubernetes is required for GPU scheduling, isolation and controlled rollouts. Support 20 requests per second and peak at 100 requests per second. Keep monthly infrastructure under $1500. Create staging and production.",
+        "Deploy this multi-service API in AWS. Kubernetes is required for scheduling, isolation and controlled rollouts. Support 20 requests per second and peak at 100 requests per second. Keep monthly infrastructure under $1500. Create staging and production.",
     )
 
     assert approved.content["summary"]["selected_profile"] == "aws-eks-governed"

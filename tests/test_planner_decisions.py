@@ -71,17 +71,16 @@ def test_gpu_requirement_selects_accelerator_profile():
     )
 
 
-def test_complex_gpu_kubernetes_workload_justifies_specialised_eks_profile():
-    result = plan(
-        requires_gpu=True,
-        requires_kubernetes=True,
-        multi_service=True,
-        peak_rps=100,
-        monthly_budget_usd=1500,
-        model_requirements={"allow_managed_model": False},
-    )
+def test_required_kubernetes_selects_the_eks_profile():
+    result = plan(requires_kubernetes=True, monthly_budget_usd=500)
     assert result.profile == "aws-eks-governed"
-    assert "GPU node group" in {component.service for component in result.components}
+    assert "EKS Auto Mode" in {component.service for component in result.components}
+
+
+def test_gpu_on_kubernetes_is_not_offered_until_clusters_run_gpu_nodes():
+    with pytest.raises(ValueError, match="run no GPU nodes"):
+        plan(requires_gpu=True, requires_kubernetes=True, multi_service=True, peak_rps=100,
+             monthly_budget_usd=1500, model_requirements={"allow_managed_model": False})
 
 
 def test_no_gpu_requirement_does_not_select_gpu_profile():
@@ -277,11 +276,9 @@ def test_advanced_modules_have_bounded_ai_data_media_and_streaming_contracts():
 def test_specialised_scale_modules_require_explicit_controls():
     result = plan(
         requires_kubernetes=True,
-        requires_gpu=True,
         multi_service=True,
         peak_rps=100,
         monthly_budget_usd=2_000,
-        model_requirements={"allow_managed_model": False},
         capability_requirements=["private_connectivity"],
     )
     contracts = {contract.module_id: contract for contract in result.module_contracts}

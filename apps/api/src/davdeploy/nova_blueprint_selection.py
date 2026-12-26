@@ -38,12 +38,15 @@ _CONTAINER_POSTGRES_BLUEPRINT = "container-postgres-v1"
 _CONTAINER_WORKER_BLUEPRINT = "container-worker-queue-v1"
 _STATIC_SITE_BLUEPRINT = "static-website-v1"
 _VM_BLUEPRINT = "vm-web-service-v1"
+_EKS_BLUEPRINT = "eks-web-service-v1"
 
 
 def required_blueprint(context: BlueprintContext) -> str:
     """The packaged artifact and trusted capabilities fix the blueprint, never the model."""
     if context.virtual_machine:
         return _VM_BLUEPRINT
+    if context.kubernetes:
+        return _EKS_BLUEPRINT
     if context.container_image is not None:
         if "relational_data" in context.required_capabilities:
             return _CONTAINER_POSTGRES_BLUEPRINT
@@ -97,6 +100,15 @@ def _selection_task(expected: str) -> str:
                 "planner considered, not the modules to build. Set memory_mb to 512 or 1024 for the "
                 "web container, and timeout_seconds to the longest one HTTP request should take, a "
                 "whole number from 1 to 120. Keep rationale to one or two sentences, under 300 characters.")
+    if expected == _EKS_BLUEPRINT:
+        return ("Decide whether the one blueprint offered fits the workload. It runs the repository's own "
+                "container image, built from its Dockerfile, as one Kubernetes Deployment on an EKS Auto Mode "
+                "cluster behind a load balancer and a CloudFront HTTPS endpoint, and nothing else. Choose it "
+                "only if the application is one web service that needs Kubernetes and no managed database, "
+                "storage or queue; otherwise choose unsupported. The approved plan's module list names every "
+                "candidate the planner considered, not the modules to build. Set memory_mb to 512, and "
+                "timeout_seconds to the longest one HTTP request should take, a whole number from 1 to 60. "
+                "Keep rationale to one or two sentences, under 300 characters.")
     if expected == _VM_BLUEPRINT:
         return ("Decide whether the one blueprint offered fits the workload, and size it. "
                 "It runs the repository's own container image, built from its Dockerfile, with "
@@ -135,7 +147,7 @@ class SelectionResponse(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
     blueprint: Literal["serverless-api-data-async-v1", "serverless-api-postgres-async-v1",
                        "container-web-service-v1", "container-postgres-v1", "container-worker-queue-v1",
-                       "static-website-v1", "vm-web-service-v1", "unsupported"]
+                       "static-website-v1", "vm-web-service-v1", "eks-web-service-v1", "unsupported"]
     memory_mb: Literal[128, 256, 512, 1024]
     timeout_seconds: int = Field(ge=1, le=120)
     rationale: str = Field(min_length=1, max_length=500)

@@ -40,13 +40,12 @@ def default_scenarios() -> tuple[PlannerScenario, ...]:
             forbidden_profile_terms=("eks", "kubernetes"),
         ),
         PlannerScenario(
-            "gpu-multiservice-inference",
+            "kubernetes-web-service",
             lambda: WorkloadSpec(
-                workload_type="inference", peak_rps=100, monthly_budget_usd=5_000,
-                requires_gpu=True, multi_service=True, requires_kubernetes=True, confidence=0.9
+                workload_type="web_api", peak_rps=100, monthly_budget_usd=1_000,
+                requires_kubernetes=True, containerized=True, confidence=0.9
             ),
             required_profile_terms=("eks",),
-            requires_gpu=True,
         ),
     )
 

@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from davdeploy.generated_deployment_contract import GeneratedDeploymentProposal, GeneratedResource
 from davdeploy.generated_plan_static_site_policy import publishes_static_site
 
-PLAN_ROLE_ACCESS_POLICY_VERSION = "nova-plan-read-v1.13"
+PLAN_ROLE_ACCESS_POLICY_VERSION = "nova-plan-read-v1.14"
 # Refreshing an Aurora cluster lists global clusters with no resource ARN.
 PLAN_RDS_UNSCOPED_READS = ("rds:DescribeGlobalClusters",)
 _MAPPING_GET = "lambda:GetEventSourceMapping"
@@ -50,6 +50,19 @@ PLAN_VM_METADATA_ACTIONS = (
     "ec2:DescribeTags",
     "ec2:DescribeVolumes",
 )
+# Refreshing the Kubernetes blueprint's load balancer, listener and target group:
+# Elastic Load Balancing authorizes its reads only against "*".
+PLAN_LOAD_BALANCER_READS = (
+    "elasticloadbalancing:DescribeCapacityReservation",
+    "elasticloadbalancing:DescribeListenerAttributes",
+    "elasticloadbalancing:DescribeListeners",
+    "elasticloadbalancing:DescribeLoadBalancerAttributes",
+    "elasticloadbalancing:DescribeLoadBalancers",
+    "elasticloadbalancing:DescribeTags",
+    "elasticloadbalancing:DescribeTargetGroupAttributes",
+    "elasticloadbalancing:DescribeTargetGroups",
+)
+PLAN_KUBERNETES_TYPES = frozenset({"aws_eks_cluster", "aws_lb", "aws_lb_listener", "aws_lb_target_group"})
 SUPPORTED_PLAN_NETWORK_RESOURCE_TYPES = frozenset(
     {
         "aws_vpc",
@@ -84,8 +97,11 @@ PLAN_ROLE_READ_ACTIONS = (
     *("ecs:DescribeExpressGatewayService", "ecs:ListTagsForResource"),
     # Refreshing the container worker's service and task definition.
     *("ecs:DescribeServices", "ecs:DescribeTaskDefinition"),
+    # Refreshing the Kubernetes blueprint's cluster.
+    "eks:DescribeCluster",
     # Refreshing the container cache and the worker's cache-endpoint parameter.
     *("elasticache:DescribeServerlessCaches", "elasticache:ListTagsForResource"),
+    *PLAN_LOAD_BALANCER_READS,
     "iam:Get*",
     "iam:List*",
     # Refreshing existing resources: DynamoDB SSE key metadata and log groups.
@@ -234,6 +250,7 @@ SUPPORTED_PLAN_RESOURCE_TYPES = frozenset(
         "aws_sqs_queue",
         "aws_sqs_queue_policy",
         "aws_ssm_parameter",
+        *PLAN_KUBERNETES_TYPES,
         *SUPPORTED_PLAN_NETWORK_RESOURCE_TYPES,
     }
 )
@@ -246,6 +263,7 @@ BLUEPRINT_ONLY_PLAN_RESOURCE_TYPES = frozenset({
     "aws_ecr_repository", "aws_ecs_express_gateway_service", "aws_ecs_service", "aws_ecs_task_definition",
     "aws_elasticache_serverless_cache", "aws_internet_gateway", "aws_route", "aws_ssm_parameter",
     "aws_route_table", "aws_route_table_association", "aws_instance", "aws_launch_template",
+    *PLAN_KUBERNETES_TYPES,
 })
 MODEL_PLAN_RESOURCE_TYPES = SUPPORTED_PLAN_RESOURCE_TYPES - BLUEPRINT_ONLY_PLAN_RESOURCE_TYPES
 
@@ -451,9 +469,11 @@ def _refresh_metadata_access(
 
 
 def _is_vm_blueprint_proposal(proposal: GeneratedDeploymentProposal) -> bool:
-    """The virtual machine blueprint's shape: its launch template and its one distribution, no access control."""
+    """The virtual machine or Kubernetes blueprint's shape: its launch template or cluster and its one
+    distribution, no access control."""
     addresses = {f"{item.resource_type}.{item.name}" for item in proposal.resources}
-    return {"aws_launch_template.vm_template", "aws_cloudfront_distribution.vm_edge"} <= addresses and not any(
+    return ({"aws_launch_template.vm_template", "aws_cloudfront_distribution.vm_edge"} <= addresses
+            or {"aws_eks_cluster.cluster", "aws_cloudfront_distribution.eks_edge"} <= addresses) and not any(
         item.resource_type == "aws_cloudfront_origin_access_control" for item in proposal.resources)
 
 
@@ -488,7 +508,7 @@ def _container_plan_resources(
 ) -> dict[str, set[str]]:
     """Exact ARNs of the container service (default cluster) and its repository."""
     found: dict[str, set[str]] = {"ecs-service": set(), "ecr-repository": set(), "elasticache": set(),
-                                  "ssm-parameter": set()}
+                                  "ssm-parameter": set(), "eks-cluster": set()}
     for resource in proposal.resources:
         field, family, arn = {
             "aws_ecs_express_gateway_service": (
@@ -498,6 +518,7 @@ def _container_plan_resources(
                 "name", "elasticache", f"arn:{partition}:elasticache:{region}:{account_id}:serverlesscache:"),
             "aws_ssm_parameter": ("name", "ssm-parameter", f"arn:{partition}:ssm:{region}:{account_id}:parameter/"),
             "aws_ecr_repository": ("name", "ecr-repository", f"arn:{partition}:ecr:{region}:{account_id}:repository/"),
+            "aws_eks_cluster": ("name", "eks-cluster", f"arn:{partition}:eks:{region}:{account_id}:cluster/"),
         }.get(resource.resource_type, (None, None, None))
         if field is None:
             continue
@@ -520,7 +541,8 @@ def _unscoped_reads(proposal_families: set[str], kinds: set[str] | frozenset[str
     reads = list(PLAN_RDS_UNSCOPED_READS) if "rds-cluster" in proposal_families else []
     # ECS authorizes DescribeTaskDefinition, and SSM DescribeParameters, only against "*".
     return reads + (["ecs:DescribeTaskDefinition"] if "aws_ecs_task_definition" in kinds else []) + (
-        ["ssm:DescribeParameters"] if "aws_ssm_parameter" in kinds else [])
+        ["ssm:DescribeParameters"] if "aws_ssm_parameter" in kinds else []) + (
+        list(PLAN_LOAD_BALANCER_READS) if kinds & PLAN_KUBERNETES_TYPES else [])
 
 
 def _unscoped_read_allows(actions: list[str]) -> list[dict[str, object]]:
@@ -548,7 +570,7 @@ def _fit_session_policy(
         scope_deny["NotAction"] = [
             "ec2:*", "sts:*",
             *(item for item in scope_deny["NotAction"] if item == _MAPPING_GET or item in PLAN_RDS_UNSCOPED_READS
-              or item in {"ecs:DescribeTaskDefinition", "ssm:DescribeParameters"}),
+              or item in {"ecs:DescribeTaskDefinition", "ssm:DescribeParameters", *PLAN_LOAD_BALANCER_READS}),
         ]
         scope_deny.pop("Condition", None)
         statements.append({
@@ -1028,6 +1050,7 @@ def build_nova_plan_access_policy(
         or (action.startswith("rds:") and bool(proposal_families & {"rds-cluster", "rds-instance", "rds-subnet-group"}))
         or (action.startswith("s3:") and "s3" in proposal_families)
         or (action.startswith("sqs:") and "sqs" in proposal_families)
+        or (action.startswith("eks:") and "eks-cluster" in proposal_families)
     }
     proposal_scoped_actions -= set(PLAN_RDS_UNSCOPED_READS)
     unscoped_reads = _unscoped_reads(proposal_families, {item.resource_type for item in proposal.resources})

@@ -32,6 +32,12 @@ from davdeploy.nova_container_blueprint import (
     container_resources,
 )
 from davdeploy.nova_custom_domain import CustomDomainBinding
+from davdeploy.nova_eks_blueprint import (
+    EKS_BLUEPRINT,
+    EKS_MAX_NODES,
+    EKS_NODE_INSTANCE_TYPE,
+    eks_resources,
+)
 from davdeploy.nova_model_access import MODEL_ID_VARIABLE, model_access_statement, model_resources
 from davdeploy.nova_static_site_blueprint import (
     STATIC_SITE_BLUEPRINT,
@@ -46,7 +52,7 @@ class BlueprintSelection(BaseModel):
 
     blueprint: Literal["serverless-api-data-async-v1", "serverless-api-postgres-async-v1", "container-web-service-v1",
                        "container-postgres-v1", "container-worker-queue-v1", "static-website-v1",
-                       "vm-web-service-v1"]
+                       "vm-web-service-v1", "eks-web-service-v1"]
     memory_mb: Literal[128, 256, 512, 1024] = 256
     timeout_seconds: int = Field(default=30, ge=1, le=120)
     rationale: str = Field(min_length=1, max_length=500)
@@ -81,6 +87,8 @@ class BlueprintContext:
     virtual_machine: bool = False
     # ...on the NVIDIA GPU instance (aws-gpu-inference).
     gpu: bool = False
+    # The revision runs its container image on Kubernetes (aws-eks-governed).
+    kubernetes: bool = False
     # The container serves a self-hosted CPU model (aws-cpu-inference): a larger task.
     cpu_inference: bool = False
     # The plan run compiling this proposal: names what each deployment keeps
@@ -148,8 +156,8 @@ def validate_blueprint_context(context: BlueprintContext) -> None:
                 or context.container_image is not None):
             raise ValueError("workload requirements are not supported by this blueprint")
         return
-    if context.virtual_machine:
-        # One web container on one instance: no managed data, jobs or cache yet.
+    if context.virtual_machine or context.kubernetes:
+        # One web container on one instance or cluster: no managed data, jobs or cache yet.
         if not isinstance(context.container_image, ContainerImageBinding) or required:
             raise ValueError("workload requirements are not supported by this blueprint")
         return
@@ -408,10 +416,10 @@ def compile_blueprint(selection: BlueprintSelection, context: BlueprintContext) 
     """Compile one explicitly selected profile; never infer unsupported requirements."""
     validate_blueprint_context(context)
     vm_blueprint = selection.blueprint == VM_BLUEPRINT
-    if vm_blueprint != context.virtual_machine:
-        raise ValueError("selected blueprint does not match the approved virtual machine profile")
+    if vm_blueprint != context.virtual_machine or (selection.blueprint == EKS_BLUEPRINT) != context.kubernetes:
+        raise ValueError("selected blueprint does not match the approved virtual machine or Kubernetes profile")
     container_blueprint = selection.blueprint in {
-        CONTAINER_BLUEPRINT, CONTAINER_POSTGRES_BLUEPRINT, CONTAINER_WORKER_BLUEPRINT, VM_BLUEPRINT}
+        CONTAINER_BLUEPRINT, CONTAINER_POSTGRES_BLUEPRINT, CONTAINER_WORKER_BLUEPRINT, VM_BLUEPRINT, EKS_BLUEPRINT}
     if (container_blueprint != (context.container_image is not None)
             or (selection.blueprint == STATIC_SITE_BLUEPRINT) != (context.static_site is not None)):
         raise ValueError("selected blueprint does not match the packaged artifact")
@@ -422,6 +430,8 @@ def compile_blueprint(selection: BlueprintSelection, context: BlueprintContext) 
         raise ValueError("selected blueprint does not match the required database or jobs")
     if vm_blueprint and context.container_image is not None:
         return _compile_vm(selection, context, context.container_image)
+    if context.kubernetes and context.container_image is not None:
+        return _compile_eks(selection, context, context.container_image)
     if context.container_image is not None:
         return _compile_container(selection, context, context.container_image)
     if context.static_site is not None:
@@ -545,6 +555,38 @@ def _compile_vm(
             ("A new image replaces the instance, so anything written to its disk is lost and the service is briefly "
              "unavailable during an update; keep lasting data elsewhere."),
             *_gpu_limitations(context.gpu),
+        ],
+    })
+
+
+def _compile_eks(
+    selection: BlueprintSelection, context: BlueprintContext, image: ContainerImageBinding,
+) -> GeneratedDeploymentProposal:
+    if not context.connection_id:
+        raise ValueError("the Kubernetes blueprint needs the connection's apply-role stack")
+    suffix = blueprint_name_suffix(context.account_id, context.region, context.organization_id,
+                                   context.project_id, context.environment_id)
+    name = f"davdeploy-{suffix}"
+    return GeneratedDeploymentProposal.model_validate({
+        "contract_version": "1.1", "source_revision": context.revision_id,
+        "context_digest": context.context_sha256, "requirements": context.requirements.model_dump(mode="json"),
+        "resources": eks_resources(account_id=context.account_id, region=context.region,
+                                   connection_id=context.connection_id, name=name, image=image),
+        "health_assertions": [
+            {"kind": "http_response", "target_resource_id": "eks-edge", "path": image.health_path,
+             "description": "The service answers its health path through CloudFront over HTTPS."},
+        ],
+        "recovery": context.recovery.model_dump(mode="json"),
+        "assumptions": [selection.rationale,
+                        f"The image serves HTTP on port {image.container_port} and answers {image.health_path}."],
+        "limitations": [
+            "This blueprint requires a verified container image and exact-plan review before execution.",
+            (f"One EKS Auto Mode cluster runs the image as one Kubernetes Deployment on DavDeploy's own node pool "
+             f"(on-demand {EKS_NODE_INSTANCE_TYPE}, at most {EKS_MAX_NODES}) behind an Application Load Balancer and "
+             "CloudFront's HTTPS endpoint. CloudFront does not cache its responses."),
+            ("Only DavDeploy's apply role administers the cluster: DavDeploy applies the Deployment, Service and "
+             "load balancer binding itself, and removes them, and so the nodes, before the cluster is destroyed."),
+            "Creating the cluster takes about fifteen minutes; the cluster bills every hour it exists.",
         ],
     })
 

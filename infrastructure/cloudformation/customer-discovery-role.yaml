@@ -143,8 +143,17 @@ Resources:
                   - ecs:DescribeServices
                   - ecs:DescribeTaskDefinition
                   - ecs:ListTagsForResource
+                  - eks:DescribeCluster
                   - elasticache:DescribeServerlessCaches
                   - elasticache:ListTagsForResource
+                  - elasticloadbalancing:DescribeCapacityReservation
+                  - elasticloadbalancing:DescribeListenerAttributes
+                  - elasticloadbalancing:DescribeListeners
+                  - elasticloadbalancing:DescribeLoadBalancerAttributes
+                  - elasticloadbalancing:DescribeLoadBalancers
+                  - elasticloadbalancing:DescribeTags
+                  - elasticloadbalancing:DescribeTargetGroupAttributes
+                  - elasticloadbalancing:DescribeTargetGroups
                   - iam:Get*
                   - iam:List*
                   - kms:DescribeKey
@@ -225,8 +234,17 @@ Resources:
                   - ecs:DescribeServices
                   - ecs:DescribeTaskDefinition
                   - ecs:ListTagsForResource
+                  - eks:DescribeCluster
                   - elasticache:DescribeServerlessCaches
                   - elasticache:ListTagsForResource
+                  - elasticloadbalancing:DescribeCapacityReservation
+                  - elasticloadbalancing:DescribeListenerAttributes
+                  - elasticloadbalancing:DescribeListeners
+                  - elasticloadbalancing:DescribeLoadBalancerAttributes
+                  - elasticloadbalancing:DescribeLoadBalancers
+                  - elasticloadbalancing:DescribeTags
+                  - elasticloadbalancing:DescribeTargetGroupAttributes
+                  - elasticloadbalancing:DescribeTargetGroups
                   - iam:Get*
                   - iam:List*
                   - kms:Decrypt

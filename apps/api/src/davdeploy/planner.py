@@ -331,11 +331,13 @@ class AwsV1Planner:
                 CandidateClass.KUBERNETES,
                 "Managed Kubernetes",
                 region,
-                950,
-                1450,
+                # One EKS Auto Mode cluster, one or two m6i.large nodes, an ALB and CloudFront:
+                # the blueprint's live pricing is about $183-$294 a month.
+                185,
+                300,
                 4,
-                ["EKS", "GPU node group", "ECR", "ALB", "Argo CD"],
-                "Run Kubernetes-specific multi-service scheduling, policies and accelerator placement.",
+                ["EKS Auto Mode", "EC2", "ALB", "CloudFront", "ECR"],
+                "Run workloads that need Kubernetes itself: its API, scheduling and manifests.",
             ),
             self._candidate(
                 "aws-managed-ai",
@@ -452,12 +454,11 @@ class AwsV1Planner:
             rejected.append("no GPU requirement justifies accelerator cost")
         if spec.requires_kubernetes and klass != CandidateClass.KUBERNETES:
             rejected.append("workload requires Kubernetes-specific scheduling or policy")
-        if klass == CandidateClass.KUBERNETES and not (
-            spec.requires_kubernetes or (spec.requires_gpu and spec.multi_service)
-        ):
+        if klass == CandidateClass.KUBERNETES and not spec.requires_kubernetes:
             rejected.append("Kubernetes-specific capability is not required")
         if klass == CandidateClass.KUBERNETES and spec.requires_gpu:
-            candidate.satisfies.append("GPU scheduling through an isolated accelerator node group")
+            # DavDeploy's Kubernetes blueprint runs only its m6i.large node pool.
+            rejected.append("DavDeploy's Kubernetes clusters run no GPU nodes yet")
         if klass == CandidateClass.STATIC and not hosts_statically(spec):
             rejected.append("workload needs a runtime, not static hosting")
         container_jobs = _runs_container_jobs(spec)

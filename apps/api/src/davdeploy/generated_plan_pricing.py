@@ -45,6 +45,9 @@ from davdeploy.generated_plan_container_policy import (
     container_blueprint_shape_valid,
     is_container_blueprint_plan,
 )
+from davdeploy.generated_plan_eks_policy import BALANCER_ADDRESS as EKS_BALANCER_ADDRESS
+from davdeploy.generated_plan_eks_policy import DEFAULT_EKS_USAGE, eks_blueprint_shape_valid
+from davdeploy.generated_plan_eks_policy import EDGE_ADDRESS as EKS_EDGE_ADDRESS
 from davdeploy.generated_plan_static_site_policy import (
     DEFAULT_STATIC_SITE_CLOUDFRONT_USAGE,
     DEFAULT_STATIC_SITE_S3_USAGE,
@@ -59,6 +62,8 @@ from davdeploy.generated_plan_vm_policy import (
     vm_usage,
 )
 from davdeploy.nova_container_blueprint import is_container_revision
+from davdeploy.nova_eks_blueprint import CLUSTER_ADDRESS as EKS_CLUSTER_ADDRESS
+from davdeploy.nova_eks_blueprint import EKS_NODE_INSTANCE_TYPE, is_eks_revision
 from davdeploy.nova_static_site_blueprint import is_static_site_revision
 from davdeploy.nova_vm_blueprint import (
     GPU_INSTANCE_TYPE,
@@ -1146,7 +1151,7 @@ class AwsPriceListCatalog:
 
     def ec2_linux_instance_rate(self, region: str, instance_type: str) -> CatalogRate:
         """On-Demand Linux, shared tenancy, no pre-installed software: the instance's hourly rate."""
-        if not re.fullmatch(r"t3\.(?:micro|small|medium)|g4dn\.xlarge", instance_type):
+        if not re.fullmatch(r"t3\.(?:micro|small|medium)|g4dn\.xlarge|m6i\.large", instance_type):
             raise PlanPricingError("EC2 instance type is not priced")
         return self._regional_rate(
             "AmazonEC2", region, f"ec2-linux-{instance_type}",
@@ -1156,6 +1161,26 @@ class AwsPriceListCatalog:
                 ("marketoption", "OnDemand"), ("regionCode", region),
             ],
             "Hrs",
+        )
+
+    def eks_cluster_rate(self, region: str) -> CatalogRate:
+        """Standard support for one EKS cluster: its hourly rate."""
+        return self._regional_rate(
+            "AmazonEKS", region, "eks-cluster-hours",
+            [("productFamily", "Compute"), ("tiertype", "HAStandard"), ("operation", "CreateOperation"), ("locationType", "AWS Region"),
+             ("regionCode", region)],
+            "Hours",
+        )
+
+    def eks_auto_mode_rate(self, region: str, instance_type: str) -> CatalogRate:
+        """EKS Auto Mode's management fee for one node of the type, per hour."""
+        if instance_type != "m6i.large":
+            raise PlanPricingError("EKS Auto Mode instance type is not priced")
+        return self._regional_rate(
+            "AmazonEKS", region, f"eks-auto-{instance_type}",
+            [("productFamily", "Compute"), ("eksproducttype", "AutoMode"), ("instancetype", instance_type), ("operation", "EKSAutoUsage"),
+             ("regionCode", region)],
+            "hours",
         )
 
     def public_ipv4_in_use_rate(self, region: str) -> CatalogRate:
@@ -1401,6 +1426,9 @@ ZERO_DIRECT_CHARGE_RESOURCE_TYPES = frozenset(
         "aws_route_table",
         "aws_route",
         "aws_route_table_association",
+        # A balancer's listener and target group are billed as the balancer's hours and capacity units.
+        "aws_lb_listener",
+        "aws_lb_target_group",
         "aws_db_subnet_group",
         "aws_main_route_table_association",
         "aws_security_group",
@@ -1545,8 +1573,8 @@ def _container_sqs_usage_or_default(revision_content: dict[str, Any], sqs: Any) 
 def _container_usage_or_defaults(revision_content: dict[str, Any], ecr: Any, ecs: Any) -> tuple[Any, Any]:
     """A container revision the customer has not sized gets DavDeploy's fixed
     bounds for one always-on task; the customer may set their own."""
-    if is_vm_revision(revision_content):
-        # The virtual machine stores its one image in ECR; the instance itself is priced from the plan.
+    if is_vm_revision(revision_content) or is_eks_revision(revision_content):
+        # The virtual machine or cluster stores its one image in ECR; compute is priced from the plan.
         return ecr or DEFAULT_CONTAINER_ECR_USAGE, ecs
     if not is_container_revision(revision_content):
         return ecr, ecs
@@ -1769,6 +1797,7 @@ def evaluate_generated_plan_pricing(
     )
 
     vm_shape_valid = bool(groups.vm_resources) and vm_blueprint_shape_valid(document, resources, region=region)
+    eks_shape_valid = bool(groups.eks_resources) and eks_blueprint_shape_valid(document, resources, region=region)
     ecs_express_shape_valid = False
     if groups.ecs_express_services:
         ecs_express_shape_valid = _validate_ecs_express_pricing_shape(
@@ -1785,11 +1814,12 @@ def evaluate_generated_plan_pricing(
         run,
         ecr_repositories=groups.ecr_repositories,
         ecr_usage_document=ecr_usage_document,
-        ecs_express_shape_valid=ecs_express_shape_valid or vm_shape_valid,
+        ecs_express_shape_valid=ecs_express_shape_valid or vm_shape_valid or eks_shape_valid,
         priced_ecr_addresses=groups.priced_ecr_addresses,
         region=region,
     )
     _price_vm_blueprint(run, vm_resources=groups.vm_resources, shape_valid=vm_shape_valid, region=region)
+    _price_eks_blueprint(run, eks_resources=groups.eks_resources, shape_valid=eks_shape_valid, region=region)
 
     ecs_express_usage_document = trusted_context.ecs_express_usage_assumptions
     _price_ecs_express_services(
@@ -2008,16 +2038,22 @@ class _PlanResourceGroups:
     cloudfront_distributions: list[dict[str, Any]] = field(default_factory=list)
     # The virtual machine blueprint's instance, template, log group and distribution.
     vm_resources: list[dict[str, Any]] = field(default_factory=list)
+    # The Kubernetes blueprint's cluster, balancer and distribution.
+    eks_resources: list[dict[str, Any]] = field(default_factory=list)
     priced_ecr_addresses: set[str] = field(default_factory=set)
 
 
 _VM_PRICED_ADDRESSES = frozenset({VM_INSTANCE_ADDRESS, VM_TEMPLATE_ADDRESS, VM_LOGS_ADDRESS, VM_EDGE_ADDRESS})
+_EKS_PRICED_ADDRESSES = frozenset({EKS_CLUSTER_ADDRESS, EKS_BALANCER_ADDRESS, EKS_EDGE_ADDRESS})
 
 
 def _grouped_separately(groups: _PlanResourceGroups, resource: dict[str, Any]) -> bool:
     """Families priced as a whole later, not resource by resource."""
     if resource["address"] in _VM_PRICED_ADDRESSES:
         groups.vm_resources.append(resource)
+        return True
+    if resource["address"] in _EKS_PRICED_ADDRESSES:
+        groups.eks_resources.append(resource)
         return True
     if resource["type"] == "aws_cloudfront_distribution":
         groups.cloudfront_distributions.append(resource)
@@ -3072,6 +3108,80 @@ def _vm_rates(catalog: AwsPriceListCatalog, region: str, instance_type: str) -> 
     ]
 
 
+def _eks_rates(catalog: AwsPriceListCatalog, region: str) -> list[tuple]:
+    """(address, resource type, description, usage name, unit, rate) for each priced dimension."""
+    node = EKS_NODE_INSTANCE_TYPE
+    return [
+        (EKS_CLUSTER_ADDRESS, "aws_eks_cluster", "Amazon EKS cluster hours (standard support)",
+         "monthly_cluster_hours", "Hrs", catalog.eks_cluster_rate(region)),
+        (EKS_CLUSTER_ADDRESS, "aws_eks_cluster", f"Amazon EC2 {node} Linux On-Demand node hours",
+         "monthly_node_hours", "Hrs", catalog.ec2_linux_instance_rate(region, node)),
+        (EKS_CLUSTER_ADDRESS, "aws_eks_cluster", f"Amazon EKS Auto Mode management of {node} node hours",
+         "monthly_node_hours", "Hrs", catalog.eks_auto_mode_rate(region, node)),
+        (EKS_CLUSTER_ADDRESS, "aws_eks_cluster", "Amazon EBS gp3 node volume storage",
+         "monthly_node_volume_gb_month", "GB-Mo", catalog.ebs_gp3_storage_rate(region)),
+        (EKS_CLUSTER_ADDRESS, "aws_eks_cluster", "Public IPv4 address hours (nodes and balancer)",
+         "monthly_public_ipv4_hours", "Hrs", catalog.public_ipv4_in_use_rate(region)),
+        (EKS_BALANCER_ADDRESS, "aws_lb", "Application Load Balancer hours",
+         "monthly_balancer_hours", "Hrs", catalog.application_load_balancer_hourly_rate(region)),
+        (EKS_BALANCER_ADDRESS, "aws_lb", "Application Load Balancer capacity unit hours",
+         "monthly_balancer_lcu_hours", "LCU-Hrs", catalog.application_load_balancer_lcu_rate(region)),
+        (EKS_EDGE_ADDRESS, "aws_cloudfront_distribution", "Amazon CloudFront data transfer out (price class 100)",
+         "monthly_transfer_gb", "GB", catalog.cloudfront_rate("transfer")),
+        (EKS_EDGE_ADDRESS, "aws_cloudfront_distribution", "Amazon CloudFront HTTPS requests (price class 100)",
+         "monthly_https_requests", "Requests", catalog.cloudfront_rate("https_requests")),
+    ]
+
+
+def _price_eks_blueprint(
+    run: _PricingRun, *, eks_resources: list[dict[str, Any]], shape_valid: bool, region: str,
+) -> None:
+    """The cluster, one or two always-on nodes with their fee, disk and addresses, the balancer and CloudFront."""
+    if not eks_resources:
+        return
+    if not shape_valid:
+        run.findings.append(PlanPricingFinding(
+            "eks_pricing_shape_unsupported", EKS_CLUSTER_ADDRESS,
+            "Kubernetes clusters are priced only in DavDeploy's exact Kubernetes blueprint shape.",
+        ))
+        return
+    try:
+        if run.catalog is None:
+            run.catalog = AwsPriceListCatalog()
+        rates = _eks_rates(run.catalog, region)
+    except PriceListUnavailableError:
+        run.unavailable = True
+        run.findings.append(PlanPricingFinding(
+            "regional_price_lookup_unavailable", EKS_CLUSTER_ADDRESS,
+            "DavDeploy could not verify current Kubernetes prices.",
+        ))
+        return
+    except PlanPricingError:
+        run.findings.append(PlanPricingFinding(
+            "regional_price_ambiguous", EKS_CLUSTER_ADDRESS,
+            "DavDeploy could not identify one exact Kubernetes price.",
+        ))
+        return
+    _append_bounded_lines(run, rates, DEFAULT_EKS_USAGE)
+
+
+def _append_bounded_lines(run: _PricingRun, rates: list[tuple], usage: dict[str, dict[str, int]]) -> None:
+    for address, resource_type, description, usage_name, unit, rate in rates:
+        bounds = usage[usage_name]
+        low_rate = Decimal(rate.low_unit_price_usd or rate.unit_price_usd)
+        run.lines.append(PlanCostLine(
+            address=address, resource_type=resource_type, description=description,
+            quantity=bounds["minimum"], quantity_max=bounds["maximum"], unit=unit,
+            unit_price_usd=rate.unit_price_usd,
+            monthly_cost_minor=int((low_rate * bounds["minimum"] * 100).quantize(Decimal(1), rounding=ROUND_FLOOR)),
+            monthly_cost_max_minor=int((Decimal(rate.unit_price_usd) * bounds["maximum"] * 100).quantize(
+                Decimal(1), rounding=ROUND_CEILING)),
+            catalog_sku=rate.sku, catalog_product_sha256=rate.product_digest,
+            catalog_published_at=rate.published_at, catalog_effective_at=rate.effective_at,
+            unit_price_low_usd=format(low_rate, "f"), low_cost_quantity=bounds["minimum"],
+        ))
+
+
 def _price_vm_blueprint(
     run: _PricingRun, *, vm_resources: list[dict[str, Any]], shape_valid: bool, region: str,
 ) -> None:
@@ -3108,20 +3218,7 @@ def _price_vm_blueprint(
             "DavDeploy could not identify one exact virtual machine price.",
         ))
         return
-    for address, resource_type, description, usage_name, unit, rate in rates:
-        bounds = usage[usage_name]
-        low_rate = Decimal(rate.low_unit_price_usd or rate.unit_price_usd)
-        run.lines.append(PlanCostLine(
-            address=address, resource_type=resource_type, description=description,
-            quantity=bounds["minimum"], quantity_max=bounds["maximum"], unit=unit,
-            unit_price_usd=rate.unit_price_usd,
-            monthly_cost_minor=int((low_rate * bounds["minimum"] * 100).quantize(Decimal(1), rounding=ROUND_FLOOR)),
-            monthly_cost_max_minor=int((Decimal(rate.unit_price_usd) * bounds["maximum"] * 100).quantize(
-                Decimal(1), rounding=ROUND_CEILING)),
-            catalog_sku=rate.sku, catalog_product_sha256=rate.product_digest,
-            catalog_published_at=rate.published_at, catalog_effective_at=rate.effective_at,
-            unit_price_low_usd=format(low_rate, "f"), low_cost_quantity=bounds["minimum"],
-        ))
+    _append_bounded_lines(run, rates, usage)
 
 
 def _price_cloudfront_distributions(

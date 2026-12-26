@@ -204,6 +204,7 @@ from davdeploy.nova_custom_domain import (
     record_published,
     serves_https,
 )
+from davdeploy.nova_eks_blueprint import is_eks_revision
 from davdeploy.nova_health_probes import is_public_endpoint
 from davdeploy.nova_model_access import model_access_of, normalize_model_id
 from davdeploy.nova_plan_access import (
@@ -417,6 +418,7 @@ def _nova_blueprint_context(
         custom_domain=custom_domain if static_site is not None else None,
         virtual_machine=is_vm_revision(revision_content),
         gpu=is_gpu_revision(revision_content),
+        kubernetes=is_eks_revision(revision_content),
         cpu_inference=is_cpu_inference_revision(revision_content),
         model_access=(model_access_of(revision_content)
                       if container_image is None and static_site is None else None),
@@ -444,7 +446,7 @@ def _bound_container_image(source_artifact_document: dict[str, Any] | None) -> A
 
 # Resource types that run the verified container image: the ECS Express service,
 # or the virtual machine's launch template.
-_IMAGE_RUNNER_TYPES = frozenset({"aws_ecs_express_gateway_service", "aws_launch_template"})
+_IMAGE_RUNNER_TYPES = frozenset({"aws_ecs_express_gateway_service", "aws_launch_template", "aws_eks_cluster"})
 
 
 def _proposal_runs_container(proposal: GeneratedDeploymentProposal) -> bool:
@@ -703,7 +705,8 @@ def _check_serverless_certification_modules(content: dict[str, Any], operation: 
     module_payload = (content.get("architecture") or {}).get("modules") or []
     module_ids = [module.get("identifier") for module in module_payload if isinstance(module, dict)]
     if operation == "build-artifact" and (
-        is_container_revision(content) or is_vm_revision(content) or is_static_site_revision(content)
+        is_container_revision(content) or is_vm_revision(content) or is_eks_revision(content)
+        or is_static_site_revision(content)
     ):
         return  # an image or a site is built from the repository by its isolated builder
     if operation == "build-artifact":
@@ -754,6 +757,7 @@ def _trusted_apply_access_fields(
     container_worker: bool = False,
     container_cache: bool = False,
     vm: bool = False,
+    kubernetes: bool = False,
     static_site_domain: bool = False,
 ) -> dict[str, Any]:
     """Apply access for the rebuilt manifest, recomputed from trusted inputs only.
@@ -782,6 +786,7 @@ def _trusted_apply_access_fields(
                 container_cache=container_cache,
                 static_site_domain=static_site_domain and static_site,
                 vm=vm,
+                kubernetes=kubernetes,
             ),
         )
     except NovaApplyAccessPolicyError:
@@ -5018,7 +5023,8 @@ class ProductService:
         if not bucket or not re.fullmatch(r"[0-9]{12}", bucket_owner):
             raise ValueError("the trusted customer artifact bucket owner is not configured")
         # A virtual machine runs the same verified container image.
-        container = is_container_revision(revision.content or {}) or is_vm_revision(revision.content or {})
+        container = (is_container_revision(revision.content or {}) or is_vm_revision(revision.content or {})
+                     or is_eks_revision(revision.content or {}))
         static_site = is_static_site_revision(revision.content or {})
         if container != is_container_receipt(receipt) or static_site != is_static_site_receipt(receipt):
             raise ValueError("the source-artifact build does not match the approved revision")
@@ -10128,7 +10134,7 @@ class ProductService:
         ):
             raise ValueError("stale serverless certification request: approved digest changed")
         content = revision.content
-        container = is_container_revision(content) or is_vm_revision(content)
+        container = is_container_revision(content) or is_vm_revision(content) or is_eks_revision(content)
         static_site = is_static_site_revision(content)
         if (content.get("summary") or {}).get("selected_profile") != "aws-lambda-api" and not (
             (container or static_site) and operation == "build-artifact"

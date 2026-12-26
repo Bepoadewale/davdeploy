@@ -65,6 +65,10 @@ class BlueprintResources:
     # The virtual machine blueprint's instance and launch template, recorded by ID.
     vm_instances: tuple[str, ...] = ()
     launch_templates: tuple[str, ...] = ()
+    # The Kubernetes blueprint's cluster (by name), and its balancer and target group (by ARN).
+    kubernetes_clusters: tuple[str, ...] = ()
+    load_balancers: tuple[str, ...] = ()
+    target_groups: tuple[str, ...] = ()
 
 
 def blueprint_resources(
@@ -169,6 +173,14 @@ def _static_site_item(
     return None
 
 
+_KUBERNETES_KINDS = {
+    "aws_eks_cluster": ("kubernetes_clusters", "{name}"),
+    "aws_lb": ("load_balancers", r"arn:aws:elasticloadbalancing:[a-z0-9-]+:\d{{12}}:loadbalancer/app/{name}/[a-f0-9]{{16}}"),
+    "aws_lb_target_group": ("target_groups",
+                            r"arn:aws:elasticloadbalancing:[a-z0-9-]+:\d{{12}}:targetgroup/{name}/[a-f0-9]{{16}}"),
+}
+
+
 def _container_item(kind: str, values: dict[str, Any], service_name: str, prefix: str) -> tuple[str, str] | None:
     """The container blueprint's named resources: the service, its log group and repository."""
     if kind == "aws_ecs_express_gateway_service":
@@ -197,6 +209,13 @@ def _container_item(kind: str, values: dict[str, Any], service_name: str, prefix
         f"/aws/ecs/{service_name}", f"/davdeploy/vm/{service_name}"
     }:
         return "log_groups", values["name"]
+    if kind in _KUBERNETES_KINDS:
+        field, pattern = _KUBERNETES_KINDS[kind]
+        identifier = values.get("name") if field == "kubernetes_clusters" else values.get("arn")
+        if values.get("name") != service_name or not isinstance(identifier, str) or not re.fullmatch(
+                pattern.format(name=re.escape(service_name)), identifier):
+            raise NovaTeardownError("applied state holds a resource outside the tenant scope")
+        return field, identifier
     if kind == "aws_ecr_repository":
         if not str(values.get("name", "")).startswith(prefix):
             raise NovaTeardownError("applied state holds a resource outside the tenant scope")
@@ -315,6 +334,22 @@ def _require_live_instance(ec2: Any, identifier: str) -> None:
         raise _absent("DescribeInstances")
 
 
+def _require_cluster_or_nodes(eks: Any, ec2: Any, name: str) -> None:
+    """The cluster, or any node it launched that is not yet terminated, still exists."""
+    try:
+        eks.describe_cluster(name=name)
+        return
+    except ClientError as error:
+        if error.response.get("Error", {}).get("Code") != "ResourceNotFoundException":
+            raise
+    reservations = ec2.describe_instances(Filters=[
+        {"Name": "tag:eks:eks-cluster-name", "Values": [name]},
+        {"Name": "instance-state-name", "Values": ["pending", "running", "shutting-down", "stopping", "stopped"]},
+    ]).get("Reservations") or []
+    if not any(reservation.get("Instances") for reservation in reservations):
+        raise _absent("DescribeCluster")
+
+
 def verify_blueprint_teardown(
     resources: BlueprintResources,
     *,
@@ -333,6 +368,8 @@ def verify_blueprint_teardown(
     elasticache: Any = None,
     ssm: Any = None,
     acm: Any = None,
+    eks: Any = None,
+    elbv2: Any = None,
 ) -> dict[str, Any]:
     """Confirm every recorded resource is absent; report the survivors, never raise for them."""
     checks: list[tuple[str, str, Callable[[], Any], tuple[str, ...]]] = [
@@ -381,6 +418,12 @@ def verify_blueprint_teardown(
            (_ABSENT, "InvalidInstanceID.NotFound")) for name in resources.vm_instances],
         *[("launch_template", name, lambda n=name: ec2.describe_launch_templates(LaunchTemplateIds=[n]),
            ("InvalidLaunchTemplateId.NotFound",)) for name in resources.launch_templates],
+        *[("kubernetes_cluster", name, lambda n=name: _require_cluster_or_nodes(eks, ec2, n), (_ABSENT,))
+          for name in resources.kubernetes_clusters],
+        *[("load_balancer", arn, lambda a=arn: elbv2.describe_load_balancers(LoadBalancerArns=[a]),
+           ("LoadBalancerNotFound",)) for arn in resources.load_balancers],
+        *[("target_group", arn, lambda a=arn: elbv2.describe_target_groups(TargetGroupArns=[a]),
+           ("TargetGroupNotFound",)) for arn in resources.target_groups],
     ]
     survivors: list[dict[str, str]] = []
     for kind, name, probe, absent_codes in checks:
