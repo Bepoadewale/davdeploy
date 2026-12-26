@@ -258,3 +258,24 @@ def test_only_a_plan_with_an_instance_reads_instances_and_launch_templates():
 
     assert "ec2:DescribeInstances" in session and "/davdeploy-c17534630b5dfcafebe9-app" in session
     assert not any(action in other for action in PLAN_VM_METADATA_ACTIONS)
+
+
+def test_plan_preparation_accepts_the_vms_container_image_and_nothing_else():
+    """A hosted VM plan was rejected: "source artifact was supplied without a Lambda proposal"."""
+    from types import SimpleNamespace
+
+    from davdeploy.service import _validate_nova_blueprint_result
+
+    value = proposal()
+    receipt = {"artifact_kind": "container-image"}
+    generated = SimpleNamespace(proposal=value)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("davdeploy.service.is_container_receipt", lambda item: item is receipt)
+        accepted, packaged = _validate_nova_blueprint_result(
+            generated, revision_id=value.source_revision, region="us-east-1",
+            source_artifact_document={"receipt": receipt}, source_artifact_content=None,
+        )
+        assert accepted is value and packaged is True
+        with pytest.raises(ValueError, match="requires its verified container image"):
+            _validate_nova_blueprint_result(generated, revision_id=value.source_revision, region="us-east-1",
+                                            source_artifact_document=None, source_artifact_content=None)
