@@ -511,3 +511,20 @@ def test_role_ceilings_fit_iam_and_name_every_service_exactly(build):
         for action in [actions] if isinstance(actions, str) else actions:
             # IAM rejects "Action vendors ... must not contain wildcards".
             assert "*" not in action.split(":", 1)[0], action
+
+
+def test_inspection_credentials_read_both_managed_ceilings_the_profile_verifies():
+    """A hosted VM preflight was UNVERIFIABLE: "virtual machine policy is unavailable"."""
+    from davdeploy.nova_apply_access import build_nova_apply_role_inspection_policy
+
+    inspection = build_nova_apply_role_inspection_policy(ROLE_ARN)
+    readable = {
+        resource
+        for statement in inspection["Statement"]
+        if "iam:GetPolicyVersion" in statement["Action"]
+        for resource in ([statement["Resource"]] if isinstance(statement["Resource"], str) else statement["Resource"])
+    }
+    assert readable >= {
+        f"arn:aws:iam::{ACCOUNT}:policy/davdeployNovaApplyContainers-{CONNECTION}",
+        f"arn:aws:iam::{ACCOUNT}:policy/davdeployNovaApplyVms-{CONNECTION}",
+    }

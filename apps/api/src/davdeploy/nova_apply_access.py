@@ -916,9 +916,13 @@ def build_nova_apply_role_inspection_policy(role_arn: str) -> dict[str, Any]:
                 "Resource": role_arn,
             },
             {
+                # The role's two managed ceilings: containers and virtual machines.
                 "Effect": "Allow",
                 "Action": list(CONTAINER_POLICY_READ_ACTIONS),
-                "Resource": container_policy_arn(*role_arn.split(":")[4:5], role_arn.split("davdeployNovaApply-")[1]),
+                "Resource": [
+                    container_policy_arn(*role_arn.split(":")[4:5], role_arn.split("davdeployNovaApply-")[1]),
+                    vm_policy_arn(*role_arn.split(":")[4:5], role_arn.split("davdeployNovaApply-")[1]),
+                ],
             },
             {"Effect": "Allow", "Action": "sts:GetCallerIdentity", "Resource": "*"},
         ],
