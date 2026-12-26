@@ -8,8 +8,8 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-NOVA_APPLY_ACCESS_POLICY_VERSION = "nova-apply-plan-scope.v23"
-NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v31"
+NOVA_APPLY_ACCESS_POLICY_VERSION = "nova-apply-plan-scope.v24"
+NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v32"
 APPLY_ROLE_POLICY_NAME = "davdeployNovaApplyBoundedExecution"
 APPLY_ROLE_ACCESS_TAG = "nova-apply-bounded-v1"
 MAX_SESSION_POLICY_BYTES = 2048
@@ -777,7 +777,11 @@ EKS_OWNED_ACTIONS = frozenset({
 # cluster, so tagging is not owned-only; the session pins the tag's value.
 EKS_TAG_ACTION = "eks:TagResource"
 EKS_READ_ACTIONS = frozenset({"eks:DescribeCluster", "eks:DescribeUpdate", "eks:ListTagsForResource"})
-EKS_CLUSTER_ACTIONS = EKS_OWNED_ACTIONS | EKS_READ_ACTIONS | {"eks:CreateCluster", EKS_TAG_ACTION}
+# Making the creator the cluster's only administrator creates its access entry and
+# associates the admin policy with it, both authorized as the caller.
+EKS_ACCESS_ENTRY_ACTIONS = frozenset({"eks:AssociateAccessPolicy", "eks:CreateAccessEntry"})
+EKS_CLUSTER_ACTIONS = EKS_OWNED_ACTIONS | EKS_READ_ACTIONS | EKS_ACCESS_ENTRY_ACTIONS | {
+    "eks:CreateCluster", EKS_TAG_ACTION}
 ELB_CREATE_ACTIONS = frozenset({
     "elasticloadbalancing:CreateListener", "elasticloadbalancing:CreateLoadBalancer",
     "elasticloadbalancing:CreateTargetGroup",
@@ -815,7 +819,8 @@ def build_nova_apply_kubernetes_policy(role_arn: str) -> dict[str, Any]:
         "Version": "2012-10-17",
         "Statement": [
             {"Effect": "Allow", "Action": sorted(EKS_CLUSTER_ACTIONS - {"eks:CreateCluster"}),
-             "Resource": f"arn:aws:eks:*:{account_id}:cluster/{WORKLOAD_ROLE_PREFIX}*"},
+             "Resource": [f"arn:aws:eks:*:{account_id}:cluster/{WORKLOAD_ROLE_PREFIX}*",
+                          f"arn:aws:eks:*:{account_id}:access-entry/{WORKLOAD_ROLE_PREFIX}*"]},
             # EKS authorizes a new cluster against "*" only; the deny below requires its tag.
             {"Effect": "Allow", "Action": "eks:CreateCluster", "Resource": "*"},
             {"Effect": "Allow", "Action": sorted(ELB_CREATE_ACTIONS | ELB_OWNED_ACTIONS | ELB_READ_ACTIONS
@@ -1634,7 +1639,8 @@ def _kubernetes_scope_policy(*, account_id: str, region: str, scope: BlueprintAp
             {"Effect": "Allow", "Action": ["cloudfront:*", "ec2:*", "eks:*", "elasticloadbalancing:*"],
              "Resource": [f"arn:{partition}:ec2:{region}:{account_id}:*",
                           f"arn:{partition}:elasticloadbalancing:{region}:{account_id}:*",
-                          f"arn:{partition}:eks:{region}:{account_id}:cluster/{prefix}", cloudfront],
+                          f"arn:{partition}:eks:{region}:{account_id}:cluster/{prefix}",
+                          f"arn:{partition}:eks:{region}:{account_id}:access-entry/{prefix}/*", cloudfront],
              "Condition": {"StringEqualsIfExists": tags}},
             # The role's ceiling passes only the stack's two roles, only to EKS, and creates
             # only EKS's and Elastic Load Balancing's service-linked roles.
@@ -2425,8 +2431,11 @@ def kubernetes_simulation_targets(
         (f"arn:aws:ecr:{region}:{account}:repository/{prefix}-app", ECR_ACTIONS, {}),
         ("*", frozenset({"eks:CreateCluster"}), request),
         (f"arn:aws:eks:{region}:{account}:cluster/{prefix}", EKS_OWNED_ACTIONS | EKS_READ_ACTIONS, dict(tags)),
-        # Creating the cluster with its tags: TagResource on the not-yet-tagged cluster.
-        (f"arn:aws:eks:{region}:{account}:cluster/{prefix}", frozenset({EKS_TAG_ACTION}), request),
+        # Creating the cluster with its tags and its creator's admin entry, on the not-yet-tagged cluster.
+        (f"arn:aws:eks:{region}:{account}:cluster/{prefix}",
+         frozenset({EKS_TAG_ACTION, "eks:CreateAccessEntry"}), request),
+        (f"arn:aws:eks:{region}:{account}:access-entry/{prefix}/role/{account}/{_PROBE}/{_PROBE}",
+         frozenset({"eks:AssociateAccessPolicy"}), {}),
         (balancer, frozenset({"elasticloadbalancing:CreateLoadBalancer", ELB_TAG_ACTION}), request),
         (group, frozenset({"elasticloadbalancing:CreateTargetGroup", ELB_TAG_ACTION}), request),
         # A listener is created on its (tagged) balancer; tagging it carries the request tag.
