@@ -57,6 +57,7 @@ from davdeploy.nova_apply_access import (
     BlueprintApplyScope,
     NovaApplyAccessPolicyError,
     build_nova_apply_access_policy,
+    proposal_blueprint_flags,
 )
 from davdeploy.nova_blueprints import blueprint_name_suffix
 from davdeploy.nova_container_image_push import container_image_push_block
@@ -404,6 +405,7 @@ class GeneratedTerraformPlanRunner:
                         ownership_scope.project_id, ownership_scope.environment_id,
                     ),
                     project_tag=ownership_scope.tags()["DavDeployProject"],
+                    **proposal_blueprint_flags({item.resource_type for item in proposal.resources}),
                 ),
             )
         except NovaApplyAccessPolicyError:

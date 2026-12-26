@@ -323,3 +323,42 @@ def test_the_plan_session_refreshes_only_the_tenants_cache_and_parameter(variant
     assert len(encoded) <= 2048
     assert f"arn:aws:elasticache:us-east-1:{ACCOUNT}:serverlesscache:{NAME}-cache" in encoded
     assert (f"arn:aws:ssm:us-east-1:{ACCOUNT}:parameter/{NAME}-cache-host" in encoded) is (variant == "worker")
+
+
+def _trusted_and_reported(document: dict, value: GeneratedDeploymentProposal):
+    from davdeploy.nova_apply_access import blueprint_apply_access_policy, proposal_blueprint_flags
+
+    flags = proposal_blueprint_flags({item.resource_type for item in value.resources})
+    scope = BlueprintApplyScope(name_suffix=SUFFIX, project_tag=tag(document), **flags)
+    reported = build_nova_apply_access_policy(document, account_id=ACCOUNT, region="us-east-1", blueprint_scope=scope)
+    trusted = blueprint_apply_access_policy(account_id=ACCOUNT, region="us-east-1", scope=scope)
+    return reported.document, trusted.document
+
+
+@pytest.mark.parametrize("variant", VARIANTS)
+def test_the_control_plane_recomputes_the_runners_cache_scope(variant):
+    reported, trusted = _trusted_and_reported(plan(variant), proposal(variant))
+    assert reported == trusted and "elasticache:*" in json.dumps(trusted)
+
+
+def test_the_control_plane_recomputes_the_runners_worker_scope():
+    fixtures = Path(__file__).parent / "fixtures" / "container-worker"
+    document = json.loads((fixtures / "plan.json").read_text())
+    value = GeneratedDeploymentProposal.model_validate_json((fixtures / "proposal.json").read_text())
+    reported, trusted = _trusted_and_reported(document, value)
+    assert reported == trusted and "sqs:*" in json.dumps(trusted)
+
+
+def test_a_teardown_of_a_partly_deleted_deployment_keeps_its_blueprint_scope():
+    document = plan("postgres")
+    # The service, repository, cluster and cache are gone; only network resources remain to delete.
+    network = {"aws_vpc", "aws_subnet", "aws_security_group", "aws_route_table", "aws_internet_gateway"}
+    changes = []
+    for item in document["resource_changes"]:
+        if item["type"] in network:
+            before = item["change"]["after"]
+            changes.append({**item, "change": {**item["change"], "actions": ["delete"], "before": before,
+                                               "after": None}})
+    document["resource_changes"] = changes
+    reported, trusted = _trusted_and_reported(document, proposal("postgres"))
+    assert reported == trusted and "rds:*" in json.dumps(trusted)

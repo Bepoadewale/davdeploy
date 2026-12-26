@@ -230,7 +230,8 @@ def test_nova_intent_preserves_explicit_storage_database_and_async_needs():
     ]
     assert result.spec.stateful is True
     assert result.spec.event_driven is True
-    assert result.spec.multi_service is True
+    # A container's database and queue worker are add-ons of its one service.
+    assert result.spec.multi_service is False
     assert result.spec.provenance["capability_resolution_version"] == "explicit-prompt-v1"
 
 

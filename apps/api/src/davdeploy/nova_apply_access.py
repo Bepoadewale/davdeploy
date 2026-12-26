@@ -1381,27 +1381,31 @@ def _build_blueprint_apply_access_policy(
     )
     # The container blueprint shares only its VPC types with the relational one;
     # its ECR repository (kept until the service is gone) marks every plan of it.
-    container = any(
+    # A trusted scope's flags (from the proposal) hold even when the changes no
+    # longer show the resources that mark the blueprint.
+    container = scope.container or any(
         item["type"] in {"aws_ecs_express_gateway_service", "aws_ecr_repository"}
         and _MUTATING_ACTIONS.intersection(item["change"]["actions"])
         for item in changes
     )
     # The container + PostgreSQL blueprint: the service's own private cluster.
-    container_database = container and any(item["type"].startswith(("aws_rds_", "aws_db_")) for item in changes)
+    container_database = container and (scope.container_database or any(
+        item["type"].startswith(("aws_rds_", "aws_db_")) for item in changes))
     # The container worker blueprint: its queue, task role and worker service.
-    container_worker = container and any(
-        item["type"] in {"aws_ecs_service", "aws_ecs_task_definition", "aws_sqs_queue"} for item in changes)
+    container_worker = container and (scope.container_worker or any(
+        item["type"] in {"aws_ecs_service", "aws_ecs_task_definition", "aws_sqs_queue"} for item in changes))
     if container_database and container_worker:
         raise NovaApplyAccessPolicyError("saved plan mixes the container database and worker blueprints")
-    container_cache = container and any(item["type"] == "aws_elasticache_serverless_cache" for item in changes)
+    container_cache = container and (scope.container_cache or any(
+        item["type"] == "aws_elasticache_serverless_cache" for item in changes))
     if (container_database or container_worker) and any(
         item["type"] in _BLUEPRINT_ONLY_TYPES - {"aws_cloudwatch_log_group", "aws_iam_role", "aws_iam_role_policy"}
         for item in changes
     ) or (container_database and any(item["type"].startswith("aws_iam_") for item in changes)):
         raise NovaApplyAccessPolicyError("saved plan mixes the relational and container blueprints")
-    relational = relational and not container
+    relational = (relational or scope.relational) and not container
     # A static website plan always changes its distribution: its comment names the site.
-    static_site = any(
+    static_site = scope.static_site or any(
         item["type"].startswith("aws_cloudfront_") and _MUTATING_ACTIONS.intersection(item["change"]["actions"])
         for item in changes
     )
@@ -1446,6 +1450,24 @@ def _build_blueprint_apply_access_policy(
     if mutating == 0:
         raise NovaApplyAccessPolicyError("saved plan has no supported resource changes to apply")
     return blueprint_apply_access_policy(account_id=account_id, region=region, scope=scope)
+
+
+def proposal_blueprint_flags(resource_types: set[str] | frozenset[str]) -> dict[str, bool]:
+    """Which blueprint scope a trusted proposal's resource types say its plans have.
+
+    The plan runner and the control plane both start from these, so a plan whose
+    changes no longer show every blueprint resource (a teardown of a partly
+    deleted deployment) keeps its blueprint's scope.
+    """
+    container = "aws_ecs_express_gateway_service" in resource_types
+    database = "aws_rds_cluster" in resource_types
+    return {
+        "relational": database and not container,
+        "container": container,
+        "container_database": container and database,
+        "container_worker": container and "aws_ecs_service" in resource_types,
+        "container_cache": container and "aws_elasticache_serverless_cache" in resource_types,
+    }
 
 
 def blueprint_apply_access_policy(
