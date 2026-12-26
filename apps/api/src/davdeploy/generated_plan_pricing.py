@@ -4991,8 +4991,15 @@ def _aurora_evidence_matches_usage(lines: list[dict[str, Any]], trusted_context:
         ):
             return False
         data_api_usage = aurora_usage.aurora_monthly_data_api_units
+        # Auto-pause to zero starts at 0 ACU-hours, with or without the Data API;
+        # only the fixed half-ACU floor starts at 365. The Data API shape's
+        # maximum counts a 31-day month (744 hours), the others 730.
+        acu = next((line for line in aurora_lines
+                    if line.get("description") == "Aurora PostgreSQL Serverless v2 ACU-hours"), {})
+        paused = data_api_usage is not None or acu.get("quantity") == 0
         expected_aurora_lines = {
-            "Aurora PostgreSQL Serverless v2 ACU-hours": (0 if data_api_usage is not None else 365, 1488 if data_api_usage is not None else 1460, "ACU-Hr"),
+            "Aurora PostgreSQL Serverless v2 ACU-hours": (
+                0 if paused else 365, 1488 if data_api_usage is not None else 1460, "ACU-Hr"),
             "Aurora Standard storage": (
                 storage_usage.minimum,
                 storage_usage.maximum,
