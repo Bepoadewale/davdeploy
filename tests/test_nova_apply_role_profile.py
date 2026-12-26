@@ -13,6 +13,7 @@ from davdeploy.nova_apply_access import (
     build_nova_apply_access_policy,
     build_nova_apply_container_policy,
     build_nova_apply_role_policy,
+    build_nova_apply_vm_policy,
 )
 from davdeploy.nova_apply_role_profile import (
     NovaApplyRoleProfileError,
@@ -80,18 +81,24 @@ class FakeIam:
 
     def list_attached_role_policies(self, *, RoleName, **_kwargs):
         assert RoleName == f"davdeployNovaApply-{CONNECTION}"
-        return {"AttachedPolicies": [{"PolicyName": f"davdeployNovaApplyContainers-{CONNECTION}"}],
+        return {"AttachedPolicies": [{"PolicyName": f"davdeployNovaApplyContainers-{CONNECTION}"},
+                                     {"PolicyName": f"davdeployNovaApplyVms-{CONNECTION}"}],
                 "IsTruncated": False}
 
     container_policy = None
+    vm_policy = None
 
     def get_policy(self, *, PolicyArn):
-        assert PolicyArn == f"arn:aws:iam::{ACCOUNT}:policy/davdeployNovaApplyContainers-{CONNECTION}"
+        assert PolicyArn in {f"arn:aws:iam::{ACCOUNT}:policy/davdeployNovaApplyContainers-{CONNECTION}",
+                             f"arn:aws:iam::{ACCOUNT}:policy/davdeployNovaApplyVms-{CONNECTION}"}
         return {"Policy": {"DefaultVersionId": "v3"}}
 
     def get_policy_version(self, *, PolicyArn, VersionId):
         assert VersionId == "v3"
-        document = self.container_policy or build_nova_apply_container_policy(ROLE_ARN)
+        if PolicyArn.endswith(f"davdeployNovaApplyVms-{CONNECTION}"):
+            document = self.vm_policy or build_nova_apply_vm_policy(ROLE_ARN)
+        else:
+            document = self.container_policy or build_nova_apply_container_policy(ROLE_ARN)
         return {"PolicyVersion": {"Document": document}}
 
     def list_role_policies(self, *, RoleName, **_kwargs):
@@ -140,7 +147,7 @@ def test_apply_role_profile_accepts_exact_trust_tags_and_fixed_permission_ceilin
 
     assert profile.account_id == ACCOUNT
     assert profile.role_arn == ROLE_ARN
-    assert profile.version == "nova-apply-role-profile.v25"
+    assert profile.version == "nova-apply-role-profile.v26"
     assert len(profile.sha256) == 64
     assert profile.simulated_action_resource_pairs == 7  # DynamoDB create reads PITR and TTL
     assert EXTERNAL_ID not in profile.sha256
@@ -161,6 +168,16 @@ def test_apply_role_profile_rejects_role_drift(mutation):
     mutation(iam)
 
     with pytest.raises(NovaApplyRoleProfileError):
+        verify(iam)
+
+
+def test_apply_role_profile_rejects_an_edited_virtual_machine_ceiling():
+    iam = FakeIam()
+    edited = build_nova_apply_vm_policy(ROLE_ARN)
+    edited["Statement"] = [item for item in edited["Statement"] if item["Effect"] == "Allow"]
+    iam.vm_policy = edited
+
+    with pytest.raises(NovaApplyRoleProfileError, match="virtual machine policy differs"):
         verify(iam)
 
 
@@ -482,7 +499,8 @@ def test_a_widened_container_session_is_not_probed_as_one():
         )
 
 
-@pytest.mark.parametrize("build", [build_nova_apply_role_policy, build_nova_apply_container_policy])
+@pytest.mark.parametrize("build", [build_nova_apply_role_policy, build_nova_apply_container_policy,
+                                   build_nova_apply_vm_policy])
 def test_role_ceilings_fit_iam_and_name_every_service_exactly(build):
     longest = "arn:aws:iam::123456789012:role/davdeployNovaApply-" + "a" * 40
     document = build(longest)

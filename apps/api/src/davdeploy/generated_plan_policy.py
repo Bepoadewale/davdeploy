@@ -47,6 +47,9 @@ from davdeploy.generated_plan_static_site_policy import (
     is_static_site_plan,
     publishes_static_site,
 )
+from davdeploy.generated_plan_vm_policy import EDGE_ADDRESS as VM_EDGE_ADDRESS
+from davdeploy.generated_plan_vm_policy import TEMPLATE_ADDRESS as VM_TEMPLATE_ADDRESS
+from davdeploy.generated_plan_vm_policy import check_vm_blueprint, is_vm_blueprint_plan
 
 
 class PlanPolicyVerdict(StrEnum):
@@ -770,7 +773,12 @@ def _evaluate(
     _check_policy_critical_unknowns(document, findings, proposal, trusted_configuration)
     _check_s3(document, resources, expected_region, findings, expected_account_id)
     _check_cloudfront_viewer_tls(resources, findings)
-    _check_cloudfront_origin_tls(resources, findings, document)
+    vm_plan = is_vm_blueprint_plan(resources)
+    # The VM blueprint's checker holds its edge's HTTP origin to the exact shape.
+    _check_cloudfront_origin_tls(
+        tuple(item for item in resources if not (vm_plan and item.get("address") == VM_EDGE_ADDRESS)),
+        findings, document,
+    )
     if is_static_site_plan(resources):
         findings.extend(PlanPolicyFinding(code, severity, _safe_address(address), message)
                         for severity, code, address, message in check_static_site_blueprint(
@@ -783,6 +791,13 @@ def _evaluate(
         )
         findings.extend(PlanPolicyFinding(code, severity, _safe_address(address), message)
                         for severity, code, address, message in container_findings)
+    elif vm_plan:
+        vm_findings, ecs_express_ecr_addresses = check_vm_blueprint(
+            document, resources, region=expected_region, proposal=proposal,
+            trusted_configuration=trusted_configuration,
+        )
+        findings.extend(PlanPolicyFinding(code, severity, _safe_address(address), message)
+                        for severity, code, address, message in vm_findings)
     else:
         ecs_express_ecr_addresses = _check_ecs_express_pilot(
             document, resources, findings, expected_account_id, expected_region
@@ -835,7 +850,10 @@ def _evaluate(
     _check_autoscaling_groups(document, resources, findings)
     # A destroy-only plan leaves no network behind, so the creation shape (and
     # a partial one, after an interrupted apply) says nothing about its safety.
-    if not destroyed and not any(item.get("type") == "aws_ecs_express_gateway_service" for item in resources):
+    # The VM blueprint's checker holds its one-subnet network to the exact shape.
+    if not destroyed and not vm_plan and not any(
+        item.get("type") == "aws_ecs_express_gateway_service" for item in resources
+    ):
         _check_vpc_topology(document, resources, findings, expected_region)
 
     if summary.delete_count or summary.replacement_count:
@@ -1518,7 +1536,8 @@ def _check_proposal_inventory(
 ) -> None:
     expected = {f"{item.resource_type}.{item.name}" for item in proposal.resources}
     expected.add(TRUSTED_GUARD_ADDRESS)
-    if any(item.resource_type == "aws_ecs_express_gateway_service" for item in proposal.resources):
+    if any(item.resource_type == "aws_ecs_express_gateway_service"
+           or f"{item.resource_type}.{item.name}" == VM_TEMPLATE_ADDRESS for item in proposal.resources):
         expected.add(CONTAINER_IMAGE_PUSH_ADDRESS)
     if publishes_static_site(proposal):
         expected.add(STATIC_SITE_PUBLISH_ADDRESS)

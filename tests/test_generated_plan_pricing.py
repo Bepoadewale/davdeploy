@@ -4020,3 +4020,19 @@ def test_aurora_managed_key_default_is_priced_only_when_the_configuration_leaves
     else:
         assert result.status == PlanPricingStatus.INCOMPLETE
         assert "aurora_cost_driver_unknown" in {finding.code for finding in result.findings}
+
+
+def _with_usage_type(product: str, usage_type: str) -> str:
+    document = json.loads(product)
+    document["product"]["attributes"]["usagetype"] = usage_type
+    return json.dumps(document)
+
+
+def test_gp3_price_ignores_the_multi_az_volume_product_aws_also_lists():
+    single = _with_usage_type(price_product(), "EBS:VolumeUsage.gp3")
+    multi_az = _with_usage_type(price_product(price="0.16", sku="sku-gp3-multi-az"), "EBS:VolumeUsage.gp3.MultiAZ")
+
+    result, _client = evaluate(budget=400, client=FakePriceList([multi_az, single]))
+
+    assert result.status == PlanPricingStatus.COMPLETE
+    assert result.lines[0].catalog_sku == "sku-gp3"

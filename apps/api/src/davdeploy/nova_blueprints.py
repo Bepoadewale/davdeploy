@@ -36,13 +36,15 @@ from davdeploy.nova_static_site_blueprint import (
     StaticSiteBinding,
     static_site_resources,
 )
+from davdeploy.nova_vm_blueprint import VM_BLUEPRINT, vm_resources
 
 
 class BlueprintSelection(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
     blueprint: Literal["serverless-api-data-async-v1", "serverless-api-postgres-async-v1", "container-web-service-v1",
-                       "container-postgres-v1", "container-worker-queue-v1", "static-website-v1"]
+                       "container-postgres-v1", "container-worker-queue-v1", "static-website-v1",
+                       "vm-web-service-v1"]
     memory_mb: Literal[128, 256, 512, 1024] = 256
     timeout_seconds: int = Field(default=30, ge=1, le=120)
     rationale: str = Field(min_length=1, max_length=500)
@@ -73,6 +75,8 @@ class BlueprintContext:
     custom_domain: CustomDomainBinding | None = None
     # A serverless API's Amazon Bedrock model (an inference profile id).
     model_access: str | None = None
+    # The revision runs its container image on a virtual machine (aws-ec2-managed).
+    virtual_machine: bool = False
     # The plan run compiling this proposal: names what each deployment keeps
     # after teardown, so a redeploy of one revision never reuses those names.
     plan_run_id: str | None = None
@@ -124,6 +128,38 @@ def _validate_container_context(context: BlueprintContext, required: set[str]) -
 
 
 def validate_blueprint_context(context: BlueprintContext) -> None:
+    _validate_trusted_identity(context)
+    if not isinstance(context.requirements, WorkloadRequirements) or context.requirements.region != context.region:
+        raise ValueError("trusted blueprint requirements do not match its region")
+    if context.model_access is not None and (context.container_image is not None or context.static_site is not None):
+        raise ValueError("model access is offered for serverless APIs only")
+    if context.model_access is not None:
+        model_resources(context.account_id, context.region, context.model_access)
+    required = set(context.required_capabilities)
+    if context.static_site is not None:
+        # One public site and nothing else: it has no runtime, data or jobs.
+        if (not isinstance(context.static_site, StaticSiteBinding) or required
+                or context.container_image is not None):
+            raise ValueError("workload requirements are not supported by this blueprint")
+        return
+    if context.virtual_machine:
+        # One web container on one instance: no managed data, jobs or cache yet.
+        if not isinstance(context.container_image, ContainerImageBinding) or required:
+            raise ValueError("workload requirements are not supported by this blueprint")
+        return
+    if context.container_image is not None:
+        _validate_container_context(context, required)
+        return
+    if ("file_storage" not in required or not required.intersection({"jobs", "events"})
+            or len(required.intersection({"nosql_data", "relational_data"})) != 1
+            or not required <= {"backup_recovery", "file_storage", "nosql_data", "relational_data", "jobs", "events"}):
+        raise ValueError("workload requirements are not supported by this blueprint")
+    if "backup_recovery" in required:
+        _require_recovery_objectives(context)
+
+
+def _validate_trusted_identity(context: BlueprintContext) -> None:
+    """The account, region, tenant and digests the platform supplies."""
     if not re.fullmatch(r"[0-9]{12}", context.account_id):
         raise ValueError("trusted blueprint account is invalid")
     if (not re.fullmatch(r"[a-z]{2}(?:-[a-z0-9]+)+-[0-9]", context.region)
@@ -141,28 +177,6 @@ def validate_blueprint_context(context: BlueprintContext) -> None:
         raise ValueError("trusted blueprint context digest is invalid")
     if not re.fullmatch(r"[a-f0-9]{64}", context.artifact_sha256):
         raise ValueError("trusted blueprint artifact digest is invalid")
-    if not isinstance(context.requirements, WorkloadRequirements) or context.requirements.region != context.region:
-        raise ValueError("trusted blueprint requirements do not match its region")
-    if context.model_access is not None and (context.container_image is not None or context.static_site is not None):
-        raise ValueError("model access is offered for serverless APIs only")
-    if context.model_access is not None:
-        model_resources(context.account_id, context.region, context.model_access)
-    required = set(context.required_capabilities)
-    if context.static_site is not None:
-        # One public site and nothing else: it has no runtime, data or jobs.
-        if (not isinstance(context.static_site, StaticSiteBinding) or required
-                or context.container_image is not None):
-            raise ValueError("workload requirements are not supported by this blueprint")
-        return
-    if context.container_image is not None:
-        _validate_container_context(context, required)
-        return
-    if ("file_storage" not in required or not required.intersection({"jobs", "events"})
-            or len(required.intersection({"nosql_data", "relational_data"})) != 1
-            or not required <= {"backup_recovery", "file_storage", "nosql_data", "relational_data", "jobs", "events"}):
-        raise ValueError("workload requirements are not supported by this blueprint")
-    if "backup_recovery" in required:
-        _require_recovery_objectives(context)
 
 
 def _require_recovery_objectives(context: BlueprintContext) -> None:
@@ -387,8 +401,11 @@ def _postgres_resources(context: BlueprintContext, name: str) -> list[dict]:
 def compile_blueprint(selection: BlueprintSelection, context: BlueprintContext) -> GeneratedDeploymentProposal:
     """Compile one explicitly selected profile; never infer unsupported requirements."""
     validate_blueprint_context(context)
+    vm_blueprint = selection.blueprint == VM_BLUEPRINT
+    if vm_blueprint != context.virtual_machine:
+        raise ValueError("selected blueprint does not match the approved virtual machine profile")
     container_blueprint = selection.blueprint in {
-        CONTAINER_BLUEPRINT, CONTAINER_POSTGRES_BLUEPRINT, CONTAINER_WORKER_BLUEPRINT}
+        CONTAINER_BLUEPRINT, CONTAINER_POSTGRES_BLUEPRINT, CONTAINER_WORKER_BLUEPRINT, VM_BLUEPRINT}
     if (container_blueprint != (context.container_image is not None)
             or (selection.blueprint == STATIC_SITE_BLUEPRINT) != (context.static_site is not None)):
         raise ValueError("selected blueprint does not match the packaged artifact")
@@ -397,6 +414,8 @@ def compile_blueprint(selection: BlueprintSelection, context: BlueprintContext) 
         or (selection.blueprint == CONTAINER_WORKER_BLUEPRINT) != ("jobs" in context.required_capabilities)
     ):
         raise ValueError("selected blueprint does not match the required database or jobs")
+    if vm_blueprint and context.container_image is not None:
+        return _compile_vm(selection, context, context.container_image)
     if context.container_image is not None:
         return _compile_container(selection, context, context.container_image)
     if context.static_site is not None:
@@ -476,6 +495,38 @@ def _compile_container(
             *([("A Valkey cache (Redis-compatible) is reachable only from inside the service's VPC, over TLS, "
                 "at REDIS_HOST and REDIS_PORT (REDIS_TLS is true). It holds at most 1 GB and keeps no backups.")]
               if cache else []),
+        ],
+    })
+
+
+def _compile_vm(
+    selection: BlueprintSelection, context: BlueprintContext, image: ContainerImageBinding,
+) -> GeneratedDeploymentProposal:
+    if not context.connection_id:
+        raise ValueError("the virtual machine blueprint needs the connection's apply-role stack")
+    suffix = blueprint_name_suffix(context.account_id, context.region, context.organization_id,
+                                   context.project_id, context.environment_id)
+    name = f"davdeploy-{suffix}"
+    return GeneratedDeploymentProposal.model_validate({
+        "contract_version": "1.1", "source_revision": context.revision_id,
+        "context_digest": context.context_sha256, "requirements": context.requirements.model_dump(mode="json"),
+        "resources": vm_resources(
+            account_id=context.account_id, region=context.region, connection_id=context.connection_id,
+            name=name, image=image, memory_mb=max(selection.memory_mb, 512),
+        ),
+        "health_assertions": [
+            {"kind": "http_response", "target_resource_id": "vm-edge", "path": image.health_path,
+             "description": "The instance answers its health path through CloudFront over HTTPS."},
+        ],
+        "recovery": context.recovery.model_dump(mode="json"),
+        "assumptions": [selection.rationale,
+                        f"The image serves HTTP on port {image.container_port} and answers {image.health_path}."],
+        "limitations": [
+            "This blueprint requires a verified container image and exact-plan review before execution.",
+            ("One EC2 instance runs the image with Docker behind CloudFront's HTTPS endpoint. CloudFront does not "
+             "cache its responses. There is no SSH access; the instance can pull its images and write its logs only."),
+            ("A new image replaces the instance, so anything written to its disk is lost and the service is briefly "
+             "unavailable during an update; keep lasting data elsewhere."),
         ],
     })
 

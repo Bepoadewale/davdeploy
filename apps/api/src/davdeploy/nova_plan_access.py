@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from davdeploy.generated_deployment_contract import GeneratedDeploymentProposal, GeneratedResource
 from davdeploy.generated_plan_static_site_policy import publishes_static_site
 
-PLAN_ROLE_ACCESS_POLICY_VERSION = "nova-plan-read-v1.11"
+PLAN_ROLE_ACCESS_POLICY_VERSION = "nova-plan-read-v1.12"
 # Refreshing an Aurora cluster lists global clusters with no resource ARN.
 PLAN_RDS_UNSCOPED_READS = ("rds:DescribeGlobalClusters",)
 _MAPPING_GET = "lambda:GetEventSourceMapping"
@@ -35,6 +35,19 @@ PLAN_NETWORK_METADATA_ACTIONS = (
     "ec2:DescribeVpcAttribute",
     "ec2:DescribeVpcs",
 )
+# Refreshing the virtual machine blueprint's instance and launch template (also
+# without resource-level authorization); only a plan with an instance gets them.
+PLAN_VM_METADATA_ACTIONS = (
+    "ec2:DescribeImages",
+    "ec2:DescribeInstanceAttribute",
+    "ec2:DescribeInstanceCreditSpecifications",
+    "ec2:DescribeInstanceTypes",
+    "ec2:DescribeInstances",
+    "ec2:DescribeLaunchTemplateVersions",
+    "ec2:DescribeLaunchTemplates",
+    "ec2:DescribeNetworkInterfaces",
+    "ec2:DescribeVolumes",
+)
 SUPPORTED_PLAN_NETWORK_RESOURCE_TYPES = frozenset(
     {
         "aws_vpc",
@@ -45,6 +58,9 @@ SUPPORTED_PLAN_NETWORK_RESOURCE_TYPES = frozenset(
         "aws_route",
         "aws_route_table",
         "aws_route_table_association",
+        # The virtual machine blueprint's instance and its launch template.
+        "aws_instance",
+        "aws_launch_template",
     }
 )
 
@@ -60,6 +76,7 @@ PLAN_ROLE_READ_ACTIONS = (
     "dynamodb:Describe*",
     "dynamodb:ListTagsOfResource",
     *PLAN_NETWORK_METADATA_ACTIONS,
+    *PLAN_VM_METADATA_ACTIONS,
     # Refreshing the container web service and its image repository.
     *("ecr:DescribeRepositories", "ecr:ListTagsForResource"),
     *("ecs:DescribeExpressGatewayService", "ecs:ListTagsForResource"),
@@ -226,7 +243,7 @@ BLUEPRINT_ONLY_PLAN_RESOURCE_TYPES = frozenset({
     "aws_acm_certificate", "aws_acm_certificate_validation", "aws_cloudfront_distribution", "aws_cloudfront_origin_access_control",
     "aws_ecr_repository", "aws_ecs_express_gateway_service", "aws_ecs_service", "aws_ecs_task_definition",
     "aws_elasticache_serverless_cache", "aws_internet_gateway", "aws_route", "aws_ssm_parameter",
-    "aws_route_table", "aws_route_table_association",
+    "aws_route_table", "aws_route_table_association", "aws_instance", "aws_launch_template",
 })
 MODEL_PLAN_RESOURCE_TYPES = SUPPORTED_PLAN_RESOURCE_TYPES - BLUEPRINT_ONLY_PLAN_RESOURCE_TYPES
 
@@ -383,6 +400,10 @@ def _validate_plan_log_group(resource: GeneratedResource, proposal: GeneratedDep
     allowed_names |= {f"/aws/ecs/{item.arguments.get('service_name')}"
                       for item in proposal.resources if item.resource_type == "aws_ecs_express_gateway_service"
                       and isinstance(item.arguments.get("service_name"), str)}
+    # The virtual machine's container logs, named after its launch template's tenant name.
+    allowed_names |= {f"/davdeploy/vm/{item.arguments['name'].removesuffix('-vm')}"
+                      for item in proposal.resources if item.resource_type == "aws_launch_template"
+                      and isinstance(item.arguments.get("name"), str) and item.arguments["name"].endswith("-vm")}
     if not isinstance(log_name, str) or log_name not in allowed_names:
         raise NovaPlanAccessError("resource name cannot be safely scoped",
                                   resource_type=resource.resource_type, argument_field="name")
@@ -427,6 +448,13 @@ def _refresh_metadata_access(
     return actions, sorted(resources)
 
 
+def _is_vm_blueprint_proposal(proposal: GeneratedDeploymentProposal) -> bool:
+    """The virtual machine blueprint's shape: its launch template and its one distribution, no access control."""
+    addresses = {f"{item.resource_type}.{item.name}" for item in proposal.resources}
+    return {"aws_launch_template.vm_template", "aws_cloudfront_distribution.vm_edge"} <= addresses and not any(
+        item.resource_type == "aws_cloudfront_origin_access_control" for item in proposal.resources)
+
+
 def _static_site_plan_resources(
     proposal: GeneratedDeploymentProposal, partition: str, account_id: str, region: str = "us-east-1",
 ) -> dict[str, set[str]]:
@@ -439,7 +467,7 @@ def _static_site_plan_resources(
     cloudfront = kinds & {"aws_cloudfront_distribution", "aws_cloudfront_origin_access_control"}
     if not cloudfront:
         return {}
-    if not publishes_static_site(proposal):
+    if not publishes_static_site(proposal) and not _is_vm_blueprint_proposal(proposal):
         raise NovaPlanAccessError("resource name cannot be safely scoped",
                                   resource_type=min(cloudfront), argument_field=None)
     base = f"arn:{partition}:cloudfront::{account_id}:"
@@ -539,7 +567,8 @@ def _fit_session_policy(
             if item.get("Effect") == "Deny" and "Resource" in item and "NotResource" not in item \
                     and isinstance(not_action, list) and set(PLAN_NETWORK_METADATA_ACTIONS) <= set(not_action):
                 item["NotAction"] = sorted(
-                    {action for action in not_action if action not in PLAN_NETWORK_METADATA_ACTIONS}
+                    {action for action in not_action
+                     if action not in PLAN_NETWORK_METADATA_ACTIONS + PLAN_VM_METADATA_ACTIONS}
                     | {"ec2:Describe*"}
                 )
     if _policy_bytes(statements) > 2048 and scoped_resources:
@@ -599,6 +628,9 @@ def build_nova_plan_access_policy(
         resource.resource_type in SUPPORTED_PLAN_NETWORK_RESOURCE_TYPES
         for resource in proposal.resources
     )
+    network_reads = tuple(sorted({*PLAN_NETWORK_METADATA_ACTIONS, *(PLAN_VM_METADATA_ACTIONS if any(
+        resource.resource_type in {"aws_instance", "aws_launch_template"} for resource in proposal.resources
+    ) else ())}))
 
     by_id = {resource.resource_id: resource for resource in proposal.resources}
     partition = _aws_partition(region)
@@ -1006,7 +1038,7 @@ def build_nova_plan_access_policy(
         scoped_resources = sorted(set(scoped_resources) | set(refresh_resources))
     session_read_actions = set(proposal_scoped_actions)
     if has_network_resources:
-        session_read_actions.update(PLAN_NETWORK_METADATA_ACTIONS)
+        session_read_actions.update(network_reads)
     session_read_actions.update(unscoped_reads)
 
     if scoped_resources:
@@ -1023,7 +1055,7 @@ def build_nova_plan_access_policy(
         statements.append(
             {
                 "Effect": "Allow",
-                "Action": sorted(PLAN_NETWORK_METADATA_ACTIONS),
+                "Action": list(network_reads),
                 "Resource": "*",
                 "Condition": {"StringEquals": {"ec2:Region": region}},
             }
@@ -1068,7 +1100,7 @@ def build_nova_plan_access_policy(
         statements.append(
             {
                 "Effect": "Deny",
-                "Action": sorted(PLAN_NETWORK_METADATA_ACTIONS),
+                "Action": list(network_reads),
                 "Resource": "*",
                 "Condition": {"StringNotEquals": {"ec2:Region": region}},
             }

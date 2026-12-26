@@ -50,8 +50,17 @@ from davdeploy.generated_plan_static_site_policy import (
     DEFAULT_STATIC_SITE_S3_USAGE,
     static_site_shape_valid,
 )
+from davdeploy.generated_plan_vm_policy import (
+    DEFAULT_VM_USAGE,
+    vm_blueprint_shape_valid,
+)
+from davdeploy.generated_plan_vm_policy import EDGE_ADDRESS as VM_EDGE_ADDRESS
+from davdeploy.generated_plan_vm_policy import INSTANCE_ADDRESS as VM_INSTANCE_ADDRESS
+from davdeploy.generated_plan_vm_policy import LOGS_ADDRESS as VM_LOGS_ADDRESS
+from davdeploy.generated_plan_vm_policy import TEMPLATE_ADDRESS as VM_TEMPLATE_ADDRESS
 from davdeploy.nova_container_blueprint import is_container_revision
 from davdeploy.nova_static_site_blueprint import is_static_site_revision
+from davdeploy.nova_vm_blueprint import is_vm_revision
 
 
 class PlanPricingStatus(StrEnum):
@@ -705,6 +714,10 @@ class AwsPriceListCatalog:
         if response.get("NextToken"):
             raise PlanPricingError("AWS regional price results are truncated")
         raw_products = response.get("PriceList")
+        if isinstance(raw_products, list) and len(raw_products) > 1:
+            # Single-volume gp3 only; AWS also lists a Multi-AZ gp3 product.
+            raw_products = [item for item in raw_products
+                            if _product_usage_type_matches(item, "EBS:VolumeUsage.gp3")]
         if not isinstance(raw_products, list) or len(raw_products) != 1:
             raise PlanPricingError("AWS regional price match is missing or ambiguous")
         rate = _parse_gp3_product(raw_products[0], region)
@@ -1126,6 +1139,20 @@ class AwsPriceListCatalog:
             unit,
         )
 
+    def ec2_linux_instance_rate(self, region: str, instance_type: str) -> CatalogRate:
+        """On-Demand Linux, shared tenancy, no pre-installed software: the instance's hourly rate."""
+        if not re.fullmatch(r"t3\.(?:micro|small|medium)", instance_type):
+            raise PlanPricingError("EC2 instance type is not priced")
+        return self._regional_rate(
+            "AmazonEC2", region, f"ec2-linux-{instance_type}",
+            [
+                ("productFamily", "Compute Instance"), ("instanceType", instance_type), ("operatingSystem", "Linux"), ("tenancy", "Shared"),
+                ("preInstalledSw", "NA"), ("capacitystatus", "Used"), ("licenseModel", "No License required"),
+                ("marketoption", "OnDemand"), ("regionCode", region),
+            ],
+            "Hrs",
+        )
+
     def public_ipv4_in_use_rate(self, region: str) -> CatalogRate:
         return self._regional_rate(
             "AmazonVPC", region, "public-ipv4-in-use",
@@ -1513,6 +1540,9 @@ def _container_sqs_usage_or_default(revision_content: dict[str, Any], sqs: Any) 
 def _container_usage_or_defaults(revision_content: dict[str, Any], ecr: Any, ecs: Any) -> tuple[Any, Any]:
     """A container revision the customer has not sized gets DavDeploy's fixed
     bounds for one always-on task; the customer may set their own."""
+    if is_vm_revision(revision_content):
+        # The virtual machine stores its one image in ECR; the instance itself is priced from the plan.
+        return ecr or DEFAULT_CONTAINER_ECR_USAGE, ecs
     if not is_container_revision(revision_content):
         return ecr, ecs
     return ecr or DEFAULT_CONTAINER_ECR_USAGE, ecs or DEFAULT_CONTAINER_USAGE
@@ -1733,6 +1763,7 @@ def evaluate_generated_plan_pricing(
         document=document,
     )
 
+    vm_shape_valid = bool(groups.vm_resources) and vm_blueprint_shape_valid(document, resources, region=region)
     ecs_express_shape_valid = False
     if groups.ecs_express_services:
         ecs_express_shape_valid = _validate_ecs_express_pricing_shape(
@@ -1749,10 +1780,11 @@ def evaluate_generated_plan_pricing(
         run,
         ecr_repositories=groups.ecr_repositories,
         ecr_usage_document=ecr_usage_document,
-        ecs_express_shape_valid=ecs_express_shape_valid,
+        ecs_express_shape_valid=ecs_express_shape_valid or vm_shape_valid,
         priced_ecr_addresses=groups.priced_ecr_addresses,
         region=region,
     )
+    _price_vm_blueprint(run, vm_resources=groups.vm_resources, shape_valid=vm_shape_valid, region=region)
 
     ecs_express_usage_document = trusted_context.ecs_express_usage_assumptions
     _price_ecs_express_services(
@@ -1969,11 +2001,19 @@ class _PlanResourceGroups:
     ecs_workers: list[dict[str, Any]] = field(default_factory=list)
     caches: list[dict[str, Any]] = field(default_factory=list)
     cloudfront_distributions: list[dict[str, Any]] = field(default_factory=list)
+    # The virtual machine blueprint's instance, template, log group and distribution.
+    vm_resources: list[dict[str, Any]] = field(default_factory=list)
     priced_ecr_addresses: set[str] = field(default_factory=set)
+
+
+_VM_PRICED_ADDRESSES = frozenset({VM_INSTANCE_ADDRESS, VM_TEMPLATE_ADDRESS, VM_LOGS_ADDRESS, VM_EDGE_ADDRESS})
 
 
 def _grouped_separately(groups: _PlanResourceGroups, resource: dict[str, Any]) -> bool:
     """Families priced as a whole later, not resource by resource."""
+    if resource["address"] in _VM_PRICED_ADDRESSES:
+        groups.vm_resources.append(resource)
+        return True
     if resource["type"] == "aws_cloudfront_distribution":
         groups.cloudfront_distributions.append(resource)
         return True
@@ -3005,6 +3045,76 @@ def _price_batch(
         ))
     run.catalog = pricing_catalog
     run.unavailable = unavailable
+
+
+def _vm_rates(catalog: AwsPriceListCatalog, region: str, instance_type: str) -> list[tuple]:
+    """(address, resource type, description, usage name, unit, rate) for each priced dimension."""
+    return [
+        (VM_INSTANCE_ADDRESS, "aws_instance", f"Amazon EC2 {instance_type} Linux On-Demand instance hours",
+         "monthly_instance_hours", "Hrs", catalog.ec2_linux_instance_rate(region, instance_type)),
+        (VM_INSTANCE_ADDRESS, "aws_instance", "Amazon EBS gp3 root volume storage",
+         "monthly_root_volume_gb_month", "GB-Mo", catalog.ebs_gp3_storage_rate(region)),
+        (VM_INSTANCE_ADDRESS, "aws_instance", "Public IPv4 address hours",
+         "monthly_instance_hours", "Hrs", catalog.public_ipv4_in_use_rate(region)),
+        (VM_EDGE_ADDRESS, "aws_cloudfront_distribution", "Amazon CloudFront data transfer out (price class 100)",
+         "monthly_transfer_gb", "GB", catalog.cloudfront_rate("transfer")),
+        (VM_EDGE_ADDRESS, "aws_cloudfront_distribution", "Amazon CloudFront HTTPS requests (price class 100)",
+         "monthly_https_requests", "Requests", catalog.cloudfront_rate("https_requests")),
+        (VM_LOGS_ADDRESS, "aws_cloudwatch_log_group", "Amazon CloudWatch Logs ingestion",
+         "monthly_log_ingestion_gb", "GB", catalog.cloudwatch_log_ingestion_rate(region)),
+        (VM_LOGS_ADDRESS, "aws_cloudwatch_log_group", "Amazon CloudWatch Logs storage",
+         "monthly_log_storage_gb_month", "GB-Mo", catalog.cloudwatch_standard_log_storage_rate(region)),
+    ]
+
+
+def _price_vm_blueprint(
+    run: _PricingRun, *, vm_resources: list[dict[str, Any]], shape_valid: bool, region: str,
+) -> None:
+    """One always-on instance, its root volume and address, and CloudFront and logs over fixed bounds.
+
+    EC2 to CloudFront and in-region image pulls are free; T3 credits are
+    standard (never billed surplus), so the instance hours are the whole compute cost.
+    """
+    if not vm_resources:
+        return
+    if not shape_valid:
+        run.findings.append(PlanPricingFinding(
+            "vm_pricing_shape_unsupported", VM_INSTANCE_ADDRESS,
+            "Virtual machines are priced only in DavDeploy's exact virtual machine blueprint shape.",
+        ))
+        return
+    instance = next(item for item in vm_resources if item["address"] == VM_INSTANCE_ADDRESS)
+    try:
+        if run.catalog is None:
+            run.catalog = AwsPriceListCatalog()
+        rates = _vm_rates(run.catalog, region, str(instance["values"].get("instance_type")))
+    except PriceListUnavailableError:
+        run.unavailable = True
+        run.findings.append(PlanPricingFinding(
+            "regional_price_lookup_unavailable", VM_INSTANCE_ADDRESS,
+            "DavDeploy could not verify current virtual machine prices.",
+        ))
+        return
+    except PlanPricingError:
+        run.findings.append(PlanPricingFinding(
+            "regional_price_ambiguous", VM_INSTANCE_ADDRESS,
+            "DavDeploy could not identify one exact virtual machine price.",
+        ))
+        return
+    for address, resource_type, description, usage_name, unit, rate in rates:
+        bounds = DEFAULT_VM_USAGE[usage_name]
+        low_rate = Decimal(rate.low_unit_price_usd or rate.unit_price_usd)
+        run.lines.append(PlanCostLine(
+            address=address, resource_type=resource_type, description=description,
+            quantity=bounds["minimum"], quantity_max=bounds["maximum"], unit=unit,
+            unit_price_usd=rate.unit_price_usd,
+            monthly_cost_minor=int((low_rate * bounds["minimum"] * 100).quantize(Decimal(1), rounding=ROUND_FLOOR)),
+            monthly_cost_max_minor=int((Decimal(rate.unit_price_usd) * bounds["maximum"] * 100).quantize(
+                Decimal(1), rounding=ROUND_CEILING)),
+            catalog_sku=rate.sku, catalog_product_sha256=rate.product_digest,
+            catalog_published_at=rate.published_at, catalog_effective_at=rate.effective_at,
+            unit_price_low_usd=format(low_rate, "f"), low_cost_quantity=bounds["minimum"],
+        ))
 
 
 def _price_cloudfront_distributions(

@@ -71,6 +71,25 @@ def hosts_statically(spec: WorkloadSpec) -> bool:
     )
 
 
+# Profiles that cannot give the customer a virtual machine of their own.
+_NO_HOST_CONTROL = frozenset({
+    CandidateClass.STATIC, CandidateClass.SERVERLESS, CandidateClass.MANAGED_APPLICATION,
+    CandidateClass.MANAGED_CONTAINERS, CandidateClass.MANAGED_AI,
+})
+
+
+def _host_control_rejections(spec: WorkloadSpec, klass: CandidateClass) -> list[str]:
+    """A virtual machine only when asked for one (or for long-running execution), and then nothing else."""
+    if klass == CandidateClass.VIRTUAL_MACHINE and not (
+        spec.requires_host_control
+        or (spec.execution_duration_minutes and spec.execution_duration_minutes > 60)
+    ):
+        return ["host-level or long-running execution control is not required"]
+    if spec.requires_host_control and klass in _NO_HOST_CONTROL:
+        return ["the workload asks for a virtual machine it controls"]
+    return []
+
+
 def _runs_container_jobs(spec: WorkloadSpec) -> bool:
     """A container image whose background jobs run in a long-lived worker beside the service."""
     return bool(spec.containerized and "jobs" in (spec.capability_requirements or []))
@@ -445,10 +464,7 @@ class AwsV1Planner:
             rejected.append(
                 "managed container profile lacks the required accelerator or Kubernetes control"
             )
-        if klass == CandidateClass.VIRTUAL_MACHINE and not (
-            spec.execution_duration_minutes and spec.execution_duration_minutes > 60
-        ):
-            rejected.append("host-level or long-running execution control is not required")
+        rejected.extend(_host_control_rejections(spec, klass))
         if klass == CandidateClass.MANAGED_AI and (
             spec.requires_gpu
             or spec.data_classification == "restricted"

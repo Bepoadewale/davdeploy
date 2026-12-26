@@ -352,3 +352,20 @@ def test_a_frontend_with_a_runtime_signal_is_not_static_hosting(signal):
     overrides = {"containerized": False, signal: True}
     choice = selected(workload_type="web_frontend", peak_rps=5, monthly_budget_usd=500, **overrides)
     assert choice != "aws-s3-cloudfront-static"
+
+
+def test_a_request_for_a_virtual_machine_selects_one():
+    assert selected(requires_host_control=True) == "aws-ec2-managed"
+
+
+@pytest.mark.parametrize(("prompt", "asks"), [
+    ("Run my Flask app on a virtual machine I control", True),
+    ("Deploy this container to EC2", True),
+    ("I need root access on my own server", True),
+    ("Host the docs for my llvm toolchain", False),  # "vm" inside a word
+    ("A web API for my environment variables", False),
+])
+def test_the_prompt_names_a_virtual_machine_outright(prompt, asks):
+    from davdeploy.intent import asks_for_virtual_machine
+
+    assert asks_for_virtual_machine(prompt) is asks

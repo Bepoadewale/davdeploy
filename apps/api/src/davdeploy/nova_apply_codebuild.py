@@ -664,6 +664,12 @@ def _verify_blueprint_teardown(
     )
 
 
+def _state_holds(state: dict[str, Any], resource_type: str) -> bool:
+    module = (state.get("values") or {}).get("root_module") or {}
+    return any(isinstance(item, dict) and item.get("mode") == "managed" and item.get("type") == resource_type
+               for item in module.get("resources") or ())
+
+
 def _container_health_gate(
     request: NovaApplyRequest,
     assertions: list[Any],
@@ -680,7 +686,10 @@ def _container_health_gate(
         shown = runner(terraform_binary, ["show", "-json", "-no-color"], cwd=root, env=env, timeout=timeout)
         if shown.returncode != 0:
             raise ValueError("terraform show failed")
-        endpoint = container_endpoint(json.loads(shown.stdout), region=request.region)
+        state = json.loads(shown.stdout)
+        # A virtual machine is reached through its CloudFront distribution.
+        endpoint = (site_endpoint(state) if _state_holds(state, "aws_instance")
+                    else container_endpoint(state, region=request.region))
     except (OSError, subprocess.TimeoutExpired, TypeError, ValueError, NovaHealthProbeError):
         return health_document([ProbeResult("endpoint", "service", False, "ENDPOINT_UNAVAILABLE")])
     return health_document(run_container_health(

@@ -60,7 +60,7 @@ from davdeploy.nova_apply_access import (
     proposal_blueprint_flags,
 )
 from davdeploy.nova_blueprints import blueprint_name_suffix
-from davdeploy.nova_container_image_push import container_image_push_block
+from davdeploy.nova_container_image_push import container_image_push_block, vm_user_data_block
 from davdeploy.nova_static_site_blueprint import PUBLISH_RESOURCE, static_site_publish_block
 from davdeploy.nova_terraform_state_client import TerraformHTTPBackend
 from davdeploy.terraform_provider_pins import AWS_PROVIDER_V5, aws_provider_pin_for
@@ -539,11 +539,16 @@ class GeneratedTerraformPlanRunner:
         if image_push is not None:
             if "container_image_push" in generated["resource"]["terraform_data"]:
                 raise TerraformPlanExecutionError("proposal uses a reserved trusted Terraform resource address")
-            push_block, service_names = image_push
+            push_block, waiters = image_push
             generated["resource"]["terraform_data"]["container_image_push"] = push_block
-            for service_name in service_names:
-                service = generated["resource"]["aws_ecs_express_gateway_service"][service_name]
-                service["depends_on"] = sorted({*service.get("depends_on", []), "terraform_data.container_image_push"})
+            for waiter_type, waiter_name in waiters:
+                waiter = generated["resource"][waiter_type][waiter_name]
+                waiter["depends_on"] = sorted({*waiter.get("depends_on", []), "terraform_data.container_image_push"})
+        boot = vm_user_data_block(proposal)
+        if boot is not None:
+            # Only the runner writes a boot script, and only DavDeploy's fixed one.
+            instance_name, user_data = boot
+            generated["resource"]["aws_instance"][instance_name]["user_data_base64"] = user_data
         site_publish = static_site_publish_block(proposal) if publishes_static_site(proposal) else None
         if site_publish is not None:
             generated["resource"]["terraform_data"][PUBLISH_RESOURCE] = site_publish

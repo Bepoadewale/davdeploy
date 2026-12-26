@@ -232,6 +232,7 @@ from davdeploy.nova_source_artifact import (
 from davdeploy.nova_static_site_blueprint import is_static_site_revision, static_site_digest
 from davdeploy.nova_static_site_build import ARTIFACT_KIND as STATIC_SITE_ARTIFACT_KIND
 from davdeploy.nova_static_site_build import SITE_ARCHIVE_NAME, verify_built_site
+from davdeploy.nova_vm_blueprint import is_vm_revision
 from davdeploy.planner import AwsV1Planner
 from davdeploy.policy import PolicyClient
 from davdeploy.security import IdentityClaims, Principal
@@ -414,6 +415,7 @@ def _nova_blueprint_context(
         container_image=container_image,
         static_site=static_site,
         custom_domain=custom_domain if static_site is not None else None,
+        virtual_machine=is_vm_revision(revision_content),
         model_access=(model_access_of(revision_content)
                       if container_image is None and static_site is None else None),
         plan_run_id=plan_run_id,
@@ -693,7 +695,9 @@ def _check_serverless_certification_modules(content: dict[str, Any], operation: 
     """
     module_payload = (content.get("architecture") or {}).get("modules") or []
     module_ids = [module.get("identifier") for module in module_payload if isinstance(module, dict)]
-    if operation == "build-artifact" and (is_container_revision(content) or is_static_site_revision(content)):
+    if operation == "build-artifact" and (
+        is_container_revision(content) or is_vm_revision(content) or is_static_site_revision(content)
+    ):
         return  # an image or a site is built from the repository by its isolated builder
     if operation == "build-artifact":
         if "aws-serverless-api" not in module_ids:
@@ -742,6 +746,7 @@ def _trusted_apply_access_fields(
     container_database: bool = False,
     container_worker: bool = False,
     container_cache: bool = False,
+    vm: bool = False,
     static_site_domain: bool = False,
 ) -> dict[str, Any]:
     """Apply access for the rebuilt manifest, recomputed from trusted inputs only.
@@ -769,6 +774,7 @@ def _trusted_apply_access_fields(
                 container_worker=container_worker,
                 container_cache=container_cache,
                 static_site_domain=static_site_domain and static_site,
+                vm=vm,
             ),
         )
     except NovaApplyAccessPolicyError:
@@ -4994,7 +5000,8 @@ class ProductService:
         ).strip()
         if not bucket or not re.fullmatch(r"[0-9]{12}", bucket_owner):
             raise ValueError("the trusted customer artifact bucket owner is not configured")
-        container = is_container_revision(revision.content or {})
+        # A virtual machine runs the same verified container image.
+        container = is_container_revision(revision.content or {}) or is_vm_revision(revision.content or {})
         static_site = is_static_site_revision(revision.content or {})
         if container != is_container_receipt(receipt) or static_site != is_static_site_receipt(receipt):
             raise ValueError("the source-artifact build does not match the approved revision")
@@ -10104,7 +10111,7 @@ class ProductService:
         ):
             raise ValueError("stale serverless certification request: approved digest changed")
         content = revision.content
-        container = is_container_revision(content)
+        container = is_container_revision(content) or is_vm_revision(content)
         static_site = is_static_site_revision(content)
         if (content.get("summary") or {}).get("selected_profile") != "aws-lambda-api" and not (
             (container or static_site) and operation == "build-artifact"

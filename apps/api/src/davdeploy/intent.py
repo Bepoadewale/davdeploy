@@ -280,6 +280,7 @@ class NovaIntentProvider:
             multi_service=proposal.multi_service
             or len(set(capability_requirements) - (SINGLE_SERVICE_ADD_ONS if proposal.containerized else set())) > 1,
             execution_duration_minutes=proposal.execution_duration_minutes,
+            requires_host_control=asks_for_virtual_machine(prompt_text),
             capability_requirements=capability_requirements,
             field_status=field_status,
             unknowns=unknowns,
@@ -385,6 +386,7 @@ class DeterministicIntentProvider:
             requires_private_connectivity=data_classification == "restricted",
             requires_kubernetes=requires_kubernetes,
             requires_gpu=requires_gpu,
+            requires_host_control=asks_for_virtual_machine(lower),
             multi_service=any(
                 word in lower for word in ("multi-service", "microservice", "multiple services")
             ),
@@ -446,6 +448,16 @@ def _safe_capabilities(capabilities: list[str]) -> list[str]:
             if capability.strip().lower() in known
         }
     )
+
+
+_VIRTUAL_MACHINE_REQUEST = re.compile(
+    r"\b(?:virtual machines?|vms?|ec2|amazon ec2|host[- ]level|root access|my own server|a server i control)\b"
+)
+
+
+def asks_for_virtual_machine(prompt: str) -> bool:
+    """The customer names a virtual machine (or EC2, or host-level control) outright."""
+    return _VIRTUAL_MACHINE_REQUEST.search(prompt.lower()) is not None
 
 
 def _capabilities_from_prompt(prompt: str) -> list[str]:

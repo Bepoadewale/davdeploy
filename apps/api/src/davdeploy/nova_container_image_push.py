@@ -14,6 +14,7 @@ from typing import Any
 
 from davdeploy.generated_deployment_contract import GeneratedDeploymentProposal
 from davdeploy.nova_container_blueprint import IMAGE_ARCHIVE_FILENAME
+from davdeploy.nova_vm_blueprint import vm_launch, vm_user_data
 
 PUSH_COMMAND_PREFIX = "python3.12 -m davdeploy.container_image_archive"
 _IMAGE_RE = re.compile(
@@ -28,10 +29,26 @@ def container_image_digest(proposal: GeneratedDeploymentProposal) -> str | None:
     return pushed[1] if pushed else None
 
 
-def _pushed_image(proposal: GeneratedDeploymentProposal) -> tuple[str, str, str] | None:
+def _vm_image(proposal: GeneratedDeploymentProposal) -> tuple[str, str, str, str] | None:
+    """A virtual machine proposal's image: the one its launch template's boot script runs."""
+    templates = [r for r in proposal.resources if r.resource_type == "aws_launch_template"]
+    if not templates:
+        return None
+    instances = [r for r in proposal.resources if r.resource_type == "aws_instance"]
+    repositories = [r for r in proposal.resources if r.resource_type == "aws_ecr_repository"]
+    if len(templates) != 1 or len(instances) != 1 or len(repositories) != 1:
+        raise ValueError("a virtual machine proposal must hold one launch template, instance and repository")
+    launch = vm_launch(templates[0].arguments.get("description"))
+    match = _IMAGE_RE.fullmatch(launch[0]) if launch else None
+    if match is None or match["repository"] != repositories[0].arguments.get("name"):
+        raise ValueError("the instance image must be a digest in the plan's own repository")
+    return repositories[0].name, match["digest"], "aws_instance", instances[0].name
+
+
+def _pushed_image(proposal: GeneratedDeploymentProposal) -> tuple[str, str, str, str] | None:
     services = [r for r in proposal.resources if r.resource_type == "aws_ecs_express_gateway_service"]
     if not services:
-        return None
+        return _vm_image(proposal)
     repositories = [r for r in proposal.resources if r.resource_type == "aws_ecr_repository"]
     if len(services) != 1 or len(repositories) != 1:
         raise ValueError("an ECS Express proposal must hold exactly one service and one repository")
@@ -42,15 +59,17 @@ def _pushed_image(proposal: GeneratedDeploymentProposal) -> tuple[str, str, str]
     repository = repositories[0].arguments.get("name")
     if match is None or match["repository"] != repository:
         raise ValueError("the service image must be a digest in the plan's own repository")
-    return repositories[0].name, match["digest"], services[0].name
+    return repositories[0].name, match["digest"], "aws_ecs_express_gateway_service", services[0].name
 
 
-def container_image_push_block(proposal: GeneratedDeploymentProposal) -> tuple[dict[str, Any], tuple[str, ...]] | None:
-    """The trusted push resource and the service names that must wait for it."""
+def container_image_push_block(
+    proposal: GeneratedDeploymentProposal,
+) -> tuple[dict[str, Any], tuple[tuple[str, str], ...]] | None:
+    """The trusted push resource and the (type, name) of what must wait for it: the service or instance."""
     pushed = _pushed_image(proposal)
     if pushed is None:
         return None
-    repository_resource, digest, service_name = pushed
+    repository_resource, digest, waiter_type, waiter_name = pushed
     repository_ref = f"aws_ecr_repository.{repository_resource}"
     block = {
         # A new digest replaces this resource, which pushes the new image first.
@@ -60,4 +79,13 @@ def container_image_push_block(proposal: GeneratedDeploymentProposal) -> tuple[d
             "command": f"{PUSH_COMMAND_PREFIX} {IMAGE_ARCHIVE_FILENAME} ${{{repository_ref}.name}} {digest}",
         }}],
     }
-    return block, (service_name,)
+    return block, ((waiter_type, waiter_name),)
+
+
+def vm_user_data_block(proposal: GeneratedDeploymentProposal) -> tuple[str, str] | None:
+    """The instance name and the runner's fixed boot script for its template's description, or None."""
+    pushed = _vm_image(proposal)
+    if pushed is None:
+        return None
+    template = next(r for r in proposal.resources if r.resource_type == "aws_launch_template")
+    return pushed[3], vm_user_data(template.arguments.get("description"))
