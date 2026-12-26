@@ -489,3 +489,28 @@ def test_every_blueprints_destroy_session_names_its_tenant(flags):
     ).document
     request.manifest["customer_apply_access"] = {"session_policy": approved}
     assert _teardown_suffix(request) == "d" * 20
+
+
+@pytest.mark.parametrize("runner_type", ["aws_instance", "aws_eks_cluster"])
+def test_container_health_reaches_vm_and_kubernetes_through_cloudfront(tmp_path, runner_type):
+    request = _request()
+    state = {"values": {"root_module": {"resources": [
+        {"mode": "managed", "type": runner_type, "values": {}},
+        {"mode": "managed", "type": "aws_cloudfront_distribution", "address": "aws_cloudfront_distribution.edge",
+         "values": {"domain_name": "d8b0bms5ya1f4.cloudfront.net"}},
+    ]}}}
+    sent = []
+
+    def runner(_binary, arguments, **_kwargs):
+        return subprocess.CompletedProcess(arguments, 0, stdout=json.dumps(state), stderr="")
+
+    def send(method, url, headers, body):
+        sent.append(url)
+        return 200, b"ok"
+
+    health = worker._container_health_gate(
+        request, [{"kind": "http_response", "target_resource_id": "service", "path": "/healthz"}],
+        root=tmp_path, runner=runner, terraform_binary="/tmp/terraform", env={}, timeout=60, send=send,
+    )
+    assert sent == ["https://d8b0bms5ya1f4.cloudfront.net/healthz"]
+    assert health["status"] == "HEALTHY"

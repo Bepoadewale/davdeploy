@@ -674,6 +674,15 @@ def _state_holds(state: dict[str, Any], resource_type: str) -> bool:
                for item in module.get("resources") or ())
 
 
+_EDGE_FRONTED_TYPES = frozenset({"aws_instance", "aws_eks_cluster"})
+
+
+def _state_types(state: dict[str, Any]) -> set[str]:
+    module = (state.get("values") or {}).get("root_module") or {}
+    return {str(item.get("type")) for item in module.get("resources") or ()
+            if isinstance(item, dict) and item.get("mode") == "managed"}
+
+
 def _container_health_gate(
     request: NovaApplyRequest,
     assertions: list[Any],
@@ -691,8 +700,8 @@ def _container_health_gate(
         if shown.returncode != 0:
             raise ValueError("terraform show failed")
         state = json.loads(shown.stdout)
-        # A virtual machine is reached through its CloudFront distribution.
-        endpoint = (site_endpoint(state) if _state_holds(state, "aws_instance")
+        # A virtual machine or a Kubernetes cluster is reached through its CloudFront distribution.
+        endpoint = (site_endpoint(state) if _EDGE_FRONTED_TYPES & _state_types(state)
                     else container_endpoint(state, region=request.region))
     except (OSError, subprocess.TimeoutExpired, TypeError, ValueError, NovaHealthProbeError):
         return health_document([ProbeResult("endpoint", "service", False, "ENDPOINT_UNAVAILABLE")])
