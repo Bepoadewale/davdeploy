@@ -29,18 +29,20 @@ from davdeploy.nova_blueprints import (
 )
 from davdeploy.terraform_generation import _generation_failure, generation_context_digest
 
-NOVA_BLUEPRINT_SELECTION_PROMPT_VERSION = "nova-blueprint-selection-v6"
+NOVA_BLUEPRINT_SELECTION_PROMPT_VERSION = "nova-blueprint-selection-v7"
 _RATIONALE_MAX = 500
 _NOSQL_BLUEPRINT = "serverless-api-data-async-v1"
 _POSTGRES_BLUEPRINT = "serverless-api-postgres-async-v1"
 _CONTAINER_BLUEPRINT = "container-web-service-v1"
+_CONTAINER_POSTGRES_BLUEPRINT = "container-postgres-v1"
 _STATIC_SITE_BLUEPRINT = "static-website-v1"
 
 
 def required_blueprint(context: BlueprintContext) -> str:
     """The packaged artifact and trusted capabilities fix the blueprint, never the model."""
     if context.container_image is not None:
-        return _CONTAINER_BLUEPRINT
+        return (_CONTAINER_POSTGRES_BLUEPRINT if "relational_data" in context.required_capabilities
+                else _CONTAINER_BLUEPRINT)
     if context.static_site is not None:
         return _STATIC_SITE_BLUEPRINT
     return _POSTGRES_BLUEPRINT if "relational_data" in context.required_capabilities else _NOSQL_BLUEPRINT
@@ -56,6 +58,17 @@ def _selection_task(expected: str) -> str:
                 "unsupported. The approved plan's module list names every candidate the planner "
                 "considered, not the modules to build. Nothing runs, so set memory_mb to 128 and "
                 "timeout_seconds to 30. Keep rationale to one or two sentences, under 300 characters.")
+    if expected == _CONTAINER_POSTGRES_BLUEPRINT:
+        return ("Decide whether the one blueprint offered fits the workload, and size it. "
+                "It runs the repository's own container image, built from its Dockerfile, as one "
+                "ECS Express service with a public HTTPS endpoint, plus one private Aurora "
+                "PostgreSQL database reachable only from that service. Choose it only if the "
+                "application is one web service whose data lives in PostgreSQL and needs no other "
+                "managed storage or queue; otherwise choose unsupported. The approved plan's "
+                "module list names every candidate the planner considered, not the modules to "
+                "build. Set memory_mb to 512 or 1024 for the container, and timeout_seconds to "
+                "the longest one HTTP request should take, a whole number from 1 to 120. "
+                "Keep rationale to one or two sentences, under 300 characters.")
     if expected == _CONTAINER_BLUEPRINT:
         return ("Decide whether the one blueprint offered fits the workload, and size it. "
                 "It runs the repository's own container image, built from its Dockerfile, as one "
@@ -82,7 +95,7 @@ def _selection_task(expected: str) -> str:
 class SelectionResponse(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
     blueprint: Literal["serverless-api-data-async-v1", "serverless-api-postgres-async-v1",
-                       "container-web-service-v1", "static-website-v1", "unsupported"]
+                       "container-web-service-v1", "container-postgres-v1", "static-website-v1", "unsupported"]
     memory_mb: Literal[128, 256, 512, 1024]
     timeout_seconds: int = Field(ge=1, le=120)
     rationale: str = Field(min_length=1, max_length=500)

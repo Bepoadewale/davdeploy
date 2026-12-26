@@ -16,6 +16,23 @@ GENERATED_OUTPUT_PATH_PATTERN = (
 )
 
 
+
+def _is_typed_ecs_secret_list(resource_type: str, normalized: str, parent_key: str | None, value: Any) -> bool:
+    """ECS injects a container's secrets at task start; each must name a typed secret reference."""
+    if normalized != "secret" or resource_type != "aws_ecs_express_gateway_service" or (
+        parent_key != "primary_container" or not isinstance(value, list) or not value
+    ):
+        return False
+    for item in value:
+        if not isinstance(item, dict) or set(item) != {"name", "value_from"}:
+            return False
+        reference = item["value_from"]
+        if not isinstance(reference, dict) or reference.get("kind") != "resource_reference":
+            return False
+        if ResourceReference.model_validate(reference).value_type != "secret_reference":
+            return False
+    return True
+
 class StrictContract(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -131,7 +148,7 @@ class GeneratedResource(StrictContract):
                 if parent_key is not None
                 else None
             )
-            if type(value) is bool:
+            if type(value) is bool or _is_typed_ecs_secret_list(self.resource_type, normalized, parent_key, value):
                 return False
             if normalized in {
                 "passwordpolicy",
@@ -581,6 +598,14 @@ def _is_supported_secret_reference_location(
         and isinstance(path[3], str)
         and path[3].endswith("_SECRET_ARN")
     )
+    # ECS reads the RDS-managed secret into the container at task start.
+    ecs_container_secret = (
+        resource_type == "aws_ecs_express_gateway_service"
+        and len(path) == 5
+        and path[0:3] == ("primary_container", 0, "secret")
+        and isinstance(path[3], int)
+        and path[4] == "value_from"
+    )
     role_policy_grant = (
         resource_type == "aws_iam_role_policy"
         and path == ("policy", "secret_reference")
@@ -588,7 +613,7 @@ def _is_supported_secret_reference_location(
         and isinstance(arguments.get("policy"), dict)
         and arguments["policy"].get("kind") == "rds_managed_secret_access"
     )
-    return lambda_secret_environment or role_policy_grant
+    return lambda_secret_environment or ecs_container_secret or role_policy_grant
 
 
 def _validate_rds_managed_secret_access(

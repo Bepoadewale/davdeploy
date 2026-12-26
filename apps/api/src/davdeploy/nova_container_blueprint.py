@@ -16,6 +16,8 @@ import re
 from dataclasses import dataclass
 
 CONTAINER_BLUEPRINT = "container-web-service-v1"
+# The same service plus a private Aurora PostgreSQL database in its VPC.
+CONTAINER_POSTGRES_BLUEPRINT = "container-postgres-v1"
 # Fargate CPU units and the memory sizes each allows (MiB), kept to small services.
 FARGATE_SIZES = {256: (512, 1024, 2048), 512: (1024, 2048, 4096), 1024: (2048, 4096, 8192)}
 DEFAULT_HEALTH_PATH = "/healthz"
@@ -23,6 +25,11 @@ _HEALTH_PATH_RE = re.compile(r"/[A-Za-z0-9._~/-]{0,127}\Z")
 IMAGE_ARCHIVE_FILENAME = "customer-image.tar"
 _VPC_CIDR = "10.206.0.0/16"
 _SUBNETS = (("a", "10.206.0.0/24"), ("b", "10.206.1.0/24"))
+# Database subnets keep the VPC's main route table: local routes only, no internet.
+_DATABASE_SUBNETS = (("a", "10.206.10.0/24"), ("b", "10.206.11.0/24"))
+POSTGRES_PORT = 5432
+DATABASE_NAME = "application"
+DATABASE_USER = "davdeploy"
 
 
 # Revisions DavDeploy deploys as the container web service blueprint.
@@ -88,7 +95,9 @@ def _output(name: str, value_type: str) -> dict:
 
 
 def container_resources(*, account_id: str, region: str, connection_id: str, name: str,
-                        image: ContainerImageBinding, cpu: int, memory_mb: int) -> list[dict]:
+                        image: ContainerImageBinding, cpu: int, memory_mb: int,
+                        final_snapshot: str | None = None) -> list[dict]:
+    """The service; with ``final_snapshot``, also its private PostgreSQL database."""
     if region != "us-east-1":
         raise ValueError("the container blueprint currently supports us-east-1 only")
     if memory_mb not in FARGATE_SIZES.get(cpu, ()):
@@ -97,6 +106,25 @@ def container_resources(*, account_id: str, region: str, connection_id: str, nam
     gateway = _ref("service-gateway", "id", "resource_name")
     routes = _ref("service-routes", "id", "resource_name")
     role_base = f"arn:aws:iam::{account_id}:role/"
+    database = final_snapshot is not None
+    container: dict = {
+        # The exact digest, in the repository this plan creates; the
+        # trusted push step uploads it before the service is created.
+        "image": f"{image_repository_url(account_id, region, name)}@{image.manifest_digest}",
+        "container_port": image.container_port,
+        "aws_logs_configuration": [{"log_group": f"/aws/ecs/{name}", "log_stream_prefix": "app"}],
+    }
+    if database:
+        container["environment"] = [
+            {"name": "DATABASE_HOST", "value": _ref("records", "endpoint", "resource_name")},
+            {"name": "DATABASE_PORT", "value": str(POSTGRES_PORT)},
+            {"name": "DATABASE_NAME", "value": DATABASE_NAME},
+            {"name": "DATABASE_USER", "value": DATABASE_USER},
+        ]
+        # ECS reads the RDS-managed secret at task start; the password never
+        # appears in the plan, state or task definition.
+        container["secret"] = [{"name": "DATABASE_SECRET",
+                                "value_from": _ref("records", "master_user_secret[0].secret_arn", "secret_reference")}]
     return [
         _resource("service-vpc", "aws_vpc", {
             "cidr_block": _VPC_CIDR, "enable_dns_support": True, "enable_dns_hostnames": True,
@@ -132,13 +160,7 @@ def container_resources(*, account_id: str, region: str, connection_id: str, nam
             "infrastructure_role_arn": role_base + ecs_infrastructure_role_name(connection_id),
             "cpu": str(cpu), "memory": str(memory_mb),
             "health_check_path": image.health_path, "wait_for_steady_state": True,
-            "primary_container": [{
-                # The exact digest, in the repository this plan creates; the
-                # trusted push step uploads it before the service is created.
-                "image": f"{image_repository_url(account_id, region, name)}@{image.manifest_digest}",
-                "container_port": image.container_port,
-                "aws_logs_configuration": [{"log_group": f"/aws/ecs/{name}", "log_stream_prefix": "app"}],
-            }],
+            "primary_container": [container],
             # ECS Express makes the service's security group when none is named.
             "network_configuration": [{"security_groups": None, "subnets": [
                 _ref(f"service-subnet-{label}", "id", "resource_name") for label, _cidr in _SUBNETS
@@ -146,6 +168,51 @@ def container_resources(*, account_id: str, region: str, connection_id: str, nam
             "scaling_target": [{"auto_scaling_metric": "AVERAGE_CPU", "auto_scaling_target_value": 70,
                                 "min_task_count": 1, "max_task_count": 1}],
         }, depends_on=("image-repository", "service-logs", "service-internet-route", "service-route-a",
-                       "service-route-b"),
+                       "service-route-b", *(("records", "database-writer") if database else ())),
             outputs=[_output("service_arn", "aws_arn")]),
+        *(_database_resources(name, region, final_snapshot) if final_snapshot is not None else []),
+    ]
+
+
+def _database_resources(name: str, region: str, final_snapshot: str) -> list[dict]:
+    """Aurora PostgreSQL reachable only from inside the service's own VPC."""
+    vpc = _ref("service-vpc", "id", "resource_name")
+    subnet_group = _ref("database-subnet-group", "name", "resource_name")
+    return [
+        *[_resource(f"database-subnet-{label}", "aws_subnet", {
+            "vpc_id": vpc, "cidr_block": cidr, "availability_zone": f"{region}{label}",
+            "map_public_ip_on_launch": False,
+        }, outputs=[_output("id", "resource_name")]) for label, cidr in _DATABASE_SUBNETS],
+        _resource("database-security", "aws_security_group", {
+            "name": f"{name}-database", "description": "Aurora PostgreSQL reachable only from its own VPC.",
+            "vpc_id": vpc,
+            "ingress": [{"description": "PostgreSQL from the service VPC", "protocol": "tcp",
+                         "from_port": POSTGRES_PORT, "to_port": POSTGRES_PORT, "cidr_blocks": [_VPC_CIDR],
+                         "ipv6_cidr_blocks": [], "prefix_list_ids": [], "security_groups": [], "self": False}],
+            "egress": [],
+        }, outputs=[_output("id", "resource_name")]),
+        _resource("database-subnet-group", "aws_db_subnet_group", {
+            "name": f"{name}-database",
+            "subnet_ids": [_ref(f"database-subnet-{label}", "id", "resource_name") for label, _cidr in _DATABASE_SUBNETS],
+        }, outputs=[_output("name", "resource_name")]),
+        _resource("records", "aws_rds_cluster", {
+            "cluster_identifier": f"{name}-database", "engine": "aurora-postgresql", "engine_version": "16.8",
+            "engine_mode": "provisioned", "engine_lifecycle_support": "open-source-rds-extended-support-disabled",
+            "storage_type": "aurora", "port": POSTGRES_PORT, "publicly_accessible": False,
+            "database_name": DATABASE_NAME, "master_username": DATABASE_USER,
+            "manage_master_user_password": True, "db_subnet_group_name": subnet_group,
+            "vpc_security_group_ids": [_ref("database-security", "id", "resource_name")],
+            "storage_encrypted": True, "backup_retention_period": 7,
+            "deletion_protection": True, "skip_final_snapshot": False,
+            # Named per plan run, so no teardown collides with a snapshot kept earlier.
+            "final_snapshot_identifier": final_snapshot,
+            "enable_http_endpoint": False,
+            "serverlessv2_scaling_configuration": [{"min_capacity": 0, "max_capacity": 2, "seconds_until_auto_pause": 900}],
+        }, outputs=[_output("id", "resource_name"), _output("endpoint", "resource_name"),
+                    {"name": "master_user_secret[0].secret_arn", "value_type": "secret_reference", "sensitive": False}]),
+        _resource("database-writer", "aws_rds_cluster_instance", {
+            "identifier": f"{name}-writer", "cluster_identifier": _ref("records", "id", "resource_name"),
+            "instance_class": "db.serverless", "engine": "aurora-postgresql", "publicly_accessible": False,
+            "db_subnet_group_name": subnet_group, "performance_insights_enabled": False,
+        }),
     ]

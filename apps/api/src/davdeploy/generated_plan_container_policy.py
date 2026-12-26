@@ -30,6 +30,20 @@ _EXPECTED_ADDRESSES = {
     "aws_route_table_association.service_route_b", "aws_ecr_repository.image_repository",
     "aws_cloudwatch_log_group.service_logs",
 }
+# The container + PostgreSQL blueprint adds its private database to the same VPC.
+DATABASE_ADDRESS = "aws_rds_cluster.records"
+_DATABASE_ADDRESSES = {
+    "aws_subnet.database_subnet_a", "aws_subnet.database_subnet_b", "aws_security_group.database_security",
+    "aws_db_subnet_group.database_subnet_group", DATABASE_ADDRESS, "aws_rds_cluster_instance.database_writer",
+}
+_DATABASE_SUBNETS = {"10.206.10.0/24", "10.206.11.0/24"}
+_DATABASE_ENVIRONMENT = [{"name": "DATABASE_HOST"}, {"name": "DATABASE_PORT", "value": "5432"},
+                         {"name": "DATABASE_NAME", "value": "application"},
+                         {"name": "DATABASE_USER", "value": "davdeploy"}]
+_HOST_REFERENCES = {"aws_rds_cluster.records.endpoint", "aws_rds_cluster.records"}
+_SECRET_REFERENCES = {"aws_rds_cluster.records.master_user_secret[0].secret_arn",
+                      "aws_rds_cluster.records.master_user_secret[0]",
+                      "aws_rds_cluster.records.master_user_secret", "aws_rds_cluster.records"}
 _NAME_RE = re.compile(r"davdeploy-[a-f0-9]{20}")
 _HEALTH_RE = re.compile(r"/[A-Za-z0-9._~/-]{0,127}")
 _ROLE_RE = r"arn:aws:iam::{account}:role/{prefix}-[A-Za-z0-9-]{{8,40}}"
@@ -49,7 +63,35 @@ def container_unknown_paths(address: Any, document: dict[str, Any]) -> frozenset
     expected = {f"aws_subnet.service_subnet_{label}{suffix}" for label in ("a", "b") for suffix in ("", ".id")}
     if references != expected:
         return frozenset()
-    return frozenset({("network_configuration", 0, "subnets", index) for index in (0, 1)})
+    allowed = {("network_configuration", 0, "subnets", index) for index in (0, 1)}
+    if _database_bindings_proven(document):
+        allowed |= {("primary_container", 0, "environment", 0, "value"),
+                    ("primary_container", 0, "secret", 0, "value_from")}
+    return frozenset(allowed)
+
+
+def _container_expression(document: dict[str, Any]) -> dict[str, Any]:
+    expression = _configured(document).get(SERVICE_ADDRESS, {}).get("expressions", {}).get("primary_container")
+    return expression[0] if isinstance(expression, list) and len(expression) == 1 and isinstance(expression[0], dict) else {}
+
+
+def _database_bindings_proven(document: dict[str, Any]) -> bool:
+    """The only computed container values are this plan's own database endpoint and secret."""
+    if DATABASE_ADDRESS not in _configured(document):
+        return False
+    container = _container_expression(document)
+    environment, secrets = container.get("environment"), container.get("secret")
+    if not (isinstance(environment, list) and len(environment) == 4
+            and isinstance(secrets, list) and len(secrets) == 1):
+        return False
+    host = environment[0] if isinstance(environment[0], dict) else {}
+    secret = secrets[0] if isinstance(secrets[0], dict) else {}
+    return ((host.get("name") or {}).get("constant_value") == "DATABASE_HOST"
+            and set((host.get("value") or {}).get("references") or ()) == _HOST_REFERENCES
+            and (secret.get("name") or {}).get("constant_value") == "DATABASE_SECRET"
+            and set((secret.get("value_from") or {}).get("references") or ()) == _SECRET_REFERENCES
+            and all(set((item.get("value") or {}).get("references") or ()) == set()
+                    for item in environment[1:] if isinstance(item, dict)))
 
 
 def _configured(document: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -76,6 +118,7 @@ class _Checker:
         for item in resources:
             self.by_type.setdefault(str(item.get("type")), []).append(item)
         self.findings: list[Finding] = []
+        self.database = DATABASE_ADDRESS in self.by_address
 
     def deny(self, code: str, address: str | None, message: str) -> None:
         self.findings.append(("deny", code, address, message))
@@ -90,7 +133,8 @@ class _Checker:
     def inventory(self, *, require_push: bool = True) -> bool:
         addresses = set(self.by_address)
         data = {address for address in addresses if str(address).startswith("terraform_data.")}
-        if addresses - data != _EXPECTED_ADDRESSES or not (
+        expected = _EXPECTED_ADDRESSES | (_DATABASE_ADDRESSES if self.database else set())
+        if addresses - data != expected or not (
             data == {_GUARD_ADDRESS, IMAGE_PUSH_ADDRESS} if require_push else data <= {_GUARD_ADDRESS, IMAGE_PUSH_ADDRESS}
         ):
             self.deny("container_inventory_unsupported", SERVICE_ADDRESS,
@@ -134,16 +178,72 @@ class _Checker:
         image_re = (rf"{self.account_id}\.dkr\.ecr\.{re.escape(self.region)}\.amazonaws\.com/"
                     rf"{name}-app@sha256:[a-f0-9]{{64}}")
         port = container.get("container_port")
+        environment_ok = (
+            container.get("environment") == _DATABASE_ENVIRONMENT
+            and container.get("secret") == [{"name": "DATABASE_SECRET"}]
+            and _database_bindings_proven(self.document)
+        ) if self.database else (
+            container.get("environment") in (None, []) and container.get("secret") in (None, [])
+        )
         if (not isinstance(image, str) or re.fullmatch(image_re, image) is None
                 or not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 65535
-                or container.get("environment") not in (None, []) or container.get("secret") not in (None, [])
+                or not environment_ok
                 or container.get("repository_credentials") not in (None, [])
                 or container.get("command") not in (None, [])
                 or _one(container.get("aws_logs_configuration")) != {
                     "log_group": f"/aws/ecs/{name}", "log_stream_prefix": "app"}):
             self.deny("container_definition_invalid", SERVICE_ADDRESS,
                       "The container must run the approved digest from the plan's own repository, with no "
-                      "environment, secrets, command override or registry credentials, logging to its own group.")
+                      "environment or secrets beyond its own database's connection settings, no command override "
+                      "or registry credentials, logging to its own group.")
+
+    def database_network(self, name: str) -> None:
+        """Private subnets on the VPC's local-only main route table; PostgreSQL from the VPC only."""
+        zones, cidrs = set(), set()
+        for label in ("a", "b"):
+            address = f"aws_subnet.database_subnet_{label}"
+            subnet = self.values(address)
+            zones.add(subnet.get("availability_zone"))
+            cidrs.add(subnet.get("cidr_block"))
+            if (not self.refers(address, "vpc_id", "aws_vpc.service_vpc")
+                    or subnet.get("map_public_ip_on_launch") is not False
+                    or subnet.get("assign_ipv6_address_on_creation") is True
+                    or not str(subnet.get("availability_zone", "")).startswith(self.region)):
+                self.deny("container_database_subnet_invalid", address,
+                          "Each database subnet is a private subnet of the service VPC.")
+        if len(zones) != 2 or cidrs != _DATABASE_SUBNETS:
+            self.deny("container_database_subnet_set_invalid", DATABASE_ADDRESS,
+                      "The database uses two private subnets in distinct Availability Zones.")
+        security = self.values("aws_security_group.database_security")
+        if (security.get("name") != f"{name}-database"
+                or not self.refers("aws_security_group.database_security", "vpc_id", "aws_vpc.service_vpc")
+                or security.get("egress") not in (None, [])
+                or security.get("ingress") != [{
+                    "cidr_blocks": ["10.206.0.0/16"], "description": "PostgreSQL from the service VPC",
+                    "from_port": 5432, "ipv6_cidr_blocks": [], "prefix_list_ids": [], "protocol": "tcp",
+                    "security_groups": [], "self": False, "to_port": 5432}]):
+            self.deny("container_database_security_invalid", "aws_security_group.database_security",
+                      "The database accepts only PostgreSQL from the service VPC and sends nothing out.")
+        group = self.values("aws_db_subnet_group.database_subnet_group")
+        if group.get("name") != f"{name}-database" or _references(
+                self.document, "aws_db_subnet_group.database_subnet_group", "subnet_ids") != {
+                f"aws_subnet.database_subnet_{label}{suffix}" for label in ("a", "b") for suffix in ("", ".id")}:
+            self.deny("container_database_subnet_group_invalid", "aws_db_subnet_group.database_subnet_group",
+                      "The database subnet group holds exactly the plan's two private subnets.")
+        cluster = self.values(DATABASE_ADDRESS)
+        writer = self.values("aws_rds_cluster_instance.database_writer")
+        if (cluster.get("cluster_identifier") != f"{name}-database" or cluster.get("publicly_accessible") is not False
+                or cluster.get("enable_http_endpoint") is not False or cluster.get("port") != 5432
+                or cluster.get("manage_master_user_password") is not True
+                or not str(cluster.get("final_snapshot_identifier") or "").startswith(f"{name}-final-")
+                or _references(self.document, DATABASE_ADDRESS, "vpc_security_group_ids") != {
+                    "aws_security_group.database_security.id", "aws_security_group.database_security"}
+                or _references(self.document, DATABASE_ADDRESS, "db_subnet_group_name") != {
+                    "aws_db_subnet_group.database_subnet_group.name", "aws_db_subnet_group.database_subnet_group"}
+                or writer.get("identifier") != f"{name}-writer" or writer.get("publicly_accessible") is not False):
+            self.deny("container_database_invalid", DATABASE_ADDRESS,
+                      "The database is the plan's own private cluster in its private subnets, with a managed "
+                      "password, no Data API and a final snapshot named for this deployment.")
 
     def storage(self, name: str) -> str | None:
         repository = self.values("aws_ecr_repository.image_repository")
@@ -220,6 +320,8 @@ def container_blueprint_shape_valid(
     checker.container(name)
     checker.storage(name)
     checker.network()
+    if checker.database:
+        checker.database_network(name)
     return not any(severity == "deny" for severity, *_rest in checker.findings)
 
 
@@ -239,6 +341,18 @@ DEFAULT_CONTAINER_USAGE = {
     "monthly_internet_egress_gb": {"minimum": 0, "maximum": 20},
     "monthly_cross_az_transfer_gb": {"minimum": 0, "maximum": 20},
 }
+# Bounds for the container + PostgreSQL blueprint's small cluster when the
+# customer has set none; it has no Data API, so none of its usage is priced.
+DEFAULT_CONTAINER_RDS_USAGE = {
+    "monthly_backup_storage_gb_month": None,
+    "aurora_monthly_storage_gb_month": {"minimum": 0, "maximum": 5},
+    "aurora_monthly_io_requests": {"minimum": 0, "maximum": 10_000_000},
+    "aurora_monthly_backup_overage_gb_month": {"minimum": 0, "maximum": 5},
+    "aurora_monthly_secret_api_requests": {"minimum": 0, "maximum": 50_000},
+    "aurora_monthly_inter_az_transfer_gb": {"minimum": 0, "maximum": 0},
+    "aurora_monthly_cross_region_transfer_gb": {"minimum": 0, "maximum": 0},
+    "aurora_monthly_internet_egress_gb": {"minimum": 0, "maximum": 0},
+}
 DEFAULT_CONTAINER_ECR_USAGE = {
     "repositories": {"aws_ecr_repository.image_repository": {"monthly_stored_gb": {"minimum": 0, "maximum": 5}}},
 }
@@ -257,6 +371,8 @@ def check_container_blueprint(
     if name is not None:
         checker.container(name)
         repository = checker.storage(name)
+        if checker.database:
+            checker.database_network(name)
     checker.network()
     expected_push = container_image_push_block(proposal)
     configured = ((trusted_configuration or {}).get("resource") or {}).get("terraform_data", {})

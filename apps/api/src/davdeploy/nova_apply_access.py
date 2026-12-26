@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import Any
 
 NOVA_APPLY_ACCESS_POLICY_VERSION = "nova-apply-plan-scope.v13"
-NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v14"
+NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v15"
 APPLY_ROLE_POLICY_NAME = "davdeployNovaApplyBoundedExecution"
 APPLY_ROLE_ACCESS_TAG = "nova-apply-bounded-v1"
 MAX_SESSION_POLICY_BYTES = 2048
@@ -837,12 +837,16 @@ class BlueprintApplyScope:
     container: bool = False
     # The static website blueprint's scope: its bucket and one CloudFront distribution.
     static_site: bool = False
+    # With ``container``: the container + PostgreSQL blueprint's private Aurora cluster.
+    container_database: bool = False
 
     def __post_init__(self) -> None:
         flags = (self.relational, self.container, self.static_site)
         if not re.fullmatch(r"[a-f0-9]{20}", self.name_suffix or "") or not re.fullmatch(
             r"sha256:[a-f0-9]{64}", self.project_tag or ""
-        ) or not all(isinstance(flag, bool) for flag in flags) or sum(flags) > 1:
+        ) or not all(isinstance(flag, bool) for flag in (*flags, self.container_database)) or sum(flags) > 1 or (
+            self.container_database and not self.container
+        ):
             raise NovaApplyAccessPolicyError("blueprint apply scope is invalid")
 
 
@@ -1031,13 +1035,29 @@ def _static_site_scope_policy(*, account_id: str, region: str, scope: BlueprintA
 
 
 def _container_scope_policy(*, account_id: str, region: str, scope: BlueprintApplyScope) -> dict[str, Any]:
-    """ECS Express, its repository, logs and tag-pinned VPC for one tenant."""
+    """ECS Express, its repository, logs and tag-pinned VPC for one tenant (and its database)."""
     partition = _aws_partition(region)
     prefix = f"davdeploy-{scope.name_suffix}"
     ecs = f"arn:{partition}:ecs:{region}:{account_id}"
     stack_roles = f"arn:{partition}:iam::{account_id}:role/{ECS_STACK_ROLE_PREFIX}*"
     ecs_linked_role = f"arn:{partition}:iam::{account_id}:role/aws-service-role/ecs.amazonaws.com/*"
     star_reads = ["ec2:Describe*", "logs:DescribeLogGroups", "sts:GetCallerIdentity"]
+    actions = ["ecr:*", "ecs:*", "logs:*"]
+    named = [
+        f"{ecs}:service*/default/{prefix}*",
+        f"arn:{partition}:ecr:{region}:{account_id}:repository/{prefix}-*",
+        f"arn:{partition}:logs:{region}:{account_id}:log-group:/aws/ecs/{prefix}*",
+    ]
+    star_allows = list(star_reads)
+    if scope.container_database:
+        # The cluster, writer, subnet group and final snapshot carry the tenant
+        # prefix. The role ceiling binds the managed secret and managed keys to
+        # RDS, and the service-linked role pattern to ECS and RDS.
+        actions.append("rds:*")
+        named.append(f"arn:{partition}:rds:{region}:{account_id}:*:{prefix}-*")
+        ecs_linked_role = f"arn:{partition}:iam::{account_id}:role/aws-service-role/*"
+        star_reads = [*star_reads, "rds:Describe*"]
+        star_allows = sorted([*star_reads, "kms:*", "secretsmanager:*"])
     return {
         "Version": "2012-10-17",
         "Statement": [
@@ -1045,12 +1065,8 @@ def _container_scope_policy(*, account_id: str, region: str, scope: BlueprintApp
                 # The service, its deployments and revisions in the default
                 # cluster; the tenant's repository and log group.
                 "Effect": "Allow",
-                "Action": ["ecr:*", "ecs:*", "logs:*"],
-                "Resource": [
-                    f"{ecs}:service*/default/{prefix}*",
-                    f"arn:{partition}:ecr:{region}:{account_id}:repository/{prefix}-*",
-                    f"arn:{partition}:logs:{region}:{account_id}:log-group:/aws/ecs/{prefix}*",
-                ],
+                "Action": actions,
+                "Resource": named,
             },
             {
                 # What creating an Express service also authorizes; none deletes.
@@ -1060,7 +1076,7 @@ def _container_scope_policy(*, account_id: str, region: str, scope: BlueprintApp
             },
             {"Effect": "Allow", "Action": "iam:PassRole", "Resource": stack_roles},
             {"Effect": "Allow", "Action": CREATE_SERVICE_LINKED_ROLE, "Resource": ecs_linked_role},
-            {"Effect": "Allow", "Action": star_reads, "Resource": "*"},
+            {"Effect": "Allow", "Action": sorted(star_allows), "Resource": "*"},
             {
                 "Effect": "Allow",
                 "Action": "ec2:*",
@@ -1233,7 +1249,11 @@ def _build_blueprint_apply_access_policy(
         and _MUTATING_ACTIONS.intersection(item["change"]["actions"])
         for item in changes
     )
-    if container and any(item["type"].startswith(("aws_rds_", "aws_db_")) for item in changes):
+    # The container + PostgreSQL blueprint: the service's own private cluster.
+    container_database = container and any(item["type"].startswith(("aws_rds_", "aws_db_")) for item in changes)
+    if container_database and any(
+        item["type"] in _BLUEPRINT_ONLY_TYPES - {"aws_cloudwatch_log_group"} for item in changes
+    ):
         raise NovaApplyAccessPolicyError("saved plan mixes the relational and container blueprints")
     relational = relational and not container
     # A static website plan always changes its distribution: its comment names the site.
@@ -1245,8 +1265,12 @@ def _build_blueprint_apply_access_policy(
         raise NovaApplyAccessPolicyError("saved plan mixes the static website with another blueprint")
     if relational or container or static_site:
         scope = BlueprintApplyScope(name_suffix=scope.name_suffix, project_tag=scope.project_tag,
-                                    relational=relational, container=container, static_site=static_site)
-    supported = (CONTAINER_BLUEPRINT_TYPES | {"terraform_data"}) if container else (
+                                    relational=relational, container=container, static_site=static_site,
+                                    container_database=container_database)
+    supported = (
+        CONTAINER_BLUEPRINT_TYPES | {"terraform_data"}
+        | (RELATIONAL_BLUEPRINT_TYPES if container_database else frozenset())
+    ) if container else (
         (STATIC_SITE_BLUEPRINT_TYPES | {"terraform_data"}) if static_site else (
             set(_RESOURCE_PROFILES) | _BLUEPRINT_ONLY_TYPES | {"terraform_data"}
             | (RELATIONAL_BLUEPRINT_TYPES if relational else frozenset())
@@ -1505,8 +1529,10 @@ def container_simulation_targets(
     if found is None or found[2] != match.group("account") or not isinstance(tag, str):
         return None
     region, account, suffix = found[1], found[2], found[3]
+    database = isinstance(first.get("Action"), list) and "rds:*" in first["Action"]
     try:
-        scope = BlueprintApplyScope(name_suffix=suffix, project_tag=tag, container=True)
+        scope = BlueprintApplyScope(name_suffix=suffix, project_tag=tag, container=True,
+                                    container_database=database)
     except NovaApplyAccessPolicyError:
         return None
     if session_policy != _container_scope_policy(account_id=account, region=region, scope=scope):
@@ -1535,6 +1561,13 @@ def container_simulation_targets(
          {"iam:AWSServiceName": ECS_SERVICE_NAME}),
         ("*", EC2_READ_ACTIONS | EC2_PUBLIC_READ_ACTIONS | {"logs:DescribeLogGroups", "sts:GetCallerIdentity"}, {}),
     ]
+    if database:
+        targets.extend(_tag_bound_probes("rds", f"arn:aws:rds:{region}:{account}:*:{prefix}-*", _RDS_ACTIONS, {}))
+        targets.extend(_tag_bound_probes("ec2", f"arn:aws:ec2:{region}:{account}:*",
+                                         EC2_CREATE_ACTIONS | EC2_OWNED_ACTIONS | {"ec2:CreateTags"}, dict(tags)))
+        targets.append((rds_service_linked_role_arn(account), frozenset({CREATE_SERVICE_LINKED_ROLE}),
+                        {"iam:AWSServiceName": RDS_SERVICE_NAME}))
+        targets.append(("*", frozenset(RDS_STAR_READ_ACTIONS), {}))
     for kind, actions in (
         ("vpc", {"ec2:CreateVpc", "ec2:DeleteVpc", "ec2:ModifyVpcAttribute", "ec2:CreateTags",
                  "ec2:AttachInternetGateway", "ec2:CreateRouteTable", "ec2:CreateSubnet"}),

@@ -218,7 +218,7 @@ Resources:
     Type: AWS::IAM::Role
     Properties:
       RoleName: !Sub "davdeployEcsTaskExecution-${ConnectionId}"
-      Description: Pulls the container blueprint's image and writes its logs.
+      Description: Pulls the container blueprint's image, writes its logs and reads its database secret.
       Tags:
       - Key: ManagedBy
         Value: davdeploy
@@ -236,6 +236,19 @@ Resources:
               aws:SourceAccount: !Ref AWS::AccountId
       ManagedPolicyArns:
       - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
+      Policies:
+      - PolicyName: davdeployDatabaseSecretRead
+        PolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+          - Effect: Allow
+            Action: secretsmanager:GetSecretValue
+            Resource: !Sub "arn:${AWS::Partition}:secretsmanager:*:${AWS::AccountId}:secret:rds!cluster-*"
+            Condition:
+              StringEquals:
+                secretsmanager:ResourceTag/aws:secretsmanager:owningService: rds
+              StringLike:
+                secretsmanager:ResourceTag/aws:rds:primaryDBClusterArn: !Sub "arn:${AWS::Partition}:rds:*:${AWS::AccountId}:cluster:davdeploy-*"
   EcsInfrastructureRole:
     Type: AWS::IAM::Role
     Properties:
