@@ -121,6 +121,24 @@ def test_a_plan_granted_no_apply_scope_is_planned_again(boundary, reason):
         assert db.get(GeneratedPlanRun, run.id).state == "QUEUED"
 
 
+@pytest.mark.parametrize("pricing,reason", [
+    # Found live: a plan priced incomplete is never approvable, so it may be planned again.
+    ({"status": "INCOMPLETE"}, "COST_EVIDENCE_INCOMPLETE"),
+    ({"status": "COMPLETE"}, None),
+    (None, None),
+])
+def test_a_plan_priced_incomplete_is_planned_again(pricing, reason):
+    service, db, _, _ = service_with_dispatcher()
+    _, _, revision = make_submitted_revision(service)
+    manifest = {"planning_boundary": {"mode": "TENANT_ISOLATED_HTTP_STATE", "approval_allowed": True,
+                                      "execution_allowed": True}}
+    if pricing is not None:
+        manifest["pricing_evidence"] = pricing
+    run, _ = _ready_with_artifact(service, db, revision, "unpriced-key-00001", expires_in=timedelta(days=5),
+                                  manifest=manifest)
+    assert service._replan_reason(run) == reason
+
+
 def test_a_deploy_is_planned_again_after_its_deployment_is_torn_down():
     service, db, _, _ = service_with_dispatcher()
     project, _, revision = make_submitted_revision(service)

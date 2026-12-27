@@ -895,6 +895,11 @@ def _snapshot_choice_fields(choice: str) -> dict[str, str]:
     """Bound into the apply request only when chosen, so every earlier request keeps its digest."""
     return {"database_final_snapshot": "DISCARD"} if choice == "DISCARD" else {}
 
+def _pricing_finished_incomplete(manifest: Any) -> bool:
+    pricing = manifest.get("pricing_evidence") if isinstance(manifest, dict) else None
+    return isinstance(pricing, dict) and pricing.get("status") != "COMPLETE"
+
+
 class ProductService(SpendLimitMixin, AppSettingsMixin):
     def __init__(
         self,
@@ -3177,6 +3182,10 @@ class ProductService(SpendLimitMixin, AppSettingsMixin):
             # scope). It can never be approved; once that is put right, only a
             # fresh plan can apply.
             return "APPLY_SCOPE_UNAVAILABLE"
+        if applied is None and _pricing_finished_incomplete(artifact.manifest):
+            # Pricing runs once, when the plan is saved; without complete cost evidence
+            # the plan is never approvable. Once that is put right, only a fresh plan prices.
+            return "COST_EVIDENCE_INCOMPLETE"
         if applied is not None and applied.state in _FAILED_APPLY_STATES and applied.error_code in (
             _REPLANNABLE_APPLY_ERRORS
         ) and self._newest_apply_for_revision(run.organization_id, revision.id) is applied:
