@@ -250,18 +250,6 @@ resource "aws_iam_role_policy" "api" {
         ]
       },
       {
-        # The spend alerts role keeps one budget per DavDeploy project and
-        # nothing else. Cross-account, this policy must also allow the session name.
-        Effect   = "Allow"
-        Action   = ["sts:AssumeRole"]
-        Resource = "arn:aws:iam::*:role/davdeploySpend-*"
-        Condition = {
-          StringLike = {
-            "sts:RoleSessionName" = "davdeploy-spend-*"
-          }
-        }
-      },
-      {
         Effect   = "Allow"
         Action   = ["codebuild:BatchGetBuilds", "codebuild:StartBuild"]
         Resource = aws_codebuild_project.customer_executor.arn
@@ -490,6 +478,17 @@ resource "aws_iam_role_policy_attachment" "api_nova_plan_only_start_build_overri
 
   role       = aws_iam_role.api.name
   policy_arn = data.aws_iam_policy.api_nova_plan_only_start_build_overrides.arn
+}
+
+# Spend alerts: assume customers' davdeploySpend roles (created by the operations
+# bootstrap, because the inline policies are at AWS's aggregate size limit).
+data "aws_iam_policy" "api_spend_alerts" {
+  arn = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:policy/davdeploy-api-spend-alerts"
+}
+
+resource "aws_iam_role_policy_attachment" "api_spend_alerts" {
+  role       = aws_iam_role.api.name
+  policy_arn = data.aws_iam_policy.api_spend_alerts.arn
 }
 
 data "aws_iam_policy" "api_nova_exact_plan_apply_codebuild" {

@@ -187,6 +187,31 @@ resource "aws_iam_policy" "nova_exact_plan_apply_artifacts" {
   })
 }
 
+# The API's spend alerts grant, kept off davdeploy-api's inline policies, which are
+# at AWS's 10,240-byte aggregate limit. Like the policies above, it is created here
+# and only attached by the control-plane apply.
+resource "aws_iam_policy" "api_spend_alerts" {
+  name        = "davdeploy-api-spend-alerts"
+  description = "Let the DavDeploy API assume customers' davdeploySpend roles, which manage only DavDeploy project budgets"
+  tags        = merge(local.common_tags, { Purpose = "project-spend-alerts" })
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        # Cross-account, this policy must also allow the session name the API uses.
+        Effect   = "Allow"
+        Action   = ["sts:AssumeRole"]
+        Resource = "arn:${data.aws_partition.current.partition}:iam::*:role/davdeploySpend-*"
+        Condition = {
+          StringLike = {
+            "sts:RoleSessionName" = "davdeploy-spend-*"
+          }
+        }
+      }
+    ]
+  })
+}
+
 resource "aws_iam_policy" "nova_exact_plan_apply_codebuild" {
   name        = "nova-exact-plan-apply-codebuild"
   description = "Allow only the DavDeploy API to start the fixed Nova exact-plan apply project with its durable run ID"
