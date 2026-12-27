@@ -348,3 +348,12 @@ def test_a_layer_is_streamed_in_parts_and_never_completed_on_a_digest_mismatch(t
                          (archive_module._UPLOAD_PART_BYTES, len(data) - 1)]
         with pytest.raises(Exception, match="does not match its digest"):
             archive_module._upload_blob(archive, "sha256:" + "0" * 64, Ecr(), "repo", "upload")
+
+
+def test_a_self_hosted_model_needing_ai_is_the_inference_profiles_own():
+    from davdeploy.nova_blueprints import validate_blueprint_context
+
+    # Planning a model API records "ai"; the CPU inference profile is that capability.
+    validate_blueprint_context(context(cpu_inference=True, required_capabilities=("ai",)))
+    with pytest.raises(ValueError, match="not supported"):
+        validate_blueprint_context(context(required_capabilities=("ai",)))

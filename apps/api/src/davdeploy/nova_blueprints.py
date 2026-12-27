@@ -155,6 +155,9 @@ def validate_blueprint_context(context: BlueprintContext) -> None:
     if context.model_access is not None:
         model_resources(context.account_id, context.region, context.model_access)
     required = set(context.required_capabilities)
+    if context.cpu_inference or context.gpu:
+        # A self-hosted model is what the CPU and GPU inference profiles are for: "ai" is theirs.
+        required.discard("ai")
     if context.static_site is not None:
         # One public site and nothing else: it has no runtime, data or jobs.
         if (not isinstance(context.static_site, StaticSiteBinding) or required
