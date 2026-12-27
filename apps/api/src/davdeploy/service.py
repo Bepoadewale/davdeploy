@@ -4941,6 +4941,43 @@ class ProductService(SpendLimitMixin, AppSettingsMixin):
         self.db.commit()
         return True
 
+    def _resolve_public_commit(self, repository_url: str, ref: str) -> str:
+        """The commit a branch (or full SHA) names in a public repository.
+
+        GitHub's REST API comes first. Its unauthenticated quota is per IP, and Lambda's
+        egress IPs are shared, so it can refuse with 403 or 429. Then git's smart-HTTP
+        ref advertisement, which that quota does not cover, still names every branch head.
+        """
+        repository_name = self.public_github.repository_name(repository_url)
+        try:
+            response = httpx.get(
+                f"https://api.github.com/repos/{repository_name}/commits/{quote(ref, safe='')}",
+                headers=self.public_github._headers(),
+                timeout=10,
+            )
+            response.raise_for_status()
+            return str(response.json().get("sha") or "").lower()
+        except HTTPError as error:
+            refused = getattr(getattr(error, "response", None), "status_code", None) in {403, 429}
+            if not refused:
+                raise
+        response = httpx.get(
+            f"https://github.com/{repository_name}.git/info/refs",
+            params={"service": "git-upload-pack"},
+            headers={"User-Agent": "davdeploy-public-repository-reader"},
+            timeout=10,
+        )
+        response.raise_for_status()
+        heads = {
+            name: sha
+            for sha, name in re.findall(r"([0-9a-f]{40}) (refs/heads/[^\x00\n]+)", response.text)
+        }
+        if f"refs/heads/{ref}" in heads:
+            return heads[f"refs/heads/{ref}"]
+        if ref.lower() in heads.values():
+            return ref.lower()
+        raise ValueError("the source ref is not a branch head the repository advertises")
+
     def _bind_custom_domain(
         self, principal: Principal, revision: InfrastructurePlanRevision, customer_plan: InfrastructurePlan,
         request_document: dict[str, Any],
@@ -10481,14 +10518,7 @@ class ProductService(SpendLimitMixin, AppSettingsMixin):
             if source_commit is not None and not re.fullmatch(r"[a-fA-F0-9]{40}", source_commit):
                 raise ValueError("artifact build requires a full immutable source commit")
             try:
-                repository_name = self.public_github.repository_name(repository_url)
-                response = httpx.get(
-                    f"https://api.github.com/repos/{repository_name}/commits/{quote(commit_ref, safe='')}",
-                    headers=self.public_github._headers(),
-                    timeout=10,
-                )
-                response.raise_for_status()
-                verified_commit = str(response.json().get("sha") or "").lower()
+                verified_commit = self._resolve_public_commit(repository_url, commit_ref)
             except (HTTPError, ValueError) as error:
                 raise ValueError(
                     "the pinned source commit is not readable from the connected public repository"
