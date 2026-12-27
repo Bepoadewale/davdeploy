@@ -209,7 +209,7 @@ def run_migrations(target: Engine | None = None) -> None:
             _install_generated_plan_immutability(connection)
             # create_all uses current model metadata, so new databases already include
             # every column through the latest schema version.
-            connection.execute(text("INSERT INTO schema_migrations(version) VALUES (38)"))
+            connection.execute(text("INSERT INTO schema_migrations(version) VALUES (39)"))
             return
         if version < 2:
             connection.execute(
@@ -579,6 +579,8 @@ def run_migrations(target: Engine | None = None) -> None:
         version = _drop_foreign_key_migration(
             connection, version, 38, "generated_plan_apply_runs", "source_plan_run_id"
         )
+        # 39: project_spend_limits (per-project AWS Budgets and their alert emails).
+        version = _create_missing_tables(connection, version, 39)
         _install_generated_plan_immutability(connection)
 
 

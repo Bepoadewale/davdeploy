@@ -181,6 +181,31 @@ class Project(Base):
     __table_args__ = (UniqueConstraint("organization_id", "name", name="uq_project_org_name"),)
 
 
+class ProjectSpendLimit(Base):
+    """A project's monthly spend limit and the emails AWS alerts.
+
+    The budget itself lives in the customer's AWS account (``budget_name``);
+    AWS sends every alert email. ``budget_state`` records the last sync.
+    """
+
+    __tablename__ = "project_spend_limits"
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"), primary_key=True)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), index=True)
+    monthly_limit_usd: Mapped[int] = mapped_column(Integer)
+    alert_emails: Mapped[list] = mapped_column(JSON)
+    budget_name: Mapped[str] = mapped_column(String(100))
+    budget_state: Mapped[str] = mapped_column(String(40), default="WAITING_FOR_DEPLOYMENT")
+    cloud_connection_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    account_id: Mapped[str | None] = mapped_column(String(12), nullable=True)
+    cost_tag_state: Mapped[str] = mapped_column(String(40), default="UNKNOWN")
+    last_error: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated_by_subject: Mapped[str] = mapped_column(String(160))
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
 class RepositoryConnection(Base):
     __tablename__ = "repository_connections"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)

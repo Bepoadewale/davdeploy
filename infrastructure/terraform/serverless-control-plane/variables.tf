@@ -436,3 +436,14 @@ variable "nova_intent_schema_repair_attempts" {
     error_message = "nova_intent_schema_repair_attempts must be an integer from zero to two."
   }
 }
+
+variable "aws_spend_template_url" {
+  type        = string
+  description = "Public immutable content-hash URL for the customer spend alerts role template (DavDeploy project budgets only)."
+  default     = ""
+
+  validation {
+    condition     = var.aws_spend_template_url == "" || can(regex("^https://[a-z0-9.-]+\\.s3\\.[a-z0-9-]+\\.amazonaws\\.com/cloudformation/customer-spend-role-[0-9a-f]{64}\\.yaml$", var.aws_spend_template_url))
+    error_message = "aws_spend_template_url must be an immutable content-hash S3 template URL."
+  }
+}

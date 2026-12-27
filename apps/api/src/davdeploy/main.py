@@ -57,6 +57,7 @@ from davdeploy.domain import (
     OnboardingRequest,
     PlanCommentRequest,
     ProjectRequest,
+    SpendLimitRequest,
     SubscriptionRequest,
     SupportTicketRequest,
     SupportTicketStateRequest,
@@ -1092,6 +1093,35 @@ def create_aws_quick_create_setup(
         response.headers["Pragma"] = "no-cache"
         return setup
     except (PermissionError, ValueError, KeyError, RuntimeError) as error:
+        translate(error)
+
+
+@app.get("/api/v1/projects/{project_id}/spend-limit")
+def get_project_spend_limit(
+    project_id: str,
+    principal: Principal = Depends(verify_token),
+    service: ProductService = Depends(product_service),
+):
+    """The project's monthly spend limit, its AWS Budget, and this month's spend as AWS reports it."""
+    REQUESTS.labels("projects.spend_limit_get").inc()
+    try:
+        return service.spend_limit_detail(principal, project_id)
+    except (PermissionError, ValueError, KeyError) as error:
+        translate(error)
+
+
+@app.put("/api/v1/projects/{project_id}/spend-limit")
+def put_project_spend_limit(
+    project_id: str,
+    request: SpendLimitRequest,
+    principal: Principal = Depends(verify_token),
+    service: ProductService = Depends(product_service),
+):
+    """Set the limit and alert emails; AWS Budgets in the customer's account sends every alert."""
+    REQUESTS.labels("projects.spend_limit_put").inc()
+    try:
+        return service.set_spend_limit(principal, project_id, request.monthly_limit_usd, request.alert_emails)
+    except (PermissionError, ValueError, KeyError) as error:
         translate(error)
 
 
