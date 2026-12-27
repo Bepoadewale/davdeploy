@@ -250,6 +250,18 @@ resource "aws_iam_role_policy" "api" {
         ]
       },
       {
+        # The spend alerts role keeps one budget per DavDeploy project and
+        # nothing else. Cross-account, this policy must also allow the session name.
+        Effect   = "Allow"
+        Action   = ["sts:AssumeRole"]
+        Resource = "arn:aws:iam::*:role/davdeploySpend-*"
+        Condition = {
+          StringLike = {
+            "sts:RoleSessionName" = "davdeploy-spend-*"
+          }
+        }
+      },
+      {
         Effect   = "Allow"
         Action   = ["codebuild:BatchGetBuilds", "codebuild:StartBuild"]
         Resource = aws_codebuild_project.customer_executor.arn
@@ -1916,6 +1928,7 @@ locals {
       DAVDEPLOY_AWS_CONNECTION_TEMPLATE_URL = var.aws_connection_template_url
     },
     var.aws_connect_template_url != "" ? { DAVDEPLOY_AWS_CONNECT_TEMPLATE_URL = var.aws_connect_template_url } : {},
+    var.aws_spend_template_url != "" ? { DAVDEPLOY_AWS_SPEND_TEMPLATE_URL = var.aws_spend_template_url } : {},
     var.enable_nova_exact_plan_apply_runner ? {
       DAVDEPLOY_NOVA_EXACT_PLAN_APPLY_PROJECT                   = aws_codebuild_project.nova_exact_plan_apply[0].name
       DAVDEPLOY_NOVA_EXACT_PLAN_APPLY_ROLE_ARN                  = aws_iam_role.nova_exact_plan_apply[0].arn

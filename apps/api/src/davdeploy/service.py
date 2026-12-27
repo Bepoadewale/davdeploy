@@ -240,6 +240,7 @@ from davdeploy.nova_vm_blueprint import is_gpu_revision, is_vm_revision
 from davdeploy.planner import AwsV1Planner
 from davdeploy.policy import PolicyClient
 from davdeploy.security import IdentityClaims, Principal
+from davdeploy.spend_limit_service import SpendLimitMixin
 from davdeploy.state import require_transition
 from davdeploy.terraform_generation import (
     HOSTED_SEMANTIC_ATTEMPTS,
@@ -889,7 +890,7 @@ def _snapshot_choice_fields(choice: str) -> dict[str, str]:
     """Bound into the apply request only when chosen, so every earlier request keeps its digest."""
     return {"database_final_snapshot": "DISCARD"} if choice == "DISCARD" else {}
 
-class ProductService:
+class ProductService(SpendLimitMixin):
     def __init__(
         self,
         db: Session,
@@ -8310,6 +8311,8 @@ class ProductService:
             )
         if access_mode == "connect":
             return self._connect_quick_create_setup(principal, connection, account_id)
+        if access_mode == "spend-alerts":
+            return self._spend_role_quick_create_setup(principal, connection, account_id)
         if access_mode == "plan-only":
             self._require_workspace_admin(principal)
             if connection.execution_role_arn:
@@ -8472,6 +8475,10 @@ class ProductService:
             "ConnectionTemplateUrl": urls["connection"],
             "ApplyTemplateUrl": urls["apply"],
         }
+        # The spend alerts role is nested once its template is published with the connect template.
+        spend_template = os.getenv("DAVDEPLOY_AWS_SPEND_TEMPLATE_URL", "").strip()
+        if spend_template:
+            parameters["SpendTemplateUrl"] = spend_template
         quick_create_url = (
             "https://console.aws.amazon.com/cloudformation/home#/stacks/create/review?"
             + urlencode({"templateURL": urls["connect"], "stackName": stack_name})
@@ -11745,6 +11752,8 @@ class ProductService:
                 },
             )
             self.db.commit()
+            # The project's AWS Budget follows its deployment: created, or removed after a teardown.
+            self.sync_spend_limit_after_apply(run.id)
             return True
         self.db.rollback()
         return False

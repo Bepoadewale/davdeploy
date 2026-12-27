@@ -857,10 +857,17 @@ class AwsQuickCreateRequest(BaseModel):
     account_id: str = Field(pattern=r"^[0-9]{12}$")
     access_mode: str = Field(
         default="discovery",
-        pattern=r"^(connect|discovery|plan-only|administrator-pilot|nova-apply)$",
+        pattern=r"^(connect|discovery|plan-only|administrator-pilot|nova-apply|spend-alerts)$",
     )
     acknowledge_administrator_access: bool = False
     acknowledge_nova_apply_role_setup: bool = False
+
+
+class SpendLimitRequest(BaseModel):
+    """A project's monthly spend limit, and the addresses AWS Budgets emails."""
+
+    monthly_limit_usd: int = Field(ge=1, le=1_000_000)
+    alert_emails: list[str] = Field(min_length=1, max_length=10)
 
 
 class AwsExistingRoleRequest(BaseModel):

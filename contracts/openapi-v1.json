@@ -111,7 +111,7 @@
         "properties": {
           "access_mode": {
             "default": "discovery",
-            "pattern": "^(connect|discovery|plan-only|administrator-pilot|nova-apply)$",
+            "pattern": "^(connect|discovery|plan-only|administrator-pilot|nova-apply|spend-alerts)$",
             "title": "Access Mode",
             "type": "string"
           },
@@ -1597,6 +1597,32 @@
           }
         },
         "title": "ServerlessPricingUsageAssumptions",
+        "type": "object"
+      },
+      "SpendLimitRequest": {
+        "description": "A project's monthly spend limit, and the addresses AWS Budgets emails.",
+        "properties": {
+          "alert_emails": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 10,
+            "minItems": 1,
+            "title": "Alert Emails",
+            "type": "array"
+          },
+          "monthly_limit_usd": {
+            "maximum": 1000000.0,
+            "minimum": 1.0,
+            "title": "Monthly Limit Usd",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "monthly_limit_usd",
+          "alert_emails"
+        ],
+        "title": "SpendLimitRequest",
         "type": "object"
       },
       "SqsPricingUsageAssumptions": {
@@ -6391,6 +6417,108 @@
           }
         },
         "summary": "Get Repository Discovery"
+      }
+    },
+    "/api/v1/projects/{project_id}/spend-limit": {
+      "get": {
+        "description": "The project's monthly spend limit, its AWS Budget, and this month's spend as AWS reports it.",
+        "operationId": "get_project_spend_limit_api_v1_projects__project_id__spend_limit_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": true,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Project Spend Limit"
+      },
+      "put": {
+        "description": "Set the limit and alert emails; AWS Budgets in the customer's account sends every alert.",
+        "operationId": "put_project_spend_limit_api_v1_projects__project_id__spend_limit_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": true,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SpendLimitRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Project Spend Limit"
       }
     },
     "/api/v1/support/tickets": {

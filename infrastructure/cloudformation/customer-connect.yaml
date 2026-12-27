@@ -1,10 +1,11 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Description: >-
   davdeploy AWS connection in one stack. Creates the read-only discovery role, the
-  Nova plan role (bounded planning metadata reads) and the Nova apply role (exact
-  approved plans only, within DavDeploy-tagged resources), each from its own reviewed
-  template. DavDeploy fills both template URLs in its setup link; every role trusts
-  only its DavDeploy broker with this connection's ExternalId.
+  Nova plan role (bounded planning metadata reads), the Nova apply role (exact
+  approved plans only, within DavDeploy-tagged resources) and the spend alerts role
+  (DavDeploy project budgets only), each from its own reviewed template. DavDeploy
+  fills every template URL in its setup link; every role trusts only its DavDeploy
+  broker with this connection's ExternalId.
 Parameters:
   davdeployDiscoveryBrokerRoleArn:
     Type: String
@@ -27,6 +28,10 @@ Parameters:
     Type: String
     Description: DavDeploy's reviewed apply role template.
     AllowedPattern: https://davdeploy-customer-templates-[0-9]{12}\.s3\.[a-z0-9-]+\.amazonaws\.com/cloudformation/customer-nova-apply-role-[a-f0-9]{64}\.yaml
+  SpendTemplateUrl:
+    Type: String
+    Description: DavDeploy's reviewed spend alerts role template.
+    AllowedPattern: https://davdeploy-customer-templates-[0-9]{12}\.s3\.[a-z0-9-]+\.amazonaws\.com/cloudformation/customer-spend-role-[a-f0-9]{64}\.yaml
 Resources:
   Discovery:
     Type: AWS::CloudFormation::Stack
@@ -56,6 +61,14 @@ Resources:
         davdeployApplyBrokerRoleArn: !Ref davdeployApplyBrokerRoleArn
         ExternalId: !Ref ExternalId
         ConnectionId: !Ref ConnectionId
+  Spend:
+    Type: AWS::CloudFormation::Stack
+    Properties:
+      TemplateURL: !Ref SpendTemplateUrl
+      Parameters:
+        davdeployDiscoveryBrokerRoleArn: !Ref davdeployDiscoveryBrokerRoleArn
+        ExternalId: !Ref ExternalId
+        ConnectionId: !Ref ConnectionId
 Outputs:
   DiscoveryRoleArn:
     Value: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/davdeployDiscovery-${ConnectionId}"
@@ -63,3 +76,5 @@ Outputs:
     Value: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/davdeployPlan-${ConnectionId}"
   ApplyRoleArn:
     Value: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/davdeployNovaApply-${ConnectionId}"
+  SpendRoleArn:
+    Value: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/davdeploySpend-${ConnectionId}"
