@@ -6,15 +6,25 @@ and apply workflows:
 - encrypted saved-plan and immutable release buckets;
 - dedicated KMS keys;
 - separate GitHub OIDC roles for planning and applying;
-- fixed CodeBuild StartBuild policies for the disabled Nova plan-only and
-  exact-plan apply projects, including explicit override-field denies.
+- fixed CodeBuild StartBuild policies for the Nova plan and exact-plan apply
+  projects, including explicit override-field denies;
+- `davdeploy-api-spend-alerts`, a managed policy the control plane attaches to
+  `davdeploy-api`. It allows `sts:AssumeRole` on customers'
+  `davdeployNovaApply-*` roles only with the session name `davdeploy-spend-*`.
+  It lives here because `davdeploy-api`'s inline policies are at AWS's
+  10,240-byte aggregate limit; put new API grants in managed policies here too.
+  Its description is immutable in IAM (changing it replaces the policy), so it
+  keeps its original wording.
 
 The Nova exact-plan apply policies authorize only the fixed
 `davdeploy-nova-saved-plan-apply` project and a server-generated durable run
-ID. The apply project is provisioned separately by the control-plane root and
-is disabled by default; its current fixed buildspec exits until the verified
-apply worker and live approval/pricing checks are implemented. These policies
-do not grant Terraform or customer-account resource permissions.
+ID. The apply project is provisioned separately by the control-plane root.
+These policies do not grant Terraform or customer-account resource
+permissions; the customer's deploy role does, through short-lived sessions.
+
+This root is applied locally from a reviewed saved plan
+(`terraform plan -out=…`, then `terraform apply` of that file), not by the
+GitHub workflows.
 
 The apply role can create only the AWS service-linked roles required by the managed RDS and
 Cognito-email integrations. It cannot create general-purpose IAM roles outside the named

@@ -74,6 +74,11 @@ and access evidence without changing cloud state or invoking the model directly:
 - Keep the workflow PR-only. Record findings, fixes, validation, run IDs,
   limitations, and follow-up checks in the PR-numbered ticket and any required
   customer workload evidence file.
-- Use plan-only hosted customer requests. Do not approve or apply a customer
-  plan, destroy customer resources, or widen the workload scope as part of
-  acceptance without explicit authorization.
+- Approve, apply or destroy a customer plan only with the owner's explicit
+  authorization for that run, and never widen a workload's scope to get it
+  through. Every live certification run ends in a teardown to
+  `DESTROYED_VERIFIED`, so it leaves no paid resources behind unless the owner
+  asks to keep them.
+- Test new broker sessions, or any change to a session-name condition, in a
+  second customer account as well as in `654654474502`. Same-account trust
+  hides missing broker permissions (#888).

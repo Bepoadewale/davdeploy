@@ -15,6 +15,9 @@ Build and maintain **davdeploy**, the private commercial product. Use plain Engl
 - Never commit secrets, private keys, customer data or long-lived cloud credentials.
 - Every privileged change needs an attributable actor, immutable plan hash, policy result and audit event.
 - Claims must say whether they are executed locally, simulated, planned or roadmap-only.
+- **One customer stack** ([ADR-016](docs/decisions/ADR-016-single-customer-stack.md)). Put every new customer-account permission into the existing connection templates, never a side stack or opt-in role. Bump `NOVA_APPLY_ROLE_PROFILE_VERSION`, and rely on the role-update message that tells customers which stack to update.
+- **Deploy role changes:** a new managed policy must grant `iam:GetPolicy` and `iam:GetPolicyVersion` on itself and be listed in the inspection policy. A new service must be in the inline `Deny NotAction` ceiling. Retain every previously published template key in `retained_template_keys`. Test new broker session names cross-account. See [customer AWS connection](docs/architecture/customer-aws-connection.md).
+- **Customer notifications that AWS can send, AWS sends.** For example, spend alerts are AWS Budgets emails in the customer's account, not DavDeploy mail.
 
 ## Development rules
 

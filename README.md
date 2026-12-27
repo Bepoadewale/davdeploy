@@ -1,35 +1,52 @@
 # davdeploy
 
-davdeploy turns an AI workload request into a governed infrastructure plan. A developer describes the outcome, reviews one recommended AWS design, then submits its exact digest for workspace-administrator approval or rejection. Approval never means deployment.
+davdeploy deploys a customer's application into the customer's own AWS account. A developer describes the outcome and points at a repository. DavDeploy plans one recommended AWS design, prices it, and checks it against policy and the customer's deploy role. A workspace administrator approves that exact plan. DavDeploy then applies it, checks the running service's health, and later updates or tears it down, verifying that nothing is left behind.
 
-**Delivery state: hosted serverless control plane live; customer-workload execution disabled.** API Gateway, Lambda, Aurora Serverless v2 Data API, Cognito and SQS are applied in `us-east-1` for the hosted planning, review, approval and read-only discovery control plane. The static React frontend lives in [`davdeploy-frontend`](https://github.com/Bepoadewale/davdeploy-frontend) and is deployed on Cloudflare Pages Free. The local workflow remains executable with FastAPI, PostgreSQL, OPA, a bounded execution fixture, Prometheus, Tempo and Grafana in Docker Compose. Workspace invitations are sent by Resend from `notify@davdeploy.tech`, with replies directed to `support@davdeploy.tech`; no customer workload infrastructure is running through routine product operation.
+**Delivery state (27 December 2026): hosted product live; customer deployments certified in two AWS accounts.** The control plane (API Gateway, Lambda, Aurora Serverless v2 Data API, Cognito, SQS and CodeBuild) runs in DavDeploy's account `654654474502`, `us-east-1`. The static React frontend lives in [`davdeploy-frontend`](https://github.com/Bepoadewale/davdeploy-frontend) on Cloudflare Pages. Every workload blueprint below has been deployed, health-checked and torn down through the hosted API in DavDeploy's own account. All of them except GPU were then repeated in a separate customer account, where GPU stopped at the new account's vCPU quota. See [implementation status](docs/IMPLEMENTATION_STATUS.md) for the evidence.
 
 ## What it does
 
 ```text
-customer request → typed workload specification → reusable-cloud inventory fixture
-→ simplest viable architecture and cost plan
-→ policy → immutable customer-plan review draft
-→ submission → administrator decision
+describe the workload + repository → package the approved branch head (isolated, credential-free build)
+→ Amazon Nova 2 Lite writes Terraform for one reviewed blueprint
+→ plan in the customer's account with a read-only plan role
+→ pricing, policy and deploy-role permission check → administrator approves the exact plan
+→ apply that saved plan with the customer's deploy role → health gate (HTTPS, data, events)
+→ update in place, or tear down with verified absence
 ```
 
-After approval, a separate explicit **Execute local dry run** action can queue the bounded fixture worker, observe READY/FAILED/DEGRADED, show health/cost evidence, and create a governed local destroy plan. This remains local execution evidence only.
+| Blueprint | What runs in the customer's account |
+| --- | --- |
+| `serverless-api-data-async-v1` | Lambda HTTP API with DynamoDB, S3 and an SQS event queue |
+| `serverless-api-postgres-async-v1` | The same API on Aurora PostgreSQL Serverless v2 |
+| `container-web-service-v1` | A container on ECS Express |
+| `container-postgres-v1` | A container with Aurora PostgreSQL |
+| `container-worker-queue-v1` | A web container, a worker service and an SQS job queue |
+| `static-website-v1` | S3 and CloudFront, with an optional custom domain validated through public DNS |
+| `vm-web-service-v1` | A container on one EC2 instance behind CloudFront: self-hosted CPU inference, or GPU inference on one NVIDIA T4 |
+| `eks-web-service-v1` | A container on an EKS Auto Mode cluster behind an Application Load Balancer and CloudFront |
 
-For the first Day-2 loop, a bounded telemetry fixture can explain elevated latency, propose a replica change with a cost range and rollback, then send that exact change through the same policy, approval, worker and observation path. It never repairs a protected environment automatically.
+The container blueprints can add a Redis-compatible cache (ElastiCache). A serverless API can be granted Amazon Bedrock model access (Amazon Nova models only).
 
-The planner evaluates viable choices internally, including why simpler options were rejected. The browser presents only the selected AWS design, with its cost range, security controls, observability contract and stated limits.
+**Customer AWS access** is one CloudFormation stack, created from a Quick Create link (see [Connect an AWS account](docs/customer-aws-connection.md)). It installs three roles that trust only DavDeploy, each with the connection's ExternalId:
 
-Customers do not have to choose subnets, Helm values or Kubernetes internals to use the demo. They can inspect those decisions, edit important constraints, record assumption decisions and create a new draft revision before submitting for approval.
+- a read-only discovery role;
+- a plan role that can read planning metadata;
+- a deploy role that may change only DavDeploy-tagged resources, and only within the approved plan's scope.
 
-Developers and AI clients can use the same governed product surface through the REST API, `davdeploy` CLI, or `davdeploy-mcp` stdio server. See [agent client strategy](docs/product/agent-client-strategy.md). The approved architecture profile chooses a matching delivery contract: EKS/GitOps is used only when EKS is the selected profile.
+Customers give DavDeploy no access keys and no administrator access. When a release needs new permissions, DavDeploy marks the role outdated and tells the customer the one stack to update and the template to use ([ADR-016](docs/decisions/ADR-016-single-customer-stack.md)).
+
+**Spend limits.** An administrator sets a monthly limit and alert emails for each project. DavDeploy creates an AWS Budget in the customer's account, scoped to that project's cost allocation tag. AWS itself emails alerts at 50, 75, 90 and 100 percent of actual spend, and when forecast spend will pass 100 percent; DavDeploy sends none. The budget follows the deployment: it is created after the first apply and deleted after a verified teardown.
+
+**On teardown** a customer can keep or discard the database's final snapshot. When an apply fails, DavDeploy names the failing step and says what the customer can do about it.
 
 | Role | Can do | Cannot do |
 | --- | --- | --- |
-| Developer/founder | Describe a workload, create/revise/submit a customer-plan review and inspect cost | Choose another organisation, bypass policy, approve or reject a customer plan |
-| Workspace administrator | Create and submit a plan; approve or reject submitted workspace plans, including their own | Approve changed/stale revisions or bypass cloud controls |
-| Intent provider | Propose a typed requirement set | Run shell commands, Terraform, `kubectl`, or cloud mutations |
+| Developer/founder | Describe a workload, create, revise and submit a plan, and inspect its cost | Choose another organisation, bypass policy, approve or reject a plan |
+| Workspace administrator | Approve or reject plans (including their own), start applies and teardowns, set spend limits | Approve a changed or stale revision, or bypass the deploy role's limits |
+| Nova (the model) | Write Terraform for one blueprint, inside a typed request | Run shell commands, call AWS, widen the plan's scope, or approve anything |
 
-The local administrator experience includes filtered queues for pending, approved, rejected and self-approved plan revisions, a richer review detail with requester/repository/AWS target/digest/policy/monitoring/cost/risk evidence, an explicit **approved, not deployed** boundary, and a human-readable audit timeline.
+Developers and AI clients use the same governed API through the REST API, the `davdeploy` CLI, or the `davdeploy-mcp` stdio server ([agent client strategy](docs/product/agent-client-strategy.md)). The certification runs went through the REST API, making the same calls the browser makes. The CLI and MCP clients have not been certified across the full deploy lifecycle.
 
 ## Local development (optional)
 
@@ -57,18 +74,15 @@ Prometheus at http://localhost:9090. Run the frontend repository separately at
 http://localhost:5173. The local login is a documented signed fixture, not
 production identity.
 
-For customer AWS onboarding, see [Connect an AWS account](docs/customer-aws-connection.md). The UI includes an account picker, AWS account-ID setup, a Quick Create handoff, and a durable server-side verification job. Customers provide no access keys or administrator access. The public CloudFormation template and historical read-only verification path were applied and verified; the temporary hosted runtime was removed afterward.
-
-The frontend/backend ownership and contract are documented in the
-[migration audit](docs/MIGRATION_AUDIT.md) and [ADR-012](docs/decisions/ADR-012-separated-static-frontend.md).
+For customer AWS onboarding, see [Connect an AWS account](docs/customer-aws-connection.md).
 
 ## What is real, simulated and next
 
-- **Executed locally:** natural-language fixture interpretation, typed validation, AWS candidate comparison, fixture-inventory reuse, transparent estimated cost ranges and complexity scores, live OPA policy, PostgreSQL lifecycle/audit state, tenant-scoped GitHub/AWS connection metadata, exact-plan approval, fixture desired-state PR/check-state records, App Runner Terraform contract rendering, cloud-readiness preflight, Terraform plan-only review records, durable queued fixture work, observed status, persisted incident/recommendation records, bounded Day-2 recommendation/change evidence, metrics, traces and dashboards.
-- **Simulated only:** planner inventory/pricing, fixture GitHub desired-state publication/checks, and the bounded dry-run deployment target. Production planning uses the governed Nova 2 Lite/Bedrock intent adapter; see [its authority boundary](docs/architecture/nova-2-lite.md). Local Compose calls a fixed fixture endpoint, while hosted Lambda uses a stateless embedded fixture adapter. Neither adapter has shell, Docker, Kubernetes, Terraform, GitHub, or cloud authority.
-- **Live hosted control plane:** API Gateway, Lambda, Aurora Data API, Cognito and SQS support hosted planning, review, approval and read-only customer discovery. Resend delivers workspace invitations from a verified domain; its sending key is an AWS Parameter Store SecureString readable only by the API role. Guarded GitHub desired-state PR publishing is implemented but disabled by default.
-- **Executed hosted discovery:** AWS App Runner-hosted davdeploy runtime, separate runtime IAM role, ECR image, runtime signing secret in Secrets Manager, public versioned CloudFormation template host, short-lived AWS STS role assumption into a customer read-only discovery role, credential-free inventory snapshots, and GitHub App read-only repository metadata. The AWS discovery role is read-only; no deployment role is granted. GitHub desired-state writes are implemented behind explicit reviewed-write configuration and are not the default local path.
-- **Roadmap:** a controlled browser invitation-to-workspace journey, hosted GitHub App installation initiation and public webhooks, authenticated Terraform plan execution and separately authorised customer deployment, real GitOps/Argo execution, customer billing and production support. Local/provider-neutral private-beta controls and self-hosted diagnostics are implemented; see [API and trust surfaces](docs/api-and-trust.md), [serverless deployment](docs/SERVERLESS_DEPLOYMENT.md), and the [administrator runbook](docs/self-hosted-admin-runbook.md).
+- **Executed in the hosted product, with customer AWS accounts:** packaging, Nova planning, pricing, policy, permission preflight, approval, apply, health gate, in-place update, teardown with absence checks, spend budgets, invitations (Resend from `notify@davdeploy.tech`) and Cognito sign-in with TOTP.
+- **Executed locally:** the Docker Compose stack (FastAPI, PostgreSQL, OPA, a bounded fixture worker, Prometheus, Tempo and Grafana) and the local demos below. The local login is a signed fixture, not production identity.
+- **Simulated only:** the local fixture worker and its Day-2 telemetry loop. Deterministic fixtures stand in for Nova in local runs and in CI.
+- **Region:** every blueprint deploys to `us-east-1` only for now. The connection stack itself can be created in any region.
+- **Not built yet:** pausing resources when a spend limit is reached, GitOps/Argo delivery, other clouds, customer billing, and a production support process. GPU in a new AWS account needs the account's G/VT vCPU quota raised first; DavDeploy reports this as `ACCOUNT_QUOTA` with the steps to fix it.
 
 ## Architecture
 

@@ -1,33 +1,53 @@
 # Customer AWS connection
 
-davdeploy connects to a customer AWS account in stages. The first stage is discovery only.
+*Current as of 27 December 2026.* The customer guide is [Connect an AWS account](../customer-aws-connection.md). This page describes the contract behind it.
 
-## What the first role can do
+## One stack, nested templates
 
-The Terraform contract creates a discovery role with short-lived STS access. It can list and describe approved AWS infrastructure and ask Cost Explorer for cost information. It can inspect services such as VPCs, App Runner, ECS, EKS, Lambda, RDS, ElastiCache, ECR and bucket metadata.
+New connections use `connection_mode = byoc_one_stack` (#884). The Quick Create link creates `davdeploy-Connect-<connection>` from `infrastructure/cloudformation/customer-connect.yaml`, which nests:
 
-It cannot create, change or delete infrastructure. It cannot read Secrets Manager values, S3 object contents, container images, application logs or database data. It does not create an access key.
+- `ConnectionTemplateUrl`: the discovery and plan role template (`davdeployDiscovery-*`, `davdeployPlan-*`);
+- `ApplyTemplateUrl`: the deploy role template, `customer-nova-apply-role.yaml`, rendered by `scripts/render_customer_nova_apply_role.py` from the policy builders in `nova_apply_access.py`.
 
-## Optional Nova plan-only role
+The link also fills in `ConnectionId`, `ExternalId` and the two broker role ARNs. All of them are `davdeploy-api`. Older connections (`byoc_role_contract`) have the same roles in three separate stacks.
 
-After the discovery connection is verified, an administrator can create a separate `davdeployPlan-*` role through Quick Create. It is installed as a second CloudFormation stack so it does not replace the discovery stack. The role trusts the control-plane role, which performs role verification and run-scoped plan credential brokerage, and requires the same per-connection ExternalId. CodeBuild receives credentials only through the authenticated broker route for its exact active build.
+Every customer permission change goes into these templates; there are no side stacks ([ADR-016](../decisions/ADR-016-single-customer-stack.md)).
 
-The template attaches an explicit deny for every customer service action and grants no service permissions. The current Nova runner can still produce an initial backend-free plan because it only needs AWS account identity. It cannot refresh existing Terraform state, inspect data sources, or plan updates against existing state. Those capabilities need a reviewed read policy before they are enabled.
+## Trust and sessions
 
-Role verification proves that STS can assume the role and that its caller identity belongs to the connected account. It does not inspect effective IAM permissions or detect later customer edits to the policy.
+Each role trusts `arn:aws:iam::654654474502:role/davdeploy-api` with `sts:ExternalId` equal to the connection's ExternalId. The ExternalId is held in Secrets Manager, and it appears in the Quick Create URL so that CloudFormation can write the condition. `davdeploy-api`'s own identity policy allows `sts:AssumeRole` only for fixed role-name prefixes, and except for discovery, only with fixed session-name patterns:
 
-## Trust boundary
+| Session name | Role | Purpose |
+| --- | --- | --- |
+| any (no session-name condition) | `davdeployDiscovery-*` | Read-only inventory |
+| `davdeploy-plan-verify-*` | `davdeployPlan-*` | Plan role verification |
+| `davdeploy-nova-plan-*` | `davdeployPlan-*` | Run-scoped plan credentials for the plan build |
+| `davdeploy-nova-apply-*` | `davdeployNovaApply-*` | Exact-plan apply and destroy, with a plan-scoped session policy |
+| `davdeploy-apply-verify-*` | `davdeployNovaApply-*` | Role profile inspection |
+| `davdeploy-nova-health-*` | `davdeployNovaApply-*` | The post-apply health gate |
+| `davdeploy-spend-*` | `davdeployNovaApply-*` | Spend alerts, through the managed policy `davdeploy-api-spend-alerts` |
 
-Discovery and plan roles require the connection's unique ExternalId. Both trust the control-plane role. For Nova planning, the API derives the build ID from the authenticated CodeBuild role session, then verifies the durable run, active build, immutable revision and proposal before assuming the exact plan role with a proposal-scoped explicit-deny session policy. The broker request contains only a run ID; callers cannot select a build ID. CodeBuild has no customer-role `sts:AssumeRole` permission.
+Cross-account, the broker's identity policy must allow each session name. A same-account test can't show this, because there the role's trust policy alone is enough (#888).
 
-The ExternalId stays in the control-plane secret store, but Quick Create includes it in the AWS Console URL so CloudFormation can write the trust condition. Treat that link as sensitive until the role is installed. It is not an AWS access key or customer workload credential.
+CodeBuild never assumes a customer role. The plan and apply builds receive short-lived credentials from the broker route for their exact active run. The browser, CLI and MCP server never receive STS credentials.
 
-An authenticated plan needs the exact fixed CodeBuild project and its IAM-authenticated broker route. The route and broker are disabled by default. The API's plan-role assumption permission is separately gated for verification and credential brokerage.
+## The deploy role profile
 
-The browser, CLI and MCP server never receive STS session credentials. The setup URL contains the ExternalId so CloudFormation can install the trust condition; treat the URL as sensitive. Only the governed control plane can request a short-lived role session after tenant, account, active-build and policy checks.
+`nova_apply_role_profile.verify_nova_apply_role_profile` checks the role by exact match before each plan, apply and health session. It checks:
 
-## Current state
+- the trust policy and tags;
+- the inline policy, which must equal `build_nova_apply_role_policy`;
+- the exact set of attached managed policies (`davdeployNovaApplyContainers-`, `-Vms-`, `-Kubernetes-` and `-Spend-<connection>`), each byte for byte against its builder;
+- IAM policy simulation for the actions the plan needs.
 
-**Hosted plan credential brokerage remains disabled:** source includes the run-scoped broker and control-plane-only trust contract, but the feature has not been deployed or enabled. Customer role installation and effective permissions remain unverified.
+The profile version is `NOVA_APPLY_ROLE_PROFILE_VERSION` (v34 at #898). Any difference raises `NovaApplyRoleOutdatedError`. The API then returns `role_update`: the stack to update, its template URL, and the parameters to set (`ApplyTemplateUrl` for a one-stack connection).
 
-**Not executed:** an authenticated AWS plan, IAM role creation, STS assumption, inventory discovery, Cost Explorer query or any customer workload change.
+Constraints to know before changing the role:
+
+- **Size limit.** The inline policy is about 10,201 of 10,240 bytes. New service permissions go in a managed policy in the same stack.
+- **Inline ceiling.** The inline policy ends with `Deny NotAction`, which caps every session of the role. A new service must be on that list, or it is denied even when a managed policy allows it (#898).
+- **Self-read.** Each managed policy must grant `iam:GetPolicy` and `iam:GetPolicyVersion` on itself and be listed in `build_nova_apply_role_inspection_policy`; otherwise the check reports `UNVERIFIABLE` (#897).
+
+## Publishing templates
+
+Templates are published at content-hash keys by `infrastructure/terraform/connection-template-host` ([append-only publishing](append-only-template-publishing.md)). Every key that an existing stack or open link may use stays in `retained_template_keys`. CI refuses a template URL variable whose content doesn't match the checked-in template.

@@ -1,10 +1,18 @@
 # Product Roadmap
 
-The active infrastructure execution priority is the [Nova-led composed AWS
-goal](COMPOSED_EXECUTION_GOAL.md). The [AI infrastructure and operations
-platform goal](AI_INFRASTRUCTURE_PLATFORM_GOAL.md) is registered as the next
-major goal, queued until Nova's acceptance criteria are genuinely met. This
-roadmap entry does not authorize early implementation or cloud execution.
+**Status, 27 December 2026.** The Nova-led execution path is live through reviewed
+blueprints. Every blueprint has been deployed, health-checked and torn
+down through the hosted product, in DavDeploy's account and in a second customer
+account ([implementation status](../IMPLEMENTATION_STATUS.md)). The open gates
+of the [composed AWS goal](COMPOSED_EXECUTION_GOAL.md) are client parity
+(browser, CLI, MCP), adversarial checks, and composing beyond the fixed blueprints.
+The near-term work is in the [backlog](../../CODEX_BACKLOG.md): application
+secrets, deploy on push, operating live services, spend enforcement, more
+regions. The [AI infrastructure and operations platform
+goal](AI_INFRASTRUCTURE_PLATFORM_GOAL.md) is the next major goal.
+
+The numbered list below is the original programme; items 2 and 3 are now
+delivered for AWS through the blueprints.
 
 1. **Automatic infrastructure programme:** composed capability/module plans → natural-language understanding → universal and specialist module families → live operations → commercial launch. See the [nine-PR programme](automatic-infrastructure-program.md).
 2. **V1 foundation:** local intent → plan → policy → approval → bounded execution → observation → destruction.
@@ -16,7 +24,7 @@ roadmap entry does not authorize early implementation or cloud execution.
    recovery, and support path for each additional provider. See the [provider enablement
    gate](../architecture/provider-model.md#provider-enablement-gate).
 
-The local V1, cloud-pilot contracts and future cloud operator workflow are now implemented and statically validated. The next phase is a separately authorised cloud pilot; it must preserve the same evidence boundary.
+The cloud pilot has happened: customer workloads now run in customer AWS accounts through exact-plan approval and verified teardown.
 
 Not V1: multi-cloud execution, physical GPU fleets, edge fleets, model training, Kafka platform, SCIM or full autonomous remediation.
 

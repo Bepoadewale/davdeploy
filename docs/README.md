@@ -7,11 +7,19 @@ strategic review and scale goal are in
 It describes the long-term millions-customer target without claiming that
 current infrastructure already operates at that scale.
 
-Start with the [current-state audit](product/CURRENT_STATE_AUDIT.md), [frontend/API boundary](architecture/frontend-api-boundary.md), [product flow](product/PRODUCT_FLOW.md), [user stories](product/USER_STORIES.md), [plan approval architecture](architecture/PLAN_APPROVAL_ARCHITECTURE.md), [plan lifecycle](architecture/PLAN_LIFECYCLE.md), [approval RBAC](security/APPROVAL_RBAC.md), [minimum-necessary infrastructure](product/minimum-necessary-infrastructure.md), [the planner](architecture/planner.md), [Nova 2 Lite model boundary](architecture/nova-2-lite.md), [AI engineering practices](architecture/ai-engineering-practices.md), [same-account pilot boundary](architecture/same-account-pilot.md), [append-only CloudFormation template publishing](architecture/append-only-template-publishing.md), [platform runtime readiness](architecture/platform-runtime-readiness.md), [AWS and observability](architecture/AWS_AND_OBSERVABILITY.md), [Day-2 operations](architecture/day2.md), [agent client strategy](product/agent-client-strategy.md), [customer AWS connection](architecture/customer-aws-connection.md), [cloud-pilot design](architecture/cloud-pilot.md), [validation evidence](VALIDATION.md), numbered [customer workload test evidence](test/README.md), PR-numbered [PR tickets](tickets/README.md), and dated status history in `status/` (for example the [completed backlog items](status/completed-backlog.md)).
+Start with the [implementation status](IMPLEMENTATION_STATUS.md), [customer beta readiness](CUSTOMER_BETA.md), [Connect an AWS account](customer-aws-connection.md), [frontend/API boundary](architecture/frontend-api-boundary.md), [product flow](product/PRODUCT_FLOW.md), [user stories](product/USER_STORIES.md), [plan approval architecture](architecture/PLAN_APPROVAL_ARCHITECTURE.md), [plan lifecycle](architecture/PLAN_LIFECYCLE.md), [approval RBAC](security/APPROVAL_RBAC.md), [minimum-necessary infrastructure](product/minimum-necessary-infrastructure.md), [the planner](architecture/planner.md), [Nova 2 Lite model boundary](architecture/nova-2-lite.md), [AI engineering practices](architecture/ai-engineering-practices.md), [same-account pilot boundary](architecture/same-account-pilot.md), [append-only CloudFormation template publishing](architecture/append-only-template-publishing.md), [platform runtime readiness](architecture/platform-runtime-readiness.md), [AWS and observability](architecture/AWS_AND_OBSERVABILITY.md), [Day-2 operations](architecture/day2.md), [agent client strategy](product/agent-client-strategy.md), [customer AWS connection](architecture/customer-aws-connection.md), [project spend limits](architecture/spend-limits.md), [cloud-pilot design](architecture/cloud-pilot.md), [validation evidence](VALIDATION.md), numbered [customer workload test evidence](test/README.md), PR-numbered [PR tickets](tickets/README.md), and dated status history in `status/` (for example the [completed backlog items](status/completed-backlog.md)).
 
-The [AI infrastructure and operations platform goal](product/AI_INFRASTRUCTURE_PLATFORM_GOAL.md)
-is a queued future goal. The [composed Nova execution handoff](product/COMPOSED_EXECUTION_GOAL.md)
-remains the active engineering priority until its acceptance gates are met.
+**Current state (27 December 2026):** customers deploy every blueprint into their own AWS
+account through the hosted product. See [implementation status](IMPLEMENTATION_STATUS.md) for the
+evidence, [Connect an AWS account](customer-aws-connection.md) for onboarding, and the
+[backlog](../CODEX_BACKLOG.md) for open work. Customer AWS access is
+[one CloudFormation stack](decisions/ADR-016-single-customer-stack.md), and spend alerts come from AWS
+Budgets in the customer's account.
+
+The [composed Nova execution handoff](product/COMPOSED_EXECUTION_GOAL.md) is delivered for the fixed
+blueprints. Its remaining gates (client parity, adversarial checks) are in the backlog. The
+[AI infrastructure and operations platform goal](product/AI_INFRASTRUCTURE_PLATFORM_GOAL.md) is the
+next major goal.
 The [Nova catalogue-to-root crosswalk contract](product/NOVA_CATALOGUE_ROOT_BINDING.md)
 describes the machine-checked compatibility references in the capability
 evidence matrix; it does not authorize runtime dispatch.
@@ -34,7 +42,7 @@ planned, and the required PR verification report.
 - `product/`: current customer, product, packaging and roadmap material.
 - `architecture/`, `security/`, cloud/reliability/GitOps pages: current technical contracts.
 - `strategy/`: preserved historical strategy and commercial thinking. It is private and not public-repository material. The numbered review (`01` to `10`) and the decision log stay as separate files; notes superseded on 2026-10-08 are collected in [superseded strategy notes](strategy/superseded-2026-10.md).
-- `decisions/`: active architectural decisions, including [provider and private-beta boundaries](decisions/ADR-011-provider-and-private-beta-boundaries.md) and the [separated static frontend](decisions/ADR-012-separated-static-frontend.md).
+- `decisions/`: active architectural decisions, including the [single customer stack](decisions/ADR-016-single-customer-stack.md), [provider and private-beta boundaries](decisions/ADR-011-provider-and-private-beta-boundaries.md) and the [separated static frontend](decisions/ADR-012-separated-static-frontend.md).
 
 Every document must clearly say whether a capability is executed locally, simulated, statically validated, planned for a cloud pilot or executed in cloud evidence.
 

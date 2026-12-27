@@ -79,5 +79,7 @@ charges.
 
 ## Boundaries
 
-This runbook does not enable production execution. Approved plans remain governed decisions until
-a separately authorised customer-cloud execution pilot exists.
+Customer deployments run through exact-plan approval, the customer's deploy role and a verified
+teardown ([implementation status](IMPLEMENTATION_STATUS.md)). This runbook covers the control
+plane and customer support. Failures inside a customer's account are reported to the customer with
+the failing step and what they can do (for example `ACCOUNT_QUOTA`, or an outdated deploy role stack).

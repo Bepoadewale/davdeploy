@@ -1,5 +1,7 @@
 # Execution readiness matrix
 
+> **Historical, superseded on 27 December 2026.** This page records an earlier state. Customer deployments now run end to end for every blueprint; see [implementation status](../IMPLEMENTATION_STATUS.md) and the [backlog](../../CODEX_BACKLOG.md).
+
 Audit originally captured 2026-11-04 at backend main commit `c2c6279` (PR #315). Current hosted deployment evidence is updated below; dated entries that follow remain historical where explicitly stated. App Runner remains the only enabled customer renderer; the Lambda, S3 and DynamoDB renderer routes remain gated off.
 
 ## Current backend source and deployment — 2026-11-14, after PR #408
