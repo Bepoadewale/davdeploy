@@ -20,7 +20,7 @@ import jwt
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 
-from davdeploy.domain import CloudInventorySnapshot
+from davdeploy.domain import NO_LAMBDA_HANDLER_HINT, CloudInventorySnapshot
 from davdeploy.nova_apply_access import build_nova_apply_role_inspection_policy
 from davdeploy.nova_apply_role_profile import (
     NovaApplyRoleProfile,
@@ -158,6 +158,7 @@ class PublicGitHubRepositoryReader:
         "yarn.lock",
         "go.mod",
         "Cargo.toml",
+        "index.py",
         ".github/workflows",
         "k8s",
         "kubernetes",
@@ -254,7 +255,8 @@ class PublicGitHubRepositoryReader:
             if response.status_code == 404:
                 continue
             response.raise_for_status()
-            found[path] = response.text[:20_000]
+            # index.py is source code: only that it exists is kept, never its text.
+            found[path] = "" if path == "index.py" else response.text[:20_000]
         return found
 
 
@@ -541,6 +543,7 @@ class GitHubAppReadOnlyConnection:
             "yarn.lock",
             "go.mod",
             "Cargo.toml",
+            "index.py",
             ".github/workflows",
             "k8s",
             "kubernetes",
@@ -565,7 +568,7 @@ class GitHubAppReadOnlyConnection:
                 continue
             response.raise_for_status()
             text = response.text if len(response.text) < 20_000 else response.text[:20_000]
-            found[path] = text
+            found[path] = "" if path == "index.py" else text  # index.py: existence only
         return found
 
     @staticmethod
@@ -622,6 +625,8 @@ class GitHubAppReadOnlyConnection:
             hints.append("kubernetes manifests")
         if "terraform" in manifests:
             hints.append("terraform")
+        if "index.py" not in manifests:
+            hints.append(NO_LAMBDA_HANDLER_HINT)
         return hints
 
     def publish_desired_state(

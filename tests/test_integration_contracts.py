@@ -222,3 +222,35 @@ def test_execution_profiles_keep_kubernetes_specific_to_the_approved_profile():
     assert app_runner.kubernetes_boundary == "not used"
     assert eks.delivery_kind == "kubernetes"
     assert "GitOps" in eks.gitops_boundary
+
+
+def test_discovery_notes_a_missing_index_py_and_never_keeps_its_source(monkeypatch):
+    from davdeploy.domain import NO_LAMBDA_HANDLER_HINT
+
+    def reader_with(files):
+        class Response:
+            def __init__(self, path):
+                self.status_code = 200 if path in files else 404
+                self.text = files.get(path, "")
+
+            def json(self):
+                return {"private": False, "full_name": "o/r", "default_branch": "main"}
+
+            def raise_for_status(self):
+                return None
+
+        def fake_get(url, **kwargs):
+            path = url.split("/contents/", 1)[1] if "/contents/" in url else "__repo__"
+            response = Response(path)
+            if path == "__repo__":
+                response.status_code = 200
+            return response
+
+        monkeypatch.setattr("davdeploy.integrations.httpx.get", fake_get)
+        return PublicGitHubRepositoryReader().analyze_repository("https://github.com/o/r")
+
+    without = reader_with({"requirements.txt": "flask"})
+    assert NO_LAMBDA_HANDLER_HINT in without.deployment_hints
+    with_handler = reader_with({"requirements.txt": "flask", "index.py": "SECRET_SOURCE = 'x'"})
+    assert NO_LAMBDA_HANDLER_HINT not in with_handler.deployment_hints
+    assert "index.py" in with_handler.manifests
