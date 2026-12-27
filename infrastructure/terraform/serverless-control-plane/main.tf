@@ -480,8 +480,8 @@ resource "aws_iam_role_policy_attachment" "api_nova_plan_only_start_build_overri
   policy_arn = data.aws_iam_policy.api_nova_plan_only_start_build_overrides.arn
 }
 
-# Spend alerts: assume customers' davdeploySpend roles (created by the operations
-# bootstrap, because the inline policies are at AWS's aggregate size limit).
+# Spend alerts: assume customers' deploy roles in a spend-only session (the policy is
+# created by the operations bootstrap, because the inline policies are at AWS's size limit).
 data "aws_iam_policy" "api_spend_alerts" {
   arn = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:policy/davdeploy-api-spend-alerts"
 }
@@ -1927,7 +1927,6 @@ locals {
       DAVDEPLOY_AWS_CONNECTION_TEMPLATE_URL = var.aws_connection_template_url
     },
     var.aws_connect_template_url != "" ? { DAVDEPLOY_AWS_CONNECT_TEMPLATE_URL = var.aws_connect_template_url } : {},
-    var.aws_spend_template_url != "" ? { DAVDEPLOY_AWS_SPEND_TEMPLATE_URL = var.aws_spend_template_url } : {},
     var.enable_nova_exact_plan_apply_runner ? {
       DAVDEPLOY_NOVA_EXACT_PLAN_APPLY_PROJECT                   = aws_codebuild_project.nova_exact_plan_apply[0].name
       DAVDEPLOY_NOVA_EXACT_PLAN_APPLY_ROLE_ARN                  = aws_iam_role.nova_exact_plan_apply[0].arn

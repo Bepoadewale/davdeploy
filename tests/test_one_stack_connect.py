@@ -95,34 +95,17 @@ def test_the_parent_template_installs_each_role_from_its_own_template():
     parent = _template("customer-connect.yaml")
     discovery = _template("customer-discovery-role.yaml")
     apply = _template("customer-nova-apply-role.yaml")
-    spend = _template("customer-spend-role.yaml")
     stacks = parent["Resources"]
     assert {name: item["Type"] for name, item in stacks.items()} == {
         "Discovery": "AWS::CloudFormation::Stack", "Plan": "AWS::CloudFormation::Stack",
-        "Apply": "AWS::CloudFormation::Stack", "Spend": "AWS::CloudFormation::Stack"}
+        "Apply": "AWS::CloudFormation::Stack"}
     assert stacks["Discovery"]["Properties"]["Parameters"]["AccessMode"] == "discovery"
     assert stacks["Plan"]["Properties"]["Parameters"]["AccessMode"] == "plan-only"
     # Every nested stack passes exactly its child template's parameters.
     assert set(stacks["Discovery"]["Properties"]["Parameters"]) == set(discovery["Parameters"])
     assert set(stacks["Plan"]["Properties"]["Parameters"]) == set(discovery["Parameters"])
     assert set(stacks["Apply"]["Properties"]["Parameters"]) == set(apply["Parameters"])
-    assert set(stacks["Spend"]["Properties"]["Parameters"]) == set(spend["Parameters"])
-    assert "customer-spend-role-[a-f0-9]{64}" in parent["Parameters"]["SpendTemplateUrl"]["AllowedPattern"]
     # Only DavDeploy's content-hash templates can be nested.
     assert "customer-discovery-role-[a-f0-9]{64}" in parent["Parameters"]["ConnectionTemplateUrl"]["AllowedPattern"]
     assert "customer-nova-apply-role-[a-f0-9]{64}" in parent["Parameters"]["ApplyTemplateUrl"]["AllowedPattern"]
     assert parent["Parameters"]["ExternalId"]["NoEcho"] is True
-
-
-def test_the_one_link_also_installs_the_spend_alerts_role_once_its_template_is_published(monkeypatch):
-    _configure(monkeypatch)
-    service, _ = make_service()
-    first = service.create_cloud_connection(founder(), "Customer AWS", "aws", "byoc_role_contract")
-    setup = service.aws_quick_create_setup(workspace_admin(), first.id, "123456789012", access_mode="connect")
-    assert "param_SpendTemplateUrl" not in parse_qs(urlsplit(setup["quick_create_url"]).fragment.split("?", 1)[1])
-
-    monkeypatch.setenv("DAVDEPLOY_AWS_SPEND_TEMPLATE_URL", f"{BUCKET}/customer-spend-role-{'e' * 64}.yaml")
-    second = service.create_cloud_connection(founder(), "Customer AWS 2", "aws", "byoc_role_contract")
-    setup = service.aws_quick_create_setup(workspace_admin(), second.id, "123456789012", access_mode="connect")
-    query = parse_qs(urlsplit(setup["quick_create_url"]).fragment.split("?", 1)[1])
-    assert query["param_SpendTemplateUrl"] == [f"{BUCKET}/customer-spend-role-{'e' * 64}.yaml"]

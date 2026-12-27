@@ -520,6 +520,26 @@ Resources:
           Condition:
             'Null':
               aws:ResourceTag/DavDeployProject: 'true'
+  NovaApplySpendPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: !Sub "davdeployNovaApplySpend-${ConnectionId}"
+      Description: 'Spend alerts: manage only DavDeploy project budgets (davdeploy-*), whose alerts AWS emails to the customer, and turn on their cost allocation tag.'
+      Roles:
+      - !Ref NovaApplyRole
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+        - Effect: Allow
+          Action:
+          - budgets:ModifyBudget
+          - budgets:ViewBudget
+          Resource: !Sub "arn:${AWS::Partition}:budgets::${AWS::AccountId}:budget/davdeploy-*"
+        - Effect: Allow
+          Action:
+          - ce:ListCostAllocationTags
+          - ce:UpdateCostAllocationTagsStatus
+          Resource: '*'
   EksClusterRole:
     Type: AWS::IAM::Role
     Properties:

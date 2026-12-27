@@ -24,11 +24,13 @@ from davdeploy.nova_apply_access import (
     EKS_CLUSTER_ROLE_PREFIX,
     EKS_NODE_ROLE_PREFIX,
     KUBERNETES_POLICY_PREFIX,
+    SPEND_POLICY_PREFIX,
     VM_POLICY_PREFIX,
     WORKLOAD_BOUNDARY_POLICY_PREFIX,
     build_nova_apply_container_policy,
     build_nova_apply_kubernetes_policy,
     build_nova_apply_role_policy,
+    build_nova_apply_spend_policy,
     build_nova_apply_vm_policy,
     build_nova_workload_boundary_policy,
 )
@@ -232,6 +234,20 @@ def render() -> str:
                     "Description": "The apply role's ceiling for the Kubernetes blueprint.",
                     "Roles": ["__REF__NovaApplyRole"],
                     "PolicyDocument": _substitute(build_nova_apply_kubernetes_policy(
+                        f"arn:aws:iam::{ACCOUNT}:role/davdeployNovaApply-{CONNECTION}"
+                    )),
+                },
+            },
+            "NovaApplySpendPolicy": {
+                "Type": "AWS::IAM::ManagedPolicy",
+                "Properties": {
+                    "ManagedPolicyName": SUB + SPEND_POLICY_PREFIX + "${ConnectionId}",
+                    "Description": (
+                        "Spend alerts: manage only DavDeploy project budgets (davdeploy-*), whose alerts "
+                        "AWS emails to the customer, and turn on their cost allocation tag."
+                    ),
+                    "Roles": ["__REF__NovaApplyRole"],
+                    "PolicyDocument": _substitute(build_nova_apply_spend_policy(
                         f"arn:aws:iam::{ACCOUNT}:role/davdeployNovaApply-{CONNECTION}"
                     )),
                 },

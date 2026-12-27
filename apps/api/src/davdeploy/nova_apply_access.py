@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import Any
 
 NOVA_APPLY_ACCESS_POLICY_VERSION = "nova-apply-plan-scope.v24"
-NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v32"
+NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v33"
 APPLY_ROLE_POLICY_NAME = "davdeployNovaApplyBoundedExecution"
 APPLY_ROLE_ACCESS_TAG = "nova-apply-bounded-v1"
 MAX_SESSION_POLICY_BYTES = 2048
@@ -2836,3 +2836,31 @@ def blueprint_health_session_policy(
     }
     encoded = json.dumps(document, sort_keys=True, separators=(",", ":")).encode()
     return document, hashlib.sha256(encoded).hexdigest()
+
+
+# Spend alerts: the project's AWS Budget, whose alerts AWS itself emails to the customer.
+# Kept off the inline policy, which is at AWS's 10,240-byte limit, and outside every
+# apply session: DavDeploy uses it only from a separate session limited to these actions.
+SPEND_POLICY_PREFIX = "davdeployNovaApplySpend-"
+SPEND_BUDGET_ACTIONS = ("budgets:ModifyBudget", "budgets:ViewBudget")
+SPEND_COST_TAG_ACTIONS = ("ce:ListCostAllocationTags", "ce:UpdateCostAllocationTagsStatus")
+
+
+def spend_policy_arn(account_id: str, connection_id: str) -> str:
+    return f"arn:aws:iam::{account_id}:policy/{SPEND_POLICY_PREFIX}{connection_id}"
+
+
+def build_nova_apply_spend_policy(role_arn: str) -> dict[str, Any]:
+    """Manage only DavDeploy's own project budgets, and turn on their cost allocation tag."""
+    match = _APPLY_ROLE_ARN.fullmatch(role_arn) if isinstance(role_arn, str) else None
+    if match is None:
+        raise NovaApplyAccessPolicyError("dedicated Nova apply role ARN is invalid")
+    account_id = match.group("account")
+    return {
+        "Version": "2012-10-17",
+        "Statement": [
+            {"Effect": "Allow", "Action": list(SPEND_BUDGET_ACTIONS),
+             "Resource": f"arn:aws:budgets::{account_id}:budget/davdeploy-*"},
+            {"Effect": "Allow", "Action": list(SPEND_COST_TAG_ACTIONS), "Resource": "*"},
+        ],
+    }
