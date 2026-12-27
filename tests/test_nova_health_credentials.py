@@ -132,3 +132,24 @@ def test_a_refused_broker_call_logs_its_stage_and_aws_code_only(caplog):
                      "error=ClientError aws_code=AccessDeniedException")
     assert second.endswith("stage=assume-role error=ValueError aws_code=-")
     assert "arn:" not in first + second and "secret" not in first
+
+
+def test_every_apply_role_session_the_broker_names_is_allowed_by_its_own_policy():
+    """A customer role in another account is assumed only if the broker's identity policy allows the session name too."""
+    import fnmatch
+    import re
+    from pathlib import Path
+
+    terraform = Path("infrastructure/terraform/serverless-control-plane/main.tf").read_text(encoding="utf-8")
+    block = terraform.split('Resource = "arn:aws:iam::*:role/davdeployNovaApply-*"', 1)[1].split("}] : []", 1)[0]
+    allowed = re.findall(r'"(davdeploy-[a-z-]+\*)"', block)
+    policy = approved()
+    encoded = json.dumps(policy, sort_keys=True, separators=(",", ":")).encode()
+    names = [
+        runner_credentials._credential_session(
+            NovaApplyCredentialRequest(run_id="0" * 36, **extra), "run-1", policy, encoded, ACCOUNT, "v", "sha"
+        )[0]
+        for extra in ({}, {"purpose": "health", "api_id": "abcde12345"})
+    ] + ["davdeploy-apply-verify-connecti"]
+    for name in names:
+        assert any(fnmatch.fnmatchcase(name, pattern) for pattern in allowed), (name, allowed)
