@@ -29,8 +29,8 @@ def create_project(client: ProductApiClient, *, name: str, repository_url: str, 
 def start_plan(
     client: ProductApiClient, *, project_id: str, connection_id: str, repository_url: str, prompt: str,
     region: str = "us-east-1",
-    monthly_budget_usd: int = 50, environment: str = "production", availability: str = "standard",
-    workload: str = "web", data_classification: str = "internal", average_rps: int = 5, peak_rps: int = 20,
+    monthly_budget_usd: int = 250, environment: str = "production", availability: str = "99.9%",
+    workload: str = "Web application", data_classification: str = "restricted", average_rps: int = 5, peak_rps: int = 20,
 ) -> Json:
     """Repository evidence, intent, architecture plan and its customer review: the web app's New plan."""
     client.request("GET", f"/api/v1/projects/{_id(project_id)}/repository-discovery")

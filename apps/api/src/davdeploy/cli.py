@@ -192,8 +192,12 @@ def _lifecycle_parsers(subparsers: Any) -> None:
     command.add_argument("--repository-url", required=True)
     command.add_argument("--prompt", required=True)
     command.add_argument("--region", default="us-east-1")
-    command.add_argument("--monthly-budget-usd", type=int, default=50)
-    command.add_argument("--workload", default="web")
+    command.add_argument("--monthly-budget-usd", type=int, default=250)
+    command.add_argument(
+        "--workload", default="Web application",
+        choices=["AI API", "Web API", "Web application", "Background worker", "Data pipeline"])
+    command.add_argument("--availability", default="99.9%", choices=["99.5%", "99.9%", "99.95%", "99.99%"])
+    command.add_argument("--data", default="restricted", choices=["restricted", "internal", "public"])
     command = add("get-revision", help="read a plan revision")
     command.add_argument("--revision-id", required=True)
     command = add("decide-revision", help="approve or reject a plan revision's architecture")
@@ -263,7 +267,8 @@ def _run_lifecycle(args: argparse.Namespace, client: ProductApiClient) -> Any:
         "start-plan": lambda: lifecycle.start_plan(
             client, project_id=args.project_id, connection_id=args.connection_id,
             repository_url=args.repository_url, prompt=args.prompt, region=args.region,
-            monthly_budget_usd=args.monthly_budget_usd, workload=args.workload),
+            monthly_budget_usd=args.monthly_budget_usd, workload=args.workload,
+            availability=args.availability, data_classification=args.data),
         "get-revision": lambda: lifecycle.get_revision(client, args.revision_id),
         "decide-revision": lambda: lifecycle.decide_revision(client, args.revision_id, args.decision, args.reason),
         "package-source": lambda: lifecycle.package_source(client, args.revision_id),
