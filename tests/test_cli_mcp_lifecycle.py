@@ -79,6 +79,7 @@ def test_apply_sends_the_approved_digest_and_the_snapshot_choice():
           "--database-final-snapshot", "DISCARD"], recorder)
     assert recorder.calls[0][:3] == ("POST", "/api/v1/generated-plan-artifacts/a-1/apply",
                                      {"manifest_sha256": "m" * 64, "database_final_snapshot": "DISCARD"})
+    assert recorder.calls[0][3]["idempotency-key"].startswith("cli-")  # the API requires one
 
 
 def test_a_secret_is_read_from_standard_input_never_from_an_argument(monkeypatch):
