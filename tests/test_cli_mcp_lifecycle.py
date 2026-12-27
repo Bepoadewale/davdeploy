@@ -1,0 +1,145 @@
+"""The CLI and the MCP server drive the customer lifecycle with the web app's own requests."""
+
+from __future__ import annotations
+
+import io
+import json
+
+import httpx
+import pytest
+from davdeploy import cli, mcp
+from davdeploy.client import ProductApiClient
+
+REVISION = {"id": "rev-1", "content_digest": "d" * 64,
+            "content": {"target": {"account_id": "123456789012", "region": "us-east-1"}}}
+
+
+class Recorder:
+    def __init__(self):
+        self.calls: list[tuple[str, str, dict | None, dict]] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content) if request.content else None
+        self.calls.append((request.method, request.url.raw_path.decode(), body, dict(request.headers)))
+        path = request.url.path
+        if path.endswith("/customer-plan-revisions/rev-1") and request.method == "GET":
+            return httpx.Response(200, json=REVISION)
+        if path == "/api/v1/intents":
+            return httpx.Response(201, json={"id": "intent-1"})
+        if path.endswith("/plans"):
+            return httpx.Response(201, json={"id": "plan-1"})
+        if path.endswith("/cloud-execution-runs"):
+            return httpx.Response(201, json={"id": "run-1"})
+        return httpx.Response(200, json={"ok": True, "path": path})
+
+
+def _client(recorder: Recorder) -> ProductApiClient:
+    return ProductApiClient("https://api.example.test", "token", httpx.Client(transport=httpx.MockTransport(recorder)))
+
+
+def _run(argv: list[str], recorder: Recorder):
+    return cli.run(cli._parser().parse_args(argv), _client(recorder))
+
+
+def test_a_plan_starts_as_the_web_app_starts_it():
+    recorder = Recorder()
+    _run(["start-plan", "--project-id", "p-1", "--connection-id", "c-1", "--repository-url",
+          "https://github.com/acme/site", "--prompt", "A small static site for our docs.", "--monthly-budget-usd", "10"],
+         recorder)
+    methods = [(method, path) for method, path, *_ in recorder.calls]
+    assert methods == [("GET", "/api/v1/projects/p-1/repository-discovery"), ("POST", "/api/v1/intents"),
+                       ("POST", "/api/v1/intents/intent-1/plans"), ("POST", "/api/v1/deployment-plans/plan-1/customer-review")]
+    intent = recorder.calls[1]
+    assert intent[2]["source_repository"] == "https://github.com/acme/site"
+    assert "monthly budget USD=10" in intent[2]["prompt"]
+    assert intent[3]["idempotency-key"].startswith("cli-") and intent[2]["idempotency_key"] == intent[3]["idempotency-key"]
+
+
+def test_decisions_packaging_and_plans_carry_the_revisions_exact_digest():
+    recorder = Recorder()
+    _run(["decide-revision", "--revision-id", "rev-1", "--decision", "APPROVED"], recorder)
+    _run(["package-source", "--revision-id", "rev-1"], recorder)
+    _run(["request-generated-plan", "--revision-id", "rev-1", "--destroy"], recorder)
+    posts = [(path, body, headers) for method, path, body, headers in recorder.calls if method == "POST"]
+    assert posts[0][:2] == ("/api/v1/customer-plan-revisions/rev-1/decisions",
+                            {"decision": "APPROVED", "content_digest": "d" * 64})
+    assert posts[1][1] == {"content_digest": "d" * 64, "expected_account_id": "123456789012",
+                           "expected_region": "us-east-1", "mode": "AUTHENTICATED_SERVERLESS_CERTIFICATION",
+                           "serverless_operation": "build-artifact"}
+    assert posts[2][:2] == ("/api/v1/cloud-execution-runs/run-1/execute",
+                            {"content_digest": "d" * 64, "confirmation": "RUN_SERVERLESS_CERTIFICATION_PHASE"})
+    assert posts[3][:2] == ("/api/v1/customer-plan-revisions/rev-1/generated-plan-runs",
+                            {"content_digest": "d" * 64, "mode": "destroy"})
+    assert posts[3][2]["idempotency-key"].startswith("cli-")
+
+
+def test_apply_sends_the_approved_digest_and_the_snapshot_choice():
+    recorder = Recorder()
+    _run(["apply-generated-plan", "--artifact-id", "a-1", "--manifest-sha256", "m" * 64,
+          "--database-final-snapshot", "DISCARD"], recorder)
+    assert recorder.calls[0][:3] == ("POST", "/api/v1/generated-plan-artifacts/a-1/apply",
+                                     {"manifest_sha256": "m" * 64, "database_final_snapshot": "DISCARD"})
+
+
+def test_a_secret_is_read_from_standard_input_never_from_an_argument(monkeypatch):
+    recorder = Recorder()
+    monkeypatch.setattr("sys.stdin", io.StringIO("s3cr3t\n"))
+    _run(["set-secret", "--project-id", "p-1", "--name", "API_KEY"], recorder)
+    assert recorder.calls[0][:3] == ("PUT", "/api/v1/projects/p-1/app-settings/secrets/API_KEY", {"value": "s3cr3t"})
+    with pytest.raises(SystemExit):
+        cli._parser().parse_args(["set-secret", "--project-id", "p-1", "--name", "API_KEY", "--value", "x"])
+
+
+def test_variables_are_name_value_pairs():
+    recorder = Recorder()
+    _run(["set-variables", "--project-id", "p-1", "APP_MODE=live", "GREETING=a=b"], recorder)
+    assert recorder.calls[0][2] == {"variables": {"APP_MODE": "live", "GREETING": "a=b"}}
+    with pytest.raises(SystemExit):
+        _run(["set-variables", "--project-id", "p-1", "broken"], recorder)
+
+
+def test_status_reads_plan_and_apply_runs_for_the_revision():
+    recorder = Recorder()
+    _run(["lifecycle-status", "--project-id", "p-1", "--revision-id", "rev-1"], recorder)
+    assert [path for _, path, *_ in recorder.calls] == [
+        "/api/v1/projects/p-1/generated-plan-runs?revision_id=rev-1&limit=10",
+        "/api/v1/projects/p-1/generated-plan-apply-runs?revision_id=rev-1&limit=10",
+        "/api/v1/customer-plan-revisions/rev-1"]
+
+
+def test_an_api_refusal_is_a_message_and_exit_code_not_a_traceback(monkeypatch, capsys):
+    def refuse(request):
+        return httpx.Response(409, json={"detail": "role_update_required: update the stack"})
+
+    monkeypatch.setattr(cli, "resolve_token", lambda token, api_url: "token")
+    original = cli.ProductApiClient
+    monkeypatch.setattr(cli, "ProductApiClient", lambda url, token: original(
+        url, token, httpx.Client(transport=httpx.MockTransport(refuse))))
+    assert cli.main(["--api-url", "https://api.example.test", "get-settings", "--project-id", "p-1"]) == 1
+    assert "role_update_required" in capsys.readouterr().err
+
+
+def test_the_mcp_server_drives_the_lifecycle_but_cannot_approve_a_plan_or_take_a_secret():
+    names = {tool["name"] for tool in mcp.TOOL_DEFINITIONS}
+    assert {"create_project", "start_plan", "package_source", "request_generated_plan", "preflight_generated_plan",
+            "apply_generated_plan", "lifecycle_status", "set_variables", "set_spend_limit"} <= names
+    assert "approve_generated_plan" not in names and not any("secret" in name for name in names)
+    recorder = Recorder()
+    server = mcp.davdeployMcp(_client(recorder))
+    server.call_tool("request_generated_plan", {"revision_id": "rev-1"})
+    server.call_tool("apply_generated_plan", {"artifact_id": "a-1", "manifest_sha256": "m" * 64})
+    posts = [(path, body) for method, path, body, _ in recorder.calls if method == "POST"]
+    assert posts == [("/api/v1/customer-plan-revisions/rev-1/generated-plan-runs", {"content_digest": "d" * 64, "mode": "apply"}),
+                     ("/api/v1/generated-plan-artifacts/a-1/apply", {"manifest_sha256": "m" * 64})]
+    response = mcp.handle_request(server, {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                           "params": {"name": "get_settings", "arguments": {"project_id": "p-1"}}})
+    assert json.loads(response["result"]["content"][0]["text"])["path"] == "/api/v1/projects/p-1/app-settings"
+
+
+def test_the_mcp_server_uses_the_cli_session_when_no_token_is_set(monkeypatch):
+    monkeypatch.delenv("DAVDEPLOY_TOKEN", raising=False)
+    seen = {}
+    monkeypatch.setattr(mcp, "resolve_token", lambda token, api_url: seen.setdefault("url", api_url) and "token")
+    monkeypatch.setenv("DAVDEPLOY_API_URL", "https://api.example.test")
+    monkeypatch.setattr("sys.stdin", io.StringIO(""))
+    assert mcp.main() == 0 and seen["url"] == "https://api.example.test"

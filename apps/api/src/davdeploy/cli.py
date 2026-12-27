@@ -8,6 +8,7 @@ import os
 import sys
 from typing import Any
 
+from davdeploy import lifecycle_client as lifecycle
 from davdeploy.cli_auth import login as cognito_login
 from davdeploy.cli_auth import resolve_token
 from davdeploy.client import ProductApiClient
@@ -34,6 +35,8 @@ def _parser() -> argparse.ArgumentParser:
         "--cognito-client-id",
         default=os.getenv("DAVDEPLOY_COGNITO_CLIENT_ID", "5f5f3jq5afh628m4c8csd7rjo5"),
     )
+
+    _lifecycle_parsers(subparsers)
 
     intent = subparsers.add_parser("analyze-workload")
     intent.add_argument("--project-id", required=True)
@@ -176,7 +179,119 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-def run(
+def _lifecycle_parsers(subparsers: Any) -> None:
+    """The customer lifecycle, step by step, as the web app takes it."""
+    add = subparsers.add_parser
+    command = add("create-project", help="create a project for one repository")
+    command.add_argument("--name", required=True)
+    command.add_argument("--repository-url", required=True)
+    command.add_argument("--branch", default="main")
+    command = add("start-plan", help="plan an architecture for the project in a connected AWS account")
+    command.add_argument("--project-id", required=True)
+    command.add_argument("--connection-id", required=True)
+    command.add_argument("--repository-url", required=True)
+    command.add_argument("--prompt", required=True)
+    command.add_argument("--region", default="us-east-1")
+    command.add_argument("--monthly-budget-usd", type=int, default=50)
+    command.add_argument("--workload", default="web")
+    command = add("get-revision", help="read a plan revision")
+    command.add_argument("--revision-id", required=True)
+    command = add("decide-revision", help="approve or reject a plan revision's architecture")
+    command.add_argument("--revision-id", required=True)
+    command.add_argument("--decision", choices=["APPROVED", "REJECTED"], required=True)
+    command.add_argument("--reason")
+    command = add("package-source", help="package the reviewed source (image, function or site)")
+    command.add_argument("--revision-id", required=True)
+    command = add("request-generated-plan", help="ask Nova for the exact Terraform plan, or a teardown plan")
+    command.add_argument("--revision-id", required=True)
+    command.add_argument("--destroy", action="store_true")
+    command = add("replan", help="request a fresh plan for a plan run")
+    command.add_argument("--plan-run-id", required=True)
+    command = add("lifecycle-status", help="newest plan runs and apply runs of a project")
+    command.add_argument("--project-id", required=True)
+    command.add_argument("--revision-id")
+    command = add("preflight-generated-plan", help="check the deploy role against one exact plan")
+    command.add_argument("--artifact-id", required=True)
+    command = add("apply-generated-plan", help="deploy or tear down one approved plan")
+    command.add_argument("--artifact-id", required=True)
+    command.add_argument("--manifest-sha256", required=True)
+    command.add_argument("--database-final-snapshot", choices=["RETAIN", "DISCARD"])
+    command = add("retry-apply-dispatch", help="dispatch an apply run again")
+    command.add_argument("--apply-run-id", required=True)
+    command = add("get-settings", help="a project's variables and secret names")
+    command.add_argument("--project-id", required=True)
+    command = add("set-variables", help="replace a project's variables (NAME=value ...)")
+    command.add_argument("--project-id", required=True)
+    command.add_argument("assignments", nargs="*", metavar="NAME=value")
+    command = add("set-secret", help="store a secret, read from standard input, in the project's AWS account")
+    command.add_argument("--project-id", required=True)
+    command.add_argument("--name", required=True)
+    command = add("delete-secret", help="delete a secret from the project's AWS account")
+    command.add_argument("--project-id", required=True)
+    command.add_argument("--name", required=True)
+    command = add("get-spend-limit", help="a project's spend limit and this month's spend")
+    command.add_argument("--project-id", required=True)
+    command = add("set-spend-limit", help="set a project's monthly limit and the emails AWS alerts")
+    command.add_argument("--project-id", required=True)
+    command.add_argument("--monthly-limit-usd", type=int, required=True)
+    command.add_argument("--alert-email", action="append", required=True)
+
+
+def _assignments(values: list[str]) -> dict[str, str]:
+    result: dict[str, str] = {}
+    for item in values:
+        name, separator, value = item.partition("=")
+        if not separator or not name:
+            raise SystemExit(f"write each variable as NAME=value, not {item!r}")
+        result[name] = value
+    return result
+
+
+def _secret_from_stdin() -> str:
+    """The secret's value, from standard input: never an argument, which shells and ps can show."""
+    value = sys.stdin.read()
+    value = value.removesuffix("\n")
+    if not value:
+        raise SystemExit("pipe the secret's value on standard input")
+    return value
+
+
+def _run_lifecycle(args: argparse.Namespace, client: ProductApiClient) -> Any:
+    commands = {
+        "create-project": lambda: lifecycle.create_project(
+            client, name=args.name, repository_url=args.repository_url, branch=args.branch),
+        "start-plan": lambda: lifecycle.start_plan(
+            client, project_id=args.project_id, connection_id=args.connection_id,
+            repository_url=args.repository_url, prompt=args.prompt, region=args.region,
+            monthly_budget_usd=args.monthly_budget_usd, workload=args.workload),
+        "get-revision": lambda: lifecycle.get_revision(client, args.revision_id),
+        "decide-revision": lambda: lifecycle.decide_revision(client, args.revision_id, args.decision, args.reason),
+        "package-source": lambda: lifecycle.package_source(client, args.revision_id),
+        "request-generated-plan": lambda: lifecycle.request_plan(
+            client, args.revision_id, "destroy" if args.destroy else "apply"),
+        "replan": lambda: lifecycle.replan(client, args.plan_run_id),
+        "lifecycle-status": lambda: lifecycle.lifecycle_status(client, args.project_id, args.revision_id),
+        "preflight-generated-plan": lambda: lifecycle.preflight(client, args.artifact_id),
+        "apply-generated-plan": lambda: lifecycle.apply_artifact(
+            client, args.artifact_id, args.manifest_sha256, args.database_final_snapshot),
+        "retry-apply-dispatch": lambda: lifecycle.retry_apply_dispatch(client, args.apply_run_id),
+        "get-settings": lambda: lifecycle.get_settings(client, args.project_id),
+        "set-variables": lambda: lifecycle.set_variables(client, args.project_id, _assignments(args.assignments)),
+        "set-secret": lambda: lifecycle.set_secret(client, args.project_id, args.name, _secret_from_stdin()),
+        "delete-secret": lambda: lifecycle.delete_secret(client, args.project_id, args.name),
+        "get-spend-limit": lambda: lifecycle.get_spend_limit(client, args.project_id),
+        "set-spend-limit": lambda: lifecycle.set_spend_limit(
+            client, args.project_id, args.monthly_limit_usd, args.alert_email),
+    }
+    return commands[args.command]() if args.command in commands else None
+
+
+def run(args: argparse.Namespace, client: ProductApiClient) -> Any:
+    result = _run_lifecycle(args, client)
+    return result if result is not None else _run_request(args, client)
+
+
+def _run_request(
     args: argparse.Namespace, client: ProductApiClient
 ) -> dict[str, Any] | list[dict[str, Any]]:
     if args.command == "analyze-workload":
@@ -360,7 +475,11 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit(
             "run `davdeploy --api-url https://api.davdeploy.tech auth login` or set DAVDEPLOY_TOKEN"
         )
-    result = run(args, ProductApiClient(args.api_url, token))
+    try:
+        result = run(args, ProductApiClient(args.api_url, token))
+    except RuntimeError as error:
+        print(f"davdeploy: {error}", file=sys.stderr)
+        return 1
     print(json.dumps(result, indent=2, default=str))
     return 0
 
