@@ -6,6 +6,7 @@ import json
 import uuid
 
 import pytest
+from botocore.exceptions import ClientError
 from davdeploy.nova_apply_dispatch import (
     NovaApplyDispatchError,
     NovaExactPlanApplyDispatcher,
@@ -431,3 +432,26 @@ def test_read_result_rejects_a_result_from_a_different_manifest():
             expected_account_id="123456789012",
             expected_region="us-east-1",
         )
+
+
+def test_find_build_by_run_id_pages_past_one_hundred_builds_without_resending_sort_order():
+    """CodeBuild rejects sortOrder alongside nextToken; a project with over 100 builds must still be searched."""
+    other = build(run_id="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", build_id=f"{PROJECT}:other")
+    other["arn"] = f"arn:aws:codebuild:us-east-1:654654474502:build/{other['id']}"
+
+    class StrictCodeBuild(FakeCodeBuild):
+        def list_builds_for_project(self, **kwargs):
+            if "nextToken" in kwargs and "sortOrder" in kwargs:
+                raise ClientError({"Error": {"Code": "InvalidInputException",
+                                             "Message": "Sort order can't be specified when passing a nextToken."}},
+                                  "ListBuildsForProject")
+            return super().list_builds_for_project(**kwargs)
+
+    codebuild = StrictCodeBuild(builds=[other, build()],
+                                pages=[{"ids": [other["id"]], "nextToken": "page-2"}, {"ids": [BUILD_ID]}])
+    dispatcher = NovaExactPlanApplyDispatcher(project_name=PROJECT, codebuild_client=codebuild)
+
+    assert dispatcher.find_build_by_run_id(RUN_ID).build_id == BUILD_ID
+    lookups = [request for name, request in codebuild.calls if name == "list_builds_for_project"]
+    assert lookups == [{"projectName": PROJECT, "sortOrder": "DESCENDING"},
+                       {"projectName": PROJECT, "nextToken": "page-2"}]
