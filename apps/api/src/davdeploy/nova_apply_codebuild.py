@@ -97,6 +97,25 @@ _AWS_OPERATION_FAILURE = re.compile(
     r"StatusCode: (\d{3})(?:.*?api error ([A-Za-z0-9]{1,64}))?"
 )
 _TERRAFORM_STATE_FAILURES = ("Failed to save state", "Failed to persist state", "Error saving state")
+# Terraform's own error heading, up to the first name, colon or quote: "creating ECS Express Gateway Service".
+_TERRAFORM_ERROR_PHRASE = re.compile(r"Error: ([A-Za-z][A-Za-z0-9-]*(?: [A-Za-z0-9-]+){0,7})")
+# The failing block's address, which DavDeploy's blueprints generate: "with aws_lb.edge,".
+_TERRAFORM_ERROR_ADDRESS = re.compile(r"^\W*with ([a-z][a-z0-9_]{1,63}\.[a-z][a-z0-9_]{0,63}(?:\[\d{1,3}\])?),", re.MULTILINE)
+
+
+def _terraform_error_blocks(output: str) -> list[str]:
+    """For errors without an AWS operation: "Terraform <address> <heading>", both fixed vocabulary."""
+    found: list[str] = []
+    blocks = output.split("Error: ")[1:]
+    for block in blocks:
+        heading = block.split("\n", 1)[0]
+        if _AWS_OPERATION_FAILURE.search(heading) or any(phrase in heading for phrase in _TERRAFORM_STATE_FAILURES):
+            continue
+        phrase = _TERRAFORM_ERROR_PHRASE.match(f"Error: {heading}")
+        address = _TERRAFORM_ERROR_ADDRESS.search("\n".join(block.split("\n")[1:8]))
+        if phrase:
+            found.append(" ".join(["Terraform", *([address.group(1)] if address else []), phrase.group(1)]))
+    return found
 
 
 def terraform_failure_diagnostics(output: str, *, limit: int = 8) -> tuple[str, ...]:
@@ -110,6 +129,7 @@ def terraform_failure_diagnostics(output: str, *, limit: int = 8) -> tuple[str, 
         service, operation, status, code = match.groups()
         found.append(f"{service.strip()} {operation} {status} {code or 'unknown'}")
     found.extend(phrase for phrase in _TERRAFORM_STATE_FAILURES if phrase in (output or ""))
+    found.extend(_terraform_error_blocks(output if isinstance(output, str) else ""))
     return tuple(dict.fromkeys(found))[:limit]
 
 

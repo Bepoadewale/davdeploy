@@ -242,6 +242,8 @@ class NovaExactPlanApplyDispatcher:
     _FAILURE_LINE = re.compile(
         r"[A-Za-z0-9 ]{1,40} [A-Za-z0-9]{1,64} \d{3} [A-Za-z0-9]{1,64}"
         r"|Failed to save state|Failed to persist state|Error saving state"
+        r"|Terraform(?: [a-z][a-z0-9_]{1,63}\.[a-z][a-z0-9_]{0,63}(?:\[\d{1,3}\])?)?"
+        r" [A-Za-z][A-Za-z0-9-]*(?: [A-Za-z0-9-]+){0,7}"
     )
 
     def read_failure(self, run_id: str, expected_build_id: str, expected_build_arn: str) -> tuple[str, ...]:

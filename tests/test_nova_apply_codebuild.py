@@ -514,3 +514,24 @@ def test_container_health_reaches_vm_and_kubernetes_through_cloudfront(tmp_path,
     )
     assert sent == ["https://d8b0bms5ya1f4.cloudfront.net/healthz"]
     assert health["status"] == "HEALTHY"
+
+
+def test_terraform_errors_without_an_aws_operation_name_their_block_and_heading():
+    from davdeploy.nova_apply_codebuild import terraform_failure_diagnostics
+
+    output = (
+        "Error: local-exec provisioner error\n\n  with terraform_data.container_image_push,\n"
+        "  on main.tf.json line 1, in resource \"terraform_data\" \"container_image_push\":\n"
+        "Error running command 'python3.12 -m x': exit status 1. Output: secret repo davdeploy-abc-app\n"
+        "Error: waiting for ECS Express Gateway Service (davdeploy-abc) create: timeout while waiting\n"
+        "  with aws_ecs_express_gateway_service.web,\n"
+        "Error: creating DynamoDB Table (davdeploy-abc-table): operation error DynamoDB: CreateTable, "
+        "https response error StatusCode: 400, RequestID: 2a, api error AccessDeniedException: x\n"
+    )
+    diagnostics = terraform_failure_diagnostics(output)
+    assert diagnostics == (
+        "DynamoDB CreateTable 400 AccessDeniedException",
+        "Terraform terraform_data.container_image_push local-exec provisioner error",
+        "Terraform aws_ecs_express_gateway_service.web waiting for ECS Express Gateway Service",
+    )
+    assert "davdeploy-abc" not in " ".join(diagnostics) and "secret" not in " ".join(diagnostics)
