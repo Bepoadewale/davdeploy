@@ -342,12 +342,12 @@ class NovaExactPlanApplyDispatcher:
         matches: list[NovaApplyBuild] = []
         try:
             for _ in range(self._MAX_LOOKUP_PAGES):
-                request: dict[str, Any] = {
-                    "projectName": self.project_name,
-                    "sortOrder": "DESCENDING",
-                }
-                if next_token:
-                    request["nextToken"] = next_token
+                # CodeBuild keeps the first page's order and refuses sortOrder with a nextToken.
+                request: dict[str, Any] = (
+                    {"projectName": self.project_name, "nextToken": next_token}
+                    if next_token
+                    else {"projectName": self.project_name, "sortOrder": "DESCENDING"}
+                )
                 page = self.codebuild.list_builds_for_project(**request)
                 ids = page.get("ids") if isinstance(page, dict) else None
                 if not isinstance(ids, list) or any(
