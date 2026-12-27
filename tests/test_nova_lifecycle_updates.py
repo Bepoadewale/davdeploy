@@ -377,3 +377,20 @@ def test_asking_to_deploy_again_after_a_teardown_plans_the_account_again():
     assert db.get(GeneratedPlanRun, run.id).runner_run_id != first_runner
     event = db.scalar(select(AuditEvent).where(AuditEvent.action == "generated_plan_run.replan_requested"))
     assert event.detail["reason"] == "DEPLOYMENT_TORN_DOWN"
+
+
+def test_a_replan_after_the_settings_change_binds_the_new_settings():
+    """Found live: a health check path set after the plan request never reached the replanned plan."""
+    service, db, _, _ = service_with_dispatcher()
+    project, _, revision = make_submitted_revision(service)
+    run, _ = _ready_with_artifact(service, db, revision, "settings-plan-0001", expires_in=timedelta(days=5),
+                                  manifest={"pricing_evidence": {"status": "INCOMPLETE"}})
+    assert not service._binds_older_settings(run)
+    service.set_app_health_path(workspace_admin(), project.id, "/home")
+    assert service._binds_older_settings(run)
+
+    view = service.replan_generated_plan_run(founder(), run.id, "settings-replan-0001")
+    fresh = db.get(GeneratedPlanRun, view["id"])
+    assert fresh.id != run.id and fresh.state == "QUEUED"
+    assert fresh.request_document["app_settings"]["health_path"] == "/home"
+    assert not service._binds_older_settings(fresh)
