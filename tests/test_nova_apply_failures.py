@@ -60,6 +60,7 @@ def test_a_failed_build_leaves_its_diagnostics_for_the_control_plane():
     {"contract": "davdeploy.nova-apply-result.v1"},
     {"diagnostics": ["EC2 RunInstances 400 arn:aws:iam::111111111111:role/secret"]},
     {"diagnostics": ["a message that could echo customer data"]},
+    {"diagnostics": ["Terraform aws_lb.edge waiting for (davdeploy-secret)"]},
     {"diagnostics": ["EC2 RunInstances 400 VcpuLimitExceeded"] * 9},
     {"extra": "field"},
 ])
@@ -146,3 +147,12 @@ def test_reconciling_a_failed_build_shows_the_customer_its_guidance(monkeypatch)
     assert stored.result_metadata["failure_diagnostics"] == ["EC2 RunInstances 400 VcpuLimitExceeded"]
     view = service.generated_plan_apply_run_detail(founder(), run.id)
     assert view["failure_guidance"][0]["code"] == "VcpuLimitExceeded"
+
+
+def test_terraform_block_lines_are_accepted_by_the_reader():
+    bucket = _Bucket()
+    lines = ("Terraform terraform_data.container_image_push local-exec provisioner error",
+             "Terraform waiting for ECS Express Gateway Service")
+    worker._record_failure(bucket, SimpleNamespace(run_id=RUN_ID), BUILD_ARN, lines,
+                           bucket="plans", owner="111111111111", kms_key=KMS)
+    assert _dispatcher(bucket).read_failure(RUN_ID, BUILD_ID, BUILD_ARN) == lines
