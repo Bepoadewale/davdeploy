@@ -119,3 +119,16 @@ def test_only_the_apply_session_runs_the_role_profile_simulations(monkeypatch):
     with pytest.raises(PermissionError):
         runner_credentials._verify_apply_role_profile(
             NovaApplyCredentialRequest(run_id="0" * 36), **{**kwargs, "account_id": "999999999999"})
+
+
+def test_a_refused_broker_call_logs_its_stage_and_aws_code_only(caplog):
+    health = NovaApplyCredentialRequest(run_id="0" * 36, purpose="health", api_id="abcde12345")
+    error = ClientError({"Error": {"Code": "AccessDeniedException", "Message": "User arn:aws:sts::1:x secret"}}, "GetApi")
+    with caplog.at_level("WARNING", logger="davdeploy.nova_apply_broker"):
+        runner_credentials._log_refusal(health, "run-1", "tenant-api", error)
+        runner_credentials._log_refusal(health, "run-1", "assume-role", ValueError("arn:aws:iam::1:role/x"))
+    first, second = (record.getMessage() for record in caplog.records)
+    assert first == ("nova apply credentials refused: run=run-1 purpose=health stage=tenant-api "
+                     "error=ClientError aws_code=AccessDeniedException")
+    assert second.endswith("stage=assume-role error=ValueError aws_code=-")
+    assert "arn:" not in first + second and "secret" not in first
