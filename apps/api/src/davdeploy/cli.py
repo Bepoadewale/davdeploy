@@ -236,6 +236,9 @@ def _lifecycle_parsers(subparsers: Any) -> None:
     command = add("delete-secret", help="delete a secret from the project's AWS account")
     command.add_argument("--project-id", required=True)
     command.add_argument("--name", required=True)
+    command = add("operations", help="the live service's health history, logs, requests and errors")
+    command.add_argument("--project-id", required=True)
+    command.add_argument("--hours", type=int, default=24, help="how far back, 1 to 168 (default 24)")
     command = add("get-spend-limit", help="a project's spend limit and this month's spend")
     command.add_argument("--project-id", required=True)
     command = add("set-spend-limit", help="set a project's monthly limit and the emails AWS alerts")
@@ -288,6 +291,7 @@ def _run_lifecycle(args: argparse.Namespace, client: ProductApiClient) -> Any:
         "set-health-path": lambda: lifecycle.set_health_path(client, args.project_id, args.path),
         "set-secret": lambda: lifecycle.set_secret(client, args.project_id, args.name, _secret_from_stdin()),
         "delete-secret": lambda: lifecycle.delete_secret(client, args.project_id, args.name),
+        "operations": lambda: lifecycle.operations(client, args.project_id, args.hours),
         "get-spend-limit": lambda: lifecycle.get_spend_limit(client, args.project_id),
         "set-spend-limit": lambda: lifecycle.set_spend_limit(
             client, args.project_id, args.monthly_limit_usd, args.alert_email),

@@ -1178,6 +1178,21 @@ def delete_project_app_secret(
         translate(error)
 
 
+@app.get("/api/v1/projects/{project_id}/operations")
+def get_project_operations(
+    project_id: str,
+    hours: int = 24,
+    principal: Principal = Depends(verify_token),
+    service: ProductService = Depends(product_service),
+):
+    """The live service's health history, newest log lines and hourly requests and errors."""
+    REQUESTS.labels("projects.operations_get").inc()
+    try:
+        return service.operations_detail(principal, project_id, hours)
+    except (PermissionError, ValueError, KeyError) as error:
+        translate(error)
+
+
 @app.get("/api/v1/projects/{project_id}/spend-limit")
 def get_project_spend_limit(
     project_id: str,

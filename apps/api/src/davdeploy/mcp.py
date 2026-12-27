@@ -331,6 +331,9 @@ LIFECYCLE_TOOLS = [
     _tool("set_health_path", "Set the path the load balancer's health check requests (for example /home), "
           "or null for the image's own. The next plan uses it.", ["project_id"],
           {"project_id": _S, "health_path": {"type": ["string", "null"]}}),
+    _tool("get_operations", "A live service's health history, newest log lines, and hourly requests, "
+          "errors and latency.", ["project_id"],
+          {"project_id": _S, "hours": {"type": "integer", "minimum": 1, "maximum": 168}}),
     _tool("get_spend_limit", "A project's monthly spend limit and this month's spend.", ["project_id"],
           {"project_id": _S}),
     _tool("set_spend_limit", "Set a project's monthly limit; AWS Budgets emails the addresses.",
@@ -541,6 +544,7 @@ def _lifecycle_calls(client: ProductApiClient, a: dict[str, Any]) -> dict[str, A
         "get_settings": lambda: lifecycle.get_settings(client, a["project_id"]),
         "set_variables": lambda: lifecycle.set_variables(client, a["project_id"], dict(a["variables"])),
         "set_health_path": lambda: lifecycle.set_health_path(client, a["project_id"], a.get("health_path")),
+        "get_operations": lambda: lifecycle.operations(client, a["project_id"], a.get("hours", 24)),
         "get_spend_limit": lambda: lifecycle.get_spend_limit(client, a["project_id"]),
         "set_spend_limit": lambda: lifecycle.set_spend_limit(
             client, a["project_id"], int(a["monthly_limit_usd"]), list(a["alert_emails"])),

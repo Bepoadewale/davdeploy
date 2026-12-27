@@ -11,7 +11,7 @@ from typing import Any
 from davdeploy.regions import CLOUDFRONT_CERTIFICATE_REGION
 
 NOVA_APPLY_ACCESS_POLICY_VERSION = "nova-apply-plan-scope.v24"
-NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v35"
+NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v36"
 APPLY_ROLE_POLICY_NAME = "davdeployNovaApplyBoundedExecution"
 APPLY_ROLE_ACCESS_TAG = "nova-apply-bounded-v1"
 MAX_SESSION_POLICY_BYTES = 2048
@@ -550,6 +550,10 @@ def build_nova_apply_role_policy(role_arn: str) -> dict[str, Any]:
                     # One pattern for the RDS secret actions above and the application
                     # secrets policy's: every allow stays the explicit statements'.
                     | {"secretsmanager:*"}
+                    # Operating a live service: its logs, metrics and alarms. The spend
+                    # policy holds the allows, each on DavDeploy's own names; CloudWatch
+                    # has no resource-based policies, and no SNS policy-setting action is allowed.
+                    | {"logs:FilterLogEvents", "cloudwatch:*", "sns:*"}
                 ),
                 "Resource": "*",
             },
@@ -2871,6 +2875,27 @@ def blueprint_health_session_policy(
 # apply session: DavDeploy uses it only from a separate session limited to these actions.
 SPEND_POLICY_PREFIX = "davdeployNovaApplySpend-"
 SPEND_BUDGET_ACTIONS = ("budgets:ModifyBudget", "budgets:ViewBudget")
+# Operating a live service. Reads: the workload's logs, its metrics, and which target
+# groups are its own. Writes: its alarms and the topic that emails them.
+OPS_LOG_ACTIONS = ("logs:FilterLogEvents",)
+OPS_METRIC_ACTIONS = ("cloudwatch:GetMetricData",)
+OPS_TARGET_ACTIONS = ("elasticloadbalancing:DescribeTags", "elasticloadbalancing:DescribeTargetGroups")
+OPS_ALARM_ACTIONS = ("cloudwatch:DeleteAlarms", "cloudwatch:DescribeAlarms", "cloudwatch:PutMetricAlarm",
+                     "cloudwatch:TagResource")
+OPS_TOPIC_ACTIONS = ("sns:CreateTopic", "sns:DeleteTopic", "sns:GetTopicAttributes", "sns:ListSubscriptionsByTopic",
+                     "sns:Subscribe", "sns:TagResource", "sns:Unsubscribe")
+
+
+def operations_statements(account_id: str) -> list[dict[str, Any]]:
+    """The deploy role's operations allows: only DavDeploy's own log groups, alarms and topics."""
+    return [
+        {"Effect": "Allow", "Action": list(OPS_LOG_ACTIONS),
+         "Resource": f"arn:aws:logs:*:{account_id}:log-group:/aws/*/davdeploy-*"},
+        {"Effect": "Allow", "Action": [*OPS_METRIC_ACTIONS, *OPS_TARGET_ACTIONS], "Resource": "*"},
+        {"Effect": "Allow", "Action": list(OPS_ALARM_ACTIONS),
+         "Resource": f"arn:aws:cloudwatch:*:{account_id}:alarm:davdeploy-*"},
+        {"Effect": "Allow", "Action": list(OPS_TOPIC_ACTIONS), "Resource": f"arn:aws:sns:*:{account_id}:davdeploy-*"},
+    ]
 SPEND_COST_TAG_ACTIONS = ("ce:ListCostAllocationTags", "ce:UpdateCostAllocationTagsStatus")
 
 
@@ -2890,6 +2915,7 @@ def build_nova_apply_spend_policy(role_arn: str) -> dict[str, Any]:
             {"Effect": "Allow", "Action": list(SPEND_BUDGET_ACTIONS),
              "Resource": f"arn:aws:budgets::{account_id}:budget/davdeploy-*"},
             {"Effect": "Allow", "Action": list(SPEND_COST_TAG_ACTIONS), "Resource": "*"},
+            *operations_statements(account_id),
             # Like each managed ceiling, it lets the role's inspection read it back.
             {"Effect": "Allow", "Action": list(CONTAINER_POLICY_READ_ACTIONS),
              "Resource": spend_policy_arn(account_id, match.group("connection"))},
