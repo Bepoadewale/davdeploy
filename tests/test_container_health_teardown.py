@@ -186,3 +186,16 @@ def test_teardown_records_the_worker_service_its_queues_and_task_role():
     with pytest.raises(NovaTeardownError):
         blueprint_resources(state(_resource("aws_ecs_service", name="someone-else-worker", cluster="default")),
                             account_id="654654474502", name_suffix=SUFFIX)
+
+
+def test_a_service_tainted_by_a_failed_create_is_torn_down_by_its_recorded_arn():
+    # A create that timed out leaves only service_arn in state; the teardown still removes it.
+    tainted = {"service_name": None, "cluster": None,
+               "service_arn": f"arn:aws:ecs:eu-west-1:123456789012:service/default/{NAME}"}
+    resources = blueprint_resources(state(service=tainted), account_id="123456789012", name_suffix=SUFFIX)
+    assert resources.services == (NAME,)
+    for foreign in (f"arn:aws:ecs:eu-west-1:123456789012:service/default/davdeploy-{'0' * 20}",
+                    f"arn:aws:ecs:eu-west-1:123456789012:service/other/{NAME}", None):
+        with pytest.raises(NovaTeardownError, match="outside the tenant scope"):
+            blueprint_resources(state(service={**tainted, "service_arn": foreign}), account_id="123456789012",
+                                name_suffix=SUFFIX)

@@ -190,11 +190,25 @@ _KUBERNETES_KINDS = {
 }
 
 
+def _express_service_name(values: dict[str, Any]) -> str | None:
+    """The service's name, or, for one tainted by a failed create, the name in its recorded ARN.
+
+    A create that times out leaves the service in state with only ``service_arn``; that ARN
+    still names the exact service, in the default cluster, that the teardown must remove.
+    """
+    name = values.get("service_name")
+    if name is not None:
+        return name
+    match = re.fullmatch(r"arn:aws:ecs:[a-z0-9-]+:\d{12}:service/default/([A-Za-z0-9_-]{1,255})",
+                         str(values.get("service_arn") or ""))
+    return match.group(1) if match else None
+
+
 def _container_item(kind: str, values: dict[str, Any], service_name: str, prefix: str) -> tuple[str, str] | None:
     """The container blueprint's named resources: the service, its log group and repository."""
     if kind == "aws_ecs_express_gateway_service":
         cluster = str(values.get("cluster") or "default")
-        if values.get("service_name") != service_name or not (
+        if _express_service_name(values) != service_name or not (
             cluster == "default" or cluster.endswith(":cluster/default")
         ):
             raise NovaTeardownError("applied state holds a resource outside the tenant scope")
