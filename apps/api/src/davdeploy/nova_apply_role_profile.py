@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import unquote
@@ -68,6 +69,9 @@ class NovaApplyPermissionGapError(NovaApplyRoleProfileError):
         super().__init__(message)
         self.missing = missing
 
+
+# IAM simulations run at once by a permission preflight; IAM throttles well above this.
+_SIMULATION_WORKERS = 6
 
 def _policy_actions(document: dict[str, Any]) -> set[str]:
     statements = document.get("Statement") if isinstance(document, dict) else None
@@ -358,9 +362,11 @@ def _simulate_plan_permissions(
     if not callable(simulate):
         raise NovaApplyRoleProfileError("IAM permission simulation is unavailable")
     boundary = json.dumps(session_policy, sort_keys=True, separators=(",", ":"))
-    verified: list[tuple[str, str]] = []
-    missing: list[dict[str, str]] = []
-    for resource, actions in sorted(actions_by_resource.items()):
+
+    def simulate_resource(item: tuple[str, set[str]]) -> tuple[list[tuple[str, str]], list[dict[str, str]]]:
+        resource, actions = item
+        verified: list[tuple[str, str]] = []
+        missing: list[dict[str, str]] = []
         marker: str | None = None
         seen_markers: set[str] = set()
         remaining = set(actions)
@@ -398,6 +404,14 @@ def _simulate_plan_permissions(
             raise NovaApplyRoleProfileError("IAM permission simulation exceeded its page limit")
         if remaining:
             raise NovaApplyRoleProfileError("IAM permission simulation omitted plan actions")
+        return verified, missing
+
+    # One simulation per resource, a few at once: a large plan simulated serially took most
+    # of the API's 29-second limit. Results are combined in resource order, as before.
+    with ThreadPoolExecutor(max_workers=_SIMULATION_WORKERS) as pool:
+        outcomes = list(pool.map(simulate_resource, sorted(actions_by_resource.items())))
+    verified = [entry for found, _ in outcomes for entry in found]
+    missing = [entry for _, gaps in outcomes for entry in gaps]
     if missing:
         raise NovaApplyPermissionGapError(
             "customer apply role does not allow the exact approved plan scope",

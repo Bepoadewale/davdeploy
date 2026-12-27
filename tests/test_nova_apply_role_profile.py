@@ -560,3 +560,39 @@ def test_a_role_without_the_spend_alerts_policy_is_outdated():
             iam, account_id=ACCOUNT, connection_id=CONNECTION, broker_role_arn=BROKER_ARN,
             external_id=EXTERNAL_ID, session_policy=plan_scope(),
         )
+
+
+
+def test_preflight_simulations_run_at_once_and_report_in_resource_order():
+    """A large plan simulated serially took most of the API's 29 seconds; the result is unchanged."""
+    import threading
+    import time as _time
+
+    from davdeploy import nova_apply_role_profile as profile
+
+    policy = build_nova_apply_access_policy({"resource_changes": [
+        {"mode": "managed", "type": "aws_dynamodb_table", "address": f"aws_dynamodb_table.t{index}",
+         "change": {"actions": ["create"], "before": None, "after": {"name": f"pilot-table-{index}"}}}
+        for index in range(4)]}, account_id=ACCOUNT, region="us-east-1").document
+    active, peak, lock = [0], [0], threading.Lock()
+
+    def simulate(**request):
+        with lock:
+            active[0] += 1
+            peak[0] = max(peak[0], active[0])
+        # Some resources answer later than others, so completion order differs from resource order.
+        _time.sleep(0.01 + 0.02 * (int(request["ResourceArns"][0][-1]) % 3))
+        with lock:
+            active[0] -= 1
+        return {"IsTruncated": False, "EvaluationResults": [
+            {"EvalActionName": action, "EvalResourceName": request["ResourceArns"][0], "EvalDecision": "allowed"}
+            for action in request["ActionNames"]]}
+
+    class Iam:
+        simulate_principal_policy = staticmethod(simulate)
+
+    verified = profile._simulate_plan_permissions(Iam(), role_arn=ROLE_ARN, account_id=ACCOUNT,
+                                                  session_policy=policy)
+    resources = [resource for resource, _action in verified]
+    assert resources == sorted(resources) and len(set(resources)) == 4
+    assert 1 < peak[0] <= profile._SIMULATION_WORKERS
