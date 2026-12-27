@@ -112,34 +112,58 @@ class SyncResult:
     cost_tag_state: str
 
 
+def _notification_key(notification: dict[str, Any]) -> tuple[str, float]:
+    return str(notification.get("NotificationType")), float(notification.get("Threshold", 0))
+
+
 def sync_budget(
     budgets: Any, ce: Any, *, account_id: str, project_id: str, monthly_limit_usd: int, alert_emails: list[str]
 ) -> SyncResult:
     """Create or update the project's budget and its alerts, then make sure its tag counts.
 
-    Safe to repeat: the budget and its notifications end up exactly as asked.
+    Safe to repeat. Only what differs is changed: an alert that is already as
+    asked is left alone, so AWS never re-sends one it has already sent.
     """
     document = budget_document(project_id, monthly_limit_usd)
-    wanted = notifications(alert_emails)
+    name = document["BudgetName"]
+    wanted = {_notification_key(item["Notification"]): item for item in notifications(alert_emails)}
     try:
-        budgets.describe_budget(AccountId=account_id, BudgetName=document["BudgetName"])
+        current = budgets.describe_budget(AccountId=account_id, BudgetName=name).get("Budget") or {}
     except ClientError as error:
         if _code(error) != "NotFoundException":
             raise
-        budgets.create_budget(AccountId=account_id, Budget=document, NotificationsWithSubscribers=wanted)
-    else:
+        budgets.create_budget(AccountId=account_id, Budget=document, NotificationsWithSubscribers=list(wanted.values()))
+        return SyncResult("ACTIVE", activate_cost_tag(ce))
+    limit = (current.get("BudgetLimit") or {}).get("Amount")
+    if (
+        limit is None
+        or Decimal(str(limit)) != Decimal(monthly_limit_usd)
+        or current.get("CostFilters") != document["CostFilters"]
+        or current.get("TimeUnit") != document["TimeUnit"]
+    ):
         budgets.update_budget(AccountId=account_id, NewBudget=document)
-        existing = budgets.describe_notifications_for_budget(
-            AccountId=account_id, BudgetName=document["BudgetName"], MaxResults=100
-        ).get("Notifications") or []
-        for notification in existing:
-            budgets.delete_notification(
-                AccountId=account_id, BudgetName=document["BudgetName"], Notification=notification
-            )
-        for item in wanted:
-            budgets.create_notification(
-                AccountId=account_id, BudgetName=document["BudgetName"], **item
-            )
+    existing = budgets.describe_notifications_for_budget(
+        AccountId=account_id, BudgetName=name, MaxResults=100
+    ).get("Notifications") or []
+    kept: set[tuple[str, float]] = set()
+    for notification in existing:
+        key = _notification_key(notification)
+        item = wanted.get(key)
+        if item is not None and key not in kept and notification.get("ComparisonOperator") == "GREATER_THAN" and (
+            notification.get("ThresholdType", "PERCENTAGE") == "PERCENTAGE"
+        ):
+            subscribers = budgets.describe_subscribers_for_notification(
+                AccountId=account_id, BudgetName=name, Notification=notification, MaxResults=100
+            ).get("Subscribers") or []
+            have = {(sub.get("SubscriptionType"), str(sub.get("Address", "")).lower()) for sub in subscribers}
+            want = {(sub["SubscriptionType"], sub["Address"].lower()) for sub in item["Subscribers"]}
+            if have == want:
+                kept.add(key)
+                continue
+        budgets.delete_notification(AccountId=account_id, BudgetName=name, Notification=notification)
+    for key, item in wanted.items():
+        if key not in kept:
+            budgets.create_notification(AccountId=account_id, BudgetName=name, **item)
     return SyncResult("ACTIVE", activate_cost_tag(ce))
 
 

@@ -41,8 +41,6 @@ _DEPLOYED = frozenset({"APPLIED_HEALTHY", "APPLIED_UNHEALTHY"})
 _FINISHED = _DEPLOYED | {"DESTROYED_VERIFIED"}
 # A budget that could not be kept in step is tried again when its page is next read.
 _RETRY_AFTER = timedelta(minutes=10)
-# AWS accepts the cost tag only once it appears in billing data, within about a day.
-_TAG_RETRY_AFTER = timedelta(hours=6)
 _ROLE_MISSING_CODES = frozenset({"AccessDenied", "AccessDeniedException"})
 
 
@@ -61,11 +59,9 @@ class SpendLimitMixin:
             return {"project_id": project.id, "configured": False, **self._spend_constants()}
         now = datetime.now(UTC)
         synced = _aware(limit.synced_at)
-        if limit.budget_state in {"ROLE_MISSING", "FAILED", "WAITING_FOR_DEPLOYMENT"} and (
-            synced is None or now - synced >= _RETRY_AFTER
-        ) or limit.budget_state == "ACTIVE" and limit.cost_tag_state == "WAITING_FOR_FIRST_USE" and (
-            synced is None or now - synced >= _TAG_RETRY_AFTER
-        ):
+        # Any budget not synced in the last ten minutes is brought in step: a missing
+        # role now installed, a teardown, or a cost tag AWS has now seen.
+        if synced is None or now - synced >= _RETRY_AFTER:
             self._sync_spend_limit(limit)
         spend = None
         if limit.budget_state == "ACTIVE":
@@ -108,12 +104,16 @@ class SpendLimitMixin:
 
     # --- keeping the AWS Budget in step ----------------------------------------------
 
-    def sync_spend_limit_after_apply(self, apply_run_id: str) -> None:
-        """Called once an apply run has its final state: never raises."""
+    def sync_spend_limit_after_apply(self, apply_run_id: str, state: str) -> None:
+        """Called with the final state an apply run was just given: never raises.
+
+        ``state`` is passed in because the reconcile writes it with a bulk
+        update, which leaves this session's copy of the run unchanged.
+        """
         try:
             run = self.db.get(GeneratedPlanApplyRun, apply_run_id)
             limit = self.db.get(ProjectSpendLimit, run.project_id) if run is not None else None
-            if limit is not None and run.state in _FINISHED:
+            if limit is not None and state in _FINISHED:
                 self._sync_spend_limit(limit)
         except Exception:  # noqa: BLE001 - a budget must never fail the apply it follows
             self.db.rollback()

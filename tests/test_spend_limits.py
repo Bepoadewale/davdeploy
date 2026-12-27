@@ -44,8 +44,10 @@ def ClientError(code):
 
 class FakeBudgets:
     def __init__(self, exists=False, refuse=None):
-        self.budget = {} if exists else None
-        self.notes = [{"NotificationType": "ACTUAL", "Threshold": 80.0}] if exists else []
+        self.budget = {"BudgetLimit": {"Amount": "100.0", "Unit": "USD"}} if exists else None
+        old = {"NotificationType": "ACTUAL", "ComparisonOperator": "GREATER_THAN", "Threshold": 80.0}
+        self.notes = [old] if exists else []
+        self.subscribers = {id(old): [{"SubscriptionType": "EMAIL", "Address": "old@example.com"}]} if exists else {}
         self.calls, self.refuse = [], refuse
 
     def _check(self):
@@ -63,6 +65,9 @@ class FakeBudgets:
     def create_budget(self, *, AccountId, Budget, NotificationsWithSubscribers):
         self.calls.append(("create", AccountId, Budget, NotificationsWithSubscribers))
         self.budget = Budget
+        for item in NotificationsWithSubscribers:
+            self.notes.append(item["Notification"])
+            self.subscribers[id(item["Notification"])] = item["Subscribers"]
 
     def update_budget(self, *, AccountId, NewBudget):
         self.calls.append(("update", NewBudget))
@@ -71,6 +76,9 @@ class FakeBudgets:
     def describe_notifications_for_budget(self, **_):
         return {"Notifications": list(self.notes)}
 
+    def describe_subscribers_for_notification(self, *, Notification, **_):
+        return {"Subscribers": self.subscribers.get(id(Notification), [])}
+
     def delete_notification(self, *, Notification, **_):
         self.calls.append(("delete-notification", Notification))
         self.notes.remove(Notification)
@@ -78,6 +86,7 @@ class FakeBudgets:
     def create_notification(self, *, Notification, Subscribers, **_):
         self.calls.append(("create-notification", Notification, Subscribers))
         self.notes.append(Notification)
+        self.subscribers[id(Notification)] = Subscribers
 
     def delete_budget(self, *, AccountId, BudgetName):
         self._check()
@@ -149,6 +158,20 @@ def test_sync_creates_the_budget_with_its_alerts_then_updates_it_in_place():
     created = [call for call in budgets.calls if call[0] == "create-notification"]
     assert len(created) == 5 and all(call[2][0]["Address"] == "b@example.org" for call in created)
     assert len(budgets.notes) == 5
+
+
+def test_repeating_a_sync_changes_nothing_so_aws_never_resends_an_alert():
+    budgets = FakeBudgets()
+    sync_budget(budgets, FakeCe(active=True), account_id=ACCOUNT, project_id=PROJECT,
+                monthly_limit_usd=300, alert_emails=["a@example.com"])
+    budgets.calls.clear()
+    sync_budget(budgets, FakeCe(active=True), account_id=ACCOUNT, project_id=PROJECT,
+                monthly_limit_usd=300, alert_emails=["A@example.com"])
+    assert budgets.calls == []
+    # Only a changed limit updates the budget; the alerts stay as they are.
+    sync_budget(budgets, FakeCe(active=True), account_id=ACCOUNT, project_id=PROJECT,
+                monthly_limit_usd=400, alert_emails=["a@example.com"])
+    assert [call[0] for call in budgets.calls] == ["update"]
 
 
 @pytest.mark.parametrize("ce, state", [
@@ -263,7 +286,22 @@ def test_only_an_administrator_sets_a_limit_and_an_unset_limit_says_so():
 def test_a_failing_budget_never_fails_the_apply_it_follows():
     service, _, _ = _service_with_project(("DEPLOYED", Connection(), ACCOUNT))
     service.db.get = lambda *_: (_ for _ in ()).throw(RuntimeError("database gone"))
-    service.sync_spend_limit_after_apply("run-1")
+    service.sync_spend_limit_after_apply("run-1", "DESTROYED_VERIFIED")
+
+
+def test_the_hook_acts_on_the_final_state_even_when_the_sessions_copy_is_stale():
+    """The reconcile writes the state with a bulk update; the session's run still says BUILD_STARTED."""
+    synced = []
+    service, db, project = _service_with_project(("TORN_DOWN", Connection(), ACCOUNT))
+    service.set_spend_limit(founder(), project.id, 300, ["owner@example.com"])
+    stale = type("Run", (), {"project_id": project.id, "state": "BUILD_STARTED"})()
+    real_get = db.get
+    db.get = lambda model, key: stale if key == "run-1" else real_get(model, key)
+    service._sync_spend_limit = lambda limit: synced.append(limit.project_id)
+    service.sync_spend_limit_after_apply("run-1", "DESTROYED_VERIFIED")
+    assert synced == [project.id]
+    service.sync_spend_limit_after_apply("run-1", "RECONCILIATION_REQUIRED")
+    assert synced == [project.id]
 
 
 def test_existing_connections_can_add_the_spend_role_with_their_own_external_id(monkeypatch):
