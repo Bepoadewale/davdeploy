@@ -13,6 +13,21 @@ The link also fills in `ConnectionId`, `ExternalId` and the two broker role ARNs
 
 Every customer permission change goes into these templates; there are no side stacks ([ADR-016](../decisions/ADR-016-single-customer-stack.md)).
 
+## Moving an earlier connection into one stack
+
+A three-stack connection moves into `davdeploy-Connect-<connection>` without replacing a role, so the role ARNs, the ExternalId and everything deployed stay as they are. An administrator calls `POST /api/v1/cloud-connections/{connection_id}/one-stack-migration` (CLI: `davdeploy migrate-connection --connection-id …`, which saves the script with mode 600). The script holds the connection's ExternalId, like a setup link, so the response is never cached, and MCP does not offer it.
+
+The customer runs the script once in AWS CloudShell in the connection's account (`connection_migration.migration_script`). It:
+
+1. finds the region that holds the stacks, and checks the account;
+2. brings each stack to DavDeploy's current template, with the parameters the connect template passes and no stack tags. CloudFormation imports a stack only when its template, parameters and tags match the parent's declaration;
+3. creates the parent with an `IMPORT` change set that nests the three stacks (`import_template()`: the connect template's resources with `DeletionPolicy: Retain`, without outputs);
+4. updates the parent to the connect template itself, keeping every value.
+
+Then `POST …/one-stack-migration/complete` (CLI: `davdeploy complete-connection-migration`) sets `connection_mode = byoc_one_stack`, so every later role update names the connect stack. A nested stack cannot be updated on its own.
+
+Verified live on the owner's connection `3964addb-…` on 27 December 2026. After the move, discovery verification succeeded with the unchanged ExternalId.
+
 ## Trust and sessions
 
 Each role trusts `arn:aws:iam::654654474502:role/davdeploy-api` with `sts:ExternalId` equal to the connection's ExternalId. The ExternalId is held in Secrets Manager, and it appears in the Quick Create URL so that CloudFormation can write the condition. `davdeploy-api`'s own identity policy allows `sts:AssumeRole` only for fixed role-name prefixes, and except for discovery, only with fixed session-name patterns:

@@ -180,6 +180,27 @@ def operations(client: ProductApiClient, project_id: str, hours: int = 24) -> Js
     return client.request("GET", f"/api/v1/projects/{_id(project_id)}/operations?hours={int(hours)}")
 
 
+def write_one_stack_migration(client: ProductApiClient, connection_id: str, directory: str = ".") -> Json:
+    """Save the connection's move-to-one-stack script, readable only by you; never print it.
+
+    The script holds the connection's ExternalId, as its setup link does.
+    """
+    import os
+
+    migration = client.request("POST", f"/api/v1/cloud-connections/{_id(connection_id)}/one-stack-migration")
+    path = os.path.join(directory, os.path.basename(str(migration["filename"])))
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(descriptor, "w") as handle:
+        handle.write(str(migration["script"]))
+    return {"connection_id": migration["connection_id"], "stack_name": migration["stack_name"], "script_path": path,
+            "next": "Upload it to AWS CloudShell in the connection's account, run `bash <file>`, delete it, then run "
+                    "`davdeploy complete-connection-migration`."}
+
+
+def complete_one_stack_migration(client: ProductApiClient, connection_id: str) -> Json:
+    return client.request("POST", f"/api/v1/cloud-connections/{_id(connection_id)}/one-stack-migration/complete")
+
+
 def get_spend_limit(client: ProductApiClient, project_id: str) -> Json:
     return client.request("GET", f"/api/v1/projects/{_id(project_id)}/spend-limit")
 
