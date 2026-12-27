@@ -4,6 +4,7 @@ Open work only, as of 27 December 2026. Read this with `CODEX_WEEKLY_GOAL.md` an
 
 - Current state: [implementation status](docs/IMPLEMENTATION_STATUS.md) (dated summaries; check the date against the newest ticket in `docs/tickets/`).
 - History: [Nova status snapshot, 2026-11-27](docs/status/nova-status-2026-11-27.md) and [completed backlog items](docs/status/completed-backlog.md).
+- Hosted Nova generation success and cost per prompt version: `python3 scripts/nova_run_corpus.py --report` (runs without installing dependencies).
 - Working rules for AI and agent work: [AI engineering practices](docs/architecture/ai-engineering-practices.md).
 - Customer AWS permissions always change inside the one customer stack ([ADR-016](docs/decisions/ADR-016-single-customer-stack.md)).
 

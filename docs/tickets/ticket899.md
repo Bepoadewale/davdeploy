@@ -38,7 +38,7 @@ Met. A search for the stale phrases finds them only in dated history or in marke
 ## Tests / validation performed
 - `python scripts/check_doc_conventions.py`: passed.
 - A relative-link check over all 23 changed Markdown files: all resolve.
-- No code changed, so no tests were run beyond CI.
+- `pytest tests`: 3293 passed. The first CI run failed `test_backlog_points_to_current_status_and_history`, because the backlog rewrite dropped the `nova_run_corpus.py --report` pointer; it is restored.
 
 ## Evidence files produced
 None (documentation only; no customer workload run).
