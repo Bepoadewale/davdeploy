@@ -516,3 +516,13 @@ def test_a_kubernetes_plan_binds_the_settings_into_its_fixed_step():
     assert argument in step["triggers_replace"]
     assert kubernetes_workload_blocks(plain)["kubernetes_workload"]["provisioner"][0]["local-exec"]["command"].count(" ") == (
         step["provisioner"][0]["local-exec"]["command"].count(" ") - 1)
+
+
+def test_the_settings_page_can_name_the_stack_update_and_the_refusal_is_plain_text():
+    service, _db, project, _ = _service()
+    service._deploy_role_update = lambda connection: {"stack_name": f"davdeploy-NovaApply-{connection.id}"}
+    assert service.app_settings_detail(founder(), project.id)["role_update"] == {
+        "stack_name": f"davdeploy-NovaApply-{CONNECTION_ID}"}
+    main = (ROOT / "apps/api/src/davdeploy/main.py").read_text()
+    assert 'raise HTTPException(409, f"role_update_required: {error}")' in main
+

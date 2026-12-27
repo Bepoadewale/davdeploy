@@ -1141,8 +1141,8 @@ def put_project_app_secret(
     try:
         return service.put_app_secret(principal, project_id, name, request.value)
     except AppSettingsRoleUpdateRequired as error:
-        raise HTTPException(409, {"code": "role_update_required", "message": str(error),
-                                  "role_update": error.role_update}) from error
+        # The settings page names the update itself (``role_update`` in its GET).
+        raise HTTPException(409, f"role_update_required: {error}") from error
     except (PermissionError, ValueError, KeyError) as error:
         translate(error)
 
