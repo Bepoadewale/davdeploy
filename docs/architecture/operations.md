@@ -53,7 +53,7 @@ The sync runs in a `davdeploy-ops-*` session whose policy (`ops_session_policy(.
 
 ## Rollback
 
-`POST /api/v1/projects/{project_id}/rollback` (with an `Idempotency-Key`; CLI `davdeploy rollback`, MCP `rollback`) plans the previous healthy deploy again. That is the most recent `APPLIED_HEALTHY` apply other than the latest one, skipping any with the build and settings that already run. The new plan request takes that deploy's `source_artifact_run_id` and `app_settings`, and records `rollback_of_apply_run_id`, which the plan runner validates. Every other binding (permission versions, custom domain, plan mode) is current.
+`POST /api/v1/projects/{project_id}/rollback` (with an `Idempotency-Key`; CLI `davdeploy rollback`, MCP `rollback`) plans the previous healthy deploy again. That is the most recent `APPLIED_HEALTHY` apply other than the latest one since the last teardown, skipping any with the build and settings that already run. The new plan request takes that deploy's `source_artifact_run_id` and `app_settings`, and records `rollback_of_apply_run_id`, which the plan runner validates. Every other binding (permission versions, custom domain, plan mode) is current.
 
 The plan goes through the same review, preflight and approval as any plan. A replan of a rollback keeps the earlier settings rather than rebinding the current ones.
 
