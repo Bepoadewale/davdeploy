@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
 from typing import Any
 
 import httpx
@@ -11,8 +12,10 @@ API_CONTRACT_VERSION = "v1"
 
 
 class ProductApiClient:
-    def __init__(self, base_url: str, token: str, client: httpx.Client | None = None):
+    def __init__(self, base_url: str, token: str | Callable[[], str | None], client: httpx.Client | None = None):
         self.base_url = base_url.rstrip("/")
+        # A callable gives the current token on every request: a long-lived client (the MCP
+        # server) outlives one signed-in session token, which the provider refreshes.
         self.token = token
         # Planning asks Nova for an architecture, which can take a minute.
         self.client = client or httpx.Client(timeout=180)
@@ -21,7 +24,7 @@ class ProductApiClient:
         self, method: str, path: str, payload: dict[str, Any] | None = None, *, idempotent: bool = False
     ) -> Any:
         headers = {
-            "Authorization": f"Bearer {self.token}",
+            "Authorization": f"Bearer {self.token() if callable(self.token) else self.token}",
             "Accept": f"application/vnd.davdeploy.{API_CONTRACT_VERSION}+json",
             "X-davdeploy-Client-Contract": API_CONTRACT_VERSION,
         }

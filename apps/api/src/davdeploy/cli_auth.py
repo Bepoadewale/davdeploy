@@ -207,7 +207,12 @@ def _refresh_session(session: CliSession) -> CliSession:
         refresh_token=authentication.get("RefreshToken") or session.refresh_token,
         expires_at=int(time.time()) + int(authentication.get("ExpiresIn", 3600)),
     )
-    _save_session(refreshed)
+    try:
+        _save_session(refreshed)
+    except RuntimeError:
+        # Another DavDeploy process refreshing at the same moment can lose the Keychain write.
+        # The new token is valid either way; the next process refreshes again if it must.
+        pass
     return refreshed
 
 

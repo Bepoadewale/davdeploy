@@ -212,3 +212,30 @@ def test_a_rollback_is_requested_from_the_cli_and_mcp_with_an_idempotency_key():
     assert [(method, path) for method, path, _, _ in recorder.calls] == [
         ("POST", "/api/v1/projects/p-1/rollback"), ("POST", "/api/v1/projects/p-1/rollback")]
     assert all(headers["idempotency-key"].startswith("cli-") for *_, headers in recorder.calls)
+
+
+def test_the_mcp_server_uses_the_current_signed_in_token_on_every_call(monkeypatch):
+    import io
+
+    from davdeploy import mcp
+
+    tokens, used = iter(("at-start", "first-call", "an-hour-later")), []
+
+    class Client:
+        def __init__(self, api_url, token):
+            self.token = token
+
+        def request(self, method, path, payload=None, **kwargs):
+            used.append(self.token())
+            return {"id": "p-1"}
+
+    monkeypatch.delenv("DAVDEPLOY_TOKEN", raising=False)
+    monkeypatch.setattr(mcp, "resolve_token", lambda _explicit, *, api_url: next(tokens))
+    monkeypatch.setattr(mcp, "ProductApiClient", Client)
+    call = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": "get_plan", "arguments": {"plan_id": "p-1"}}}
+    import json as _json
+    monkeypatch.setattr(mcp.sys, "stdin", io.StringIO((_json.dumps(call) + "\n") * 2))
+    monkeypatch.setattr(mcp.sys, "stdout", io.StringIO())
+    assert mcp.main() == 0
+    assert used == ["first-call", "an-hour-later"]
