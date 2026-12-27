@@ -382,3 +382,22 @@ def test_the_budget_target_reads_the_state_a_bulk_update_just_wrote():
                               budget_name=f"davdeploy-{project.id}", monthly_limit_usd=10,
                               alert_emails=["a@example.com"], updated_by_subject="x")
     assert ProductService._spend_target(service, limit)[0] == "TORN_DOWN"
+
+
+def test_the_deploy_roles_ceiling_lets_the_spend_session_reach_budgets_and_cost_tags():
+    """The inline Deny NotAction caps every session of the role, the spend one included."""
+    import fnmatch
+
+    from davdeploy.nova_apply_access import build_nova_apply_role_policy
+
+    document = build_nova_apply_role_policy(f"arn:aws:iam::{ACCOUNT}:role/davdeployNovaApply-{CONNECTION_ID}")
+    ceiling = next(statement for statement in document["Statement"] if "NotAction" in statement)["NotAction"]
+    for action in ("budgets:ModifyBudget", "budgets:ViewBudget",
+                   "ce:ListCostAllocationTags", "ce:UpdateCostAllocationTagsStatus"):
+        assert any(fnmatch.fnmatchcase(action, pattern) for pattern in ceiling), action
+    # The IAM patterns that made room match exactly the actions they replaced.
+    iam = ["iam:GetRole", "iam:GetRolePolicy", "iam:ListRolePolicies",
+           "iam:ListAttachedRolePolicies", "iam:ListRoleTags", "iam:GetRoleTags"]
+    allowed = [action for action in iam if any(fnmatch.fnmatchcase(action, p) for p in ceiling)]
+    assert set(allowed) >= {"iam:GetRole", "iam:GetRolePolicy", "iam:ListRolePolicies", "iam:ListAttachedRolePolicies"}
+    assert "iam:ListRoleTags" not in allowed

@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import Any
 
 NOVA_APPLY_ACCESS_POLICY_VERSION = "nova-apply-plan-scope.v24"
-NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v33"
+NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v34"
 APPLY_ROLE_POLICY_NAME = "davdeployNovaApplyBoundedExecution"
 APPLY_ROLE_ACCESS_TAG = "nova-apply-bounded-v1"
 MAX_SESSION_POLICY_BYTES = 2048
@@ -534,17 +534,29 @@ def build_nova_apply_role_policy(role_arn: str) -> dict[str, Any]:
                     # The EBS key's use is the VM managed policy's, bound to EC2 and its alias.
                     {action for action in _ROLE_ALLOWED_ACTIONS
                      if action.split(":", 1)[0] not in {"ec2", "rds"} and not action.startswith("s3:GetBucket")
-                     and action != "kms:GenerateDataKey"}
+                     and action != "kms:GenerateDataKey" and action not in _ROLE_CEILING_IAM_PAIRS}
                     # EKS and its load balancer are the Kubernetes managed policy's.
                     | {"kms:GenerateDataKey*", "kms:ReEncrypt*", "acm:*", "cloudfront:*", "ec2:*", "ecr:*", "ecs:*", "eks:*",
                        "elasticache:*", "elasticloadbalancing:*", "iam:GetPolicy*", "rds:*",
                        "s3:GetBucket*", "ssm:*", STATIC_SITE_OBJECT_WRITE}
+                    # Each pattern matches exactly the two IAM actions it replaces, which
+                    # makes room for spend alerts: AWS Budgets and Cost Explorer have no
+                    # resource-based policies, so their wildcards cannot widen access past
+                    # the spend policy's allows.
+                    | {"iam:GetRole*", "iam:List*RolePolicies", "budgets:*", "ce:*"}
                 ),
                 "Resource": "*",
             },
         ]
     )
     return {"Version": "2012-10-17", "Statement": statements}
+
+
+# iam:GetRole* is exactly GetRole and GetRolePolicy; iam:List*RolePolicies is exactly
+# ListRolePolicies and ListAttachedRolePolicies.
+_ROLE_CEILING_IAM_PAIRS = frozenset({
+    "iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListRolePolicies",
+})
 
 
 def _ec2_ownership_denies() -> list[dict[str, Any]]:
