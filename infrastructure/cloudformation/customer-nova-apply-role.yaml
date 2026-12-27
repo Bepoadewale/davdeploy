@@ -548,6 +548,7 @@ Resources:
           Resource: !Sub "arn:${AWS::Partition}:logs:*:${AWS::AccountId}:log-group:/aws/*/davdeploy-*"
         - Effect: Allow
           Action:
+          - cloudwatch:DescribeAlarms
           - cloudwatch:GetMetricData
           - elasticloadbalancing:DescribeTags
           - elasticloadbalancing:DescribeTargetGroups
@@ -555,7 +556,6 @@ Resources:
         - Effect: Allow
           Action:
           - cloudwatch:DeleteAlarms
-          - cloudwatch:DescribeAlarms
           - cloudwatch:PutMetricAlarm
           - cloudwatch:TagResource
           Resource: !Sub "arn:${AWS::Partition}:cloudwatch:*:${AWS::AccountId}:alarm:davdeploy-*"

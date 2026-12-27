@@ -91,8 +91,6 @@ def ops_session_policy(account_id: str, region: str, *, alarms: bool = False) ->
         {"Effect": "Allow", "Action": list(OPS_LOG_ACTIONS),
          "Resource": f"arn:aws:logs:{region}:{account_id}:log-group:/aws/*/davdeploy-*"},
         {"Effect": "Allow", "Action": [*OPS_METRIC_ACTIONS, *OPS_TARGET_ACTIONS], "Resource": "*"},
-        {"Effect": "Allow", "Action": ["cloudwatch:DescribeAlarms"],
-         "Resource": f"arn:aws:cloudwatch:{region}:{account_id}:alarm:davdeploy-ops-*"},
     ]
     if alarms:
         statements += [
