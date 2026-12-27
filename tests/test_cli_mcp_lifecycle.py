@@ -28,6 +28,12 @@ class Recorder:
             return httpx.Response(201, json={"id": "intent-1"})
         if path.endswith("/plans"):
             return httpx.Response(201, json={"id": "plan-1"})
+        if path.endswith("/inventory-snapshots"):
+            return httpx.Response(200, json=[{"id": "s-1", "region": "us-east-1"}])
+        if path.endswith("/aws-verify"):
+            return httpx.Response(202, json={"id": "job-1", "state": "QUEUED"})
+        if "/aws-verification-jobs/" in path:
+            return httpx.Response(200, json={"id": "job-1", "state": "SUCCEEDED"})
         if path.endswith("/cloud-execution-runs"):
             return httpx.Response(201, json={"id": "run-1"})
         return httpx.Response(200, json={"ok": True, "path": path})
@@ -47,9 +53,10 @@ def test_a_plan_starts_as_the_web_app_starts_it():
           "https://github.com/acme/site", "--prompt", "A small static site for our docs.", "--monthly-budget-usd", "10"],
          recorder)
     methods = [(method, path) for method, path, *_ in recorder.calls]
-    assert methods == [("GET", "/api/v1/projects/p-1/repository-discovery"), ("POST", "/api/v1/intents"),
+    assert methods == [("GET", "/api/v1/cloud-connections/c-1/inventory-snapshots"),
+                       ("GET", "/api/v1/projects/p-1/repository-discovery"), ("POST", "/api/v1/intents"),
                        ("POST", "/api/v1/intents/intent-1/plans"), ("POST", "/api/v1/deployment-plans/plan-1/customer-review")]
-    intent = recorder.calls[1]
+    intent = recorder.calls[2]
     assert intent[2]["source_repository"] == "https://github.com/acme/site"
     assert "monthly budget USD=10" in intent[2]["prompt"]
     assert intent[3]["idempotency-key"].startswith("cli-") and intent[2]["idempotency_key"] == intent[3]["idempotency-key"]
@@ -155,3 +162,33 @@ def test_the_health_check_path_is_set_from_the_cli_and_mcp():
         ("PUT", "/api/v1/projects/p-1/app-settings/health-path", {"health_path": "/home"}),
         ("PUT", "/api/v1/projects/p-1/app-settings/health-path", {"health_path": None}),
         ("PUT", "/api/v1/projects/p-1/app-settings/health-path", {"health_path": "/up"})]
+
+
+def test_the_first_plan_in_a_new_region_discovers_it_first(monkeypatch):
+    from davdeploy import lifecycle_client
+
+    monkeypatch.setattr(lifecycle_client.time, "sleep", lambda _: None)
+    recorder = Recorder()
+    _run(["start-plan", "--project-id", "p-1", "--connection-id", "c-1", "--repository-url",
+          "https://github.com/acme/site", "--prompt", "Our docs site.", "--region", "eu-west-1",
+          "--workload", "Static website"], recorder)
+    methods = [(method, path) for method, path, *_ in recorder.calls][:3]
+    assert methods == [("GET", "/api/v1/cloud-connections/c-1/inventory-snapshots"),
+                       ("POST", "/api/v1/cloud-connections/c-1/aws-verify"),
+                       ("GET", "/api/v1/cloud-connections/c-1/aws-verification-jobs/job-1")]
+    assert recorder.calls[1][2] == {"region": "eu-west-1"}
+    assert "workload=Static website" in next(body for _, path, body, _ in recorder.calls
+                                             if path == "/api/v1/intents")["prompt"]
+
+
+def test_a_failed_region_discovery_stops_the_plan():
+    from davdeploy import lifecycle_client
+
+    class Failing:
+        def request(self, method, path, payload=None, **_):
+            if path.endswith("/inventory-snapshots"):
+                return []
+            return {"id": "job-1", "state": "FAILED", "error": "AccessDenied"}
+
+    with pytest.raises(RuntimeError, match="discovering eu-west-1 failed: AccessDenied"):
+        lifecycle_client.ensure_region_inventory(Failing(), "c-1", "eu-west-1", sleep=lambda _: None)
