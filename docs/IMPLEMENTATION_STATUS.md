@@ -1,5 +1,57 @@
 # Implementation Status
 
+## 27 December 2026 (evening) — eu-west-1, the CLI and MCP, and operating a live service
+
+### Blueprints certified in `eu-west-1`
+
+Each was planned, priced, permission-checked, approved, applied to `APPLIED_HEALTHY` and torn down to `DESTROYED_VERIFIED` in `eu-west-1`, in account `654654474502`, through the `davdeploy` CLI's lifecycle client. The static website ran through the MCP server.
+
+| Blueprint | Profile | Plan (creates, priced monthly maximum) | Check |
+| --- | --- | --- | --- |
+| `static-website-v1` (MCP) | static | 9, $8.98 | CloudFront served the repository's `index.html`; direct S3 refused |
+| `container-web-service-v1` | `aws-app-runner` | 13, $67.95 | `GET /home` 200 |
+| Container with the Redis-compatible cache | `aws-app-runner` | 17, $144.59 | `GET /home` 200 |
+| `container-worker-queue-v1` | `aws-app-runner` | 20, $94.93 | DavDeploy's HTTPS health gate on `/healthz` |
+| `container-postgres-v1` | `aws-app-runner` | 19, $275.86 | DavDeploy's HTTPS health gate on `/healthz` |
+| `serverless-api-postgres-async-v1` | `aws-lambda-api` | 27, $236.37 | DavDeploy's health gate |
+| `vm-web-service-v1` | `aws-ec2-managed` | 14, $25.37 | `GET /home` 200 through CloudFront |
+| CPU inference | `aws-cpu-inference` | 13, $137.36 | DavDeploy's health gate |
+| `eks-web-service-v1` | `aws-eks-governed` | 19, $314.80 | `GET /home` 200 |
+
+Not run in `eu-west-1`:
+- `serverless-api-data-async-v1` (DynamoDB): the only repository with a Lambda handler declares PostgreSQL, so the planner always chose the PostgreSQL variant.
+- GPU: it runs only when the owner asks.
+
+The runs found and fixed:
+- **#919:** Aurora Data API duplicates returned 500.
+- **#920:** serverless was planned for a repository with no `index.py`.
+- **#921:** long MCP sessions lost their token.
+- **#922:** serverless plans could never be priced, because no client collects their usage ranges.
+- **#923:** CPU and GPU inference plans were rejected for needing `ai`.
+- **#924:** eu-west-1 spells the Lambda request unit `Request`.
+- **#925:** a container service tainted by a failed create could not be torn down.
+- **#926 and #927:** a permission preflight could pass API Gateway's 29-second limit, and builds and clients now retry gateway timeouts.
+
+### The CLI and MCP
+
+- **CLI:** a container with app settings and a secret (`go-app`, `us-east-1`) was planned, applied to `APPLIED_HEALTHY` with its settings and secret on the service, and torn down. Every eu-west-1 run above also used the CLI's lifecycle client.
+- **MCP:** the eu-west-1 static website above, from project creation to `DESTROYED_VERIFIED`. MCP has no plan-approval tool; a person approves the plan.
+
+### Operating a live service
+
+- `davdeploy operations` (and MCP `get_operations`, and the plan page) show deploy history, hourly requests, errors and latency, recent log events, and alarms (#911–#917).
+- Alarms are summed over a service's target groups. ECS Express's standby group never has a healthy task, so a per-group alarm fired for it (#917).
+- **Rollback (#916, #918):** on live `go-app`, a rollback planned one update and deployed task definition 6, with the same image and settings as 4 (`GREETING=hello-from-cli`), replacing 5 (`hello-v2`). `/home` stayed 200. A rollback never reaches past a teardown.
+- **Connection migration (#914):** the owner's three connection stacks were moved into one connect stack without changing the ExternalId. The second account's script is generated; its owner runs it in CloudShell.
+
+### Open
+
+- Browser certification of the full lifecycle (it needs the owner's authenticator code).
+- The second account's one-stack migration (its owner runs the script).
+- Permission preflight runs inside one API request. It should become an asynchronous job, batching resources that share a simulation.
+- The planner can choose an architecture whose blueprint later rejects the capabilities: two databases, or `identity`. It should reject such a candidate before the customer approves.
+- A failed packaging run shows only `FAILED`, and a failed service create doesn't say its tasks failed their health checks.
+
 ## 27 December 2026 — every blueprint certified hosted; second customer account; one stack; spend alerts
 
 Deployed source: PR #898 merge `8a56002`. The control plane runs in account
@@ -54,7 +106,7 @@ the blueprints support today. Every one except GPU reached `APPLIED_HEALTHY` and
 
 ### Open
 
-- Browser, CLI and MCP parity has not been certified across the full lifecycle; the certification runs used the REST API.
+- Browser, CLI and MCP parity: see the evening section above (the CLI and MCP certified; the browser open).
 - There is no automatic pause when a limit is reached; the budget alerts only.
 - Workload test reports (`docs/test/testN.md`) were not written for PRs #806–#898. Their evidence is in each PR's verification report.
 
