@@ -241,6 +241,8 @@ def _lifecycle_parsers(subparsers: Any) -> None:
     command.add_argument("--directory", default=".", help="where to save the script (mode 600)")
     command = add("complete-connection-migration", help="after the script ran: use the connection's one stack")
     command.add_argument("--connection-id", required=True)
+    command = add("rollback", help="plan the previous healthy deploy again (approve it like any plan)")
+    command.add_argument("--project-id", required=True)
     command = add("operations", help="the live service's health history, logs, requests and errors")
     command.add_argument("--project-id", required=True)
     command.add_argument("--hours", type=int, default=24, help="how far back, 1 to 168 (default 24)")
@@ -297,6 +299,7 @@ def _run_lifecycle(args: argparse.Namespace, client: ProductApiClient) -> Any:
         "set-secret": lambda: lifecycle.set_secret(client, args.project_id, args.name, _secret_from_stdin()),
         "delete-secret": lambda: lifecycle.delete_secret(client, args.project_id, args.name),
         "operations": lambda: lifecycle.operations(client, args.project_id, args.hours),
+        "rollback": lambda: lifecycle.rollback(client, args.project_id),
         "migrate-connection": lambda: lifecycle.write_one_stack_migration(client, args.connection_id, args.directory),
         "complete-connection-migration": lambda: lifecycle.complete_one_stack_migration(client, args.connection_id),
         "get-spend-limit": lambda: lifecycle.get_spend_limit(client, args.project_id),

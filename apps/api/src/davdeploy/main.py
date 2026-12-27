@@ -1213,6 +1213,21 @@ def delete_project_app_secret(
         translate(error)
 
 
+@app.post("/api/v1/projects/{project_id}/rollback", status_code=202)
+def request_project_rollback(
+    project_id: str,
+    idempotency_key: str = Header(alias="Idempotency-Key", min_length=16, max_length=200),
+    principal: Principal = Depends(verify_token),
+    service: ProductService = Depends(product_service),
+):
+    """Plan the previous healthy deploy again; it is reviewed and approved like any plan."""
+    REQUESTS.labels("projects.rollback").inc()
+    try:
+        return service.request_rollback_plan(principal, project_id, idempotency_key)
+    except (PermissionError, ValueError, KeyError, ModelGatewayUnavailable, NovaPlanDispatchError) as error:
+        translate(error)
+
+
 @app.get("/api/v1/projects/{project_id}/operations")
 def get_project_operations(
     project_id: str,

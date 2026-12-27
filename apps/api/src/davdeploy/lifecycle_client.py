@@ -175,6 +175,11 @@ def delete_secret(client: ProductApiClient, project_id: str, name: str) -> Json:
     return client.request("DELETE", f"/api/v1/projects/{_id(project_id)}/app-settings/secrets/{_id(name)}")
 
 
+def rollback(client: ProductApiClient, project_id: str) -> Json:
+    """Plan the previous healthy deploy again; a person approves it like any plan."""
+    return client.request("POST", f"/api/v1/projects/{_id(project_id)}/rollback", idempotent=True)
+
+
 def operations(client: ProductApiClient, project_id: str, hours: int = 24) -> Json:
     """The live service's health history, newest logs, and hourly requests and errors."""
     return client.request("GET", f"/api/v1/projects/{_id(project_id)}/operations?hours={int(hours)}")

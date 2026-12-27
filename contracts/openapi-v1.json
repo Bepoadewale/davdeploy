@@ -6901,6 +6901,64 @@
         "summary": "Get Repository Discovery"
       }
     },
+    "/api/v1/projects/{project_id}/rollback": {
+      "post": {
+        "description": "Plan the previous healthy deploy again; it is reviewed and approved like any plan.",
+        "operationId": "request_project_rollback_api_v1_projects__project_id__rollback_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 16,
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": true,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Request Project Rollback"
+      }
+    },
     "/api/v1/projects/{project_id}/spend-limit": {
       "get": {
         "description": "The project's monthly spend limit, its AWS Budget, and this month's spend as AWS reports it.",
