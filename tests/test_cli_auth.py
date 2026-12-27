@@ -275,3 +275,33 @@ def test_auth_login_cli_outputs_only_safe_status(monkeypatch, capsys):
     output = capsys.readouterr().out
     assert "authenticated" in output
     assert "identity_token" not in output
+
+
+def test_a_refresh_that_loses_the_keychain_race_still_returns_its_token(monkeypatch):
+    cognito = FakeCognito([{"AuthenticationResult": {"IdToken": "new-identity", "ExpiresIn": 3600}}])
+    monkeypatch.setattr(cli_auth.boto3, "client", lambda *args, **kwargs: cognito)
+
+    def lost_race(_session):
+        raise RuntimeError("Could not store the DavDeploy CLI session in macOS Keychain.")
+
+    monkeypatch.setattr(cli_auth, "_save_session", lost_race)
+    session = cli_auth.CliSession(username="a@example.test", api_url="https://api.example.test", region="us-east-1",
+                                  client_id="client", identity_token="old", refresh_token="refresh", expires_at=0)
+    assert cli_auth._refresh_session(session).identity_token == "new-identity"
+
+
+def test_the_client_asks_a_token_provider_on_every_request():
+    import httpx
+    from davdeploy.client import ProductApiClient
+
+    tokens, seen = iter(("first", "second")), []
+
+    def handler(request):
+        seen.append(request.headers["Authorization"])
+        return httpx.Response(200, json={})
+
+    client = ProductApiClient("https://api.example.test", lambda: next(tokens),
+                              client=httpx.Client(transport=httpx.MockTransport(handler)))
+    client.request("GET", "/api/v1/me")
+    client.request("GET", "/api/v1/me")
+    assert seen == ["Bearer first", "Bearer second"]

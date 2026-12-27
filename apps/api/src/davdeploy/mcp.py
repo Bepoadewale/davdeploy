@@ -601,7 +601,9 @@ def main() -> int:
             "DAVDEPLOY_TOKEN is required; MCP never obtains cloud credentials", file=sys.stderr
         )
         return 2
-    server = davdeployMcp(ProductApiClient(api_url, token))
+    # A signed-in session's token lasts an hour; the server asks for the current one each call.
+    provider = token if os.getenv("DAVDEPLOY_TOKEN") else (lambda: resolve_token(None, api_url=api_url))
+    server = davdeployMcp(ProductApiClient(api_url, provider))
     for line in sys.stdin:
         if not line.strip():
             continue
