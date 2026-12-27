@@ -58,14 +58,15 @@ variable "retained_template_keys" {
     "cloudformation/customer-nova-apply-role-90131534b44133ff54b50a069eba61f5f28b736d6a50ddb3acd622891c47f5f1.yaml",
     "cloudformation/customer-discovery-role-22e45759ca9ffed4ad38a0d6cf2b6bfd38ff455c525ece4126ea315ba91b67e1.yaml",
     "cloudformation/customer-nova-apply-role-1b6445d39a9851acbf7d9a5422be3364c33542574553ff8615a644e7a046c886.yaml",
+    "cloudformation/customer-connect-b835605aa647929f3d9555567707508543177fc71b14fa461ddccd0972575e5d.yaml",
   ]
   description = "Immutable public template keys retained for existing CloudFormation stacks and setup links."
 
   validation {
     condition = alltrue([for key in var.retained_template_keys : can(regex(
-      "^cloudformation/customer-(discovery-role|nova-apply-role)-[0-9a-f]{64}\\.yaml$",
+      "^cloudformation/customer-(discovery-role|nova-apply-role|connect|spend-role)-[0-9a-f]{64}\\.yaml$",
       key
     ))])
-    error_message = "Retained template keys must be immutable customer discovery or Nova apply-role CloudFormation object keys."
+    error_message = "Retained template keys must be immutable customer discovery, Nova apply-role, connect or spend-role CloudFormation object keys."
   }
 }
