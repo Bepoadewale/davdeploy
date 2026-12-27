@@ -857,7 +857,7 @@ class AwsQuickCreateRequest(BaseModel):
     account_id: str = Field(pattern=r"^[0-9]{12}$")
     access_mode: str = Field(
         default="discovery",
-        pattern=r"^(discovery|plan-only|administrator-pilot|nova-apply)$",
+        pattern=r"^(connect|discovery|plan-only|administrator-pilot|nova-apply)$",
     )
     acknowledge_administrator_access: bool = False
     acknowledge_nova_apply_role_setup: bool = False

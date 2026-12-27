@@ -8225,6 +8225,8 @@ class ProductService:
             return self._nova_apply_role_quick_create_setup(
                 principal, connection, account_id
             )
+        if access_mode == "connect":
+            return self._connect_quick_create_setup(principal, connection, account_id)
         if access_mode == "plan-only":
             self._require_workspace_admin(principal)
             if connection.execution_role_arn:
@@ -8342,6 +8344,95 @@ class ProductService:
                 "This action only creates a setup link. The customer template grants bounded metadata reads, and each fixed Nova planner session adds a proposal-scoped explicit-deny policy. Profile verification checks current role trust and policy shape and repeats before plan credentials are issued; it does not attest every effective AWS permission layer."
                 if access_mode == "plan-only"
                 else "This action only creates a setup link. Discovery is read-only; administrator-pilot creates a separate execution role that can modify customer AWS resources after product approval."
+            ),
+        }
+
+    def _connect_quick_create_setup(
+        self, principal: Principal, connection: CloudConnection, account_id: str
+    ) -> dict[str, object]:
+        """One stack for a new connection: the discovery, plan and apply roles together.
+
+        The customer opens one link and creates one stack; one verification then
+        checks the discovery and plan roles, and the first plan's permission
+        preflight checks the apply role. Each role comes from its own reviewed
+        template, nested by URL, so the roles are the ones the separate links install.
+        """
+        self._require_workspace_admin(principal)
+        if os.getenv("DAVDEPLOY_NOVA_PLAN_ROLE_VERIFY_ENABLED", "false").lower() != "true" or os.getenv(
+            "DAVDEPLOY_NOVA_APPLY_ROLE_SETUP_ENABLED", "false"
+        ).lower() != "true":
+            raise RuntimeError("one-stack connection setup needs plan-role verification and apply-role onboarding")
+        urls = {
+            "connect": os.getenv("DAVDEPLOY_AWS_CONNECT_TEMPLATE_URL", "").strip(),
+            "connection": os.getenv("DAVDEPLOY_AWS_CONNECTION_TEMPLATE_URL", "").strip(),
+            "apply": os.getenv("DAVDEPLOY_NOVA_APPLY_ROLE_TEMPLATE_URL", "").strip(),
+        }
+        discovery_broker = (os.getenv("DAVDEPLOY_DISCOVERY_BROKER_ROLE_ARN") or os.getenv(
+            "DAVDEPLOY_CONTROL_PLANE_ROLE_ARN") or "").strip()
+        apply_broker = os.getenv("DAVDEPLOY_NOVA_APPLY_BROKER_ROLE_ARN", "").strip()
+        if not all(urls.values()) or not discovery_broker or not apply_broker:
+            raise RuntimeError("one-stack connection setup is not configured")
+        if (
+            connection.provider != "aws"
+            or connection.setup_state == "VERIFIED"
+            or connection.plan_role_arn
+            or connection.execution_role_arn
+        ):
+            raise ValueError("one-stack setup is for a new connection; create a new connection for this account")
+        external_id = secrets.token_urlsafe(32)
+        stack_name = f"davdeploy-Connect-{connection.id}"
+        parameters = {
+            "davdeployDiscoveryBrokerRoleArn": discovery_broker,
+            "davdeployApplyBrokerRoleArn": apply_broker,
+            "ExternalId": external_id,
+            "ConnectionId": connection.id,
+            "ConnectionTemplateUrl": urls["connection"],
+            "ApplyTemplateUrl": urls["apply"],
+        }
+        quick_create_url = (
+            "https://console.aws.amazon.com/cloudformation/home#/stacks/create/review?"
+            + urlencode({"templateURL": urls["connect"], "stackName": stack_name})
+            + "&"
+            + urlencode({f"param_{key}": value for key, value in parameters.items()})
+        )
+        plan_role_arn = f"arn:aws:iam::{account_id}:role/davdeployPlan-{connection.id}"
+        connection.account_id = account_id
+        connection.discovery_role_arn = f"arn:aws:iam::{account_id}:role/davdeployDiscovery-{connection.id}"
+        connection.execution_role_arn = None
+        connection.plan_role_arn = plan_role_arn
+        connection.plan_role_setup_state = "SETUP_LINK_GENERATED"
+        connection.external_id_secret_ref = self.connection_secrets.put_external_id(
+            principal.organization_id, connection.id, external_id
+        )
+        connection.external_id = None
+        connection.setup_state = "SETUP_LINK_GENERATED"
+        self.audit(
+            principal,
+            "cloud_connection.aws_quick_create_generated",
+            "cloud_connection",
+            connection.id,
+            {"account_id": account_id, "stack_name": stack_name, "access_mode": "connect", "template_published": True},
+        )
+        self.db.commit()
+        return {
+            "connection_id": connection.id,
+            "account_id": account_id,
+            "stack_name": stack_name,
+            "template_path": "infrastructure/cloudformation/customer-connect.yaml",
+            "plan_role_arn": plan_role_arn,
+            "plan_role_setup_state": connection.plan_role_setup_state,
+            "apply_role_arn": f"arn:aws:iam::{account_id}:role/davdeployNovaApply-{connection.id}",
+            "quick_create_url": quick_create_url,
+            "customer_steps": [
+                "Open the AWS Quick Create link in the account to connect, signed in with IAM permissions to create roles.",
+                ("Review the three roles (read-only discovery, bounded planning reads, and the apply role limited "
+                 "to DavDeploy-tagged resources and approved plans), acknowledge IAM resource creation, and create "
+                 "the stack."),
+                "Return to DavDeploy to verify the connection; the apply role is checked before each plan is approved.",
+            ],
+            "boundary": (
+                "This action only creates a setup link. One stack installs the discovery, plan and apply roles from "
+                "DavDeploy's reviewed templates; nothing deploys until a plan is reviewed and approved."
             ),
         }
 

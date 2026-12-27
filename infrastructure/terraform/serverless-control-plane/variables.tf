@@ -288,6 +288,17 @@ variable "github_app_credential_secret_arn" {
   }
 }
 
+variable "aws_connect_template_url" {
+  type        = string
+  description = "Public immutable content-hash URL for the one-stack customer connection template (discovery, plan and apply roles)."
+  default     = ""
+
+  validation {
+    condition     = var.aws_connect_template_url == "" || can(regex("^https://[a-z0-9.-]+\\.s3\\.[a-z0-9-]+\\.amazonaws\\.com/cloudformation/customer-connect-[0-9a-f]{64}\\.yaml$", var.aws_connect_template_url))
+    error_message = "aws_connect_template_url must be an immutable content-hash S3 template URL."
+  }
+}
+
 variable "aws_connection_template_url" {
   type        = string
   description = "Immutable public S3 HTTPS URL for the reviewed customer AWS connection CloudFormation template. Supplied only by the protected Terraform-plan environment."

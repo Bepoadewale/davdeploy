@@ -111,7 +111,7 @@
         "properties": {
           "access_mode": {
             "default": "discovery",
-            "pattern": "^(discovery|plan-only|administrator-pilot|nova-apply)$",
+            "pattern": "^(connect|discovery|plan-only|administrator-pilot|nova-apply)$",
             "title": "Access Mode",
             "type": "string"
           },
