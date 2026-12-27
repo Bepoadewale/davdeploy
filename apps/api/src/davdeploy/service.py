@@ -33,6 +33,7 @@ from davdeploy.cloud_execution import (
     configured_cloud_execution_adapter,
 )
 from davdeploy.composed_deployment import ModuleLifecycleOutcome
+from davdeploy.connection_migration import migration_script
 from davdeploy.connection_secrets import (
     ConnectionSecretStore,
     configured_connection_secret_store,
@@ -7804,6 +7805,49 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
                 else None
             ),
         }
+
+    def one_stack_migration(self, principal: Principal, connection_id: str) -> dict[str, Any]:
+        """The script that nests an earlier connection's three stacks in one connect stack.
+
+        The roles, their ARNs and the ExternalId stay as they are (see
+        :mod:`davdeploy.connection_migration`).
+        """
+        self._require_workspace_admin(principal)
+        connection = self._cloud_connection(principal, connection_id)
+        if connection.connection_mode == ONE_STACK_CONNECTION_MODE:
+            raise ValueError("this connection is already one stack")
+        if (connection.provider != "aws" or connection.setup_state != "VERIFIED" or not connection.account_id
+                or not connection.external_id_secret_ref or not connection.plan_role_arn):
+            raise ValueError("only a verified connection with its plan role can move to one stack")
+        urls = {name: os.getenv(variable, "").strip() for name, variable in (
+            ("connect", "DAVDEPLOY_AWS_CONNECT_TEMPLATE_URL"), ("connection", "DAVDEPLOY_AWS_CONNECTION_TEMPLATE_URL"),
+            ("apply", "DAVDEPLOY_NOVA_APPLY_ROLE_TEMPLATE_URL"))}
+        broker = os.getenv("DAVDEPLOY_NOVA_APPLY_BROKER_ROLE_ARN", "").strip()
+        if not all(urls.values()) or not broker:
+            raise RuntimeError("one-stack connection setup is not configured")
+        script = migration_script(
+            connection_id=connection.id, account_id=connection.account_id,
+            external_id=self.connection_secrets.get_external_id(connection.external_id_secret_ref),
+            broker_role_arn=broker, discovery_template_url=urls["connection"], apply_template_url=urls["apply"],
+            connect_template_url=urls["connect"],
+        )
+        self.audit(principal, "cloud_connection.one_stack_migration_issued", "cloud_connection", connection.id,
+                   {"account_id": connection.account_id})
+        self.db.commit()
+        return {"connection_id": connection.id, "stack_name": f"davdeploy-Connect-{connection.id}",
+                "filename": f"davdeploy-one-stack-{connection.id[:8]}.sh", "script": script}
+
+    def complete_one_stack_migration(self, principal: Principal, connection_id: str) -> dict[str, Any]:
+        """The customer ran the script: stack updates now go to the connect stack."""
+        self._require_workspace_admin(principal)
+        connection = self._cloud_connection(principal, connection_id)
+        if connection.connection_mode != ONE_STACK_CONNECTION_MODE:
+            connection.connection_mode = ONE_STACK_CONNECTION_MODE
+            self.audit(principal, "cloud_connection.one_stack_migration_completed", "cloud_connection", connection.id,
+                       {"account_id": connection.account_id})
+            self.db.commit()
+        return {"connection_id": connection.id, "connection_mode": connection.connection_mode,
+                "stack_name": f"davdeploy-Connect-{connection.id}"}
 
     def _deploy_role_update(self, connection: CloudConnection) -> dict[str, Any] | None:
         """The one stack update that brings a connection's deploy role to the current profile.

@@ -3246,6 +3246,100 @@
         "summary": "Record Cloud Inventory Snapshot"
       }
     },
+    "/api/v1/cloud-connections/{connection_id}/one-stack-migration": {
+      "post": {
+        "description": "The CloudShell script that moves an earlier three-stack connection into one stack.\n\nIt holds the connection's ExternalId, like a setup link, so it is never cached.",
+        "operationId": "create_one_stack_migration_api_v1_cloud_connections__connection_id__one_stack_migration_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "title": "Connection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": true,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create One Stack Migration"
+      }
+    },
+    "/api/v1/cloud-connections/{connection_id}/one-stack-migration/complete": {
+      "post": {
+        "description": "After the script ran: the connection's stack updates now go to its connect stack.",
+        "operationId": "complete_one_stack_migration_api_v1_cloud_connections__connection_id__one_stack_migration_complete_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "title": "Connection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": true,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Complete One Stack Migration"
+      }
+    },
     "/api/v1/cloud-connections/{connection_id}/role-contract": {
       "get": {
         "operationId": "get_cloud_role_contract_api_v1_cloud_connections__connection_id__role_contract_get",

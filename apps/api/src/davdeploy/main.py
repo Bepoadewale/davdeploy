@@ -1066,6 +1066,41 @@ def get_cloud_role_contract(
         translate(error)
 
 
+@app.post("/api/v1/cloud-connections/{connection_id}/one-stack-migration")
+def create_one_stack_migration(
+    connection_id: str,
+    response: Response,
+    principal: Principal = Depends(verify_token),
+    service: ProductService = Depends(product_service),
+):
+    """The CloudShell script that moves an earlier three-stack connection into one stack.
+
+    It holds the connection's ExternalId, like a setup link, so it is never cached.
+    """
+    REQUESTS.labels("cloud_connections.one_stack_migration").inc()
+    try:
+        migration = service.one_stack_migration(principal, connection_id)
+    except (PermissionError, ValueError, KeyError, RuntimeError) as error:
+        translate(error)
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
+    return migration
+
+
+@app.post("/api/v1/cloud-connections/{connection_id}/one-stack-migration/complete")
+def complete_one_stack_migration(
+    connection_id: str,
+    principal: Principal = Depends(verify_token),
+    service: ProductService = Depends(product_service),
+):
+    """After the script ran: the connection's stack updates now go to its connect stack."""
+    REQUESTS.labels("cloud_connections.one_stack_migration_complete").inc()
+    try:
+        return service.complete_one_stack_migration(principal, connection_id)
+    except (PermissionError, ValueError, KeyError, RuntimeError) as error:
+        translate(error)
+
+
 @app.post("/api/v1/cloud-connections/{connection_id}/aws-quick-create")
 def create_aws_quick_create_setup(
     connection_id: str,
