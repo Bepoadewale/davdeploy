@@ -64,3 +64,11 @@ Residual risk:
 - Done in this change: the policy builder with a size test, the boundary in the role template and the compiler, the simulator, and the approval boundary.
 - Wiring `enable_nova_exact_plan_apply_*` and `nova_apply_role_template_url` in `terraform-plan.yml`.
 - Upload the template, then create the `davdeploy-NovaApply-*` stack.
+
+The remaining items above are done: the workflow wiring is in place and the deploy role stacks exist.
+
+## Later changes (to 27 December 2026)
+
+- **Managed policies.** Each blueprint family added its own ceiling as a managed policy in the deploy role's stack, once the inline policy reached IAM's 10,240-byte limit: `davdeployNovaApplyContainers-`, `-Vms-`, `-Kubernetes-` and `-Spend-<connection>`. The profile check verifies each one byte for byte.
+- **Session-scoped features.** The health gate (`davdeploy-nova-health-*`) and spend alerts (`davdeploy-spend-*`) use the same role through their own session names and session policies.
+- **Profile version.** v34 at #898. Every change goes into the one customer stack ([ADR-016](ADR-016-single-customer-stack.md)).

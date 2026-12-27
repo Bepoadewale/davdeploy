@@ -1,5 +1,7 @@
 # Cloud-pilot architecture
 
+> **Historical, superseded on 27 December 2026.** This page records an earlier state. Customer deployments now run end to end for every blueprint; see [implementation status](../IMPLEMENTATION_STATUS.md) and the [backlog](../../CODEX_BACKLOG.md).
+
 **State: planned cloud contract. It has not created or changed an AWS resource.**
 
 davdeploy will run its product control plane in a private AWS network. A customer uses the product UI/API; they never receive AWS, Kubernetes, Terraform or database credentials. The EKS stack below is a planned advanced control-plane reference profile, not the default answer for every customer workload. The local planner selects a simpler AWS family when that meets the request.

@@ -5,7 +5,28 @@ without claiming launch readiness. Source, hosted control-plane state,
 customer-side AWS evidence, Nova execution, application behavior, and per-entry
 lifecycle coverage remain distinct.
 
-## Current source and acceptance status — 2026-11-27
+## Status — 27 December 2026
+
+The goal's customer lifecycle is delivered through Nova-generated plans for
+fixed, reviewed blueprints, rather than composed module graphs. In the hosted
+product, each blueprint went intent → plan and cost → authorized decision →
+apply → real health → destroy → confirmed absence, in DavDeploy's account and
+in a second customer account. GPU ran only in DavDeploy's account. In-place
+updates are certified for the serverless blueprints. See [implementation
+status](../IMPLEMENTATION_STATUS.md).
+
+Gate status against the checklist below:
+
+- **Gates 1–4, 7 and 9:** delivered for the blueprints, including pricing, policy and preflight.
+- **Gate 5 (genuine module composition):** replaced by blueprints with optional add-ons (cache, custom domain, Bedrock). General graph composition is not built.
+- **Gate 6 (renderer families):** blueprints cover web, data, queues, containers, VM, cache, static and edge, AI inference and Kubernetes. Search, analytics and streaming are not covered.
+- **Gate 8 (client parity) and gate 11 (browser, CLI and MCP acceptance):** open. The certification runs used the REST API.
+- **Gate 10 (adversarial resilience):** open.
+- **Gate 12 (closeout):** this status, plus the open items in the [backlog](../../CODEX_BACKLOG.md).
+
+The sections below are the dated record and are historical.
+
+## Current source and acceptance status — 2026-11-27 (historical)
 
 ### Reconciliation after PRs #531 and #532
 

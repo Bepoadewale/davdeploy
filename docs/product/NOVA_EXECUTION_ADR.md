@@ -63,8 +63,13 @@ data retention. Resource schema validity alone is not deployment certification.
 
 Reuse current renderers as compatibility paths, schema examples, and regression
 cases during migration. Do not switch off the existing App Runner path until
-parity is demonstrated. Nova-generated output remains plan-only and is not a
-certified customer deployment.
+parity is demonstrated.
+
+**Update, 27 December 2026.** Nova-generated plans for the reviewed blueprints
+are now applied in customer accounts. The exact saved plan is approved, applied
+by the customer's deploy role, health-checked and torn down with verified
+absence ([implementation status](../IMPLEMENTATION_STATUS.md)). The dated
+sections below record the path to that point.
 
 ### Source implementation status — 2026-11-25
 

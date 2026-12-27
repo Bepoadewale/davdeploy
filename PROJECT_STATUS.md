@@ -1,6 +1,24 @@
 # Project Status
 
-## Current state
+## Current state — 27 December 2026
+
+Backend `main` is PR #898 (`8a56002`) and is deployed to the hosted control
+plane. Frontend `main` is PR #122 (`f15beca`), on Cloudflare Pages.
+
+- **Customer deployments work end to end.** Every workload blueprint has been planned, approved, applied to `APPLIED_HEALTHY` and torn down to `DESTROYED_VERIFIED` in account `654654474502`. The blueprints cover a serverless API (DynamoDB or PostgreSQL), containers (alone, with PostgreSQL, or with a worker and queue, optionally with a cache), a static site with a custom domain, Bedrock access, a VM with CPU or GPU inference, and EKS.
+- **A separate customer account** (`381491967415`) repeated every type except GPU, which its new account's vCPU quota blocked.
+- **Customers connect with one CloudFormation stack** and update it when DavDeploy asks.
+- **Spend limits** become AWS Budgets that email the customer directly.
+
+Details and PR references: [implementation status](docs/IMPLEMENTATION_STATUS.md).
+Open work: [backlog](CODEX_BACKLOG.md).
+
+## Status on 26 November 2026 (historical)
+
+The rest of this file is the dated record from before customer deployments.
+Its statements (for example, that no Nova workload had been applied) are
+true only as of their dates.
+
 
 **As of 2026-11-26, backend `main` is
 `1453a5efdffbbbf7f7853b7ccfa71903a231bb96` (PR #517). The hosted control
@@ -196,7 +214,7 @@ Preserve `--only-show-errors`,
 `.venv-pr399/`, and lineage evidence. The frontend status remains based on
 the 2026-11-17 read-only snapshot and is not refreshed by this PR.
 
-## What is implemented
+### What is implemented
 
 - Multi-organisation product domain and PostgreSQL persistence.
 - Signed local development identity fixture, tenant checks and a production-facing JWT/JWKS verifier interface.
@@ -236,7 +254,7 @@ the 2026-11-17 read-only snapshot and is not refreshed by this PR.
 - Hardened Kubernetes and Argo CD desired-state contracts, External Secrets and artifact-storage contracts, plus planned private observability/recovery controls.
 - Customer-facing infrastructure-plan records now have separate draft, submitted, approved and rejected revision states. They are distinct from bounded execution plans: approval never deploys. Workspace-administrator self-approval is explicitly recorded and tenant-scoped.
 
-## Boundaries
+### Boundaries
 
 - Latest hosted deployment: backend source `9951caa9244128b1551fea3af66b1bdbf884c800` (PR #420; main has since advanced through source-only PR #422), plan run [43981566184](https://github.com/Bepoadewale/davdeploy/actions/runs/43981566184), and exact saved-plan apply [43982396577](https://github.com/Bepoadewale/davdeploy/actions/runs/43982396577). Migration verification passed. The six backend Lambda packages share code hash `GL+7py0mhfOeY0RcD/BC7RZ0cWS+buxedxhrwtNzps0=` and `/healthz` returned HTTP 200. This is control-plane health only.
 - PR #303's `table_name` dispatcher fix and the later bounded pricing and plan-summary changes are now included in the hosted package. The Nova apply worker from draft PR #399 is source-only and gated off.
@@ -255,13 +273,13 @@ the 2026-11-17 read-only snapshot and is not refreshed by this PR.
 - The cloud-readiness preflight appears only after approval for workspace administrators and remains labeled local/preflight-only. In the local fixture demo, an administrator can record reviewed PR/check state and enable the runtime-identity checkbox to produce `READY_FOR_AUTHORIZED_CLOUD_PLAN`; this remains governance evidence only, not cloud execution.
 - The AWS execution run card appears only after approval for workspace administrators and remains blocked by default as `BLOCKED_CLOUD_EXECUTION_NOT_ENABLED`. It records command/evidence history and the required App Runner execution sequence, but automated/local mode cannot run Terraform apply.
 
-## Next delivery sequence
+### Next delivery sequence
 
 1. Run and record the controlled human browser invitation-to-approval journey, then conduct an explicitly approved Aurora recovery drill.
 2. Wire the guarded App Runner execution run to an explicitly enabled operator apply/destroy path and ingest real Terraform/AWS outputs into the output/resource inventory model.
 3. Browser download/export controls are implemented. Wire real App Runner apply/destroy output ingestion into the existing execution evidence model.
 
-## Nova deployment workflow next gates
+### Nova deployment workflow next gates
 
 1. Authentication and the isolated same-account plan-only connection are established for workspace `3964addb-9f00-4c87-b829-2c3cd3b0b48c` in AWS account `654654474502/us-east-1`. The first hosted acceptance gate is still unmet: deployed v21 run `d61e0c32-0379-4bd2-a240-a7924f4e98a1` failed before artifact creation because `container_readiness` targeted `aws_lambda_function`. Draft PR #560 adds targeted safe repair guidance; a fresh review-only run must still produce an inspectable plan with required API, private storage, relational read/write, async behavior, live regional pricing, and passing plan policy. Preserve MFA and tenant controls.
 2. Continue the shared authorization and exact-plan implementation; the generic Nova exact-plan apply runner is not ready. Do not enable customer apply or credentials until the saved-plan approval, policy, worker, and lifecycle gates are evidenced.
@@ -269,21 +287,21 @@ the 2026-11-17 read-only snapshot and is not refreshed by this PR.
 4. Use fresh, explicitly bounded AWS environments and direct Terraform for any further customer-side lifecycle evidence. PRs #437 and #517 meet the general lifecycle gate only for the ECS and private Batch shapes tested.
 5. Extend composition and renderer coverage and align browser, CLI, and MCP behavior. No Nova-dispatched customer workload has been applied or certified. Control-plane code releases must use the protected, reviewed Terraform plan/apply workflows; no direct/manual control-plane mutation is authorized by this status entry.
 
-## Clean-room reproducibility
+### Clean-room reproducibility
 
 Status: the earlier V1 proof completed two clean local-runtime cycles plus one rebuilt-image confirmation. The frontend separation is independently verified and this backend uses an API/CORS contract in place of the retired embedded-browser contract. Cached Docker images are not treated as runtime state.
 
-## Cloud contract validation
+### Cloud contract validation
 
 On 2026-10-09, authenticated Terraform plans and identity-only applies completed for the davdeploy state foundation, control-plane identity and one customer discovery connection. On 2026-10-13, Terraform applied the hosted App Runner control-plane runtime, ECR repository, runtime IAM role and runtime signing secret. The hosted runtime assumed a temporary customer read-only discovery role, recorded a live inventory snapshot, then the temporary customer stack/role and per-connection ExternalId secret were deleted. This is executed control-plane/discovery evidence only; no customer workload runtime was applied.
 
-## Future operator workflow
+### Future operator workflow
 
 CI validates Terraform and Kubernetes contracts. The manual GitHub OIDC saved-plan workflow has been
 dispatched successfully for the hosted serverless control-plane releases. That proves the platform
 trust route only; it does not authorise a customer-workload Terraform apply or destroy.
 
-## Previous hosted Nova plan-only control-plane deployment — 2026-11-13
+### Previous hosted Nova plan-only control-plane deployment — 2026-11-13
 
 Backend `main` commit `ae9ec4450d527141081e95707a1c3ee05126b683` (PR #390)
 was deployed using protected plan [43388286514](https://github.com/Bepoadewale/davdeploy/actions/runs/43388286514)

@@ -1,5 +1,7 @@
 # Nova capability and execution evidence matrix
 
+> **Historical, superseded on 27 December 2026.** This page records an earlier state. Customer deployments now run end to end for every blueprint; see [implementation status](../IMPLEMENTATION_STATUS.md) and the [backlog](../../CODEX_BACKLOG.md).
+
 Status snapshot: backend `main` at
 `fe02d62f123e27712fee686db05029de8b7a33af`, 2026-11-27. PR #559 is merged
 and deployed. The fresh v21 hosted plan-only run

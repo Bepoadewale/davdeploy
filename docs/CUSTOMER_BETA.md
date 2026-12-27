@@ -2,10 +2,15 @@
 
 ## Current launch boundary
 
-DavDeploy is suitable only for a small, operator-supported design-partner beta. It can accept a
-connected repository and AWS account, produce a governed infrastructure recommendation, preserve
-review evidence, and require an independent approval. It must not be presented as an autonomous
-customer-workload deployment service.
+*Updated 27 December 2026.* DavDeploy is ready for a small, operator-supported design-partner
+beta that deploys real applications. It connects a repository and the customer's AWS account, plans
+one reviewed blueprint, and prices it. An administrator approves the exact plan; DavDeploy then
+applies it with the customer's own deploy role, checks its health, and tears it down with verified
+absence. The blueprints are listed in the [README](../README.md#what-it-does).
+
+Present it as approval-gated deployment: nothing changes in a customer account without an
+administrator approving that exact plan. Don't present it as autonomous, or as covering workloads
+outside the blueprints.
 
 The hosted control plane is operating in `us-east-1` with Cognito identity verification, API
 Gateway, Lambda functions, and Aurora PostgreSQL. This is live infrastructure, not fixture-only
@@ -25,10 +30,14 @@ evidence. Individual workflow claims remain limited to their recorded evidence.
    creation/sign-in, workspace resolution, plan creation, approval, and sign-out.
 4. The customer's GitHub App installation is explicitly approved and limited to its selected
    repositories. The App currently supports read-only analysis; it does not merge or deploy code.
-5. The customer has reviewed the AWS connection CloudFormation template and understands that
-   discovery is read-only by default. An explicitly acknowledged administrator-pilot setup can
-   create a separate execution role, but product execution remains gated and is not a general
-   customer deployment promise.
+5. The customer has reviewed the one-stack AWS connection template
+   ([Connect an AWS account](customer-aws-connection.md)). It creates a read-only discovery role,
+   a plan role and a deploy role limited to DavDeploy-tagged resources. The customer understands
+   they will update that stack when DavDeploy asks.
+6. The workload fits a blueprint and runs in `us-east-1`, the only region the blueprints support
+   today. For GPU, the account's G/VT on-demand vCPU quota is at least 4.
+7. A spend limit and alert emails are set for each project. AWS Budgets in the customer's account
+   sends those alerts; DavDeploy does not.
 
 ## Operator-led beta workflow
 
@@ -38,18 +47,20 @@ evidence. Individual workflow claims remain limited to their recorded evidence.
    delivery/acceptance result.
 3. Confirm the user can sign in at the canonical domain `https://davdeploy.tech`. The
    `davdeploy-frontend.pages.dev` hostname is not an authenticated application origin.
-4. Guide the customer through GitHub App installation/repository selection and AWS discovery-role
-   setup. Record consent and the selected account, region, and repository.
-5. Generate one plan, identify fixture versus observed evidence, and obtain an independent
-   approval. An approved plan is not a deployment.
-6. Export the plan/audit evidence and support the customer through the next reviewed action.
+4. Guide the customer through GitHub App installation and repository selection, and the
+   one-stack AWS connection. Record consent and the selected account, region and repository.
+5. Plan, review the cost and permission check, and approve. Then apply, and confirm the
+   deployment reports `APPLIED_HEALTHY` with its URL.
+6. Support updates and teardown. On teardown, the customer chooses whether to keep the database's
+   final snapshot.
 
 ## Explicitly unavailable in beta
 
-- Customer workload Terraform apply or destroy through the product.
-- Live AWS resource/output ingestion into the customer plan timeline.
-- Self-service GitHub App installation initiation, public webhook delivery, or unreviewed PR writes.
-- Live AWS pricing as a replacement for customer-approved pricing evidence.
+- Workloads outside the blueprints, and regions other than `us-east-1`.
+- Customer-supplied application secrets and environment variables.
+- Deploy on push, self-service GitHub App installation initiation, or public webhook delivery.
+- Acting on a spend limit (pausing or stopping resources); the limit only alerts.
+- Logs, metrics and alarms for a running service in the DavDeploy UI.
 - Enterprise SSO, subscription billing, and automated remediation.
 
 ## Operational checks
@@ -57,7 +68,7 @@ evidence. Individual workflow claims remain limited to their recorded evidence.
 - Monitor the API, database, worker, DLQ, and migration function alarms.
 - Keep CORS limited to `https://davdeploy.tech`.
 - Keep customer cloud credentials and GitHub App credentials server-side and short-lived.
-- Do not treat fixture planning, local dry runs, or plan-only Terraform review as deployment proof.
+- Do not treat fixture planning, local dry runs, or plan-only Terraform review as deployment proof; only `APPLIED_HEALTHY` and `DESTROYED_VERIFIED` runs are.
 
 See [operations readiness](OPERATIONS_READINESS.md) for the current DLQ assessment and the
 incident, recovery, and support handoff procedures.

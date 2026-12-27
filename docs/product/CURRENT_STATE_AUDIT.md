@@ -1,5 +1,7 @@
 # Current State Audit
 
+> **Historical, superseded on 27 December 2026.** This page records an earlier state. Customer deployments now run end to end for every blueprint; see [implementation status](../IMPLEMENTATION_STATUS.md) and the [backlog](../../CODEX_BACKLOG.md).
+
 Audit date: 2026-10-28. Branch reviewed: `main` after hosted Lambda/Aurora/Cognito/Resend deployment and the customer-workflow hardening work.
 
 ## Current deployment addendum — 2026-11-03

@@ -1,5 +1,63 @@
 # Implementation Status
 
+## 27 December 2026 — every blueprint certified hosted; second customer account; one stack; spend alerts
+
+Deployed source: PR #898 merge `8a56002`. The control plane runs in account
+`654654474502`, `us-east-1`; the frontend runs at frontend PR #122 (`f15beca`).
+
+### Blueprints certified through the hosted API
+
+In account `654654474502`, each blueprint below was planned, priced,
+permission-checked, approved, applied to `APPLIED_HEALTHY` and torn down to
+`DESTROYED_VERIFIED`. Each run went through the same API calls the customer UI
+makes. The PRs listed are the build and the fixes the live runs led to; each
+PR's verification report holds its evidence.
+
+| Blueprint | Workload | PRs |
+| --- | --- | --- |
+| `serverless-api-data-async-v1` | Lambda HTTP API, DynamoDB, S3, SQS | #769–#783 (see 25 December below) |
+| `serverless-api-postgres-async-v1` | The same API on Aurora PostgreSQL Serverless v2 | #788–#804 (see below) |
+| `container-web-service-v1` | A verified image on ECS Express, HTTPS health gate | #806–#818 |
+| `container-postgres-v1` | Container with Aurora PostgreSQL | #831–#837 |
+| `container-worker-queue-v1` | Web container, worker service, SQS job queue | #838, #845–#849 |
+| Redis-compatible cache add-on | ElastiCache for the container blueprints | #839–#843, #848 |
+| `static-website-v1` | S3 and CloudFront, built in an isolated CodeBuild project | #819–#827 |
+| Custom domain | ACM certificate validated through public DNS, attached only once it serves HTTPS | #850–#860, #889 |
+| Amazon Bedrock access | Amazon Nova model invocation from a serverless API | #853 |
+| `vm-web-service-v1` | A container on one EC2 instance behind CloudFront | #861–#872 |
+| CPU inference (`aws-cpu-inference`) | Self-hosted model on the VM blueprint | #867 |
+| GPU inference (`aws-gpu-inference`) | The VM blueprint on one NVIDIA T4 (`g4dn.xlarge`) | #873 |
+| `eks-web-service-v1` | EKS Auto Mode, ALB, CloudFront | #874–#878 |
+
+### A second customer account
+
+All the workload types were then repeated in a separate AWS account
+(`381491967415`), connected only through DavDeploy's roles. Its connection
+stacks are in `eu-north-1`; the workloads ran in `us-east-1`, the only region
+the blueprints support today. Every one except GPU reached `APPLIED_HEALTHY` and was torn down to
+`DESTROYED_VERIFIED`.
+
+- **GPU:** stopped at EC2 `VcpuLimitExceeded`, because the new account's G/VT on-demand quota is 0. DavDeploy showed its `ACCOUNT_QUOTA` guidance, and the partial resources were destroyed.
+- **What the account found:** a cross-account broker needs its own identity policy to allow each session name (#888).
+
+### Product changes on 27 December
+
+- **One CloudFormation stack connects an account** (#884, #885). The connect template nests the discovery, plan and deploy role templates. All future permission changes go into that stack, and customers update it when DavDeploy asks ([ADR-016](decisions/ADR-016-single-customer-stack.md)).
+- **Clearer failures** (#881, #883, #886): a failed apply names the failing Terraform block and what the customer can do. A stale connect template URL is refused (#882).
+- **Final snapshots** (#890): a teardown can keep or discard the database's final snapshot.
+- **Spend limits** (#891–#898): a project's monthly limit becomes an AWS Budget in the customer's account, filtered by the project's cost allocation tag.
+  - AWS Budgets emails 50/75/90/100 % actual and 100 % forecast alerts, to 1–10 addresses; DavDeploy sends none.
+  - The budget is created after an apply and deleted after a verified teardown.
+  - The permission is the managed policy `davdeployNovaApplySpend-<connection>` in the deploy role's stack. DavDeploy uses it through a spend-only session (`davdeploy-spend-*`), whose session policy allows only budgets and the cost tag.
+  - Verified live in `654654474502`: budget `ACTIVE` with five alerts 0.4 s after the apply, `REMOVED` 0.3 s after `DESTROYED_VERIFIED`, and AWS then reported the budget gone.
+- **Deploy role profile v34.** The second account's deploy role was updated to it and passes the permission check.
+
+### Open
+
+- Browser, CLI and MCP parity has not been certified across the full lifecycle; the certification runs used the REST API.
+- There is no automatic pause when a limit is reached; the budget alerts only.
+- Workload test reports (`docs/test/testN.md`) were not written for PRs #806–#898. Their evidence is in each PR's verification report.
+
 ## 25 December 2026 — `serverless-api-postgres-async-v1` certified hosted
 
 Deployed source: PR #804 merge `329346f` (after #788–#804). On the approved

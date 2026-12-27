@@ -1,32 +1,35 @@
 # Backlog
 
-Open work only. Read this with `CODEX_WEEKLY_GOAL.md` and `CODEX_DAILY_TASK.md`.
+Open work only, as of 27 December 2026. Read this with `CODEX_WEEKLY_GOAL.md` and `CODEX_DAILY_TASK.md`.
 
-- Current Nova status: the newest Nova file in `docs/test/`, the follow-up section of the newest Nova ticket in `docs/tickets/`, and `python3 scripts/nova_run_corpus.py --report` (runs without installing dependencies) for hosted generation success and cost per prompt version.
-- `PROJECT_STATUS.md` and `docs/IMPLEMENTATION_STATUS.md` are dated summaries; check their dates against the newest ticket before relying on them.
+- Current state: [implementation status](docs/IMPLEMENTATION_STATUS.md) (dated summaries; check the date against the newest ticket in `docs/tickets/`).
 - History: [Nova status snapshot, 2026-11-27](docs/status/nova-status-2026-11-27.md) and [completed backlog items](docs/status/completed-backlog.md).
 - Working rules for AI and agent work: [AI engineering practices](docs/architecture/ai-engineering-practices.md).
+- Customer AWS permissions always change inside the one customer stack ([ADR-016](docs/decisions/ADR-016-single-customer-stack.md)).
 
-## P1 — Customer-cloud execution
-- [ ] Complete the first hosted Nova plan. The deployed plan runner, plan review, credential broker, and state API need an authenticated workspace administrator, verified customer connection/role, and durable plan evidence. As of 2026-11-26, the latest DavDeploy TOTP attempt for the selected account was rejected and no authenticated session or hosted plan exists. Continue independent source work; preserve MFA/tenant authorization and do not issue customer execution credentials or enable generic apply before their exact-plan gates pass. PRs #371/#372 add RDS planner metadata access and PR #379 adds bounded VPC/subnet/security-group metadata reads. PRs #437 and #517 provide direct lifecycle evidence for ECS and private Batch shapes, but do not prove Nova dispatch or cross-account trust.
-- [ ] Extend the deployed regional pricing evaluator and usage contracts to cover all material supported resources and supporting costs. PRs #407–#416 add bounded evidence for selected families; PR #424 adds source-only pricing for one Aurora PostgreSQL Serverless v2 writer shape and is merged but not deployed. Unsupported or unpriced material resources continue to block approval. PR #318 remains closed and is not used as current pricing evidence.
-- [ ] Define and implement tenant-scoped secret references: bind customer-approved secret identifiers to the trusted deployment context, keep secret values out of Nova prompts and Terraform state, scope runtime reads, and cover rotation/revocation. PRs #365/#367 constrain generated literals and a narrow RDS ARN-reference path; PR #374 denies runtime secret-value grants until policy permissions can be bound to a verified typed reference. Runtime reads remain unavailable.
-- [ ] Prove worker restart/reconciliation, bounded retries, partial-failure recovery, typed output binding, and reverse graph cleanup in the hosted worker. PR #399 supplies source tests for the fixed apply worker, but no hosted customer build has exercised it.
-- [ ] Dispatch compatible approved module graphs through checked-in renderers with typed outputs, dependency ordering and reverse cleanup. CodeBuild remains single-module and fail-closed until this complete path is validated.
-- [ ] Certify each hosted renderer and composed workload through the customer execution runner, including health, update/recovery, destroy and independent absence verification.
-- [ ] Ingest real App Runner Terraform outputs and AWS resource observations through the product UI/API execution path.
-- [ ] Real GitOps/Argo observer and customer-cloud workload agent.
-- [ ] Enterprise OIDC/JWKS adapter and organisation lifecycle.
-- [ ] Replace the fixture inventory and pricing catalogue with customer-approved AWS discovery and timestamped pricing sources.
-- [ ] Replace deterministic Day-2 telemetry and the fixed change endpoint with tenant-authorised telemetry, policy-bounded execution and independently observed customer-cloud changes.
-- [ ] Execute an authenticated Terraform plan-only review for the selected App Runner contract after a real operator enables `ALLOW_CLOUD_PLAN=true`. Do not add apply until separately authorised.
+Done on 26–27 December 2026: hosted plan → approve → apply → health → update → teardown for every blueprint, in DavDeploy's account and a second customer account (GPU only in DavDeploy's account); one-stack connect; spend alerts by AWS Budgets; snapshot keep or discard. See the implementation status.
 
-## P1 — First cloud pilot prerequisites
-- [ ] Configure and test the planned GitHub App desired-state publisher and Argo observer.
-- [ ] Configure and test the planned AWS Load Balancer Controller, External Secrets Operator and exact browser redirect/CORS origins.
-- [ ] Run an explicitly authorised AWS create → validate → destroy pilot, including the failure, recovery, load and cost-evidence drills.
+## P1 — Customers running real applications
+
+- [ ] **Application configuration and secrets.** Let customers supply environment variables and secrets for their service. Store secrets in the customer's own Secrets Manager or SSM, bind them by typed reference, and keep values out of Nova prompts, plans and Terraform state. Today only the database's managed secret is wired in.
+- [ ] **Deploy on push.** Use a GitHub App push webhook to package the new head, plan it, and either queue it for approval or apply it under an administrator-approved standing policy for metadata-only and image-only changes.
+- [ ] **Operating a live service.** Surface the service's logs, request and error metrics, and health history in the UI. Add CloudWatch alarms to each blueprint that email the same spend-alert recipients. Offer a one-click rollback to the previous healthy revision.
+- [ ] **Spend enforcement (phase 2).** As an opt-in, act at the limit: scale services to zero, stop the VM, or tear down, after confirmation.
+- [ ] **GPU in a new account.** Make `ACCOUNT_QUOTA` self-serve: link to the Service Quotas request for G/VT on-demand vCPUs, or request it from the customer's stack with their consent, and poll until it is granted.
+- [ ] **More regions.** Every blueprint refuses regions other than `us-east-1`. Add regional pricing, image and AMI lookups, and certificate handling (CloudFront needs ACM in `us-east-1`), then certify each blueprint in at least one more region (for example `eu-west-1`).
+- [ ] **Connection migration.** Move connections created with three separate stacks (Discovery, Plan, NovaApply) to the one connect stack, without changing the ExternalId.
+
+## P1 — Clients and evidence
+
+- [ ] Certify the browser, CLI and MCP clients across the full lifecycle (composed goal gates 8 and 11). The certification runs used the REST API.
+- [ ] Write `docs/test/testN.md` for every live workload run again; PRs #806–#898 have their evidence only in PR verification reports.
+- [ ] Adversarial checks (composed goal gate 10): tenant isolation, artifact tampering, revoked or edited roles, duplicate and concurrent applies, worker restart, callback authenticity, redaction.
 
 ## P2 — Product depth
-- [ ] Live pricing catalogue provider and actual billing evidence.
-- [ ] Model release, inference controls and AI telemetry as separately approved slices.
-- [ ] Commercial packaging, billing and support workflows after market validation.
+
+- [ ] More blueprints, chosen by customer demand: scheduled jobs, a private API behind a VPC, OpenSearch-backed retrieval for Bedrock applications, multi-service containers.
+- [ ] Custom domains for container, VM and EKS services (static sites have them).
+- [ ] Customer billing, plans and usage metering; a support workflow.
+- [ ] Enterprise identity (OIDC/SAML federation) and organisation lifecycle.
+- [ ] GitOps/Argo delivery for the EKS blueprint.
+- [ ] Other clouds, only after the provider enablement gate in the [provider model](docs/architecture/provider-model.md#provider-enablement-gate).
