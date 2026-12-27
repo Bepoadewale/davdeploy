@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import re
 from collections.abc import Mapping
@@ -790,6 +791,19 @@ def _verify_apply_role_profile(
     return role_profile
 
 
+_BROKER_LOG = logging.getLogger("davdeploy.nova_apply_broker")
+
+
+def _log_refusal(body: NovaApplyCredentialRequest, run_id: str, stage: str, error: Exception) -> None:
+    """Operators see which step refused, and AWS's error code: never a message, a name or a credential."""
+    code = error.response.get("Error", {}).get("Code") if isinstance(error, ClientError) else None
+    safe_code = code if isinstance(code, str) and re.fullmatch(r"[A-Za-z.]{1,64}", code) else "-"
+    _BROKER_LOG.warning(
+        "nova apply credentials refused: run=%s purpose=%s stage=%s error=%s aws_code=%s",
+        run_id, body.purpose, stage, type(error).__name__, safe_code,
+    )
+
+
 def _require_tenant_api(
     body: NovaApplyCredentialRequest, session: boto3.Session, region: str, apply_session_policy: dict
 ) -> None:
@@ -923,14 +937,17 @@ def issue_nova_apply_credentials(
         body, apply_run.runner_run_id, session_policy, encoded_session_policy, artifact.target_account_id,
         policy_version, policy_sha256,
     )
+    stage = "external-id"
     try:
         external_id = configured_connection_secret_store().get_external_id(
             connection.external_id_secret_ref
         )
+        stage = "role-profile"
         role_profile = _verify_apply_role_profile(
             body, connection_id=connection.id, role_arn=role_arn, external_id=external_id,
             account_id=artifact.target_account_id, region=artifact.region, session_policy=session_policy,
         )
+        stage = "assume-role"
         assumed = boto3.client("sts").assume_role(
             RoleArn=role_arn,
             RoleSessionName=role_session_name,
@@ -946,9 +963,12 @@ def issue_nova_apply_credentials(
             aws_secret_access_key=credentials.get("SecretAccessKey"),
             aws_session_token=credentials.get("SessionToken"),
         )
+        stage = "caller-identity"
         identity = session.client("sts").get_caller_identity()
+        stage = "tenant-api"
         _require_tenant_api(body, session, artifact.region, session_policy)
-    except (BotoCoreError, ClientError, OSError, RuntimeError, TypeError, ValueError):
+    except (BotoCoreError, ClientError, OSError, RuntimeError, TypeError, ValueError) as error:
+        _log_refusal(body, apply_run.id, stage, error)
         raise HTTPException(403, "The exact customer execution role could not be verified") from None
 
     expected_identity_arn = (
