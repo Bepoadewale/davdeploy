@@ -883,6 +883,17 @@ def _aware(value: datetime | None) -> datetime | None:
 
 # A connection whose discovery, plan and deploy roles come from one customer stack.
 ONE_STACK_CONNECTION_MODE = "byoc_one_stack"
+# What a rollback takes from the earlier healthy deploy's plan request.
+_ROLLBACK_KEYS = ("source_artifact_run_id", "app_settings")
+
+
+def _pin_request(document: dict[str, Any], pinned: dict[str, Any] | None) -> None:
+    """Replace bound values with pinned ones; a pinned None removes the key."""
+    for key, value in (pinned or {}).items():
+        if value is None:
+            document.pop(key, None)
+        else:
+            document[key] = value
 
 
 def _require_snapshot_choice(choice: str, *, teardown: bool | None = None) -> None:
@@ -2729,8 +2740,12 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
         idempotency_key: str,
         *,
         mode: str = "apply",
+        pinned: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Persist one exact submitted revision and wake the isolated plan worker.
+
+        ``pinned`` (a rollback) replaces the bound source build and settings with an
+        earlier healthy deploy's.
 
         The route is disabled unless a later reviewed release explicitly marks
         the fixed runner ready. This API records QUEUED work and does not call
@@ -2841,6 +2856,7 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
         self._bind_plan_mode(principal, revision.id, request_document, mode)
         self._bind_custom_domain(principal, revision, customer_plan, request_document)
         self._bind_app_settings(project.id, target, principal.organization_id, request_document)
+        _pin_request(request_document, pinned)
         request_sha256 = canonical_json_digest(request_document)
         idempotency_sha256 = hashlib.sha256(idempotency_key.encode("utf-8")).hexdigest()
         existing = self._generated_plan_run_for_idempotency_key(
@@ -3086,7 +3102,8 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
         revision = self.db.get(InfrastructurePlanRevision, run.revision_id)
         plan = self.db.get(InfrastructurePlan, revision.infrastructure_plan_id) if revision is not None else None
         document = run.request_document if isinstance(run.request_document, dict) else {}
-        if plan is None or document.get("plan_mode") == "destroy":
+        # A rollback deploys an earlier deploy's settings on purpose.
+        if plan is None or document.get("plan_mode") == "destroy" or document.get("rollback_of_apply_run_id"):
             return False
         current: dict[str, Any] = {}
         try:
@@ -7805,6 +7822,44 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
                 else None
             ),
         }
+
+    def request_rollback_plan(self, principal: Principal, project_id: str, idempotency_key: str) -> dict[str, Any]:
+        """Plan the previous healthy deploy again: its source build and its settings.
+
+        The plan goes through the same review, preflight and approval as any plan.
+        """
+        project = self._project(principal, project_id)
+        runs = self.db.scalars(
+            select(GeneratedPlanApplyRun)
+            .where(GeneratedPlanApplyRun.project_id == project.id,
+                   GeneratedPlanApplyRun.organization_id == principal.organization_id)
+            .order_by(GeneratedPlanApplyRun.created_at.desc()).limit(50)
+        ).all()
+        if not runs or runs[0].state == "DESTROYED_VERIFIED":
+            raise ValueError("nothing is deployed to roll back")
+        latest = self._rollback_source(runs[0])
+        for run in runs[1:]:
+            if run.state != "APPLIED_HEALTHY":
+                continue
+            earlier = self._rollback_source(run)
+            if earlier is None or earlier.get("plan_mode") == "destroy":
+                continue
+            if latest is not None and runs[0].state == "APPLIED_HEALTHY" and all(
+                earlier.get(key) == latest.get(key) for key in _ROLLBACK_KEYS):
+                continue  # the same build and settings as what runs now
+            revision = self._infrastructure_revision(principal, run.revision_id)
+            pinned = {key: earlier[key] for key in _ROLLBACK_KEYS if key in earlier}
+            pinned["rollback_of_apply_run_id"] = run.id
+            for key in _ROLLBACK_KEYS:
+                pinned.setdefault(key, None)
+            return self.request_generated_plan_run(principal, revision.id, revision.content_digest, idempotency_key,
+                                                   pinned=pinned)
+        raise ValueError("there is no earlier healthy deploy to roll back to")
+
+    def _rollback_source(self, run: GeneratedPlanApplyRun) -> dict[str, Any] | None:
+        artifact = self.db.get(GeneratedPlanArtifact, run.artifact_id) if run.artifact_id else None
+        source = self._artifact_source_run(artifact) if artifact is not None else None
+        return source.request_document if source is not None and isinstance(source.request_document, dict) else None
 
     def one_stack_migration(self, principal: Principal, connection_id: str) -> dict[str, Any]:
         """The script that nests an earlier connection's three stacks in one connect stack.

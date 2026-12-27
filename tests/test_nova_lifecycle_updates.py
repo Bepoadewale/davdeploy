@@ -14,7 +14,8 @@ from test_nova_plan_runs import _apply_history_run, service_with_dispatcher
 from test_product import founder, workspace_admin
 
 
-def _ready_with_artifact(service, db, revision, key, *, expires_in, mode="apply", manifest=None):
+def _ready_with_artifact(service, db, revision, key, *, expires_in, mode="apply", manifest=None,
+                         manifest_sha256="7" * 64):
     view = service.request_generated_plan_run(
         founder(), revision.id, revision.content_digest, key, mode=mode
     )
@@ -25,7 +26,7 @@ def _ready_with_artifact(service, db, revision, key, *, expires_in, mode="apply"
         region="us-east-1", terraform_version="1.14.7", aws_provider_version="5.100.0",
         provider_lockfile_sha256="1" * 64, proposal_sha256="2" * 64, context_sha256="3" * 64,
         configuration_sha256="4" * 64, saved_plan_sha256="5" * 64, policy_sha256="6" * 64,
-        manifest_sha256="7" * 64, manifest=manifest or {}, policy_version="v1",
+        manifest_sha256=manifest_sha256, manifest=manifest or {}, policy_version="v1",
         policy_verdict="REVIEW_REQUIRED", artifact_bucket="b", artifact_key=f"k-{key}",
         artifact_version_id="v", artifact_size_bytes=1, created_by_subject=founder().subject,
         created_at=datetime.now(UTC) - timedelta(days=1),

@@ -331,6 +331,8 @@ LIFECYCLE_TOOLS = [
     _tool("set_health_path", "Set the path the load balancer's health check requests (for example /home), "
           "or null for the image's own. The next plan uses it.", ["project_id"],
           {"project_id": _S, "health_path": {"type": ["string", "null"]}}),
+    _tool("rollback", "Plan the previous healthy deploy again (its build and settings). A person must approve it "
+          "before anything changes.", ["project_id"], {"project_id": _S}),
     _tool("get_operations", "A live service's health history, newest log lines, and hourly requests, "
           "errors and latency.", ["project_id"],
           {"project_id": _S, "hours": {"type": "integer", "minimum": 1, "maximum": 168}}),
@@ -544,6 +546,7 @@ def _lifecycle_calls(client: ProductApiClient, a: dict[str, Any]) -> dict[str, A
         "get_settings": lambda: lifecycle.get_settings(client, a["project_id"]),
         "set_variables": lambda: lifecycle.set_variables(client, a["project_id"], dict(a["variables"])),
         "set_health_path": lambda: lifecycle.set_health_path(client, a["project_id"], a.get("health_path")),
+        "rollback": lambda: lifecycle.rollback(client, a["project_id"]),
         "get_operations": lambda: lifecycle.operations(client, a["project_id"], a.get("hours", 24)),
         "get_spend_limit": lambda: lifecycle.get_spend_limit(client, a["project_id"]),
         "set_spend_limit": lambda: lifecycle.set_spend_limit(

@@ -810,6 +810,20 @@ def _bound_source_build(request_document: object) -> set[str]:
     return {"source_artifact_run_id"}
 
 
+def _bound_rollback(request_document: object) -> set[str]:
+    """A rollback names the earlier healthy apply whose build and settings it deploys again."""
+    if not isinstance(request_document, dict) or "rollback_of_apply_run_id" not in request_document:
+        return set()
+    value = request_document.get("rollback_of_apply_run_id")
+    try:
+        canonical = str(uuid.UUID(value)) if isinstance(value, str) else None
+    except ValueError:
+        canonical = None
+    if canonical != value:
+        raise NovaPlanBuildError("durable plan request binding is invalid")
+    return {"rollback_of_apply_run_id"}
+
+
 def _validate_input_document(
     document: dict[str, Any],
     run_id: str,
@@ -856,7 +870,7 @@ def _validate_input_document(
         document.get("request_document")
     ) | _bound_custom_domain(document.get("request_document")) | _bound_app_settings(
         document.get("request_document")
-    )
+    ) | _bound_rollback(document.get("request_document"))
     request_document = document.get("request_document")
     request_sha256 = document.get("request_sha256")
     control_plane_run_id = document.get("control_plane_run_id")

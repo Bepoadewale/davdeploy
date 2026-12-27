@@ -1,6 +1,6 @@
 # Operating a live service
 
-*Current as of 27 December 2026.* Rollback follows in a later PR.
+*Current as of 27 December 2026.*
 
 ## What the customer gets
 
@@ -50,3 +50,11 @@ After each deploy reaches `APPLIED_HEALTHY`, and whenever the spend limit's aler
 - A failed sync never fails the apply or the spend limit save.
 
 The sync runs in a `davdeploy-ops-*` session whose policy (`ops_session_policy(..., alarms=True)`) adds the alarm writes on `alarm:davdeploy-ops-*` and the topic actions on `davdeploy-ops-*` in the deployment's region. The read session adds only `cloudwatch:DescribeAlarms`, so the page can show each alarm's state (`alarms` and `alarm_recipients` in the response).
+
+## Rollback
+
+`POST /api/v1/projects/{project_id}/rollback` (with an `Idempotency-Key`; CLI `davdeploy rollback`, MCP `rollback`) plans the previous healthy deploy again. That is the most recent `APPLIED_HEALTHY` apply other than the latest one, skipping any with the build and settings that already run. The new plan request takes that deploy's `source_artifact_run_id` and `app_settings`, and records `rollback_of_apply_run_id`, which the plan runner validates. Every other binding (permission versions, custom domain, plan mode) is current.
+
+The plan goes through the same review, preflight and approval as any plan. A replan of a rollback keeps the earlier settings rather than rebinding the current ones.
+
+Boundaries: a secret that was deleted since the earlier deploy fails the apply, as any missing secret does. A replan forced by newer permission versions plans the current build and settings.

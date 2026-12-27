@@ -203,3 +203,12 @@ def test_the_live_service_is_read_from_the_cli_and_mcp():
         ("GET", "/api/v1/projects/p-1/operations?hours=24"),
         ("GET", "/api/v1/projects/p-1/operations?hours=6"),
         ("GET", "/api/v1/projects/p-1/operations?hours=48")]
+
+
+def test_a_rollback_is_requested_from_the_cli_and_mcp_with_an_idempotency_key():
+    recorder = Recorder()
+    _run(["rollback", "--project-id", "p-1"], recorder)
+    mcp.davdeployMcp(_client(recorder)).call_tool("rollback", {"project_id": "p-1"})
+    assert [(method, path) for method, path, _, _ in recorder.calls] == [
+        ("POST", "/api/v1/projects/p-1/rollback"), ("POST", "/api/v1/projects/p-1/rollback")]
+    assert all(headers["idempotency-key"].startswith("cli-") for *_, headers in recorder.calls)
