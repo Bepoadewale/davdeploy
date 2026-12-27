@@ -1,4 +1,7 @@
-# Ticket 891: project spend limits, alerted by AWS Budgets
+# ticket891: project spend limits, alerted by AWS Budgets
+
+PR: #891
+Branch: feat/spend-limits
 
 ## Problem / goal
 A customer wants to set a monthly spend limit for each project and be told by email as spend reaches 50%, 75% and 90% of it. DavDeploy must not send these emails: AWS sends them, to the addresses the customer gives, from a budget in the customer's own account. This PR is phase one: limits and alerts. Pausing resources at the limit is later work.
