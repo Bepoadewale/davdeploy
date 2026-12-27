@@ -866,6 +866,8 @@ def test_state_bootstrap_binds_exact_plan_apply_to_active_approved_build(monkeyp
             require_staged_artifacts=True,
         )
         assert validated_input.saved_plan.key == plan_key
+        # No choice in the request: the teardown keeps the database's final snapshot.
+        assert validated_input.database_final_snapshot == "RETAIN"
         assert validated_input.execution_workspace.key == workspace_key
         assert validated_input.staged_saved_plan.key == staged_prefix + "saved.tfplan"
         input_event = db.scalar(

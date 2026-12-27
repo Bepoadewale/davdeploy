@@ -178,6 +178,7 @@ from davdeploy.nova_apply_access import (
     blueprint_apply_access_policy,
     proposal_blueprint_flags,
 )
+from davdeploy.nova_apply_contract import destroy_only_manifest
 from davdeploy.nova_apply_dispatch import NovaApplyDispatchError, NovaExactPlanApplyDispatcher
 from davdeploy.nova_apply_failures import apply_failure_view
 from davdeploy.nova_apply_role_profile import (
@@ -874,6 +875,19 @@ def _aware(value: datetime | None) -> datetime | None:
 
 # A connection whose discovery, plan and deploy roles come from one customer stack.
 ONE_STACK_CONNECTION_MODE = "byoc_one_stack"
+
+
+def _require_snapshot_choice(choice: str, *, teardown: bool | None = None) -> None:
+    """Keep or discard a deleted database's final snapshot; only a teardown may discard."""
+    if choice not in {"RETAIN", "DISCARD"}:
+        raise ValueError("database final snapshot choice is invalid")
+    if choice == "DISCARD" and teardown is False:
+        raise ValueError("only a teardown can discard the database's final snapshot")
+
+
+def _snapshot_choice_fields(choice: str) -> dict[str, str]:
+    """Bound into the apply request only when chosen, so every earlier request keeps its digest."""
+    return {"database_final_snapshot": "DISCARD"} if choice == "DISCARD" else {}
 
 class ProductService:
     def __init__(
@@ -5774,8 +5788,14 @@ class ProductService:
         artifact_id: str,
         provided_manifest_sha256: str,
         idempotency_key: str,
+        database_final_snapshot: str = "RETAIN",
     ) -> dict[str, Any]:
-        """Queue one exact saved-plan apply request after its immutable approval."""
+        """Queue one exact saved-plan apply request after its immutable approval.
+
+        A teardown may discard its database's final snapshot; that choice is
+        bound into the request, and so into its digest and idempotency.
+        """
+        _require_snapshot_choice(database_final_snapshot)
         if principal.role != "administrator":
             raise PermissionError("workspace administrator role required for exact-plan apply")
         if os.getenv("DAVDEPLOY_NOVA_EXACT_PLAN_APPLY_RUNNER_READY", "false").lower() != "true":
@@ -5846,6 +5866,10 @@ class ProductService:
             or not has_complete_pricing_evidence(manifest)
         ):
             raise ValueError("current exact-plan approval and execution bindings are required")
+        _require_snapshot_choice(
+            database_final_snapshot,
+            teardown=self._plan_mode_fields(source_run)["plan_mode"] == "destroy" and destroy_only_manifest(manifest),
+        )
         if as_aware_utc(artifact.expires_at) <= datetime.now(UTC):
             raise ValueError("generated plan artifact has expired")
         if not all(
@@ -5892,6 +5916,7 @@ class ProductService:
                 "sha256": artifact.workspace_sha256,
             },
             "requester_subject": principal.subject,
+            **_snapshot_choice_fields(database_final_snapshot),
         }
         request_sha256 = canonical_json_digest(request_document)
         idempotency_sha256 = hashlib.sha256(idempotency_key.encode()).hexdigest()
@@ -5947,6 +5972,7 @@ class ProductService:
                 "request_sha256": request_sha256,
                 "target_account_id": artifact.target_account_id,
                 "region": artifact.region,
+                "database_final_snapshot": database_final_snapshot,
             },
         )
         try:
@@ -6274,11 +6300,58 @@ class ProductService:
             ),
             **apply_failure_view(apply_run.result_metadata if error_code else None),
             "endpoint": ProductService._deployment_endpoint(apply_run),
+            "database_snapshots": ProductService._database_snapshots(apply_run),
             "execution_boundary": (
                 "An apply-run status does not establish application health or successful "
                 "resource cleanup; those require separate observed lifecycle evidence."
             ),
         }
+
+    @staticmethod
+    def _teardown_deletes_database(manifest: Any, source_run: GeneratedPlanRun | None) -> bool:
+        """A teardown whose approved session may act on the tenant's RDS resources deletes its database."""
+        if (
+            not isinstance(manifest, dict)
+            or ProductService._plan_mode_fields(source_run)["plan_mode"] != "destroy"
+            or not destroy_only_manifest(manifest)
+        ):
+            return False
+        policy = (manifest.get("customer_apply_access") or {}).get("session_policy") or {}
+        statements = policy.get("Statement") if isinstance(policy, dict) else None
+        for statement in statements if isinstance(statements, list) else ():
+            actions = statement.get("Action") if isinstance(statement, dict) else None
+            actions = [actions] if isinstance(actions, str) else actions
+            if (
+                statement.get("Effect") == "Allow"
+                and isinstance(actions, list)
+                and any(isinstance(action, str) and action.startswith("rds:") for action in actions)
+            ):
+                return True
+        return False
+
+    @staticmethod
+    def _database_snapshots(apply_run: GeneratedPlanApplyRun) -> list[dict[str, str]]:
+        """What a finished teardown did with each database's final snapshot."""
+        if apply_run.state not in {"DESTROYED_VERIFIED", "TEARDOWN_INCOMPLETE"}:
+            return []
+        metadata = apply_run.result_metadata if isinstance(apply_run.result_metadata, dict) else {}
+        teardown = metadata.get("teardown")
+        if not isinstance(teardown, dict):
+            return []
+        document = apply_run.request_document if isinstance(apply_run.request_document, dict) else {}
+        region = (document.get("target") or {}).get("region")
+        snapshots = []
+        for key, status in (("retained", "RETAINED"), ("discarded", "DISCARDED")):
+            for item in teardown.get(key) or ():
+                name = item.get("name") if isinstance(item, dict) else None
+                if (
+                    isinstance(name, str)
+                    and re.fullmatch(r"davdeploy-[a-z0-9-]{1,80}", name)
+                    and item.get("kind") == "final_snapshot"
+                    and isinstance(region, str)
+                ):
+                    snapshots.append({"name": name, "status": status, "region": region})
+        return snapshots
 
     @staticmethod
     def _deployment_endpoint(apply_run: GeneratedPlanApplyRun) -> str | None:
@@ -7586,6 +7659,10 @@ class ProductService:
             "approval_allowed": approval_allowed,
             "approval_blockers": approval_blockers,
             "permission_preflight": preflight,
+            # A teardown that deletes a database offers to discard its final snapshot.
+            "database_final_snapshot_choice": self._teardown_deletes_database(
+                artifact.manifest, self._artifact_source_run(artifact)
+            ),
             "state": state,
             "approval": None
             if not approval

@@ -14,7 +14,11 @@ names. The saved destroy plan then runs as usual, and
 
 The Aurora cluster is deleted with a final snapshot (the plan policy requires
 one); the snapshot is the customer's backup, so it is reported as retained
-rather than as a survivor.
+rather than as a survivor. A customer who chose, at the teardown, to discard
+the database instead (``discard_final_snapshot``) gets it deleted here, before
+the destroy plan runs, without one: Terraform then finds it already gone. The
+saved plan cannot skip the snapshot itself, because Terraform reads
+``skip_final_snapshot`` from the applied state.
 """
 
 from __future__ import annotations
@@ -28,6 +32,11 @@ from typing import Any
 from botocore.exceptions import BotoCoreError, ClientError
 
 _MAX_VERSION_PAGES = 200
+# Deleting the database without a snapshot happens before the destroy plan,
+# inside the apply session (an hour); an Aurora writer and cluster can take
+# over 12 minutes, and the rest of the plan then no longer waits on Aurora.
+DATABASE_DISCARD_TIMEOUT_SECONDS = 1500
+_DATABASE_DISCARD_POLL_SECONDS = 15
 
 
 class NovaTeardownError(RuntimeError):
@@ -226,14 +235,20 @@ def _container_item(kind: str, values: dict[str, Any], service_name: str, prefix
 def prepare_blueprint_teardown(
     resources: BlueprintResources, *, dynamodb: Any, s3: Any, expected_bucket_owner: str,
     rds: Any = None, sleep: Callable[[float], None] = time.sleep,
+    discard_final_snapshot: bool = False,
+    clock: Callable[[], float] = time.monotonic,
 ) -> dict[str, int]:
-    """Turn off deletion protection and empty versioned buckets. Safe to repeat."""
+    """Turn off deletion protection and empty versioned buckets. Safe to repeat.
+
+    With ``discard_final_snapshot``, also delete the database without a final
+    snapshot and wait until it is gone.
+    """
     if resources.clusters and rds is None:
         raise NovaTeardownError("the Aurora cluster cannot be prepared without an RDS client")
     # A teardown cut off after its cluster was deleted leaves that cluster in
     # state; with no live cluster there is no new final snapshot to collide.
     live_clusters = [cluster for cluster in resources.clusters if _cluster_exists(rds, cluster)]
-    for snapshot in resources.final_snapshots if live_clusters else ():
+    for snapshot in resources.final_snapshots if live_clusters and not discard_final_snapshot else ():
         # A snapshot left by an earlier teardown would make this one fail midway.
         try:
             rds.describe_db_cluster_snapshots(DBClusterSnapshotIdentifier=snapshot)
@@ -244,6 +259,8 @@ def prepare_blueprint_teardown(
             raise NovaTeardownError("a final snapshot from an earlier teardown already exists")
     for cluster in live_clusters:
         _unprotect_cluster(rds, cluster, sleep)
+    if discard_final_snapshot and resources.clusters:
+        _discard_databases(rds, resources, sleep, clock)
     for table in resources.tables:
         try:
             described = dynamodb.describe_table(TableName=table)["Table"]
@@ -281,6 +298,73 @@ def _unprotect_cluster(rds: Any, cluster: str, sleep: Callable[[float], None]) -
             rds.modify_db_cluster(DBClusterIdentifier=cluster, DeletionProtection=False, ApplyImmediately=True)
         sleep(10)
     raise NovaTeardownError("Aurora cluster deletion protection could not be turned off")
+
+
+def _discard_databases(
+    rds: Any, resources: BlueprintResources, sleep: Callable[[float], None], clock: Callable[[], float],
+) -> None:
+    """Delete the tenant's Aurora instances and clusters without a final snapshot.
+
+    A cluster can be deleted once its instances are deleting, so both start at
+    once; the destroy plan runs only after both are gone.
+    """
+    deadline = clock() + DATABASE_DISCARD_TIMEOUT_SECONDS
+    for instance in resources.instances:
+        _start_delete(lambda i=instance: rds.delete_db_instance(DBInstanceIdentifier=i),
+                      ("DBInstanceNotFound", "DBInstanceNotFoundFault"), "InvalidDBInstanceState")
+    for cluster in resources.clusters:
+        for attempt in range(8):
+            try:
+                rds.delete_db_cluster(DBClusterIdentifier=cluster, SkipFinalSnapshot=True)
+                break
+            except ClientError as error:
+                code = error.response.get("Error", {}).get("Code")
+                if code == "DBClusterNotFoundFault":
+                    break
+                # Its instances may not show as deleting yet, or it is already deleting.
+                if code != "InvalidDBClusterStateFault" or attempt == 7:
+                    raise
+                if _cluster_deleting(rds, cluster):
+                    break
+                sleep(_DATABASE_DISCARD_POLL_SECONDS)
+    while True:
+        remaining = [name for name in resources.instances if _instance_exists(rds, name)] + [
+            name for name in resources.clusters if _cluster_exists(rds, name)]
+        if not remaining:
+            return
+        if clock() >= deadline:
+            raise NovaTeardownError("the database could not be deleted in time")
+        sleep(_DATABASE_DISCARD_POLL_SECONDS)
+
+
+def _start_delete(call: Callable[[], Any], absent: tuple[str, ...], deleting: str) -> None:
+    try:
+        call()
+    except ClientError as error:
+        code = error.response.get("Error", {}).get("Code")
+        # Gone, or already deleting: either way the wait below covers it.
+        if code not in absent and code != deleting:
+            raise
+
+
+def _instance_exists(rds: Any, instance: str) -> bool:
+    try:
+        rds.describe_db_instances(DBInstanceIdentifier=instance)
+    except ClientError as error:
+        if error.response.get("Error", {}).get("Code") in {"DBInstanceNotFound", "DBInstanceNotFoundFault"}:
+            return False
+        raise
+    return True
+
+
+def _cluster_deleting(rds: Any, cluster: str) -> bool:
+    try:
+        described = rds.describe_db_clusters(DBClusterIdentifier=cluster)["DBClusters"][0]
+    except ClientError as error:
+        if error.response.get("Error", {}).get("Code") == "DBClusterNotFoundFault":
+            return True
+        raise
+    return described.get("Status") == "deleting"
 
 
 def _empty_versioned_bucket(s3: Any, bucket: str, owner: str) -> int:
@@ -370,8 +454,13 @@ def verify_blueprint_teardown(
     acm: Any = None,
     eks: Any = None,
     elbv2: Any = None,
+    discard_final_snapshot: bool = False,
 ) -> dict[str, Any]:
-    """Confirm every recorded resource is absent; report the survivors, never raise for them."""
+    """Confirm every recorded resource is absent; report the survivors, never raise for them.
+
+    A kept final snapshot is ``retained``; one the customer chose to discard is
+    ``discarded`` once it is confirmed absent.
+    """
     checks: list[tuple[str, str, Callable[[], Any], tuple[str, ...]]] = [
         *[("table", name, lambda n=name: dynamodb.describe_table(TableName=n), ("ResourceNotFoundException",))
           for name in resources.tables],
@@ -439,17 +528,27 @@ def verify_blueprint_teardown(
             continue
         survivors.append({"kind": kind, "name": name, "code": "STILL_PRESENT"})
     retained: list[dict[str, str]] = []
+    discarded: list[dict[str, str]] = []
     for snapshot in resources.final_snapshots:
         try:
             rds.describe_db_cluster_snapshots(DBClusterSnapshotIdentifier=snapshot)
-        except (ClientError, BotoCoreError):
+        except ClientError as error:
+            absent = error.response.get("Error", {}).get("Code") == "DBClusterSnapshotNotFoundFault"
+            if discard_final_snapshot and absent:
+                discarded.append({"kind": "final_snapshot", "name": snapshot, "code": "DISCARDED"})
+                continue
             # The final snapshot is the customer's last backup: its absence is a failure.
             survivors.append({"kind": "final_snapshot", "name": snapshot, "code": "NOT_RETAINED"})
             continue
+        except BotoCoreError:
+            survivors.append({"kind": "final_snapshot", "name": snapshot, "code": "NOT_RETAINED"})
+            continue
+        # A snapshot that exists is reported as kept, even if it was to be discarded.
         retained.append({"kind": "final_snapshot", "name": snapshot, "code": "RETAINED"})
     return {
         "status": "DESTROYED_VERIFIED" if not survivors else "TEARDOWN_INCOMPLETE",
         "checked": len(checks),
         "survivors": survivors,
         **({"retained": retained} if retained else {}),
+        **({"discarded": discarded} if discarded else {}),
     }

@@ -39,6 +39,7 @@ from davdeploy.nova_apply_clients import (
 from davdeploy.nova_apply_contract import (
     NovaApplyContractError,
     NovaApplyRequest,
+    destroy_only_manifest,
     validate_nova_apply_request,
 )
 from davdeploy.nova_apply_workspace import (
@@ -330,6 +331,10 @@ def run_nova_apply_build(
     # Gate 6: a destroy-only plan first clears what Terraform cannot (deletion
     # protection, object versions) and records what must be gone afterwards.
     teardown_scope = prepare_teardown(request, **gate_kwargs) if _destroy_only(request.manifest) else None
+    apply_timeout_seconds = _apply_bound(
+        request, teardown_scope, customer_credentials.expires_at, backend.expires_at,
+        now=clock(), bound=command_timeout_seconds,
+    )
     started_at = clock().astimezone(UTC)
     try:
         result = runner(
@@ -337,7 +342,7 @@ def run_nova_apply_build(
             ["apply", "-input=false", "-no-color", str(prepared.saved_plan_path)],
             cwd=prepared.root,
             env=apply_environment,
-            timeout=command_timeout_seconds,
+            timeout=apply_timeout_seconds,
         )
     except (OSError, subprocess.TimeoutExpired, TypeError, ValueError):
         raise NovaApplyBuildError(
@@ -449,6 +454,36 @@ def _verify_customer_identity(
         or identity.get("Arn") != expected_arn
     ):
         raise NovaApplyBuildError("customer execution role identity does not match the approved target")
+
+
+# A teardown whose database is already deleted still removes its network and service.
+MIN_APPLY_AFTER_DISCARD_SECONDS = 900
+
+
+def _apply_bound(
+    request: NovaApplyRequest, teardown_scope: Any, customer_expires_at: datetime, state_expires_at: datetime,
+    *, now: datetime, bound: int,
+) -> int:
+    """Deleting the database used part of the session; what is left no longer waits on Aurora."""
+    if teardown_scope is None or request.database_final_snapshot != "DISCARD":
+        return bound
+    return _remaining_apply_seconds(customer_expires_at, state_expires_at, now=now, bound=bound)
+
+
+def _remaining_apply_seconds(
+    customer_expires_at: datetime, state_expires_at: datetime, *, now: datetime, bound: int,
+) -> int:
+    """The apply bound once the database is gone: what both credentials still cover, less 30 s."""
+    try:
+        left = min(customer_expires_at, state_expires_at) - now.astimezone(UTC)
+        seconds = min(bound, int(left.total_seconds()) - 30)
+    except (TypeError, ValueError, AttributeError, OverflowError):
+        seconds = 0
+    if seconds < MIN_APPLY_AFTER_DISCARD_SECONDS:
+        raise NovaApplyBuildError(
+            "the database was deleted, but too little time is left to finish this teardown; plan it again"
+        )
+    return seconds
 
 
 def _require_execution_credentials_lifetime(
@@ -586,14 +621,7 @@ def _post_apply_outcome(
 
 
 def _destroy_only(manifest: dict[str, Any]) -> bool:
-    summary = manifest.get("summary") or {}
-    return (
-        isinstance(summary, dict)
-        and summary.get("delete_count", 0) > 0
-        and summary.get("create_count", 0) == 0
-        and summary.get("update_count", 0) == 0
-        and summary.get("replacement_count", 0) == 0
-    )
+    return destroy_only_manifest(manifest)
 
 
 def _teardown_suffix(request: NovaApplyRequest) -> str:
@@ -656,6 +684,7 @@ def _prepare_blueprint_teardown(
             s3=session.client("s3"),
             expected_bucket_owner=request.target_account_id,
             rds=session.client("rds"),
+            discard_final_snapshot=request.database_final_snapshot == "DISCARD",
         )
     except NovaApplyBuildError:
         raise
@@ -687,6 +716,7 @@ def _verify_blueprint_teardown(
         acm=session.client("acm"),
         eks=session.client("eks"),
         elbv2=session.client("elbv2"),
+        discard_final_snapshot=request.database_final_snapshot == "DISCARD",
     )
 
 
