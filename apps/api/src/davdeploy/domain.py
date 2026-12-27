@@ -894,6 +894,15 @@ class GeneratedPlanArtifactApprovalRequest(BaseModel):
     manifest_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
 
 
+class GeneratedPlanApplyRequest(BaseModel):
+    """Start one approved exact plan; a teardown also says whether to keep the database's final snapshot."""
+
+    manifest_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    # RETAIN (the default) keeps a final snapshot of a deleted database, billed
+    # until the customer deletes it; DISCARD deletes the database without one.
+    database_final_snapshot: Literal["RETAIN", "DISCARD"] = "RETAIN"
+
+
 class GeneratedPlanRunRequest(BaseModel):
     """Request a generated plan for one exact immutable customer revision.
 

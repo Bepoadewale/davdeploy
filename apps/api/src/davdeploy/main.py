@@ -42,6 +42,7 @@ from davdeploy.domain import (
     DataLifecycleRequestBody,
     DesiredStatePublicationRequest,
     DesiredStatePublicationStateRequest,
+    GeneratedPlanApplyRequest,
     GeneratedPlanArtifactApprovalRequest,
     GeneratedPlanGenerationReconciliationRequest,
     GeneratedPlanInputReconciliationRequest,
@@ -1775,7 +1776,7 @@ def run_generated_plan_permission_preflight(
 @app.post("/api/v1/generated-plan-artifacts/{artifact_id}/apply", status_code=202)
 def create_generated_plan_apply_run(
     artifact_id: str,
-    request: GeneratedPlanArtifactApprovalRequest,
+    request: GeneratedPlanApplyRequest,
     idempotency_key: str = Header(..., alias="Idempotency-Key"),
     principal: Principal = Depends(verify_token),
     service: ProductService = Depends(product_service),
@@ -1795,6 +1796,7 @@ def create_generated_plan_apply_run(
             artifact_id,
             request.manifest_sha256,
             idempotency_key,
+            database_final_snapshot=request.database_final_snapshot,
         )
     except (PermissionError, ValueError, KeyError) as error:
         translate(error)

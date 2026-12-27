@@ -766,6 +766,30 @@
         "title": "EnvironmentName",
         "type": "string"
       },
+      "GeneratedPlanApplyRequest": {
+        "description": "Start one approved exact plan; a teardown also says whether to keep the database's final snapshot.",
+        "properties": {
+          "database_final_snapshot": {
+            "default": "RETAIN",
+            "enum": [
+              "RETAIN",
+              "DISCARD"
+            ],
+            "title": "Database Final Snapshot",
+            "type": "string"
+          },
+          "manifest_sha256": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Manifest Sha256",
+            "type": "string"
+          }
+        },
+        "required": [
+          "manifest_sha256"
+        ],
+        "title": "GeneratedPlanApplyRequest",
+        "type": "object"
+      },
       "GeneratedPlanArtifactApprovalRequest": {
         "description": "Human approval binds one immutable generated-plan manifest digest.",
         "properties": {
@@ -5078,7 +5102,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/GeneratedPlanArtifactApprovalRequest"
+                "$ref": "#/components/schemas/GeneratedPlanApplyRequest"
               }
             }
           },

@@ -2183,6 +2183,7 @@ def test_apply_run_history_is_paginated_tenant_scoped_and_safe():
         "error_code",
         "error_summary",
         "endpoint",
+        "database_snapshots",
         "execution_boundary",
     }
     assert set(first["items"][0]) == expected_fields

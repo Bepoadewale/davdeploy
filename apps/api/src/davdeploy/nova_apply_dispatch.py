@@ -572,22 +572,29 @@ def _valid_teardown_outcome(status: object, teardown: object) -> bool:
 
     ``retained`` lists the final snapshots teardown kept on purpose; a missing
     one is a ``NOT_RETAINED`` survivor, so it never reads as destroyed.
+    ``discarded`` lists those the customer chose not to keep, confirmed absent.
     """
     if not isinstance(teardown, dict) or not (
-        {"status", "checked", "survivors"} <= set(teardown) <= {"status", "checked", "survivors", "retained"}
+        {"status", "checked", "survivors"} <= set(teardown)
+        <= {"status", "checked", "survivors", "retained", "discarded"}
     ):
         return False
     survivors = teardown.get("survivors")
     retained = teardown.get("retained", [])
+    discarded = teardown.get("discarded", [])
     checked = teardown.get("checked")
     if (
         not isinstance(survivors, list)
         or not isinstance(retained, list)
+        or not isinstance(discarded, list)
         or ("retained" in teardown and not retained)
+        or ("discarded" in teardown and not discarded)
+        or not all(_valid_teardown_item(item, frozenset({"DISCARDED"})) and item.get("kind") == "final_snapshot"
+                   for item in discarded)
         or not isinstance(checked, int)
         or isinstance(checked, bool)
         or not 0 < checked <= 64
-        or len(survivors) + len(retained) > 2 * checked
+        or len(survivors) + len(retained) + len(discarded) > 2 * checked
         or not all(_valid_teardown_item(item, frozenset({"STILL_PRESENT", "UNVERIFIED", "NOT_RETAINED"}))
                    for item in survivors)
         or any(item.get("code") == "NOT_RETAINED" and item.get("kind") != "final_snapshot"

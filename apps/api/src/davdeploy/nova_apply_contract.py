@@ -97,10 +97,30 @@ class NovaApplyRequest(StrictApplyModel):
     staged_saved_plan: ApplyArtifactObject | None = None
     staged_execution_workspace: ApplyWorkspaceObject | None = None
     authorization: ApplyAuthorization
+    # Chosen with the teardown: keep the database's final snapshot (the
+    # default), or delete the database without one. Only a teardown may discard.
+    database_final_snapshot: Literal["RETAIN", "DISCARD"] = "RETAIN"
+
+
+def destroy_only_manifest(manifest: dict[str, Any]) -> bool:
+    """The approved plan only deletes: a teardown."""
+    summary = manifest.get("summary") or {}
+    return (
+        isinstance(summary, dict)
+        and summary.get("delete_count", 0) > 0
+        and summary.get("create_count", 0) == 0
+        and summary.get("update_count", 0) == 0
+        and summary.get("replacement_count", 0) == 0
+    )
 
 
 class NovaApplyContractError(ValueError):
     """An apply request is stale, incomplete, or not bound to exact artifacts."""
+
+
+def _require_discard_only_on_teardown(request: NovaApplyRequest) -> None:
+    if request.database_final_snapshot == "DISCARD" and not destroy_only_manifest(request.manifest):
+        raise NovaApplyContractError("only a teardown can discard the database's final snapshot")
 
 
 def _validate_manifest_source_artifact(
@@ -168,6 +188,7 @@ def validate_nova_apply_request(
         request = NovaApplyRequest.model_validate_json(request_json, strict=True)
     except (ValidationError, TypeError, ValueError):
         raise NovaApplyContractError("Nova apply request contract is invalid") from None
+    _require_discard_only_on_teardown(request)
 
     try:
         if str(UUID(request.run_id)) != request.run_id.lower():

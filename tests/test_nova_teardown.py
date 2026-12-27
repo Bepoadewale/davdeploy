@@ -244,3 +244,100 @@ def test_relational_verification_checks_network_and_keeps_the_snapshot(ec2_survi
     assert result["status"] == status
     if snapshot:
         assert result["retained"] == [{"kind": "final_snapshot", "name": f"{PREFIX}-final", "code": "RETAINED"}]
+
+
+class DiscardingRds(FakeRds):
+    """An Aurora cluster with one writer: deletes take a few polls to finish."""
+
+    def __init__(self, *, polls_to_delete=2, cluster_waits_for_instance=True):
+        super().__init__()
+        self.calls, self.instance_polls, self.cluster_polls = [], None, None
+        self.polls_to_delete, self.cluster_waits = polls_to_delete, cluster_waits_for_instance
+        self.instance_live = True
+
+    def describe_db_clusters(self, *, DBClusterIdentifier):
+        if self.cluster_polls is not None:
+            self.cluster_polls -= 1
+            if self.cluster_polls < 0:
+                raise ClientError("DBClusterNotFoundFault")
+            return {"DBClusters": [{"DeletionProtection": False, "Status": "deleting"}]}
+        return {"DBClusters": [{"DeletionProtection": self.protected, "Status": "available"}]}
+
+    def describe_db_instances(self, **_):
+        if self.instance_polls is None:
+            return {"DBInstances": [{}]}
+        self.instance_polls -= 1
+        if self.instance_polls < 0:
+            self.instance_live = False
+            raise ClientError("DBInstanceNotFound")
+        return {"DBInstances": [{"DBInstanceStatus": "deleting"}]}
+
+    def delete_db_instance(self, **kwargs):
+        self.calls.append(("instance", kwargs))
+        self.instance_polls = self.polls_to_delete
+
+    def delete_db_cluster(self, **kwargs):
+        self.calls.append(("cluster", kwargs))
+        if self.cluster_waits and self.instance_polls is None:
+            raise ClientError("InvalidDBClusterStateFault")
+        self.cluster_polls = self.polls_to_delete
+
+
+def test_a_discarded_database_is_deleted_without_a_final_snapshot_before_the_destroy_plan():
+    resources = blueprint_resources(relational_state(), account_id=ACCOUNT, name_suffix=SUFFIX)
+    rds, sleeps = DiscardingRds(), []
+    prepare_blueprint_teardown(resources, dynamodb=FakeDynamo(), s3=FakeS3(versions=0),
+                               expected_bucket_owner=ACCOUNT, rds=rds, sleep=sleeps.append,
+                               discard_final_snapshot=True)
+    assert rds.modified[0]["DeletionProtection"] is False
+    # The instance first, then the cluster with no snapshot; both waited out.
+    assert rds.calls == [("instance", {"DBInstanceIdentifier": f"{PREFIX}-writer"}),
+                         ("cluster", {"DBClusterIdentifier": f"{PREFIX}-database", "SkipFinalSnapshot": True})]
+    assert rds.cluster_polls < 0 and not rds.instance_live and sleeps
+
+
+def test_a_discard_that_cannot_finish_in_time_stops_before_the_destroy_plan():
+    resources = blueprint_resources(relational_state(), account_id=ACCOUNT, name_suffix=SUFFIX)
+    rds, now = DiscardingRds(polls_to_delete=10_000), [0.0]
+
+    def sleep(seconds):
+        now[0] += seconds
+
+    with pytest.raises(NovaTeardownError, match="could not be deleted in time"):
+        prepare_blueprint_teardown(resources, dynamodb=FakeDynamo(), s3=FakeS3(versions=0),
+                                   expected_bucket_owner=ACCOUNT, rds=rds, sleep=sleep,
+                                   discard_final_snapshot=True, clock=lambda: now[0])
+    from davdeploy.nova_teardown import DATABASE_DISCARD_TIMEOUT_SECONDS
+    assert now[0] <= DATABASE_DISCARD_TIMEOUT_SECONDS + 15
+
+
+def test_a_discard_does_not_refuse_an_earlier_teardowns_snapshot():
+    """Nothing takes a new snapshot, so an old one with another name cannot collide."""
+    resources = blueprint_resources(relational_state(), account_id=ACCOUNT, name_suffix=SUFFIX)
+    rds = DiscardingRds()
+    rds.snapshot = True
+    prepare_blueprint_teardown(resources, dynamodb=FakeDynamo(), s3=FakeS3(versions=0),
+                               expected_bucket_owner=ACCOUNT, rds=rds, sleep=lambda _: None,
+                               discard_final_snapshot=True)
+    assert [kind for kind, _ in rds.calls] == ["instance", "cluster"]
+
+
+def test_the_default_teardown_never_deletes_the_database_itself():
+    resources = blueprint_resources(relational_state(), account_id=ACCOUNT, name_suffix=SUFFIX)
+    rds = DiscardingRds()
+    prepare_blueprint_teardown(resources, dynamodb=FakeDynamo(), s3=FakeS3(versions=0),
+                               expected_bucket_owner=ACCOUNT, rds=rds, sleep=lambda _: None)
+    assert rds.calls == []
+
+
+@pytest.mark.parametrize("snapshot, key, code", [(False, "discarded", "DISCARDED"), (True, "retained", "RETAINED")])
+def test_a_discarded_snapshot_is_reported_discarded_and_an_existing_one_retained(snapshot, key, code):
+    resources = blueprint_resources(relational_state(), account_id=ACCOUNT, name_suffix=SUFFIX)
+    result = verify_blueprint_teardown(
+        resources, dynamodb=FakeDynamo(gone=True), s3=FakeS3(gone=True), sqs=_gone_clients(),
+        lambda_client=_gone_clients(), iam=_gone_clients(), expected_bucket_owner=ACCOUNT,
+        rds=FakeRds(gone=True, snapshot=snapshot), ec2=FakeEc2(), discard_final_snapshot=True,
+    )
+    assert result["status"] == "DESTROYED_VERIFIED"
+    assert result[key] == [{"kind": "final_snapshot", "name": f"{PREFIX}-final", "code": code}]
+    assert ({"retained", "discarded"} - {key}).isdisjoint(result)

@@ -1129,6 +1129,7 @@ def get_nova_apply_input(
             "sha256": artifact.workspace_sha256,
         }
         or request_document.get("requester_subject") != apply_run.requester_subject
+        or request_document.get("database_final_snapshot", "RETAIN") not in {"RETAIN", "DISCARD"}
     ):
         raise HTTPException(409, "Durable apply request failed integrity validation")
 
@@ -1185,6 +1186,7 @@ def get_nova_apply_input(
             "checked_at": now.isoformat(),
             "expires_at": authorization_expires.isoformat(),
         },
+        "database_final_snapshot": request_document.get("database_final_snapshot", "RETAIN"),
     }
     artifact_bucket = os.getenv("DAVDEPLOY_NOVA_PLAN_ARTIFACT_BUCKET", "").strip()
     try:

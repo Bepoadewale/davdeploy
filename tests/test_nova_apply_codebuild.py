@@ -535,3 +535,63 @@ def test_terraform_errors_without_an_aws_operation_name_their_block_and_heading(
         "Terraform aws_ecs_express_gateway_service.web waiting for ECS Express Gateway Service",
     )
     assert "davdeploy-abc" not in " ".join(diagnostics) and "secret" not in " ".join(diagnostics)
+
+
+def _validated(document):
+    return validate_nova_apply_request(
+        document,
+        expected_run_id=document["run_id"],
+        expected_codebuild_project=document["codebuild_project"],
+        expected_codebuild_build_arn=document["codebuild_build_arn"],
+        expected_artifact_bucket=document["saved_plan"]["bucket"],
+    )
+
+
+def test_only_a_teardown_may_discard_the_database_final_snapshot():
+    from davdeploy.generated_plan_artifacts import canonical_json_digest
+    from davdeploy.nova_apply_contract import NovaApplyContractError
+
+    def with_summary(**counts):
+        document = _request_document()
+        manifest = {**document["manifest"], "summary": {
+            "create_count": 0, "update_count": 0, "replacement_count": 0, "delete_count": 0, **counts}}
+        digest = canonical_json_digest(manifest)
+        return {**document, "manifest": manifest, "manifest_sha256": digest,
+                "approval": {**document["approval"], "approved_manifest_sha256": digest}}
+
+    deploy, teardown = with_summary(create_count=9), with_summary(delete_count=9)
+    assert _validated(deploy).database_final_snapshot == "RETAIN"
+    with pytest.raises(NovaApplyContractError, match="only a teardown"):
+        _validated({**deploy, "database_final_snapshot": "DISCARD"})
+    assert _validated({**teardown, "database_final_snapshot": "DISCARD"}).database_final_snapshot == "DISCARD"
+    with pytest.raises(NovaApplyContractError):
+        _validated({**teardown, "database_final_snapshot": "DROP"})
+
+
+def test_after_a_discard_the_apply_runs_on_what_the_session_has_left():
+    now = datetime(2026, 12, 27, 12, tzinfo=UTC)
+    # Twenty minutes into an hour-long session: 40 minutes are left, less 30 s.
+    left = worker._remaining_apply_seconds(now + timedelta(minutes=40), now + timedelta(minutes=45), now=now,
+                                           bound=worker.APPLY_TIMEOUT_SECONDS)
+    assert left == 40 * 60 - 30
+    assert worker._remaining_apply_seconds(now + timedelta(hours=2), now + timedelta(hours=2), now=now,
+                                           bound=worker.APPLY_TIMEOUT_SECONDS) == worker.APPLY_TIMEOUT_SECONDS
+    with pytest.raises(worker.NovaApplyBuildError, match="plan it again"):
+        worker._remaining_apply_seconds(now + timedelta(minutes=10), now + timedelta(hours=1), now=now,
+                                        bound=worker.APPLY_TIMEOUT_SECONDS)
+    # The delete is bounded so that, from a fresh session, the rest always fits.
+    from davdeploy import runner_credentials
+    from davdeploy.nova_teardown import DATABASE_DISCARD_TIMEOUT_SECONDS
+    assert (runner_credentials.NOVA_APPLY_SESSION_SECONDS - DATABASE_DISCARD_TIMEOUT_SECONDS - 120
+            >= worker.MIN_APPLY_AFTER_DISCARD_SECONDS)
+
+
+def test_teardown_outcome_accepts_a_discarded_snapshot_only_as_a_snapshot():
+    from davdeploy.nova_apply_dispatch import _valid_teardown_outcome
+
+    gone = {"kind": "final_snapshot", "name": "davdeploy-c17534630b5dfcafebe9-final-75990aa8869f", "code": "DISCARDED"}
+    done = {"status": "DESTROYED_VERIFIED", "checked": 10, "survivors": [], "discarded": [gone]}
+    assert _valid_teardown_outcome("DESTROYED_VERIFIED", done)
+    assert not _valid_teardown_outcome("DESTROYED_VERIFIED", {**done, "discarded": []})
+    assert not _valid_teardown_outcome("DESTROYED_VERIFIED", {**done, "discarded": [{**gone, "kind": "table"}]})
+    assert not _valid_teardown_outcome("DESTROYED_VERIFIED", {**done, "discarded": [{**gone, "code": "RETAINED"}]})
