@@ -197,6 +197,11 @@ def _eks_role(prefix: str, service: str, actions: list[str], policies: list[str]
     }
 
 
+class _NoAliasDumper(yaml.SafeDumper):
+    def ignore_aliases(self, data: object) -> bool:
+        return True
+
+
 def render() -> str:
     role_policy = build_nova_apply_role_policy(
         f"arn:aws:iam::{ACCOUNT}:role/davdeployNovaApply-{CONNECTION}"
@@ -358,7 +363,8 @@ def render() -> str:
             },
         },
     }
-    text = yaml.safe_dump(template, sort_keys=False, width=200, default_flow_style=False)
+    # CloudFormation refuses YAML aliases, which PyYAML writes for any object used twice.
+    text = yaml.dump(template, Dumper=_NoAliasDumper, sort_keys=False, width=200, default_flow_style=False)
     text = re.sub(r"'?__SUB__([^'\n]*)'?", lambda m: f'!Sub "{m.group(1)}"', text)
     text = re.sub(r"'?__REF__([A-Za-z:]+)'?", r"!Ref \1", text)
     return re.sub(r"'?__GETATT__([A-Za-z.]+)'?", r"!GetAtt \1", text)

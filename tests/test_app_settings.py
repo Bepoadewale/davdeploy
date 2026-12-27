@@ -526,3 +526,10 @@ def test_the_settings_page_can_name_the_stack_update_and_the_refusal_is_plain_te
     main = (ROOT / "apps/api/src/davdeploy/main.py").read_text()
     assert 'raise HTTPException(409, f"role_update_required: {error}")' in main
 
+
+
+@pytest.mark.parametrize("name", ["customer-nova-apply-role.yaml", "customer-connect.yaml", "customer-discovery-role.yaml"])
+def test_customer_templates_have_no_yaml_aliases_which_cloudformation_refuses(name):
+    """#900 published a template with ``&id001`` anchors; CloudFormation rejected the stack update."""
+    text = (ROOT / "infrastructure" / "cloudformation" / name).read_text()
+    assert not re.search(r"(^|\s)[&*]id\d+", text)
