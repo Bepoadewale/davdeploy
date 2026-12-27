@@ -6,11 +6,12 @@ import threading
 import time
 from collections.abc import Generator
 from pathlib import Path
-from typing import ClassVar
+from typing import Any, ClassVar
 
 import boto3
 from botocore.exceptions import ClientError
-from sqlalchemy import Engine, create_engine, inspect, text
+from sqlalchemy import Engine, create_engine, event, inspect, text
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from davdeploy.models import Base
@@ -100,7 +101,7 @@ def database_url() -> str:
     return resolved
 
 
-def make_engine(url: str | None = None) -> Engine:
+def _make_engine(url: str | None = None) -> Engine:
     resolved = url or database_url()
     if resolved.startswith("sqlite"):
         connect_args = {"check_same_thread": False}
@@ -117,6 +118,26 @@ def make_engine(url: str | None = None) -> Engine:
         connect_args=connect_args,
         pool_pre_ping=not resolved.startswith("postgresql+auroradataapi"),
     )
+
+
+# Aurora Data API reports every PostgreSQL error as a plain DatabaseError and puts the
+# SQLSTATE in its message. Class 23 (integrity constraint violation) becomes IntegrityError,
+# as psycopg reports it, so a duplicate is handled where the code expects one.
+_INTEGRITY_SQLSTATE = re.compile(r"SQLState: 23\d{3}")
+
+
+def _report_integrity_errors(context: Any) -> None:
+    error = context.sqlalchemy_exception
+    if isinstance(error, DBAPIError) and not isinstance(error, IntegrityError) and _INTEGRITY_SQLSTATE.search(
+            str(context.original_exception)):
+        raise IntegrityError(context.statement, context.parameters, context.original_exception) from (
+            context.original_exception)
+
+
+def make_engine(url: str | None = None) -> Engine:
+    made = _make_engine(url)
+    event.listen(made, "handle_error", _report_integrity_errors)
+    return made
 
 
 engine = make_engine()
