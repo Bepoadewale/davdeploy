@@ -48,6 +48,7 @@ from davdeploy.generated_plan_container_policy import (
 from davdeploy.generated_plan_eks_policy import BALANCER_ADDRESS as EKS_BALANCER_ADDRESS
 from davdeploy.generated_plan_eks_policy import DEFAULT_EKS_USAGE, eks_blueprint_shape_valid
 from davdeploy.generated_plan_eks_policy import EDGE_ADDRESS as EKS_EDGE_ADDRESS
+from davdeploy.generated_plan_serverless_defaults import serverless_usage_or_defaults
 from davdeploy.generated_plan_static_site_policy import (
     DEFAULT_STATIC_SITE_CLOUDFRONT_USAGE,
     DEFAULT_STATIC_SITE_S3_USAGE,
@@ -572,6 +573,11 @@ class TrustedPlanPricingContext:
             or budget_dollars < 1
         ):
             raise PlanPricingError("persisted customer revision has an invalid USD budget")
+        (raw_usage_assumptions, raw_sqs_usage_assumptions, raw_rds_usage_assumptions,
+         raw_serverless_usage_assumptions, raw_dynamodb_usage_assumptions) = serverless_usage_or_defaults(
+            revision_content, s3=raw_usage_assumptions, sqs=raw_sqs_usage_assumptions,
+            rds=raw_rds_usage_assumptions, serverless=raw_serverless_usage_assumptions,
+            dynamodb=raw_dynamodb_usage_assumptions)
         raw_usage_assumptions = _static_site_usage_or_default(revision_content, raw_usage_assumptions)
         if raw_usage_assumptions is None:
             usage_assumptions = None

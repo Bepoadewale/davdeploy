@@ -4036,3 +4036,43 @@ def test_gp3_price_ignores_the_multi_az_volume_product_aws_also_lists():
 
     assert result.status == PlanPricingStatus.COMPLETE
     assert result.lines[0].catalog_sku == "sku-gp3"
+
+
+@pytest.mark.parametrize("capability, database", [("relational_data", "rds"), ("nosql_data", "dynamodb")])
+def test_an_unsized_serverless_revision_prices_from_davdeploy_bounds(capability, database):
+    """No client collects serverless usage ranges, so an unsized plan gets DavDeploy's bounds."""
+    from davdeploy.generated_plan_serverless_defaults import (
+        DEFAULT_SERVERLESS_DYNAMODB_USAGE,
+        DEFAULT_SERVERLESS_RDS_USAGE,
+        DEFAULT_SERVERLESS_USAGE,
+    )
+
+    customer_lambda = serverless_usage()
+    revision = {
+        "target": {"provider": "aws", "region": REGION},
+        "summary": {"selected_profile": "aws-lambda-api"},
+        "architecture": {"required_capabilities": ["events", "file_storage", capability]},
+        "application_analysis": {"workload_spec": {}},
+    }
+
+    def context(content):
+        digest = hashlib.sha256(json.dumps(content, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        return TrustedPlanPricingContext.from_persisted_revision(content, expected_sha256=digest)
+
+    unsized = context(revision)
+    assert unsized.serverless_usage_assumptions == DEFAULT_SERVERLESS_USAGE
+    assert unsized.usage_assumptions is not None and unsized.sqs_usage_assumptions is not None
+    if database == "rds":
+        assert unsized.rds_usage_assumptions["aurora_monthly_data_api_units"] == \
+            DEFAULT_SERVERLESS_RDS_USAGE["aurora_monthly_data_api_units"]
+        assert unsized.dynamodb_usage_assumptions is None
+    else:
+        assert unsized.dynamodb_usage_assumptions == DEFAULT_SERVERLESS_DYNAMODB_USAGE
+        assert unsized.rds_usage_assumptions is None
+    # The customer's own ranges win, kind by kind.
+    sized = context({**revision, "application_analysis": {
+        "workload_spec": {"serverless_pricing_usage_assumptions": customer_lambda}}})
+    assert sized.serverless_usage_assumptions == customer_lambda
+    # Other profiles are unchanged.
+    other = context({**revision, "summary": {"selected_profile": "aws-app-runner"}})
+    assert other.serverless_usage_assumptions is None
