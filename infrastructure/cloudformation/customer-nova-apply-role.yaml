@@ -540,6 +540,11 @@ Resources:
           - ce:ListCostAllocationTags
           - ce:UpdateCostAllocationTagsStatus
           Resource: '*'
+        - Effect: Allow
+          Action:
+          - iam:GetPolicy
+          - iam:GetPolicyVersion
+          Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/davdeployNovaApplySpend-${ConnectionId}"
   EksClusterRole:
     Type: AWS::IAM::Role
     Properties:
