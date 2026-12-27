@@ -9,7 +9,7 @@
 - `health_history`: each finished deploy or teardown, newest first, with its state, error code and time. `healthy` is true for `APPLIED_HEALTHY`.
 - `workload`: the kind (`container`, `serverless`, `virtual_machine`, `kubernetes`, `static_site`), its name, its public endpoint and its log groups.
 - `logs`: the newest 100 log lines across the workload's log groups in the window, oldest first. Each line is cut at 2,000 characters.
-- `metrics`: hourly `requests`, `errors` (server errors) and `latency_ms` (average), with totals. Containers read `AWS/ApplicationELB` for their own target groups. Functions read `AWS/Lambda`.
+- `metrics`: hourly `requests`, `errors` (server errors) and `latency_ms` (average; across target groups, the slower), with totals. Containers read `AWS/ApplicationELB` for their own target groups. Functions read `AWS/Lambda`.
 - `role_update` and `unavailable`: when the customer's stack predates profile v36, the one stack update that allows the reads.
 
 The CLI has `davdeploy operations --project-id … [--hours N]`, and the MCP server has `get_operations`. `hours` is 1 to 168.
@@ -41,7 +41,7 @@ The inline ceiling gains `logs:FilterLogEvents`, `cloudwatch:*` and `sns:*`, whi
 
 After each deploy reaches `APPLIED_HEALTHY`, and whenever the spend limit's alert emails change, DavDeploy brings the project's CloudWatch alarms in step (`operations.sync_alarms`):
 
-- Containers get `<prefix>-server-errors-N` (target 5XX count of 5 or more in 5 minutes) and `<prefix>-unhealthy-N` (no healthy task for 10 minutes) per target group.
+- Containers get `<prefix>-server-errors` (target 5XX count of 5 or more in 5 minutes) and `<prefix>-unhealthy` (no healthy task for 10 minutes). Each is one metric-math series summed over all the service's target groups. ECS Express keeps a standby target group beside the serving one, and a per-group alarm fired for the standby, which never has a healthy task (seen live).
 - Functions get `<prefix>-function-errors-N` (5 or more errors in 5 minutes).
 - `<prefix>` is `davdeploy-ops-<first 20 hex of sha256(project_id)>`.
 - Every alarm notifies the SNS topic `<prefix>-alerts`, both when it fires and when it recovers. The topic emails the spend limit's alert addresses. **AWS sends the emails, never DavDeploy.** Each address first gets an AWS confirmation email, and alerts start once it is confirmed.

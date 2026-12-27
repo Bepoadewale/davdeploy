@@ -171,7 +171,10 @@ def read_metrics(cloudwatch: Any, elb: Any, workload: Workload, *, now: datetime
             for stamp, value in zip(result.get("Timestamps") or (), result.get("Values") or (), strict=False):
                 hour = int(stamp.timestamp()) // 3600 * 3600
                 scale = 1000.0 if label == "latency_ms" and workload.kind == "container" else 1.0
-                series[label][hour] = series[label].get(hour, 0.0) + float(value) * scale
+                value = float(value) * scale
+                # Counts add up across target groups; an average latency does not.
+                combined = max if label == "latency_ms" else (lambda left, right: left + right)
+                series[label][hour] = combined(series[label].get(hour, 0.0), value)
     return {
         "period_seconds": 3600,
         "source": "AWS/ApplicationELB" if targets else "AWS/Lambda" if workload.functions else None,
@@ -214,24 +217,40 @@ def alarm_prefix(project_id: str) -> str:
     return f"davdeploy-ops-{hashlib.sha256(project_id.encode()).hexdigest()[:20]}"
 
 
+def _target_sum(targets: list[tuple[str, str]], metric: str, stat: str) -> list[dict[str, Any]]:
+    """One series: ``metric`` summed over every target group of the service.
+
+    ECS Express keeps a standby target group beside the serving one, so an alarm on
+    each group alone would fire for the standby, which never has a healthy task.
+    """
+    queries: list[dict[str, Any]] = [
+        {"Id": f"m{index}", "ReturnData": False, "MetricStat": {
+            "Metric": {"Namespace": "AWS/ApplicationELB", "MetricName": metric,
+                       "Dimensions": [{"Name": "TargetGroup", "Value": group},
+                                      {"Name": "LoadBalancer", "Value": balancer}]},
+            "Period": ALARM_PERIOD_SECONDS, "Stat": stat}}
+        for index, (group, balancer) in enumerate(targets)]
+    expression = " + ".join(f"FILL(m{index}, 0)" for index in range(len(targets)))
+    return [*queries, {"Id": "total", "ReturnData": True, "Expression": expression, "Label": metric}]
+
+
 def alarm_specs(prefix: str, workload: Workload, targets: list[tuple[str, str]]) -> list[dict[str, Any]]:
     """The alarms a workload gets: server errors, and (for containers) no healthy task."""
     specs: list[dict[str, Any]] = []
-    for index, (group, balancer) in enumerate(targets):
-        dimensions = [{"Name": "TargetGroup", "Value": group}, {"Name": "LoadBalancer", "Value": balancer}]
-        specs.append({"AlarmName": f"{prefix}-server-errors-{index}", "Namespace": "AWS/ApplicationELB",
-                      "MetricName": "HTTPCode_Target_5XX_Count", "Statistic": "Sum", "Dimensions": dimensions,
+    if targets:
+        specs.append({"AlarmName": f"{prefix}-server-errors", "Metrics": _target_sum(
+                          targets, "HTTPCode_Target_5XX_Count", "Sum"),
                       "Threshold": ERROR_THRESHOLD, "ComparisonOperator": "GreaterThanOrEqualToThreshold",
                       "EvaluationPeriods": 1, "TreatMissingData": "notBreaching",
                       "AlarmDescription": f"{workload.name}: {ERROR_THRESHOLD} or more server errors in 5 minutes"})
-        specs.append({"AlarmName": f"{prefix}-unhealthy-{index}", "Namespace": "AWS/ApplicationELB",
-                      "MetricName": "HealthyHostCount", "Statistic": "Minimum", "Dimensions": dimensions,
+        specs.append({"AlarmName": f"{prefix}-unhealthy", "Metrics": _target_sum(targets, "HealthyHostCount",
+                                                                                 "Minimum"),
                       "Threshold": 1, "ComparisonOperator": "LessThanThreshold", "EvaluationPeriods": 2,
                       "TreatMissingData": "breaching",
                       "AlarmDescription": f"{workload.name}: no healthy task for 10 minutes"})
     for index, function in enumerate(workload.functions):
         specs.append({"AlarmName": f"{prefix}-function-errors-{index}", "Namespace": "AWS/Lambda",
-                      "MetricName": "Errors", "Statistic": "Sum",
+                      "MetricName": "Errors", "Statistic": "Sum", "Period": ALARM_PERIOD_SECONDS,
                       "Dimensions": [{"Name": "FunctionName", "Value": function}],
                       "Threshold": ERROR_THRESHOLD, "ComparisonOperator": "GreaterThanOrEqualToThreshold",
                       "EvaluationPeriods": 1, "TreatMissingData": "notBreaching",
@@ -276,7 +295,7 @@ def sync_alarms(cloudwatch: Any, sns: Any, elb: Any, workload: Workload, *, proj
     topic = sns.create_topic(Name=f"{prefix}-alerts", Tags=tags)["TopicArn"]
     _sync_subscriptions(sns, topic, emails)
     for spec in specs:
-        cloudwatch.put_metric_alarm(**spec, Period=ALARM_PERIOD_SECONDS, ActionsEnabled=True,
+        cloudwatch.put_metric_alarm(**spec, ActionsEnabled=True,
                                     AlarmActions=[topic], OKActions=[topic], Tags=tags)
     stale = sorted(_alarm_names(cloudwatch, prefix) - {spec["AlarmName"] for spec in specs})
     if stale:
