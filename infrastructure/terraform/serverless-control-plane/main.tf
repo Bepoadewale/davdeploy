@@ -329,9 +329,12 @@ resource "aws_iam_role_policy" "api" {
         Condition = {
           StringLike = {
             "sts:ExternalId" = "?*"
+            # Every session the broker names: a cross-account AssumeRole needs this
+            # policy and the customer trust both to allow it.
             "sts:RoleSessionName" = [
               "davdeploy-apply-verify-*",
               "davdeploy-nova-apply-*",
+              "davdeploy-nova-health-*",
             ]
           }
         }
