@@ -81,7 +81,7 @@ For customer AWS onboarding, see [Connect an AWS account](docs/customer-aws-conn
 - **Executed in the hosted product, with customer AWS accounts:** packaging, Nova planning, pricing, policy, permission preflight, approval, apply, health gate, in-place update, teardown with absence checks, spend budgets, invitations (Resend from `notify@davdeploy.tech`) and Cognito sign-in with TOTP.
 - **Executed locally:** the Docker Compose stack (FastAPI, PostgreSQL, OPA, a bounded fixture worker, Prometheus, Tempo and Grafana) and the local demos below. The local login is a signed fixture, not production identity.
 - **Simulated only:** the local fixture worker and its Day-2 telemetry loop. Deterministic fixtures stand in for Nova in local runs and in CI.
-- **Region:** every blueprint deploys to `us-east-1` only for now. The connection stack itself can be created in any region.
+- **Region:** blueprints deploy to `us-east-1` and `eu-west-1` (`apps/api/src/davdeploy/regions.py` holds the per-region facts: CloudFront's origin prefix list and the Price List usage-type prefix). A static site's custom-domain certificate is always requested in `us-east-1`, because CloudFront accepts no other. Live certification in `eu-west-1` is recorded per blueprint in `docs/test`. The connection stack itself can be created in any region.
 - **Not built yet:** pausing resources when a spend limit is reached, GitOps/Argo delivery, other clouds, customer billing, and a production support process. GPU in a new AWS account needs the account's G/VT vCPU quota raised first; DavDeploy reports this as `ACCOUNT_QUOTA` with the steps to fix it.
 
 ## Architecture

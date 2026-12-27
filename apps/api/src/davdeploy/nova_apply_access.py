@@ -8,6 +8,8 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from davdeploy.regions import CLOUDFRONT_CERTIFICATE_REGION
+
 NOVA_APPLY_ACCESS_POLICY_VERSION = "nova-apply-plan-scope.v24"
 NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v35"
 APPLY_ROLE_POLICY_NAME = "davdeployNovaApplyBoundedExecution"
@@ -1448,7 +1450,8 @@ def _static_site_scope_policy(*, account_id: str, region: str, scope: BlueprintA
     bucket_and_objects = f"arn:{partition}:s3:::davdeploy-{account_id}-{scope.name_suffix}*"
     # These two authorize only against "*"; the distribution create must carry the tenant tag.
     star_creates = ["cloudfront:CreateDistribution", "cloudfront:CreateOriginAccessControl"]
-    certificates = f"arn:aws:acm:{region}:{account_id}:certificate/*"
+    # CloudFront uses certificates only from us-east-1, whatever the bucket's region.
+    certificates = f"arn:aws:acm:{CLOUDFRONT_CERTIFICATE_REGION}:{account_id}:certificate/*"
     return {
         "Version": "2012-10-17",
         "Statement": [
@@ -2523,7 +2526,7 @@ def static_site_simulation_targets(
         scope = BlueprintApplyScope(name_suffix=suffix, project_tag=tag, static_site=True, static_site_domain=domain)
     except NovaApplyAccessPolicyError:
         return None
-    # The blueprint is offered only in us-east-1; the policy names no region.
+    # The policy names no region but the certificates', which is always us-east-1.
     if session_policy != _static_site_scope_policy(account_id=account, region="us-east-1", scope=scope):
         return None
     name = f"arn:aws:s3:::davdeploy-{account}-{suffix}"

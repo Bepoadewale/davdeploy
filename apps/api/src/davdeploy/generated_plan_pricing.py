@@ -71,6 +71,7 @@ from davdeploy.nova_vm_blueprint import (
     VM_ROOT_VOLUME_GB,
     is_vm_revision,
 )
+from davdeploy.regions import SUPPORTED_REGIONS, regional_usage_type
 
 
 class PlanPricingStatus(StrEnum):
@@ -890,8 +891,6 @@ class AwsPriceListCatalog:
         )
 
     def aurora_data_api_rate(self, region: str) -> CatalogRate:
-        if region != "us-east-1":
-            raise PlanPricingError("Aurora Data API pricing is currently limited to us-east-1")
         return self._regional_rate(
             "AmazonRDS", region, "aurora-postgresql-data-api",
             [("databaseEngine", "Aurora PostgreSQL"), ("group", "API Request"),
@@ -1138,8 +1137,6 @@ class AwsPriceListCatalog:
 
     def valkey_serverless_rate(self, region: str, *, dimension: str) -> CatalogRate:
         """ElastiCache Serverless for Valkey: data stored (GB-hours) or processing units (ECPUs)."""
-        if region != "us-east-1":
-            raise PlanPricingError("ElastiCache Serverless pricing is currently limited to us-east-1")
         usage_type, unit = {"storage": ("USE1-CachedData:Valkey", "GB-Hours"),
                             "ecpu": ("USE1-ElastiCacheProcessingUnits:Valkey", "ElastiCacheProcessingUnit")}[dimension]
         return self._regional_rate(
@@ -1362,6 +1359,11 @@ class AwsPriceListCatalog:
     ) -> CatalogRate:
         if not isinstance(region, str) or not re.fullmatch(r"[a-z]{2}(?:-[a-z0-9]+)+-\d", region):
             raise PlanPricingError("plan region is invalid")
+        try:
+            attributes = [(field, regional_usage_type(region, value) if field == "usagetype" else value)
+                          for field, value in attributes]
+        except ValueError as error:
+            raise PlanPricingError(str(error)) from None
         cache_key = (region, rate_key)
         now = self.clock()
         with self._cache_lock:
@@ -3608,7 +3610,7 @@ def _aurora_data_api_usage_error(
     values: dict[str, Any], usage: RdsPricingUsageAssumptions, region: str,
 ) -> tuple[str, str] | None:
     if values.get("enable_http_endpoint") is True and (
-        usage.aurora_monthly_data_api_units is None or region != "us-east-1"
+        usage.aurora_monthly_data_api_units is None or region not in SUPPORTED_REGIONS
     ):
         return "aurora_data_api_usage_unpriced", "Data API requires explicit billed request units and supported regional pricing."
     if values.get("enable_http_endpoint") is False and usage.aurora_monthly_data_api_units is not None:

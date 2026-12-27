@@ -31,6 +31,7 @@ from davdeploy.nova_vm_blueprint import (
     CACHING_DISABLED_POLICY_ID,
     CLOUDFRONT_ORIGIN_PREFIX_LISTS,
 )
+from davdeploy.regions import require_supported
 
 EKS_BLUEPRINT = "eks-web-service-v1"
 EKS_PROFILE = "aws-eks-governed"
@@ -134,8 +135,7 @@ def _network(region: str) -> list[dict[str, Any]]:
 def eks_resources(*, account_id: str, region: str, connection_id: str, name: str,
                   image: ContainerImageBinding) -> list[dict[str, Any]]:
     """The network, the cluster, the balancer and the CloudFront distribution in front of it."""
-    if region not in CLOUDFRONT_ORIGIN_PREFIX_LISTS:
-        raise ValueError("the Kubernetes blueprint currently supports us-east-1 only")
+    require_supported(region, "Kubernetes")
     vpc = _ref("eks-vpc", "id")
     subnets = [_ref("eks-subnet-a", "id"), _ref("eks-subnet-b", "id")]
     firewall = _ref("lb-firewall", "id")
