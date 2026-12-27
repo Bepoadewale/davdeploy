@@ -7,6 +7,8 @@ import os
 import sys
 from typing import Any
 
+from davdeploy import lifecycle_client as lifecycle
+from davdeploy.cli_auth import resolve_token
 from davdeploy.client import ProductApiClient
 
 MCP_TOOL_SCHEMA_VERSION = "v1"
@@ -282,11 +284,69 @@ TOOL_DEFINITIONS = [
 ]
 
 
+def _tool(name: str, description: str, required: list[str], properties: dict[str, Any]) -> dict[str, Any]:
+    return {"name": name, "description": description,
+            "inputSchema": {"type": "object", "required": required, "properties": properties}}
+
+
+_S = {"type": "string"}
+# The customer lifecycle. There is deliberately no tool to approve an exact Terraform plan,
+# and none that takes a secret's value: a person approves (in the web app or the CLI), and
+# secret values are typed by a person, never handed to an agent.
+LIFECYCLE_TOOLS = [
+    _tool("create_project", "Create a project for one repository.", ["name", "repository_url"],
+          {"name": _S, "repository_url": _S, "branch": _S}),
+    _tool("start_plan", "Plan an architecture for a project in a connected AWS account. Nothing changes in AWS.",
+          ["project_id", "connection_id", "repository_url", "prompt"],
+          {"project_id": _S, "connection_id": _S, "repository_url": _S, "prompt": _S, "region": _S,
+           "monthly_budget_usd": {"type": "integer"}, "workload": _S}),
+    _tool("get_revision", "Read a plan revision: its architecture, target, state and digest.", ["revision_id"],
+          {"revision_id": _S}),
+    _tool("package_source", "Package the reviewed source into its image, function or site. Nothing is deployed.",
+          ["revision_id"], {"revision_id": _S}),
+    _tool("request_generated_plan", "Ask Nova for the exact Terraform plan (mode apply) or a teardown plan "
+          "(mode destroy). A person must approve it before anything changes.", ["revision_id"],
+          {"revision_id": _S, "mode": {"type": "string", "enum": ["apply", "destroy"]}}),
+    _tool("replan", "Request a fresh exact plan for a plan run.", ["plan_run_id"], {"plan_run_id": _S}),
+    _tool("lifecycle_status", "The newest plan runs and apply runs of a project.", ["project_id"],
+          {"project_id": _S, "revision_id": _S}),
+    _tool("get_generated_plan_artifact", "Read one exact plan: its resources, price, policy and approval state.",
+          ["artifact_id"], {"artifact_id": _S}),
+    _tool("preflight_generated_plan", "Check the customer's deploy role against one exact plan.",
+          ["artifact_id"], {"artifact_id": _S}),
+    _tool("apply_generated_plan", "Deploy (or tear down) an exact plan a person has already approved.",
+          ["artifact_id", "manifest_sha256"],
+          {"artifact_id": _S, "manifest_sha256": _S,
+           "database_final_snapshot": {"type": "string", "enum": ["RETAIN", "DISCARD"]}}),
+    _tool("retry_apply_dispatch", "Dispatch an apply run again.", ["apply_run_id"], {"apply_run_id": _S}),
+    _tool("get_settings", "A project's environment variables and secret names (never secret values).",
+          ["project_id"], {"project_id": _S}),
+    _tool("set_variables", "Replace a project's plain environment variables. Never put secrets here.",
+          ["project_id", "variables"],
+          {"project_id": _S, "variables": {"type": "object", "additionalProperties": _S}}),
+    _tool("get_spend_limit", "A project's monthly spend limit and this month's spend.", ["project_id"],
+          {"project_id": _S}),
+    _tool("set_spend_limit", "Set a project's monthly limit; AWS Budgets emails the addresses.",
+          ["project_id", "monthly_limit_usd", "alert_emails"],
+          {"project_id": _S, "monthly_limit_usd": {"type": "integer"},
+           "alert_emails": {"type": "array", "items": _S}}),
+]
+TOOL_DEFINITIONS = [*TOOL_DEFINITIONS, *LIFECYCLE_TOOLS]
+
+
 class davdeployMcp:
     def __init__(self, client: ProductApiClient):
         self.client = client
 
+    def _lifecycle_tool(self, name: str, arguments: dict[str, Any]) -> Any:
+        calls = _lifecycle_calls(self.client, arguments)
+        return calls[name]() if name in calls else None
+
     def call_tool(self, name: str, arguments: dict[str, Any]) -> Any:
+        result = self._lifecycle_tool(name, arguments)
+        return result if result is not None else self._request_tool(name, arguments)
+
+    def _request_tool(self, name: str, arguments: dict[str, Any]) -> Any:
         if name == "analyze_workload":
             return self.client.request("POST", "/api/v1/intents", arguments)
         if name == "plan_infrastructure":
@@ -451,6 +511,32 @@ class davdeployMcp:
         raise ValueError(f"unknown MCP tool: {name}")
 
 
+def _lifecycle_calls(client: ProductApiClient, a: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "create_project": lambda: lifecycle.create_project(
+            client, name=a["name"], repository_url=a["repository_url"], branch=a.get("branch") or "main"),
+        "start_plan": lambda: lifecycle.start_plan(
+            client, project_id=a["project_id"], connection_id=a["connection_id"],
+            repository_url=a["repository_url"], prompt=a["prompt"], region=a.get("region") or "us-east-1",
+            monthly_budget_usd=int(a.get("monthly_budget_usd") or 50), workload=a.get("workload") or "web"),
+        "get_revision": lambda: lifecycle.get_revision(client, a["revision_id"]),
+        "package_source": lambda: lifecycle.package_source(client, a["revision_id"]),
+        "request_generated_plan": lambda: lifecycle.request_plan(client, a["revision_id"], a.get("mode") or "apply"),
+        "replan": lambda: lifecycle.replan(client, a["plan_run_id"]),
+        "lifecycle_status": lambda: lifecycle.lifecycle_status(client, a["project_id"], a.get("revision_id")),
+        "get_generated_plan_artifact": lambda: lifecycle.get_artifact(client, a["artifact_id"]),
+        "preflight_generated_plan": lambda: lifecycle.preflight(client, a["artifact_id"]),
+        "apply_generated_plan": lambda: lifecycle.apply_artifact(
+            client, a["artifact_id"], a["manifest_sha256"], a.get("database_final_snapshot")),
+        "retry_apply_dispatch": lambda: lifecycle.retry_apply_dispatch(client, a["apply_run_id"]),
+        "get_settings": lambda: lifecycle.get_settings(client, a["project_id"]),
+        "set_variables": lambda: lifecycle.set_variables(client, a["project_id"], dict(a["variables"])),
+        "get_spend_limit": lambda: lifecycle.get_spend_limit(client, a["project_id"]),
+        "set_spend_limit": lambda: lifecycle.set_spend_limit(
+            client, a["project_id"], int(a["monthly_limit_usd"]), list(a["alert_emails"])),
+    }
+
+
 def handle_request(server: davdeployMcp, request: dict[str, Any]) -> dict[str, Any] | None:
     method = request.get("method")
     request_id = request.get("id")
@@ -485,15 +571,20 @@ def handle_request(server: davdeployMcp, request: dict[str, Any]) -> dict[str, A
 
 
 def main() -> int:
+    api_url = os.getenv("DAVDEPLOY_API_URL", "http://127.0.0.1:8080")
     token = os.getenv("DAVDEPLOY_TOKEN")
+    if not token:
+        # The CLI's signed-in session (`davdeploy auth login`), when there is one.
+        try:
+            token = resolve_token(None, api_url=api_url)
+        except RuntimeError:
+            token = None
     if not token:
         print(
             "DAVDEPLOY_TOKEN is required; MCP never obtains cloud credentials", file=sys.stderr
         )
         return 2
-    server = davdeployMcp(
-        ProductApiClient(os.getenv("DAVDEPLOY_API_URL", "http://127.0.0.1:8080"), token)
-    )
+    server = davdeployMcp(ProductApiClient(api_url, token))
     for line in sys.stdin:
         if not line.strip():
             continue
