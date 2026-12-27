@@ -118,11 +118,14 @@ class FakeElb:
             @staticmethod
             def paginate():
                 return [{"TargetGroups": [{"TargetGroupArn": TG, "LoadBalancerArns": [LB]},
+                                          {"TargetGroupArn": TG + "standby", "LoadBalancerArns": [LB]},
                                           {"TargetGroupArn": TG + "other", "LoadBalancerArns": [LB]}]}]
         return Pages()
 
     def describe_tags(self, ResourceArns):
         return {"TagDescriptions": [{"ResourceArn": TG, "Tags": [{"Key": "DavDeployProject", "Value": TAG}]},
+                                    {"ResourceArn": TG + "standby",
+                                     "Tags": [{"Key": "DavDeployProject", "Value": TAG}]},
                                     {"ResourceArn": TG + "other", "Tags": [{"Key": "DavDeployProject", "Value": "x"}]}]}
 
 
@@ -172,10 +175,12 @@ def test_a_container_reports_its_own_target_groups_requests_errors_and_latency()
     workload = workload_from_state(CONTAINER_STATE)
     metrics = read_metrics(cloudwatch, FakeElb(), workload, now=datetime(2026, 12, 27, 17, tzinfo=UTC))
     dimensions = {json.dumps(query["MetricStat"]["Metric"]["Dimensions"]) for query in cloudwatch.queries}
-    assert dimensions == {json.dumps([{"Name": "TargetGroup", "Value": TG.split(":", 5)[5]},
-                                      {"Name": "LoadBalancer", "Value": LB.split(":loadbalancer/", 1)[1]}])}
+    assert dimensions == {json.dumps([{"Name": "TargetGroup", "Value": (TG + suffix).split(":", 5)[5]},
+                                      {"Name": "LoadBalancer", "Value": LB.split(":loadbalancer/", 1)[1]}])
+                          for suffix in ("", "standby")}
     assert metrics["source"] == "AWS/ApplicationELB"
-    assert metrics["totals"] == {"requests": 40, "errors": 2}
+    # Counts add across the serving and standby groups; latency is the slower one, not a sum.
+    assert metrics["totals"] == {"requests": 80, "errors": 4}
     assert metrics["series"]["latency_ms"][0]["value"] == 50.0
 
 
@@ -212,7 +217,7 @@ def test_the_page_shows_health_history_logs_and_metrics_of_the_live_service():
     assert detail["deployed"] and detail["workload"]["kind"] == "container"
     assert [item["state"] for item in detail["health_history"]] == ["APPLIED_HEALTHY", "RECONCILIATION_REQUIRED"]
     assert detail["health_history"][0]["healthy"] is True
-    assert len(detail["logs"]["events"]) == 2 and detail["metrics"]["totals"]["requests"] == 40
+    assert len(detail["logs"]["events"]) == 2 and detail["metrics"]["totals"]["requests"] == 80
     assert sessions == [(CONNECTION, ACCOUNT, "us-east-1", False)] and detail["unavailable"] is None
     assert detail["alarms"] == [{"name": "davdeploy-ops-x-unhealthy-0", "description": "d", "state": "OK", "since": ""}]
 
@@ -259,21 +264,27 @@ def test_the_alarm_session_writes_only_davdeploys_alarms_and_alert_topic():
 
 
 def test_a_container_gets_error_and_health_alarms_that_email_the_spend_recipients():
-    cloudwatch, sns = FakeCloudWatch(alarms=(f"{alarm_prefix('p-1')}-server-errors-7",)), FakeSns(subscriptions=[
+    cloudwatch, sns = FakeCloudWatch(alarms=(f"{alarm_prefix('p-1')}-server-errors-0",)), FakeSns(subscriptions=[
         {"Protocol": "email", "Endpoint": "old@example.com",
          "SubscriptionArn": f"arn:aws:sns:us-east-1:{ACCOUNT}:x:1"},
         {"Protocol": "email", "Endpoint": "pending@example.com", "SubscriptionArn": "PendingConfirmation"}])
     result = sync_alarms(cloudwatch, sns, FakeElb(), workload_from_state(CONTAINER_STATE), project_id="p-1",
                          account_id=ACCOUNT, region="us-east-1", emails=["Team@example.com"])
     prefix = alarm_prefix("p-1")
-    assert result == {"state": "ACTIVE", "alarms": [f"{prefix}-server-errors-0", f"{prefix}-unhealthy-0"]}
+    assert result == {"state": "ACTIVE", "alarms": [f"{prefix}-server-errors", f"{prefix}-unhealthy"]}
     assert ("subscribe", "team@example.com") in sns.calls
     assert ("unsubscribe", f"arn:aws:sns:us-east-1:{ACCOUNT}:x:1") in sns.calls
     assert not any(call == ("unsubscribe", "PendingConfirmation") for call in sns.calls)
-    alarm = cloudwatch.alarms[f"{prefix}-unhealthy-0"]
-    assert alarm["MetricName"] == "HealthyHostCount" and alarm["AlarmActions"] == [
-        f"arn:aws:sns:us-east-1:{ACCOUNT}:{prefix}-alerts"]
-    assert cloudwatch.deleted == [f"{prefix}-server-errors-7"]
+    alarm = cloudwatch.alarms[f"{prefix}-unhealthy"]
+    assert alarm["AlarmActions"] == [f"arn:aws:sns:us-east-1:{ACCOUNT}:{prefix}-alerts"]
+    # One series over every target group: the standby group never has a healthy task.
+    groups = [query for query in alarm["Metrics"] if "MetricStat" in query]
+    assert {query["MetricStat"]["Metric"]["MetricName"] for query in groups} == {"HealthyHostCount"}
+    assert [query["Expression"] for query in alarm["Metrics"] if "Expression" in query] == [
+        " + ".join(f"FILL(m{index}, 0)" for index in range(len(groups)))]
+    assert "Period" not in alarm
+    # The per-group alarms of #913 are removed.
+    assert cloudwatch.deleted == [f"{prefix}-server-errors-0"]
 
 
 def test_a_function_gets_an_errors_alarm_and_no_recipients_means_no_alarms():
@@ -308,8 +319,8 @@ def test_a_healthy_deploy_syncs_its_alarms_and_a_teardown_removes_them():
     service.db.commit()
     service.sync_alarms_for_project(project.organization_id, project.id)
     assert sessions[-1] is True
-    assert sorted(clients["cloudwatch"].alarms) == [f"{alarm_prefix(project.id)}-server-errors-0",
-                                                    f"{alarm_prefix(project.id)}-unhealthy-0"]
+    assert sorted(clients["cloudwatch"].alarms) == [f"{alarm_prefix(project.id)}-server-errors",
+                                                    f"{alarm_prefix(project.id)}-unhealthy"]
     from davdeploy.models import GeneratedPlanApplyRun
     from sqlalchemy import select
 
