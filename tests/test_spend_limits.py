@@ -333,3 +333,36 @@ def test_the_budget_follows_the_projects_latest_finished_deployment():
                               alert_emails=["a@example.com"], updated_by_subject="x")
     # No finished apply run yet: the budget waits for the first deployment.
     assert ProductService._spend_target(service, limit) == ("NOT_DEPLOYED", None, None)
+
+
+
+def test_the_budget_target_reads_the_state_a_bulk_update_just_wrote():
+    """Live: a teardown left the budget because the session still held the run as BUILD_STARTED."""
+    from datetime import UTC, datetime
+
+    from davdeploy.models import GeneratedPlanApplyRun
+    from davdeploy.service import ProductService
+    from sqlalchemy import update
+
+    service, db = make_service()
+    project = service.create_project(founder(), "spend-project", "https://github.com/acme/app")
+    fields = {"organization_id": project.organization_id, "project_id": project.id, "revision_id": "r",
+              "source_plan_run_id": "p", "requester_subject": "s",
+              "request_sha256": "0" * 64, "manifest_sha256": "0" * 64,
+              "codebuild_project": "c", "request_document": {}}
+    db.add(GeneratedPlanApplyRun(id="deploy", artifact_id="art-1", approval_id="a1", idempotency_key_sha256="1" * 64, runner_run_id="r1", codebuild_idempotency_token="t1",
+                                 state="APPLIED_HEALTHY", finished_at=datetime(2026, 1, 1, tzinfo=UTC), **fields))
+    teardown = GeneratedPlanApplyRun(id="teardown", artifact_id="art-2", approval_id="a2", idempotency_key_sha256="2" * 64, runner_run_id="r2",
+                                     codebuild_idempotency_token="t2", state="BUILD_STARTED", **fields)
+    db.add(teardown)
+    db.commit()
+    assert teardown.state == "BUILD_STARTED"  # loaded in this session
+    db.execute(update(GeneratedPlanApplyRun).where(GeneratedPlanApplyRun.id == "teardown")
+               .values(state="DESTROYED_VERIFIED", finished_at=datetime(2026, 1, 2, tzinfo=UTC))
+               .execution_options(synchronize_session=False))
+    db.commit()
+    assert teardown.state == "BUILD_STARTED"  # the session's copy is stale, as in the reconcile
+    limit = ProjectSpendLimit(project_id=project.id, organization_id=project.organization_id,
+                              budget_name=f"davdeploy-{project.id}", monthly_limit_usd=10,
+                              alert_emails=["a@example.com"], updated_by_subject="x")
+    assert ProductService._spend_target(service, limit)[0] == "TORN_DOWN"

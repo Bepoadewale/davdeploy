@@ -121,8 +121,11 @@ class SpendLimitMixin:
 
     def _spend_target(self, limit: ProjectSpendLimit) -> tuple[str, CloudConnection | None, str | None]:
         """Whether the project is deployed now, and through which connection and account."""
-        run = self.db.scalar(
-            select(GeneratedPlanApplyRun)
+        # Plain columns, never the ORM row: the reconcile writes the final state with a
+        # bulk update, and this session (expire_on_commit=False) may still hold the run
+        # with its earlier state.
+        run = self.db.execute(
+            select(GeneratedPlanApplyRun.state, GeneratedPlanApplyRun.artifact_id)
             .where(
                 GeneratedPlanApplyRun.project_id == limit.project_id,
                 GeneratedPlanApplyRun.organization_id == limit.organization_id,
@@ -130,7 +133,7 @@ class SpendLimitMixin:
             )
             .order_by(GeneratedPlanApplyRun.finished_at.desc(), GeneratedPlanApplyRun.created_at.desc())
             .limit(1)
-        )
+        ).first()
         if run is None:
             return "NOT_DEPLOYED", None, None
         artifact = self.db.get(GeneratedPlanArtifact, run.artifact_id)
