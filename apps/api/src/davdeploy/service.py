@@ -11834,6 +11834,8 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             self.db.commit()
             # The project's AWS Budget follows its deployment: created, or removed after a teardown.
             self.sync_spend_limit_after_apply(run.id, state)
+            # Its alarms too: created for a healthy deploy, removed after a teardown.
+            self.sync_alarms_after_apply(run.id, state)
             return True
         self.db.rollback()
         return False

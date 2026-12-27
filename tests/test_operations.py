@@ -8,10 +8,13 @@ from datetime import UTC, datetime, timedelta
 from botocore.exceptions import ClientError
 from davdeploy.models import CloudConnection
 from davdeploy.operations import (
+    alarm_prefix,
     health_history,
     ops_session_policy,
     read_logs,
     read_metrics,
+    remove_alarms,
+    sync_alarms,
     workload_from_state,
 )
 from test_generated_plan_review import make_submitted_revision
@@ -64,7 +67,7 @@ def test_the_read_session_reaches_only_davdeploys_log_groups_and_metrics():
     policy = ops_session_policy(ACCOUNT, "eu-west-1")
     actions = {action for statement in policy["Statement"] for action in statement["Action"]}
     assert actions == {"logs:FilterLogEvents", "cloudwatch:GetMetricData", "elasticloadbalancing:DescribeTags",
-                       "elasticloadbalancing:DescribeTargetGroups"}
+                       "elasticloadbalancing:DescribeTargetGroups", "cloudwatch:DescribeAlarms"}
     assert policy["Statement"][0]["Resource"] == f"arn:aws:logs:eu-west-1:{ACCOUNT}:log-group:/aws/*/davdeploy-*"
     assert not any(action.split(":")[1].startswith(("Put", "Delete", "Create")) for action in actions)
 
@@ -76,6 +79,35 @@ class FakeLogs:
     def filter_log_events(self, **kwargs):
         self.asked.append(kwargs)
         return {"events": [{"timestamp": 2, "message": "GET /home 200\n"}, {"timestamp": 1, "message": "x" * 5000}]}
+
+
+class FakeSns:
+    def __init__(self, subscriptions=()):
+        self.subscriptions = list(subscriptions)
+        self.calls = []
+
+    def create_topic(self, Name, Tags):
+        self.calls.append(("create_topic", Name))
+        return {"TopicArn": f"arn:aws:sns:us-east-1:{ACCOUNT}:{Name}"}
+
+    def get_paginator(self, name):
+        assert name == "list_subscriptions_by_topic"
+        subscriptions = self.subscriptions
+
+        class Pages:
+            @staticmethod
+            def paginate(TopicArn):
+                return [{"Subscriptions": subscriptions}]
+        return Pages()
+
+    def subscribe(self, **kwargs):
+        self.calls.append(("subscribe", kwargs["Endpoint"]))
+
+    def unsubscribe(self, SubscriptionArn):
+        self.calls.append(("unsubscribe", SubscriptionArn))
+
+    def delete_topic(self, TopicArn):
+        self.calls.append(("delete_topic", TopicArn))
 
 
 class FakeElb:
@@ -95,8 +127,28 @@ class FakeElb:
 
 
 class FakeCloudWatch:
-    def __init__(self):
+    def __init__(self, alarms=("davdeploy-ops-x-unhealthy-0",)):
         self.queries = []
+        self.alarms = {name: {"AlarmName": name, "AlarmDescription": "d", "StateValue": "OK"} for name in alarms}
+        self.deleted = []
+
+    def get_paginator(self, name):
+        assert name == "describe_alarms"
+        alarms = self.alarms
+
+        class Pages:
+            @staticmethod
+            def paginate(AlarmNamePrefix, AlarmTypes):
+                return [{"MetricAlarms": list(alarms.values())}]
+        return Pages()
+
+    def put_metric_alarm(self, **kwargs):
+        self.alarms[kwargs["AlarmName"]] = {**kwargs, "StateValue": "INSUFFICIENT_DATA"}
+
+    def delete_alarms(self, AlarmNames):
+        self.deleted += AlarmNames
+        for name in AlarmNames:
+            self.alarms.pop(name, None)
 
     def get_metric_data(self, **kwargs):
         self.queries = kwargs["MetricDataQueries"]
@@ -153,20 +205,22 @@ def _deployed(state=CONTAINER_STATE, run_state="APPLIED_HEALTHY"):
 def test_the_page_shows_health_history_logs_and_metrics_of_the_live_service():
     service, project = _deployed()
     sessions = []
-    service.ops_client_factory = lambda connection, account, region: (
-        sessions.append((connection.id, account, region)) or (FakeLogs(), FakeCloudWatch(), FakeElb()))
+    service.ops_client_factory = lambda connection, account, region, alarms: (
+        sessions.append((connection.id, account, region, alarms))
+        or {"logs": FakeLogs(), "cloudwatch": FakeCloudWatch(), "elb": FakeElb(), "sns": FakeSns()})
     detail = service.operations_detail(founder(), project.id)
     assert detail["deployed"] and detail["workload"]["kind"] == "container"
     assert [item["state"] for item in detail["health_history"]] == ["APPLIED_HEALTHY", "RECONCILIATION_REQUIRED"]
     assert detail["health_history"][0]["healthy"] is True
     assert len(detail["logs"]["events"]) == 2 and detail["metrics"]["totals"]["requests"] == 40
-    assert sessions == [(CONNECTION, ACCOUNT, "us-east-1")] and detail["unavailable"] is None
+    assert sessions == [(CONNECTION, ACCOUNT, "us-east-1", False)] and detail["unavailable"] is None
+    assert detail["alarms"] == [{"name": "davdeploy-ops-x-unhealthy-0", "description": "d", "state": "OK", "since": ""}]
 
 
 def test_an_older_deploy_role_names_its_one_stack_update():
     service, project = _deployed()
 
-    def refuse(connection, account, region):
+    def refuse(connection, account, region, alarms):
         raise ClientError({"Error": {"Code": "AccessDenied", "Message": "no"}}, "AssumeRole")
 
     service.ops_client_factory = refuse
@@ -191,3 +245,89 @@ def test_health_history_skips_unfinished_runs():
 
     assert [item["state"] for item in health_history([Run("BUILD_STARTED"), Run("APPLIED_HEALTHY")])] == [
         "APPLIED_HEALTHY"]
+
+
+def test_the_alarm_session_writes_only_davdeploys_alarms_and_alert_topic():
+    policy = ops_session_policy(ACCOUNT, "eu-west-1", alarms=True)
+    writes = [statement for statement in policy["Statement"]
+              if any(action.split(":")[1].startswith(("Put", "Delete", "Create", "Subscribe"))
+                     for action in statement["Action"])]
+    assert {statement["Resource"] for statement in writes} == {
+        f"arn:aws:cloudwatch:eu-west-1:{ACCOUNT}:alarm:davdeploy-ops-*", f"arn:aws:sns:eu-west-1:{ACCOUNT}:davdeploy-ops-*"}
+    assert not any("SetTopicAttributes" in action or "AddPermission" in action
+                   for statement in policy["Statement"] for action in statement["Action"])
+
+
+def test_a_container_gets_error_and_health_alarms_that_email_the_spend_recipients():
+    cloudwatch, sns = FakeCloudWatch(alarms=(f"{alarm_prefix('p-1')}-server-errors-7",)), FakeSns(subscriptions=[
+        {"Protocol": "email", "Endpoint": "old@example.com",
+         "SubscriptionArn": f"arn:aws:sns:us-east-1:{ACCOUNT}:x:1"},
+        {"Protocol": "email", "Endpoint": "pending@example.com", "SubscriptionArn": "PendingConfirmation"}])
+    result = sync_alarms(cloudwatch, sns, FakeElb(), workload_from_state(CONTAINER_STATE), project_id="p-1",
+                         account_id=ACCOUNT, region="us-east-1", emails=["Team@example.com"])
+    prefix = alarm_prefix("p-1")
+    assert result == {"state": "ACTIVE", "alarms": [f"{prefix}-server-errors-0", f"{prefix}-unhealthy-0"]}
+    assert ("subscribe", "team@example.com") in sns.calls
+    assert ("unsubscribe", f"arn:aws:sns:us-east-1:{ACCOUNT}:x:1") in sns.calls
+    assert not any(call == ("unsubscribe", "PendingConfirmation") for call in sns.calls)
+    alarm = cloudwatch.alarms[f"{prefix}-unhealthy-0"]
+    assert alarm["MetricName"] == "HealthyHostCount" and alarm["AlarmActions"] == [
+        f"arn:aws:sns:us-east-1:{ACCOUNT}:{prefix}-alerts"]
+    assert cloudwatch.deleted == [f"{prefix}-server-errors-7"]
+
+
+def test_a_function_gets_an_errors_alarm_and_no_recipients_means_no_alarms():
+    cloudwatch, sns = FakeCloudWatch(alarms=()), FakeSns()
+    result = sync_alarms(cloudwatch, sns, FakeElb(), workload_from_state(LAMBDA_STATE), project_id="p-1",
+                         account_id=ACCOUNT, region="us-east-1", emails=["team@example.com"])
+    assert result["alarms"] == [f"{alarm_prefix('p-1')}-function-errors-0"]
+    assert cloudwatch.alarms[result["alarms"][0]]["Dimensions"] == [
+        {"Name": "FunctionName", "Value": "davdeploy-abc-api"}]
+    none = sync_alarms(cloudwatch, sns, FakeElb(), workload_from_state(LAMBDA_STATE), project_id="p-1",
+                       account_id=ACCOUNT, region="us-east-1", emails=[])
+    assert none == {"state": "NO_RECIPIENTS", "alarms": []} and cloudwatch.alarms == {}
+
+
+def test_a_teardown_removes_the_alarms_and_the_topic():
+    cloudwatch, sns = FakeCloudWatch(alarms=(f"{alarm_prefix('p-1')}-unhealthy-0",)), FakeSns()
+    remove_alarms(cloudwatch, sns, project_id="p-1", account_id=ACCOUNT, region="eu-west-1")
+    assert cloudwatch.alarms == {}
+    assert sns.calls == [("delete_topic", f"arn:aws:sns:eu-west-1:{ACCOUNT}:{alarm_prefix('p-1')}-alerts")]
+
+
+def test_a_healthy_deploy_syncs_its_alarms_and_a_teardown_removes_them():
+    service, project = _deployed()
+    clients = {"logs": FakeLogs(), "cloudwatch": FakeCloudWatch(alarms=()), "elb": FakeElb(), "sns": FakeSns()}
+    sessions = []
+    service.ops_client_factory = lambda connection, account, region, alarms: sessions.append(alarms) or clients
+    from davdeploy.models import ProjectSpendLimit
+
+    service.db.add(ProjectSpendLimit(project_id=project.id, organization_id=project.organization_id,
+                                     monthly_limit_usd=50, alert_emails=["team@example.com"],
+                                     budget_name=f"davdeploy-{project.id}", updated_by_subject="owner"))
+    service.db.commit()
+    service.sync_alarms_for_project(project.organization_id, project.id)
+    assert sessions[-1] is True
+    assert sorted(clients["cloudwatch"].alarms) == [f"{alarm_prefix(project.id)}-server-errors-0",
+                                                    f"{alarm_prefix(project.id)}-unhealthy-0"]
+    from davdeploy.models import GeneratedPlanApplyRun
+    from sqlalchemy import select
+
+    run = service.db.scalars(select(GeneratedPlanApplyRun).where(
+        GeneratedPlanApplyRun.project_id == project.id).order_by(GeneratedPlanApplyRun.created_at.desc())).first()
+    run.state = "DESTROYED_VERIFIED"
+    service.db.commit()
+    service.sync_alarms_after_apply(run.id, "DESTROYED_VERIFIED")
+    assert clients["cloudwatch"].alarms == {}
+    assert clients["sns"].calls[-1][0] == "delete_topic"
+
+
+def test_an_alarm_failure_never_fails_the_apply():
+    service, project = _deployed()
+
+    def broken(*args):
+        raise ClientError({"Error": {"Code": "Throttling", "Message": "slow"}}, "PutMetricAlarm")
+
+    service.ops_client_factory = broken
+    service.sync_alarms_after_apply("missing-run", "APPLIED_HEALTHY")
+    service.sync_alarms_for_project(project.organization_id, project.id)
