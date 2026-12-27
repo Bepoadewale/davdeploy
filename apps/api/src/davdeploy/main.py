@@ -29,6 +29,7 @@ from davdeploy.db import (
 )
 from davdeploy.domain import (
     ApiCredentialRequest,
+    AppHealthPathRequest,
     ApprovalRequest,
     AppSecretRequest,
     AppVariablesRequest,
@@ -1124,6 +1125,21 @@ def put_project_app_variables(
     REQUESTS.labels("projects.app_variables_put").inc()
     try:
         return service.set_app_variables(principal, project_id, request.variables)
+    except (PermissionError, ValueError, KeyError) as error:
+        translate(error)
+
+
+@app.put("/api/v1/projects/{project_id}/app-settings/health-path")
+def put_project_app_health_path(
+    project_id: str,
+    request: AppHealthPathRequest,
+    principal: Principal = Depends(verify_token),
+    service: ProductService = Depends(product_service),
+):
+    """Set the path the load balancer probes; the next plan uses it."""
+    REQUESTS.labels("projects.app_health_path_put").inc()
+    try:
+        return service.set_app_health_path(principal, project_id, request.health_path)
     except (PermissionError, ValueError, KeyError) as error:
         translate(error)
 

@@ -144,3 +144,14 @@ def test_the_mcp_server_uses_the_cli_session_when_no_token_is_set(monkeypatch):
     monkeypatch.setenv("DAVDEPLOY_API_URL", "https://api.example.test")
     monkeypatch.setattr("sys.stdin", io.StringIO(""))
     assert mcp.main() == 0 and seen["url"] == "https://api.example.test"
+
+
+def test_the_health_check_path_is_set_from_the_cli_and_mcp():
+    recorder = Recorder()
+    _run(["set-health-path", "--project-id", "p-1", "--path", "/home"], recorder)
+    _run(["set-health-path", "--project-id", "p-1"], recorder)
+    mcp.davdeployMcp(_client(recorder)).call_tool("set_health_path", {"project_id": "p-1", "health_path": "/up"})
+    assert [(method, path, body) for method, path, body, _ in recorder.calls] == [
+        ("PUT", "/api/v1/projects/p-1/app-settings/health-path", {"health_path": "/home"}),
+        ("PUT", "/api/v1/projects/p-1/app-settings/health-path", {"health_path": None}),
+        ("PUT", "/api/v1/projects/p-1/app-settings/health-path", {"health_path": "/up"})]

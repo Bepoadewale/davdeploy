@@ -209,7 +209,7 @@ def run_migrations(target: Engine | None = None) -> None:
             _install_generated_plan_immutability(connection)
             # create_all uses current model metadata, so new databases already include
             # every column through the latest schema version.
-            connection.execute(text("INSERT INTO schema_migrations(version) VALUES (40)"))
+            connection.execute(text("INSERT INTO schema_migrations(version) VALUES (41)"))
             return
         if version < 2:
             connection.execute(
@@ -583,7 +583,18 @@ def run_migrations(target: Engine | None = None) -> None:
         version = _create_missing_tables(connection, version, 39)
         # 40: project_app_settings (environment variables and secret references).
         version = _create_missing_tables(connection, version, 40)
+        # 41: a project's own health check path.
+        version = _add_columns_migration(connection, version, 41, "project_app_settings",
+                                         {"health_path": "VARCHAR(128)"})
         _install_generated_plan_immutability(connection)
+
+
+def _add_columns_migration(connection, version: int, target: int, table: str, additions: dict[str, str]) -> int:
+    if version >= target:
+        return version
+    _add_columns_if_missing(connection, table, additions)
+    connection.execute(text(f"INSERT INTO schema_migrations(version) VALUES ({int(target)})"))
+    return target
 
 
 def _drop_foreign_key(connection, table: str, column: str) -> None:

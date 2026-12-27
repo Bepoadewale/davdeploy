@@ -134,6 +134,12 @@ def set_variables(client: ProductApiClient, project_id: str, variables: dict[str
                           {"variables": variables})
 
 
+def set_health_path(client: ProductApiClient, project_id: str, health_path: str | None) -> Json:
+    """The path the load balancer probes (for example /home); None returns to the image's own."""
+    return client.request("PUT", f"/api/v1/projects/{_id(project_id)}/app-settings/health-path",
+                          {"health_path": health_path})
+
+
 def set_secret(client: ProductApiClient, project_id: str, name: str, value: str) -> Json:
     """Send a secret's value once, to the project's AWS Secrets Manager. The reply has no value."""
     return client.request("PUT", f"/api/v1/projects/{_id(project_id)}/app-settings/secrets/{_id(name)}",

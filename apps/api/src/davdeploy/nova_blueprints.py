@@ -8,6 +8,7 @@ proposal still requires the normal plan, cost, policy and approval gates.
 from __future__ import annotations
 
 import base64
+import dataclasses
 import hashlib
 import json
 import re
@@ -439,12 +440,16 @@ def compile_blueprint(selection: BlueprintSelection, context: BlueprintContext) 
         or (selection.blueprint == CONTAINER_WORKER_BLUEPRINT) != ("jobs" in context.required_capabilities)
     ):
         raise ValueError("selected blueprint does not match the required database or jobs")
-    if vm_blueprint and context.container_image is not None:
-        return _compile_vm(selection, context, context.container_image)
-    if context.kubernetes and context.container_image is not None:
-        return _compile_eks(selection, context, context.container_image)
-    if context.container_image is not None:
-        return _compile_container(selection, context, context.container_image)
+    image = context.container_image
+    if image is not None and context.app_settings is not None and context.app_settings.health_path:
+        # The customer's own health check path wins over the image label's (or the default).
+        image = dataclasses.replace(image, health_path=context.app_settings.health_path)
+    if vm_blueprint and image is not None:
+        return _compile_vm(selection, context, image)
+    if context.kubernetes and image is not None:
+        return _compile_eks(selection, context, image)
+    if image is not None:
+        return _compile_container(selection, context, image)
     if context.static_site is not None:
         return _compile_static_site(selection, context, context.static_site)
     relational = selection.blueprint == "serverless-api-postgres-async-v1"

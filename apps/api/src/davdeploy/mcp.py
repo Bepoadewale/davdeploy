@@ -328,6 +328,9 @@ LIFECYCLE_TOOLS = [
     _tool("set_variables", "Replace a project's plain environment variables. Never put secrets here.",
           ["project_id", "variables"],
           {"project_id": _S, "variables": {"type": "object", "additionalProperties": _S}}),
+    _tool("set_health_path", "Set the path the load balancer's health check requests (for example /home), "
+          "or null for the image's own. The next plan uses it.", ["project_id"],
+          {"project_id": _S, "health_path": {"type": ["string", "null"]}}),
     _tool("get_spend_limit", "A project's monthly spend limit and this month's spend.", ["project_id"],
           {"project_id": _S}),
     _tool("set_spend_limit", "Set a project's monthly limit; AWS Budgets emails the addresses.",
@@ -537,6 +540,7 @@ def _lifecycle_calls(client: ProductApiClient, a: dict[str, Any]) -> dict[str, A
         "retry_apply_dispatch": lambda: lifecycle.retry_apply_dispatch(client, a["apply_run_id"]),
         "get_settings": lambda: lifecycle.get_settings(client, a["project_id"]),
         "set_variables": lambda: lifecycle.set_variables(client, a["project_id"], dict(a["variables"])),
+        "set_health_path": lambda: lifecycle.set_health_path(client, a["project_id"], a.get("health_path")),
         "get_spend_limit": lambda: lifecycle.get_spend_limit(client, a["project_id"]),
         "set_spend_limit": lambda: lifecycle.set_spend_limit(
             client, a["project_id"], int(a["monthly_limit_usd"]), list(a["alert_emails"])),
