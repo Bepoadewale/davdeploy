@@ -117,7 +117,8 @@ def apply_artifact(client: ProductApiClient, artifact_id: str, manifest_sha256: 
     body: Json = {"manifest_sha256": manifest_sha256}
     if database_final_snapshot:
         body["database_final_snapshot"] = database_final_snapshot
-    return client.request("POST", f"/api/v1/generated-plan-artifacts/{_id(artifact_id)}/apply", body)
+    return client.request("POST", f"/api/v1/generated-plan-artifacts/{_id(artifact_id)}/apply", body,
+                          idempotent=True)
 
 
 def retry_apply_dispatch(client: ProductApiClient, apply_run_id: str) -> Json:
