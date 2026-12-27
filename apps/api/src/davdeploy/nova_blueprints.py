@@ -16,6 +16,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from davdeploy.app_settings import LAMBDA_SECRET_SUFFIX, AppSettingsBinding, settings_document
 from davdeploy.generated_deployment_contract import (
     GeneratedDeploymentProposal,
     RecoveryRequirement,
@@ -94,6 +95,8 @@ class BlueprintContext:
     # The plan run compiling this proposal: names what each deployment keeps
     # after teardown, so a redeploy of one revision never reuses those names.
     plan_run_id: str | None = None
+    # The customer's environment variables and secret references (davdeploy.app_settings).
+    app_settings: AppSettingsBinding | None = None
 
 
 def blueprint_name_suffix(
@@ -219,6 +222,10 @@ def _runtime_policy(context: BlueprintContext, name: str, bucket: str, relationa
         {"Effect": "Allow", "Action": ["sqs:SendMessage", "sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes"], "Resource": queue},
         *([model_access_statement(context.account_id, context.region, context.model_access)]
           if context.model_access is not None else []),
+        # The customer's application secrets, which the function reads itself.
+        *([{"Effect": "Allow", "Action": ["secretsmanager:GetSecretValue"],
+            "Resource": sorted(item.secret_arn for item in context.app_settings.secrets)}]
+          if context.app_settings is not None and context.app_settings.secrets else []),
     ]}, sort_keys=True, separators=(",", ":"))
 
 
@@ -291,6 +298,10 @@ def _compute_resources(context: BlueprintContext, selection: BlueprintSelection,
         variables["DYNAMODB_TABLE_NAME"] = f"{name}-table"
     if context.model_access is not None:
         variables[MODEL_ID_VARIABLE] = context.model_access
+    if context.app_settings is not None:
+        # Lambda cannot inject a secret: it gets each secret's ARN to read with the AWS SDK.
+        variables.update(dict(context.app_settings.variables))
+        variables.update({item.name + LAMBDA_SECRET_SUFFIX: item.secret_arn for item in context.app_settings.secrets})
     return [
         _resource("runtime-logs", "aws_cloudwatch_log_group", {
             "name": f"/aws/lambda/{name}-api", "retention_in_days": 30, "log_group_class": "STANDARD",
@@ -490,7 +501,7 @@ def _compile_container(
             final_snapshot=f"{name}-final-{_deployment_token(context)}" if database else None,
             worker_boundary=(workload_boundary_arn(context.account_id, context.connection_id)
                              if worker and context.connection_id else None),
-            cache=cache,
+            cache=cache, settings=context.app_settings,
         ),
         "health_assertions": [
             {"kind": "http_response", "target_resource_id": "service", "path": image.health_path,
@@ -548,10 +559,12 @@ def _compile_vm(
         "recovery": context.recovery.model_dump(mode="json"),
         "assumptions": [selection.rationale,
                         f"The image serves HTTP on port {image.container_port} and answers {image.health_path}."],
+        "app_settings": settings_document(context.app_settings),
         "limitations": [
             "This blueprint requires a verified container image and exact-plan review before execution.",
             ("One EC2 instance runs the image with Docker behind CloudFront's HTTPS endpoint. CloudFront does not "
-             "cache its responses. There is no SSH access; the instance can pull its images and write its logs only."),
+             "cache its responses. There is no SSH access; the instance can pull its images, read its application "
+             "secrets and write its logs only."),
             ("A new image replaces the instance, so anything written to its disk is lost and the service is briefly "
              "unavailable during an update; keep lasting data elsewhere."),
             *_gpu_limitations(context.gpu),
@@ -579,6 +592,7 @@ def _compile_eks(
         "recovery": context.recovery.model_dump(mode="json"),
         "assumptions": [selection.rationale,
                         f"The image serves HTTP on port {image.container_port} and answers {image.health_path}."],
+        "app_settings": settings_document(context.app_settings),
         "limitations": [
             "This blueprint requires a verified container image and exact-plan review before execution.",
             (f"One EKS Auto Mode cluster runs the image as one Kubernetes Deployment on DavDeploy's own node pool "

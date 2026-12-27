@@ -19,6 +19,7 @@ from prometheus_client import Counter, generate_latest
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
+from davdeploy.app_settings_service import AppSettingsRoleUpdateRequired
 from davdeploy.db import (
     AuroraDatabaseUnavailable,
     SessionLocal,
@@ -29,6 +30,8 @@ from davdeploy.db import (
 from davdeploy.domain import (
     ApiCredentialRequest,
     ApprovalRequest,
+    AppSecretRequest,
+    AppVariablesRequest,
     AwsConnectionVerificationRequest,
     AwsExistingRoleRequest,
     AwsQuickCreateRequest,
@@ -1093,6 +1096,69 @@ def create_aws_quick_create_setup(
         response.headers["Pragma"] = "no-cache"
         return setup
     except (PermissionError, ValueError, KeyError, RuntimeError) as error:
+        translate(error)
+
+
+@app.get("/api/v1/projects/{project_id}/app-settings")
+def get_project_app_settings(
+    project_id: str,
+    principal: Principal = Depends(verify_token),
+    service: ProductService = Depends(product_service),
+):
+    """The project's environment variables and secret references; secret values are never returned."""
+    REQUESTS.labels("projects.app_settings_get").inc()
+    try:
+        return service.app_settings_detail(principal, project_id)
+    except (PermissionError, ValueError, KeyError) as error:
+        translate(error)
+
+
+@app.put("/api/v1/projects/{project_id}/app-settings/variables")
+def put_project_app_variables(
+    project_id: str,
+    request: AppVariablesRequest,
+    principal: Principal = Depends(verify_token),
+    service: ProductService = Depends(product_service),
+):
+    """Replace the plain variables; the next plan rolls them out."""
+    REQUESTS.labels("projects.app_variables_put").inc()
+    try:
+        return service.set_app_variables(principal, project_id, request.variables)
+    except (PermissionError, ValueError, KeyError) as error:
+        translate(error)
+
+
+@app.put("/api/v1/projects/{project_id}/app-settings/secrets/{name}")
+def put_project_app_secret(
+    project_id: str,
+    name: str,
+    request: AppSecretRequest,
+    principal: Principal = Depends(verify_token),
+    service: ProductService = Depends(product_service),
+):
+    """Store a secret in the project's AWS Secrets Manager; DavDeploy keeps only its reference."""
+    REQUESTS.labels("projects.app_secret_put").inc()
+    try:
+        return service.put_app_secret(principal, project_id, name, request.value)
+    except AppSettingsRoleUpdateRequired as error:
+        raise HTTPException(409, {"code": "role_update_required", "message": str(error),
+                                  "role_update": error.role_update}) from error
+    except (PermissionError, ValueError, KeyError) as error:
+        translate(error)
+
+
+@app.delete("/api/v1/projects/{project_id}/app-settings/secrets/{name}")
+def delete_project_app_secret(
+    project_id: str,
+    name: str,
+    principal: Principal = Depends(verify_token),
+    service: ProductService = Depends(product_service),
+):
+    """Delete the secret from the project's AWS account; the next plan stops using it."""
+    REQUESTS.labels("projects.app_secret_delete").inc()
+    try:
+        return service.delete_app_secret(principal, project_id, name)
+    except (PermissionError, ValueError, KeyError) as error:
         translate(error)
 
 

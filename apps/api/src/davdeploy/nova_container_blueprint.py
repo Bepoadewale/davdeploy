@@ -159,7 +159,7 @@ def _output(name: str, value_type: str) -> dict:
 def container_resources(*, account_id: str, region: str, connection_id: str, name: str,
                         image: ContainerImageBinding, cpu: int, memory_mb: int,
                         final_snapshot: str | None = None, worker_boundary: str | None = None,
-                        cache: bool = False) -> list[dict]:
+                        cache: bool = False, settings: Any = None) -> list[dict]:
     """The service; with ``final_snapshot``, also its private PostgreSQL database;
     with ``worker_boundary``, also a job queue and a worker bound by that boundary;
     with ``cache``, also a private Valkey cache."""
@@ -203,6 +203,14 @@ def container_resources(*, account_id: str, region: str, connection_id: str, nam
     if worker:
         container["environment"] = [*container.get("environment", []),
                                     {"name": "QUEUE_URL", "value": queue_url(account_id, region, name)}]
+    # The customer's settings come last: plain values as they are, and each secret
+    # by its ARN, which ECS resolves when the task starts (davdeploy.app_settings).
+    variables, secrets = app_settings_entries(settings)
+    if variables:
+        container["environment"] = [*container.get("environment", []), *variables]
+    if secrets:
+        container["secret"] = [*container.get("secret", []),
+                               *({"name": item["name"], "value_from": item["valueFrom"]} for item in secrets)]
     task_role = ({"task_role_arn": role_base + task_role_name(name)} if worker else {})
     return [
         _resource("service-vpc", "aws_vpc", {
@@ -255,14 +263,22 @@ def container_resources(*, account_id: str, region: str, connection_id: str, nam
         *(_database_resources(name, region, final_snapshot) if final_snapshot is not None else []),
         *(_cache_resources(name, region, parameter=worker) if cache else []),
         *(_worker_resources(account_id=account_id, region=region, connection_id=connection_id, name=name,
-                            image=image, environment=container["environment"], boundary=worker_boundary,
-                            cache=cache)
+                            image=image, environment=container.get("environment", []), boundary=worker_boundary,
+                            cache=cache, secrets=secrets)
           if worker_boundary is not None else []),
     ]
 
 
 def _cache_environment() -> list[dict]:
     return [{"name": "REDIS_PORT", "value": str(CACHE_PORT)}, {"name": "REDIS_TLS", "value": "true"}]
+
+
+def app_settings_entries(settings: Any) -> tuple[list[dict], list[dict]]:
+    """The customer's variables as ECS environment entries, and secrets as ECS secrets, by name."""
+    if settings is None:
+        return [], []
+    return ([{"name": key, "value": value} for key, value in settings.variables],
+            [{"name": item.name, "valueFrom": item.secret_arn} for item in settings.secrets])
 
 
 def _cache_resources(name: str, region: str, *, parameter: bool) -> list[dict]:
@@ -303,7 +319,7 @@ def _cache_resources(name: str, region: str, *, parameter: bool) -> list[dict]:
 
 def _worker_resources(*, account_id: str, region: str, connection_id: str, name: str,
                       image: ContainerImageBinding, environment: list[dict], boundary: str,
-                      cache: bool = False) -> list[dict]:
+                      cache: bool = False, secrets: list[dict] | None = None) -> list[dict]:
     """A Fargate worker running the image's worker command against the tenant's job queue."""
     queue_arn = f"arn:aws:sqs:{region}:{account_id}:{queue_name(name)}"
     dead_arn = f"{queue_arn}-dlq"
@@ -325,8 +341,10 @@ def _worker_resources(*, account_id: str, region: str, connection_id: str, name:
         "command": list(image.worker_command or ()),
         "environment": constant,
         # ECS reads the cache endpoint from its parameter when the task starts.
-        **({"secrets": [{"name": "REDIS_HOST", "valueFrom": cache_host_parameter_arn(account_id, region, name)}]}
-           if cache else {}),
+        **({"secrets": [
+            *([{"name": "REDIS_HOST", "valueFrom": cache_host_parameter_arn(account_id, region, name)}] if cache else []),
+            *(secrets or []),
+        ]} if cache or secrets else {}),
         "logConfiguration": {"logDriver": "awslogs", "options": {
             "awslogs-group": f"/aws/ecs/{name}", "awslogs-region": region, "awslogs-stream-prefix": "worker"}},
     }], sort_keys=True, separators=(",", ":"))

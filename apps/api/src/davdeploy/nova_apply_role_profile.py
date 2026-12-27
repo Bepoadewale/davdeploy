@@ -25,6 +25,7 @@ from davdeploy.nova_apply_access import (
     RDS_SERVICE_NAME,
     RDS_STAR_READ_ACTIONS,
     RELATIONAL_STAR_SCOPE_ACTIONS,
+    SECRETS_POLICY_PREFIX,
     SPEND_POLICY_PREFIX,
     STAR_SCOPE_ACTIONS,
     VM_POLICY_PREFIX,
@@ -33,12 +34,14 @@ from davdeploy.nova_apply_access import (
     build_nova_apply_container_policy,
     build_nova_apply_kubernetes_policy,
     build_nova_apply_role_policy,
+    build_nova_apply_secrets_policy,
     build_nova_apply_spend_policy,
     build_nova_apply_vm_policy,
     container_policy_arn,
     container_simulation_targets,
     kubernetes_policy_arn,
     kubernetes_simulation_targets,
+    secrets_policy_arn,
     spend_policy_arn,
     static_site_simulation_targets,
     vm_policy_arn,
@@ -409,7 +412,8 @@ def _verify_container_policy(
     """The only attached policies are the stack's container, virtual machine, Kubernetes and spend policies, exactly."""
     if sorted(_policy_names(iam, "list_attached_role_policies", role_name)) != sorted(
         [CONTAINER_POLICY_PREFIX + connection_id, VM_POLICY_PREFIX + connection_id,
-         KUBERNETES_POLICY_PREFIX + connection_id, SPEND_POLICY_PREFIX + connection_id]
+         KUBERNETES_POLICY_PREFIX + connection_id, SPEND_POLICY_PREFIX + connection_id,
+         SECRETS_POLICY_PREFIX + connection_id]
     ):
         raise NovaApplyRoleOutdatedError(
             "dedicated customer apply role managed policies differ from profile",
@@ -420,6 +424,7 @@ def _verify_container_policy(
         (vm_policy_arn(account_id, connection_id), build_nova_apply_vm_policy(role_arn), "virtual machine"),
         (kubernetes_policy_arn(account_id, connection_id), build_nova_apply_kubernetes_policy(role_arn), "Kubernetes"),
         (spend_policy_arn(account_id, connection_id), build_nova_apply_spend_policy(role_arn), "spend alerts"),
+        (secrets_policy_arn(account_id, connection_id), build_nova_apply_secrets_policy(role_arn), "application secrets"),
     ):
         try:
             policy = iam.get_policy(PolicyArn=arn)["Policy"]

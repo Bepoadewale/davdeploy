@@ -24,12 +24,14 @@ from davdeploy.nova_apply_access import (
     EKS_CLUSTER_ROLE_PREFIX,
     EKS_NODE_ROLE_PREFIX,
     KUBERNETES_POLICY_PREFIX,
+    SECRETS_POLICY_PREFIX,
     SPEND_POLICY_PREFIX,
     VM_POLICY_PREFIX,
     WORKLOAD_BOUNDARY_POLICY_PREFIX,
     build_nova_apply_container_policy,
     build_nova_apply_kubernetes_policy,
     build_nova_apply_role_policy,
+    build_nova_apply_secrets_policy,
     build_nova_apply_spend_policy,
     build_nova_apply_vm_policy,
     build_nova_workload_boundary_policy,
@@ -101,6 +103,21 @@ _DATABASE_SECRET_READ = [{
 }]
 
 
+# The customer's application secrets (davdeploy.app_settings): ECS injects them, and
+# the virtual machine's boot script reads them, at start.
+_APP_SECRET_READ = {
+    "PolicyName": "davdeployAppSecretRead",
+    "PolicyDocument": {
+        "Version": "2012-10-17",
+        "Statement": [{
+            "Effect": "Allow",
+            "Action": "secretsmanager:GetSecretValue",
+            "Resource": SUB + "arn:${AWS::Partition}:secretsmanager:*:${AWS::AccountId}:secret:davdeploy-*/app/*",
+        }],
+    },
+}
+
+
 # With a worker, the container cache add-on hands the worker its endpoint
 # through a parameter ECS reads at task start.
 _CACHE_HOST_READ = {
@@ -143,7 +160,7 @@ def _instance_role() -> dict:
         "Type": "AWS::IAM::Role",
         "Properties": {
             "RoleName": SUB + EC2_INSTANCE_ROLE_PREFIX + "${ConnectionId}",
-            "Description": "Runs the virtual machine blueprint's image: pulls it from ECR and writes its logs.",
+            "Description": "Runs the virtual machine blueprint's image: pulls it from ECR, reads its application secrets and writes its logs.",
             "Tags": [
                 {"Key": "ManagedBy", "Value": "davdeploy"},
                 {"Key": "ConnectionId", "Value": "__REF__ConnectionId"},
@@ -156,7 +173,7 @@ def _instance_role() -> dict:
                     "Action": "sts:AssumeRole",
                 }],
             },
-            "Policies": _INSTANCE_ACCESS,
+            "Policies": [*_INSTANCE_ACCESS, _APP_SECRET_READ],
         },
     }
 
@@ -252,6 +269,20 @@ def render() -> str:
                     )),
                 },
             },
+            "NovaApplySecretsPolicy": {
+                "Type": "AWS::IAM::ManagedPolicy",
+                "Properties": {
+                    "ManagedPolicyName": SUB + SECRETS_POLICY_PREFIX + "${ConnectionId}",
+                    "Description": (
+                        "Application secrets: manage only DavDeploy application secrets "
+                        "(davdeploy-*/app/*), whose values the customer sets in DavDeploy."
+                    ),
+                    "Roles": ["__REF__NovaApplyRole"],
+                    "PolicyDocument": _substitute(build_nova_apply_secrets_policy(
+                        f"arn:aws:iam::{ACCOUNT}:role/davdeployNovaApply-{CONNECTION}"
+                    )),
+                },
+            },
             "EksClusterRole": _eks_role(
                 EKS_CLUSTER_ROLE_PREFIX, "eks.amazonaws.com", ["sts:AssumeRole", "sts:TagSession"],
                 ["AmazonEKSClusterPolicy", "AmazonEKSComputePolicy", "AmazonEKSBlockStoragePolicy",
@@ -274,8 +305,8 @@ def render() -> str:
             "EcsTaskExecutionRole": _ecs_role(
                 "davdeployEcsTaskExecution-${ConnectionId}", "ecs-tasks.amazonaws.com",
                 "service-role/AmazonECSTaskExecutionRolePolicy",
-                "Pulls the container blueprint's image, writes its logs and reads its database secret.",
-                [*_DATABASE_SECRET_READ, _CACHE_HOST_READ],
+                "Pulls the container blueprint's image, writes its logs and reads its database and application secrets.",
+                [*_DATABASE_SECRET_READ, _CACHE_HOST_READ, _APP_SECRET_READ],
             ),
             "EcsInfrastructureRole": _ecs_role(
                 "davdeployEcsInfrastructure-${ConnectionId}", "ecs.amazonaws.com",

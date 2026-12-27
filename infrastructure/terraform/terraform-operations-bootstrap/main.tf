@@ -206,7 +206,8 @@ resource "aws_iam_policy" "api_spend_alerts" {
         Resource = "arn:${data.aws_partition.current.partition}:iam::*:role/davdeployNovaApply-*"
         Condition = {
           StringLike = {
-            "sts:RoleSessionName" = "davdeploy-spend-*"
+            # Spend alerts, application secrets, and the live service's operations reads.
+            "sts:RoleSessionName" = ["davdeploy-spend-*", "davdeploy-secrets-*", "davdeploy-ops-*"]
           }
         }
       }

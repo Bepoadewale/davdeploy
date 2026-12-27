@@ -31,6 +31,7 @@ import urllib.request
 from collections.abc import Callable
 from typing import Any
 
+from davdeploy.app_settings import AppSettingsBinding, AppSettingsError, app_settings_binding
 from davdeploy.nova_eks_blueprint import EKS_MAX_NODES, EKS_NODE_INSTANCE_TYPE
 
 FIELD_MANAGER = "davdeploy"
@@ -96,8 +97,36 @@ def _json(raw: bytes) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
+SETTINGS_SECRET = "app-settings"
+_SECRET_PATH = f"/api/v1/namespaces/default/secrets/{SETTINGS_SECRET}"
+
+
+def decode_settings(value: str) -> AppSettingsBinding:
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,40000}", value):
+        raise KubernetesWorkloadError("the settings argument is not DavDeploy's own")
+    try:
+        document = json.loads(base64.urlsafe_b64decode(value + "=" * (-len(value) % 4)))
+        binding = app_settings_binding({"app_settings": document})
+    except (ValueError, AppSettingsError) as error:
+        raise KubernetesWorkloadError("the settings argument is not DavDeploy's own") from error
+    if binding is None:
+        raise KubernetesWorkloadError("the settings argument is not DavDeploy's own")
+    return binding
+
+
+def _environment(port: int, settings: AppSettingsBinding | None) -> list[dict[str, Any]]:
+    """PORT, then the customer's variables, then each secret from the settings Secret, by name."""
+    environment: list[dict[str, Any]] = [{"name": "PORT", "value": str(port)}]
+    if settings is not None:
+        entries = [{"name": name, "value": value} for name, value in settings.variables] + [
+            {"name": item.name, "valueFrom": {"secretKeyRef": {"name": SETTINGS_SECRET, "key": item.name}}}
+            for item in settings.secrets]
+        environment += sorted(entries, key=lambda item: item["name"])
+    return environment
+
+
 def workload_objects(image: str, port: int, health: str, target_group: str,
-                     group: str) -> list[tuple[str, dict[str, Any]]]:
+                     group: str, settings: AppSettingsBinding | None = None) -> list[tuple[str, dict[str, Any]]]:
     """(API path, object) for each object, in apply order."""
     return [
         (f"/apis/karpenter.sh/v1/nodepools/{NODE_POOL}", {
@@ -122,7 +151,7 @@ def workload_objects(image: str, port: int, health: str, target_group: str,
                     "automountServiceAccountToken": False,
                     "containers": [{
                         "name": "app", "image": image, "ports": [{"containerPort": port}],
-                        "env": [{"name": "PORT", "value": str(port)}],
+                        "env": _environment(port, settings),
                         "resources": {"requests": {"cpu": "500m", "memory": "1Gi"}},
                         "readinessProbe": {"httpGet": {"path": health, "port": port}, "periodSeconds": 10},
                         "securityContext": {"allowPrivilegeEscalation": False},
@@ -143,10 +172,32 @@ def _paths() -> list[str]:
     return [path for path, _ in workload_objects("x", 1, "/", "x", "x")]
 
 
+def apply_settings_secret(api: KubernetesApi, settings: AppSettingsBinding | None, read_secret: Callable[[str], str]) -> None:
+    """Copy each application secret into the settings Secret (or remove it when there are none).
+
+    The values go straight from Secrets Manager to the cluster: never to a log, the plan or state.
+    """
+    if settings is None or not settings.secrets:
+        status, _ = api.request("DELETE", _SECRET_PATH)
+        if status >= 300 and status != 404:
+            raise KubernetesWorkloadError(f"the cluster refused to remove the settings Secret ({status})")
+        return
+    data = {item.name: base64.b64encode(read_secret(item.secret_arn).encode()).decode() for item in settings.secrets}
+    status, _ = api.request("PATCH", f"{_SECRET_PATH}?fieldManager={FIELD_MANAGER}&force=true", {
+        "apiVersion": "v1", "kind": "Secret", "type": "Opaque",
+        "metadata": {"name": SETTINGS_SECRET, "labels": _LABELS}, "data": data,
+    }, "application/apply-patch+yaml")
+    if status >= 300:
+        raise KubernetesWorkloadError(f"the cluster refused the settings Secret ({status})")
+
+
 def apply_workload(api: KubernetesApi, image: str, port: int, health: str, target_group: str, group: str, *,
+                   settings: AppSettingsBinding | None = None,
+                   read_secret: Callable[[str], str] | None = None,
                    sleep: Callable[[float], None] = time.sleep,
                    monotonic: Callable[[], float] = time.monotonic) -> None:
-    for path, obj in workload_objects(image, port, health, target_group, group):
+    apply_settings_secret(api, settings, read_secret or (lambda _arn: ""))
+    for path, obj in workload_objects(image, port, health, target_group, group, settings):
         status, _ = api.request("PATCH", f"{path}?fieldManager={FIELD_MANAGER}&force=true", obj,
                                 "application/apply-patch+yaml")
         if status >= 300:
@@ -164,7 +215,8 @@ def apply_workload(api: KubernetesApi, image: str, port: int, health: str, targe
 
 def delete_workload(api: KubernetesApi, *, sleep: Callable[[float], None] = time.sleep,
                     monotonic: Callable[[], float] = time.monotonic) -> None:
-    for path in reversed(_paths()):
+    # The settings Secret goes with the Deployment, before the node pool.
+    for path in [*reversed(_paths()[1:]), _SECRET_PATH, _paths()[0]]:
         status, _ = api.request("DELETE", path)
         if status >= 300 and status != 404:
             raise KubernetesWorkloadError(f"the cluster refused to delete {path.rsplit('/', 2)[-2]} ({status})")
@@ -182,10 +234,12 @@ def main(argv: list[str], *, session_factory: Callable[[], Any] | None = None) -
     action, cluster = (argv + ["", ""])[:2]
     if not region or not _CLUSTER_RE.fullmatch(cluster) or action not in {"apply", "delete"}:
         raise KubernetesWorkloadError("usage: apply|delete <davdeploy cluster> [...]")
+    settings = None
     if action == "apply":
-        if len(argv) != 7:
+        if len(argv) not in (7, 8):
             raise KubernetesWorkloadError("apply takes image, port, health path, target group and security group")
-        image, port, health, target_group, group = argv[2:]
+        image, port, health, target_group, group = argv[2:7]
+        settings = decode_settings(argv[7]) if len(argv) == 8 else None
         if not (_IMAGE_RE.fullmatch(image) and port.isdigit() and 1 <= int(port) <= 65535
                 and _HEALTH_RE.fullmatch(health) and _TARGET_GROUP_RE.fullmatch(target_group)
                 and _GROUP_RE.fullmatch(group)):
@@ -203,7 +257,10 @@ def main(argv: list[str], *, session_factory: Callable[[], Any] | None = None) -
             return 0  # nothing ran on a cluster that was never created
         raise
     if action == "apply":
-        apply_workload(api, image, int(port), health, target_group, group)
+        session = session_factory()
+        secrets = session.client("secretsmanager", region_name=region) if settings and settings.secrets else None
+        apply_workload(api, image, int(port), health, target_group, group, settings=settings,
+                       read_secret=lambda arn: secrets.get_secret_value(SecretId=arn)["SecretString"])
     else:
         delete_workload(api)
     return 0

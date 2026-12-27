@@ -863,6 +863,18 @@ class AwsQuickCreateRequest(BaseModel):
     acknowledge_nova_apply_role_setup: bool = False
 
 
+class AppVariablesRequest(BaseModel):
+    """The project's plain environment variables (not secrets: they appear in plans and state)."""
+
+    variables: dict[str, str] = Field(default_factory=dict, max_length=50)
+
+
+class AppSecretRequest(BaseModel):
+    """A secret's value, written straight to Secrets Manager in the project's AWS account."""
+
+    value: str = Field(min_length=1, max_length=16384, repr=False)
+
+
 class SpendLimitRequest(BaseModel):
     """A project's monthly spend limit, and the addresses AWS Budgets emails."""
 

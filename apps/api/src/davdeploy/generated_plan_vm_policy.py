@@ -17,6 +17,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from davdeploy.app_settings import app_secrets_owned
 from davdeploy.generated_deployment_contract import GeneratedDeploymentProposal
 from davdeploy.nova_container_image_push import container_image_push_block
 from davdeploy.nova_vm_blueprint import (
@@ -116,6 +117,7 @@ class _Checker:
         self.by_address = {item.get("address"): item for item in resources}
         self.configured = _configured(document)
         self.findings: list[Finding] = []
+        self.app_settings: Any = None
 
     def deny(self, code: str, address: str | None, message: str) -> None:
         self.findings.append(("deny", code, address, message))
@@ -241,7 +243,8 @@ class _Checker:
         launch = _one(values.get("launch_template"))
         sizes = {GPU_INSTANCE_TYPE} if vm_runs_gpu(description) else set(VM_SIZES.values())
         if (values.get("instance_type") not in sizes
-                or description is None or values.get("user_data_base64") != vm_user_data(description)
+                or description is None
+                or values.get("user_data_base64") != vm_user_data(description, self.app_settings)
                 or values.get("user_data_replace_on_change") is not True
                 or launch.get("version") != "$Latest"
                 or self.refs(INSTANCE_ADDRESS, "launch_template") != {TEMPLATE_ADDRESS, f"{TEMPLATE_ADDRESS}.id"}
@@ -298,6 +301,8 @@ def check_vm_blueprint(
 ) -> tuple[list[Finding], frozenset[str]]:
     """Return policy findings and the one repository allowed to force-delete its images."""
     checker = _Checker(document, resources, region)
+    # The boot script runs exactly the settings the trusted proposal binds.
+    checker.app_settings = proposal.app_settings
     if not checker.inventory(require_push=True):
         return checker.findings, frozenset()
     name = checker.name()
@@ -305,6 +310,9 @@ def check_vm_blueprint(
         checker.deny("vm_name_invalid", "aws_security_group.vm_firewall",
                      "The plan's resources must carry its own DavDeploy name.")
         return checker.findings, frozenset()
+    if not app_secrets_owned(proposal.app_settings, name, region):
+        checker.deny("vm_app_settings_invalid", INSTANCE_ADDRESS,
+                     "Every application secret must be this workload's own, in this plan's region.")
     checker.network(name)
     repository_ok = checker.storage(name)
     checker.instance(checker.template(name))

@@ -206,6 +206,25 @@ class ProjectSpendLimit(Base):
     )
 
 
+class ProjectAppSettings(Base):
+    """A project's environment variables, and references to its secrets.
+
+    Secret values are never stored here: each lives in Secrets Manager in the
+    customer's account; ``secrets`` holds only its name, ARN and version.
+    """
+
+    __tablename__ = "project_app_settings"
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"), primary_key=True)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), index=True)
+    variables: Mapped[dict] = mapped_column(JSON, default=dict)
+    # [{name, secret_arn, version_id, account_id, region, connection_id, updated_at}]
+    secrets: Mapped[list] = mapped_column(JSON, default=list)
+    updated_by_subject: Mapped[str] = mapped_column(String(160))
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
 class RepositoryConnection(Base):
     __tablename__ = "repository_connections"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)

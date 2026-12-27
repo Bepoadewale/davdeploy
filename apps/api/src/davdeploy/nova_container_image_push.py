@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from davdeploy.app_settings import encode_settings
 from davdeploy.generated_deployment_contract import GeneratedDeploymentProposal
 from davdeploy.nova_container_blueprint import IMAGE_ARCHIVE_FILENAME
 from davdeploy.nova_eks_blueprint import eks_workload
@@ -83,15 +84,19 @@ def kubernetes_workload_blocks(proposal: GeneratedDeploymentProposal) -> dict[st
     cluster = f"aws_eks_cluster.{parts['cluster']}"
     target_group = f"aws_lb_target_group.{parts['target_group']}"
     firewall = f"aws_security_group.{parts['firewall']}"
+    # The customer's settings (references, never secret values), when the plan binds any.
+    settings = ([encode_settings(proposal.app_settings.model_dump(mode="json"))]
+                if proposal.app_settings is not None else [])
     return {
         KUBERNETES_WORKLOAD: {
-            # A new image (or a new cluster or target group) applies the workload again.
-            "triggers_replace": [image, str(port), health, f"${{{cluster}.name}}", f"${{{target_group}.arn}}"],
+            # A new image, cluster, target group or settings applies the workload again.
+            "triggers_replace": [image, str(port), health, f"${{{cluster}.name}}", f"${{{target_group}.arn}}",
+                                 *settings],
             # The image is pushed first (the push names this step as its waiter).
             "depends_on": sorted([cluster, target_group, firewall, "terraform_data.container_image_push"]),
             "provisioner": [{"local-exec": {
                 "command": (f"{KUBERNETES_COMMAND_PREFIX} apply ${{{cluster}.name}} {image} {port} {health}"
-                            f" ${{{target_group}.arn}} ${{{firewall}.id}}"),
+                            f" ${{{target_group}.arn}} ${{{firewall}.id}}" + "".join(f" {item}" for item in settings)),
             }}],
         },
         KUBERNETES_CLEANUP: {
@@ -154,4 +159,4 @@ def vm_user_data_block(proposal: GeneratedDeploymentProposal) -> tuple[str, str]
     if pushed is None:
         return None
     template = next(r for r in proposal.resources if r.resource_type == "aws_launch_template")
-    return pushed[3], vm_user_data(template.arguments.get("description"))
+    return pushed[3], vm_user_data(template.arguments.get("description"), proposal.app_settings)

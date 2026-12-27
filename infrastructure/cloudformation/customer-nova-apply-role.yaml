@@ -56,7 +56,9 @@ Resources:
           Resource: !Sub "arn:${AWS::Partition}:rds:*:${AWS::AccountId}:cluster:davdeploy-*"
         - Effect: Allow
           Action: secretsmanager:GetSecretValue
-          Resource: !Sub "arn:${AWS::Partition}:secretsmanager:*:${AWS::AccountId}:secret:rds!cluster-*"
+          Resource:
+          - !Sub "arn:${AWS::Partition}:secretsmanager:*:${AWS::AccountId}:secret:rds!cluster-*"
+          - !Sub "arn:${AWS::Partition}:secretsmanager:*:${AWS::AccountId}:secret:davdeploy-*/app/*"
         - Effect: Allow
           Action:
           - bedrock:InvokeModel
@@ -545,6 +547,30 @@ Resources:
           - iam:GetPolicy
           - iam:GetPolicyVersion
           Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/davdeployNovaApplySpend-${ConnectionId}"
+  NovaApplySecretsPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: !Sub "davdeployNovaApplySecrets-${ConnectionId}"
+      Description: 'Application secrets: manage only DavDeploy application secrets (davdeploy-*/app/*), whose values the customer sets in DavDeploy.'
+      Roles:
+      - !Ref NovaApplyRole
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+        - Effect: Allow
+          Action:
+          - secretsmanager:CreateSecret
+          - secretsmanager:DeleteSecret
+          - secretsmanager:DescribeSecret
+          - secretsmanager:GetSecretValue
+          - secretsmanager:PutSecretValue
+          - secretsmanager:TagResource
+          Resource: !Sub "arn:${AWS::Partition}:secretsmanager:*:${AWS::AccountId}:secret:davdeploy-*/app/*"
+        - Effect: Allow
+          Action:
+          - iam:GetPolicy
+          - iam:GetPolicyVersion
+          Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/davdeployNovaApplySecrets-${ConnectionId}"
   EksClusterRole:
     Type: AWS::IAM::Role
     Properties:
@@ -595,7 +621,7 @@ Resources:
     Type: AWS::IAM::Role
     Properties:
       RoleName: !Sub "davdeployEc2Instance-${ConnectionId}"
-      Description: 'Runs the virtual machine blueprint''s image: pulls it from ECR and writes its logs.'
+      Description: 'Runs the virtual machine blueprint''s image: pulls it from ECR, reads its application secrets and writes its logs.'
       Tags:
       - Key: ManagedBy
         Value: davdeploy
@@ -627,6 +653,14 @@ Resources:
             - logs:CreateLogStream
             - logs:PutLogEvents
             Resource: !Sub "arn:${AWS::Partition}:logs:*:${AWS::AccountId}:log-group:/davdeploy/vm/davdeploy-*"
+      - &id001
+        PolicyName: davdeployAppSecretRead
+        PolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+          - Effect: Allow
+            Action: secretsmanager:GetSecretValue
+            Resource: !Sub "arn:${AWS::Partition}:secretsmanager:*:${AWS::AccountId}:secret:davdeploy-*/app/*"
   Ec2InstanceProfile:
     Type: AWS::IAM::InstanceProfile
     Properties:
@@ -637,7 +671,7 @@ Resources:
     Type: AWS::IAM::Role
     Properties:
       RoleName: !Sub "davdeployEcsTaskExecution-${ConnectionId}"
-      Description: Pulls the container blueprint's image, writes its logs and reads its database secret.
+      Description: Pulls the container blueprint's image, writes its logs and reads its database and application secrets.
       Tags:
       - Key: ManagedBy
         Value: davdeploy
@@ -675,6 +709,7 @@ Resources:
           - Effect: Allow
             Action: ssm:GetParameters
             Resource: !Sub "arn:${AWS::Partition}:ssm:*:${AWS::AccountId}:parameter/davdeploy-*-cache-host"
+      - *id001
   EcsInfrastructureRole:
     Type: AWS::IAM::Role
     Properties:
@@ -1136,12 +1171,7 @@ Resources:
             - s3:PutEncryptionConfiguration
             - s3:PutLifecycleConfiguration
             - s3:PutObject
-            - secretsmanager:CreateSecret
-            - secretsmanager:DeleteSecret
-            - secretsmanager:DescribeSecret
-            - secretsmanager:RotateSecret
-            - secretsmanager:TagResource
-            - secretsmanager:UntagResource
+            - secretsmanager:*
             - sqs:CreateQueue
             - sqs:DeleteQueue
             - sqs:GetQueueAttributes
