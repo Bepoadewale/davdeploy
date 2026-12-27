@@ -653,8 +653,7 @@ Resources:
             - logs:CreateLogStream
             - logs:PutLogEvents
             Resource: !Sub "arn:${AWS::Partition}:logs:*:${AWS::AccountId}:log-group:/davdeploy/vm/davdeploy-*"
-      - &id001
-        PolicyName: davdeployAppSecretRead
+      - PolicyName: davdeployAppSecretRead
         PolicyDocument:
           Version: '2012-10-17'
           Statement:
@@ -709,7 +708,13 @@ Resources:
           - Effect: Allow
             Action: ssm:GetParameters
             Resource: !Sub "arn:${AWS::Partition}:ssm:*:${AWS::AccountId}:parameter/davdeploy-*-cache-host"
-      - *id001
+      - PolicyName: davdeployAppSecretRead
+        PolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+          - Effect: Allow
+            Action: secretsmanager:GetSecretValue
+            Resource: !Sub "arn:${AWS::Partition}:secretsmanager:*:${AWS::AccountId}:secret:davdeploy-*/app/*"
   EcsInfrastructureRole:
     Type: AWS::IAM::Role
     Properties:

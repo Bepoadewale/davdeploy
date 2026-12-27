@@ -65,6 +65,8 @@ variable "retained_template_keys" {
     "cloudformation/customer-nova-apply-role-80f003aa91ed878bef8637fabfb1eb3d3b51ea82a46879f5dc7c8a3f68942103.yaml",
     "cloudformation/customer-nova-apply-role-2fea5a4a9a22132814202f9dae9efee7ed38b704985251758f84ef13f39bfd61.yaml",
     "cloudformation/customer-nova-apply-role-6cfc00ffaa37c63ee9dcd4561b6ebd0fc8a78c493889e9043ea4d7c1c3d766a6.yaml",
+    # Published by #900 with YAML aliases, which CloudFormation refuses; kept because keys are append-only.
+    "cloudformation/customer-nova-apply-role-78261745421107ddaa7544f04201abcdccddb7c35c93e625e711a80f48bfab8e.yaml",
   ]
   description = "Immutable public template keys retained for existing CloudFormation stacks and setup links."
 
