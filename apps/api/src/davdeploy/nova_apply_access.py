@@ -11,7 +11,7 @@ from typing import Any
 from davdeploy.regions import CLOUDFRONT_CERTIFICATE_REGION
 
 NOVA_APPLY_ACCESS_POLICY_VERSION = "nova-apply-plan-scope.v24"
-NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v36"
+NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v37"
 APPLY_ROLE_POLICY_NAME = "davdeployNovaApplyBoundedExecution"
 APPLY_ROLE_ACCESS_TAG = "nova-apply-bounded-v1"
 MAX_SESSION_POLICY_BYTES = 2048
@@ -2878,10 +2878,11 @@ SPEND_BUDGET_ACTIONS = ("budgets:ModifyBudget", "budgets:ViewBudget")
 # Operating a live service. Reads: the workload's logs, its metrics, and which target
 # groups are its own. Writes: its alarms and the topic that emails them.
 OPS_LOG_ACTIONS = ("logs:FilterLogEvents",)
-OPS_METRIC_ACTIONS = ("cloudwatch:GetMetricData",)
+# DescribeAlarms is evaluated against ``alarm:*`` whatever names it lists, so it is a
+# resource-less read here; it returns alarm settings, never data.
+OPS_METRIC_ACTIONS = ("cloudwatch:DescribeAlarms", "cloudwatch:GetMetricData")
 OPS_TARGET_ACTIONS = ("elasticloadbalancing:DescribeTags", "elasticloadbalancing:DescribeTargetGroups")
-OPS_ALARM_ACTIONS = ("cloudwatch:DeleteAlarms", "cloudwatch:DescribeAlarms", "cloudwatch:PutMetricAlarm",
-                     "cloudwatch:TagResource")
+OPS_ALARM_ACTIONS = ("cloudwatch:DeleteAlarms", "cloudwatch:PutMetricAlarm", "cloudwatch:TagResource")
 OPS_TOPIC_ACTIONS = ("sns:CreateTopic", "sns:DeleteTopic", "sns:GetTopicAttributes", "sns:ListSubscriptionsByTopic",
                      "sns:Subscribe", "sns:TagResource", "sns:Unsubscribe")
 

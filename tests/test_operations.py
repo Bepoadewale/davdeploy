@@ -331,3 +331,14 @@ def test_an_alarm_failure_never_fails_the_apply():
     service.ops_client_factory = broken
     service.sync_alarms_after_apply("missing-run", "APPLIED_HEALTHY")
     service.sync_alarms_for_project(project.organization_id, project.id)
+
+
+def test_describe_alarms_is_a_resource_less_read_because_aws_checks_it_against_every_alarm():
+    """Live: DescribeAlarms on ``alarm:davdeploy-ops-*`` was denied on ``alarm:*``."""
+    from davdeploy.nova_apply_access import build_nova_apply_spend_policy
+
+    for policy in (ops_session_policy(ACCOUNT, "us-east-1"), ops_session_policy(ACCOUNT, "us-east-1", alarms=True),
+                   build_nova_apply_spend_policy(f"arn:aws:iam::{ACCOUNT}:role/davdeployNovaApply-{CONNECTION}")):
+        grants = [statement["Resource"] for statement in policy["Statement"]
+                  if "cloudwatch:DescribeAlarms" in statement["Action"]]
+        assert grants == ["*"]
