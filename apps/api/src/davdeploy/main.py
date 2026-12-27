@@ -1078,7 +1078,7 @@ def create_aws_quick_create_setup(
                 "acknowledge administrator access before enabling the deployment pilot"
             )
         if (
-            request.access_mode == "nova-apply"
+            request.access_mode in {"nova-apply", "connect"}
             and not request.acknowledge_nova_apply_role_setup
         ):
             raise ValueError(

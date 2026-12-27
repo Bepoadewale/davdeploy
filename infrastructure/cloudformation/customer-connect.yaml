@@ -1,0 +1,65 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  davdeploy AWS connection in one stack. Creates the read-only discovery role, the
+  Nova plan role (bounded planning metadata reads) and the Nova apply role (exact
+  approved plans only, within DavDeploy-tagged resources), each from its own reviewed
+  template. DavDeploy fills both template URLs in its setup link; every role trusts
+  only its DavDeploy broker with this connection's ExternalId.
+Parameters:
+  davdeployDiscoveryBrokerRoleArn:
+    Type: String
+    AllowedPattern: arn:aws:iam::[0-9]{12}:role/.+
+  davdeployApplyBrokerRoleArn:
+    Type: String
+    AllowedPattern: arn:aws:iam::[0-9]{12}:role/.+
+  ExternalId:
+    Type: String
+    NoEcho: true
+    MinLength: 32
+  ConnectionId:
+    Type: String
+    AllowedPattern: "[A-Za-z0-9-]{8,40}"
+  ConnectionTemplateUrl:
+    Type: String
+    Description: DavDeploy's reviewed discovery and plan role template.
+    AllowedPattern: https://davdeploy-customer-templates-[0-9]{12}\.s3\.[a-z0-9-]+\.amazonaws\.com/cloudformation/customer-discovery-role-[a-f0-9]{64}\.yaml
+  ApplyTemplateUrl:
+    Type: String
+    Description: DavDeploy's reviewed apply role template.
+    AllowedPattern: https://davdeploy-customer-templates-[0-9]{12}\.s3\.[a-z0-9-]+\.amazonaws\.com/cloudformation/customer-nova-apply-role-[a-f0-9]{64}\.yaml
+Resources:
+  Discovery:
+    Type: AWS::CloudFormation::Stack
+    Properties:
+      TemplateURL: !Ref ConnectionTemplateUrl
+      Parameters:
+        davdeployDiscoveryBrokerRoleArn: !Ref davdeployDiscoveryBrokerRoleArn
+        davdeployExecutionBrokerRoleArn: unused
+        AccessMode: discovery
+        ExternalId: !Ref ExternalId
+        ConnectionId: !Ref ConnectionId
+  Plan:
+    Type: AWS::CloudFormation::Stack
+    Properties:
+      TemplateURL: !Ref ConnectionTemplateUrl
+      Parameters:
+        davdeployDiscoveryBrokerRoleArn: !Ref davdeployDiscoveryBrokerRoleArn
+        davdeployExecutionBrokerRoleArn: unused
+        AccessMode: plan-only
+        ExternalId: !Ref ExternalId
+        ConnectionId: !Ref ConnectionId
+  Apply:
+    Type: AWS::CloudFormation::Stack
+    Properties:
+      TemplateURL: !Ref ApplyTemplateUrl
+      Parameters:
+        davdeployApplyBrokerRoleArn: !Ref davdeployApplyBrokerRoleArn
+        ExternalId: !Ref ExternalId
+        ConnectionId: !Ref ConnectionId
+Outputs:
+  DiscoveryRoleArn:
+    Value: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/davdeployDiscovery-${ConnectionId}"
+  PlanRoleArn:
+    Value: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/davdeployPlan-${ConnectionId}"
+  ApplyRoleArn:
+    Value: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/davdeployNovaApply-${ConnectionId}"

@@ -5,9 +5,12 @@ locals {
   nova_apply_template_source = "${path.module}/../../cloudformation/customer-nova-apply-role.yaml"
   nova_apply_template_hash   = filesha256(local.nova_apply_template_source)
   nova_apply_template_key    = "cloudformation/customer-nova-apply-role-${local.nova_apply_template_hash}.yaml"
+  connect_template_source    = "${path.module}/../../cloudformation/customer-connect.yaml"
+  connect_template_key       = "cloudformation/customer-connect-${filesha256(local.connect_template_source)}.yaml"
   current_template_sources = {
     (local.template_key)            = local.template_source
     (local.nova_apply_template_key) = local.nova_apply_template_source
+    (local.connect_template_key)    = local.connect_template_source
   }
   published_keys = setunion(var.retained_template_keys, toset(keys(local.current_template_sources)))
   tags = {
