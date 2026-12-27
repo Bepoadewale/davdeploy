@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 import yaml
 from botocore.exceptions import ClientError as BotocoreClientError
-from davdeploy.domain import AwsQuickCreateRequest, SpendLimitRequest
+from davdeploy.domain import SpendLimitRequest
 from davdeploy.models import CloudConnection, ProjectSpendLimit
 from davdeploy.spend_limits import (
     SPEND_SESSION_PREFIX,
@@ -28,6 +28,7 @@ from test_product import workspace_admin as founder
 ROOT = Path(__file__).resolve().parents[1]
 PROJECT = "11111111-2222-3333-4444-555555555555"
 ACCOUNT = "123456789012"
+CONNECTION_ID = "conn-1234-abcd"
 
 
 class _Loader(yaml.SafeLoader):
@@ -194,33 +195,43 @@ def test_a_budget_already_gone_is_deleted_and_spend_reads_as_aws_calculated_it()
         delete_budget(FakeBudgets(refuse="AccessDeniedException"), account_id=ACCOUNT, project_id=PROJECT)
 
 
-def test_the_spend_role_can_manage_only_davdeploy_budgets_and_the_cost_tag():
-    template = yaml.load((ROOT / "infrastructure/cloudformation/customer-spend-role.yaml").read_text(), Loader=_Loader)
-    role = template["Resources"]["SpendAlertsRole"]["Properties"]
-    assert role["RoleName"] == "davdeploySpend-${ConnectionId}"
-    trust = role["AssumeRolePolicyDocument"]["Statement"]
-    assert len(trust) == 1 and trust[0]["Effect"] == "Allow"
-    assert trust[0]["Principal"] == {"AWS": "davdeployDiscoveryBrokerRoleArn"}
-    assert trust[0]["Condition"] == {"StringEquals": {"sts:ExternalId": "ExternalId"}}
-    statements = role["Policies"][0]["PolicyDocument"]["Statement"]
+def test_the_deploy_role_stack_carries_spend_alerts_for_davdeploy_budgets_only():
+    """One customer stack: the deploy role's own stack holds the spend alerts policy."""
+    template = yaml.load((ROOT / "infrastructure/cloudformation/customer-nova-apply-role.yaml").read_text(),
+                         Loader=_Loader)
+    policy = template["Resources"]["NovaApplySpendPolicy"]["Properties"]
+    assert policy["ManagedPolicyName"] == "davdeployNovaApplySpend-${ConnectionId}"
+    assert policy["Roles"] == ["NovaApplyRole"]
+    statements = policy["PolicyDocument"]["Statement"]
     actions = {action for statement in statements for action in statement["Action"]}
     assert actions == {"budgets:ModifyBudget", "budgets:ViewBudget",
                        "ce:ListCostAllocationTags", "ce:UpdateCostAllocationTagsStatus"}
     budget_statement = next(s for s in statements if "budgets:ModifyBudget" in s["Action"])
     assert budget_statement["Resource"] == "arn:${AWS::Partition}:budgets::${AWS::AccountId}:budget/davdeploy-*"
-    assert template["Parameters"]["ExternalId"]["NoEcho"] is True
+    assert not (ROOT / "infrastructure/cloudformation/customer-spend-role.yaml").exists()
+    connect = (ROOT / "infrastructure/cloudformation/customer-connect.yaml").read_text()
+    assert "Spend" not in connect
 
 
-def test_the_broker_may_assume_the_spend_role_only_with_the_session_name_it_uses():
+def test_the_spend_session_can_do_nothing_but_the_budgets_and_cost_tag():
+    """The deploy role allows deploys; DavDeploy's spend session is narrowed to the spend policy."""
+    from davdeploy.nova_apply_access import build_nova_apply_spend_policy
+    from davdeploy.spend_limit_service import spend_session_policy
+
+    role = build_nova_apply_spend_policy(f"arn:aws:iam::{ACCOUNT}:role/davdeployNovaApply-{CONNECTION_ID}")
+    assert spend_session_policy(ACCOUNT) == role
+
+
+def test_the_broker_may_assume_the_deploy_role_for_spend_only_with_the_spend_session_name():
     """Cross-account, the broker's own policy must allow the session name (see #888)."""
     bootstrap = (ROOT / "infrastructure/terraform/terraform-operations-bootstrap/main.tf").read_text()
     block = bootstrap[bootstrap.index('resource "aws_iam_policy" "api_spend_alerts"'):][:1200]
-    assert ':role/davdeploySpend-*"' in block
+    assert ':role/davdeployNovaApply-*"' in block and ':role/davdeploySpend-' not in block
     pattern = re.search(r'"sts:RoleSessionName" = "([^"]+)"', block).group(1)
     assert pattern == SPEND_SESSION_PREFIX + "*"
     # The control plane only attaches it: davdeploy-api's inline policies are at AWS's size limit.
     main = (ROOT / "infrastructure/terraform/serverless-control-plane/main.tf").read_text()
-    assert "davdeploySpend" not in main.split('resource "aws_iam_role_policy" "api"', 1)[1].split("\nresource ", 1)[0]
+    assert "davdeploySpend" not in main
     assert 'policy_arn = data.aws_iam_policy.api_spend_alerts.arn' in main
 
 
@@ -236,7 +247,6 @@ def _service_with_project(target, clients=None):
     return service, db, project
 
 
-CONNECTION_ID = "conn-1234-abcd"
 
 
 def Connection():
@@ -263,17 +273,24 @@ def test_a_limit_waits_for_the_first_deployment_then_becomes_a_budget():
     assert limit.budget_state == "REMOVED" and budgets.budget is None
 
 
-def test_a_missing_spend_role_is_reported_and_retried_without_failing_anything():
+def test_an_earlier_deploy_role_stack_names_its_one_update_and_is_retried(monkeypatch):
+    monkeypatch.setenv("DAVDEPLOY_NOVA_APPLY_ROLE_TEMPLATE_URL", "https://templates.example/role-v6.yaml")
     service, db, project = _service_with_project(
         ("DEPLOYED", Connection(), ACCOUNT), lambda *_: (FakeBudgets(refuse="AccessDenied"), FakeCe()))
     detail = service.set_spend_limit(founder(), project.id, 300, ["owner@example.com"])
-    assert detail["budget"]["state"] == "ROLE_MISSING"
-    assert "spend alerts role" in detail["budget"]["last_error"]
-    # Once the customer installs the role, the next read (after the retry pause) creates the budget.
+    assert detail["budget"]["state"] == "ROLE_UPDATE_REQUIRED"
+    assert "deploy role stack" in detail["budget"]["last_error"]
+    assert detail["budget"]["role_update"] == {
+        "stack_name": f"davdeploy-NovaApply-{CONNECTION_ID}",
+        "template_url": "https://templates.example/role-v6.yaml",
+        "parameters": {},
+    }
+    # Once the customer updates the stack, the next read (after the retry pause) creates the budget.
     budgets = FakeBudgets()
     service.spend_client_factory = lambda *_: (budgets, FakeCe(active=True))
     db.get(ProjectSpendLimit, project.id).synced_at = None
-    assert service.spend_limit_detail(founder(), project.id)["budget"]["state"] == "ACTIVE"
+    detail = service.spend_limit_detail(founder(), project.id)
+    assert detail["budget"]["state"] == "ACTIVE" and detail["budget"]["role_update"] is None
 
 
 def test_only_an_administrator_sets_a_limit_and_an_unset_limit_says_so():
@@ -302,25 +319,6 @@ def test_the_hook_acts_on_the_final_state_even_when_the_sessions_copy_is_stale()
     assert synced == [project.id]
     service.sync_spend_limit_after_apply("run-1", "RECONCILIATION_REQUIRED")
     assert synced == [project.id]
-
-
-def test_existing_connections_can_add_the_spend_role_with_their_own_external_id(monkeypatch):
-    assert AwsQuickCreateRequest(account_id=ACCOUNT, access_mode="spend-alerts").access_mode == "spend-alerts"
-    service, _, _ = _service_with_project(("NOT_DEPLOYED", None, None))
-    monkeypatch.setenv("DAVDEPLOY_AWS_SPEND_TEMPLATE_URL",
-                       "https://davdeploy-customer-templates-654654474502.s3.us-east-1.amazonaws.com/"
-                       f"cloudformation/customer-spend-role-{'a' * 64}.yaml")
-    monkeypatch.setenv("DAVDEPLOY_DISCOVERY_BROKER_ROLE_ARN", "arn:aws:iam::654654474502:role/davdeploy-api")
-    connection = type("C", (), {"id": "conn-1234-abcd", "provider": "aws", "setup_state": "VERIFIED",
-                                "external_id_secret_ref": "ref", "account_id": ACCOUNT})()
-    service.connection_secrets = type("S", (), {"get_external_id": lambda _self, _ref: "x" * 40})()
-    setup = service._spend_role_quick_create_setup(founder(), connection, ACCOUNT)
-    assert setup["stack_name"] == "davdeploy-Spend-conn-1234-abcd"
-    assert "param_ExternalId=" + "x" * 40 in setup["quick_create_url"]
-    assert "customer-spend-role-" in setup["quick_create_url"]
-    connection.setup_state = "SETUP_LINK_GENERATED"
-    with pytest.raises(ValueError, match="verify this AWS connection"):
-        service._spend_role_quick_create_setup(founder(), connection, ACCOUNT)
 
 
 def test_the_budget_follows_the_projects_latest_finished_deployment():

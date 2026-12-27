@@ -5,10 +5,10 @@ DavDeploy never sends these alerts. Each project gets one AWS Budget, named
 allocation tag. AWS itself emails the customer's chosen addresses at 50%, 75%,
 90% and 100% of the monthly limit, and when spend is forecast to pass it.
 
-DavDeploy acts through the connection's spend alerts role
-(``davdeploySpend-<connection id>``), which can manage only budgets named
-``davdeploy-*`` and switch on the cost allocation tag. It cannot deploy or read
-workload data.
+DavDeploy acts through the connection's deploy role, whose stack carries a
+spend alerts policy (``davdeployNovaApplySpend-<connection id>``), in a session
+narrowed to budgets named ``davdeploy-*`` and the cost allocation tag: that
+session cannot deploy or read workload data.
 """
 
 from __future__ import annotations
@@ -45,10 +45,11 @@ def budget_name(project_id: str) -> str:
     return f"davdeploy-{project_id}"
 
 
-def spend_role_arn(account_id: str, connection_id: str) -> str:
+def deploy_role_arn(account_id: str, connection_id: str) -> str:
+    """The connection's deploy role, whose stack also holds the spend alerts permissions."""
     if not re.fullmatch(r"\d{12}", account_id) or not re.fullmatch(r"[A-Za-z0-9-]{8,40}", connection_id):
-        raise SpendLimitError("spend alerts role scope is invalid")
-    return f"arn:aws:iam::{account_id}:role/davdeploySpend-{connection_id}"
+        raise SpendLimitError("deploy role scope is invalid")
+    return f"arn:aws:iam::{account_id}:role/davdeployNovaApply-{connection_id}"
 
 
 def validate_limit(monthly_limit_usd: object, alert_emails: object) -> tuple[int, list[str]]:

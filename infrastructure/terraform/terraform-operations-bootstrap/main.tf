@@ -192,6 +192,8 @@ resource "aws_iam_policy" "nova_exact_plan_apply_artifacts" {
 # and only attached by the control-plane apply.
 resource "aws_iam_policy" "api_spend_alerts" {
   name        = "davdeploy-api-spend-alerts"
+  # The description is immutable in IAM (changing it replaces the attached policy), so it
+  # keeps its first wording: the grant is now the deploy role, in the spend session only.
   description = "Let the DavDeploy API assume customers' davdeploySpend roles, which manage only DavDeploy project budgets"
   tags        = merge(local.common_tags, { Purpose = "project-spend-alerts" })
   policy = jsonencode({
@@ -201,7 +203,7 @@ resource "aws_iam_policy" "api_spend_alerts" {
         # Cross-account, this policy must also allow the session name the API uses.
         Effect   = "Allow"
         Action   = ["sts:AssumeRole"]
-        Resource = "arn:${data.aws_partition.current.partition}:iam::*:role/davdeploySpend-*"
+        Resource = "arn:${data.aws_partition.current.partition}:iam::*:role/davdeployNovaApply-*"
         Condition = {
           StringLike = {
             "sts:RoleSessionName" = "davdeploy-spend-*"

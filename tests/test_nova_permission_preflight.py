@@ -152,6 +152,24 @@ def test_an_outdated_role_is_one_stack_update(service, monkeypatch):
     assert result["role_update"] == {
         "template_url": "https://templates.example/role-v5.yaml",
         "stack_name": f"davdeploy-NovaApply-{CONNECTION}",
+        "parameters": {},
+    }
+
+
+def test_a_one_link_connection_updates_its_parent_stack(service, monkeypatch):
+    """The deploy role is nested in the connect stack: that one stack is what the customer updates."""
+    from davdeploy.models import CloudConnection
+
+    monkeypatch.setenv("DAVDEPLOY_NOVA_APPLY_ROLE_TEMPLATE_URL", "https://templates.example/role-v5.yaml")
+    monkeypatch.setenv("DAVDEPLOY_AWS_CONNECT_TEMPLATE_URL", "https://templates.example/connect-v2.yaml")
+    service.db.get(CloudConnection, CONNECTION).connection_mode = "byoc_one_stack"
+    service.db.commit()
+    result = service.run_generated_plan_permission_preflight(
+        ADMIN, ARTIFACT, verifier=Verifier(NovaApplyRoleOutdatedError("old", missing_actions=[])))
+    assert result["role_update"] == {
+        "stack_name": f"davdeploy-Connect-{CONNECTION}",
+        "template_url": "https://templates.example/connect-v2.yaml",
+        "parameters": {"ApplyTemplateUrl": "https://templates.example/role-v5.yaml"},
     }
 
 

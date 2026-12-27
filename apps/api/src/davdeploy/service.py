@@ -7718,7 +7718,8 @@ class ProductService(SpendLimitMixin):
         else:
             status = record.status
             blocker = "ROLE_UPDATE_REQUIRED" if record.status == "ROLE_UPDATE_REQUIRED" else "PERMISSION_PREFLIGHT_FAILED"
-        template_url = os.getenv("DAVDEPLOY_NOVA_APPLY_ROLE_TEMPLATE_URL", "").strip() or None
+        connection_id = self._artifact_connection_id(artifact)
+        connection = self.db.get(CloudConnection, connection_id) if connection_id else None
         return {
             "status": status,
             "blocker": blocker,
@@ -7728,11 +7729,32 @@ class ProductService(SpendLimitMixin):
             "missing_permissions": list(record.missing_permissions or []) if record is not None and fresh else [],
             "missing_role_actions": list(record.missing_role_actions or []) if record is not None and fresh else [],
             "role_update": (
-                {"template_url": template_url, "stack_name": f"davdeploy-NovaApply-{self._artifact_connection_id(artifact)}"}
-                if status == "ROLE_UPDATE_REQUIRED" and template_url
+                self._deploy_role_update(connection)
+                if status == "ROLE_UPDATE_REQUIRED" and connection is not None
                 else None
             ),
         }
+
+    def _deploy_role_update(self, connection: CloudConnection) -> dict[str, Any] | None:
+        """The one stack update that brings a connection's deploy role to the current profile.
+
+        A one-link connection updates its parent connect stack, which nests the deploy
+        role, giving it the current deploy role template; an earlier connection updates
+        its own deploy role stack. Every other parameter keeps its value.
+        """
+        apply_template = os.getenv("DAVDEPLOY_NOVA_APPLY_ROLE_TEMPLATE_URL", "").strip()
+        if not apply_template:
+            return None
+        if connection.connection_mode == ONE_STACK_CONNECTION_MODE:
+            connect_template = os.getenv("DAVDEPLOY_AWS_CONNECT_TEMPLATE_URL", "").strip()
+            if not connect_template:
+                return None
+            return {
+                "stack_name": f"davdeploy-Connect-{connection.id}",
+                "template_url": connect_template,
+                "parameters": {"ApplyTemplateUrl": apply_template},
+            }
+        return {"stack_name": f"davdeploy-NovaApply-{connection.id}", "template_url": apply_template, "parameters": {}}
 
     def _require_passing_permission_preflight(self, artifact: GeneratedPlanArtifact) -> None:
         preflight = self._permission_preflight_view(artifact)
@@ -8311,8 +8333,6 @@ class ProductService(SpendLimitMixin):
             )
         if access_mode == "connect":
             return self._connect_quick_create_setup(principal, connection, account_id)
-        if access_mode == "spend-alerts":
-            return self._spend_role_quick_create_setup(principal, connection, account_id)
         if access_mode == "plan-only":
             self._require_workspace_admin(principal)
             if connection.execution_role_arn:
@@ -8475,10 +8495,7 @@ class ProductService(SpendLimitMixin):
             "ConnectionTemplateUrl": urls["connection"],
             "ApplyTemplateUrl": urls["apply"],
         }
-        # The spend alerts role is nested once its template is published with the connect template.
-        spend_template = os.getenv("DAVDEPLOY_AWS_SPEND_TEMPLATE_URL", "").strip()
-        if spend_template:
-            parameters["SpendTemplateUrl"] = spend_template
+
         quick_create_url = (
             "https://console.aws.amazon.com/cloudformation/home#/stacks/create/review?"
             + urlencode({"templateURL": urls["connect"], "stackName": stack_name})

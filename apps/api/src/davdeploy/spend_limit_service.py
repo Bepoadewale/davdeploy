@@ -8,11 +8,10 @@ alert email. A budget problem is recorded on the limit; it never blocks a deploy
 
 from __future__ import annotations
 
+import json
 import logging
-import os
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from urllib.parse import urlencode
 
 import boto3
 from botocore.exceptions import BotoCoreError, ClientError
@@ -24,14 +23,15 @@ from davdeploy.models import (
     GeneratedPlanArtifact,
     ProjectSpendLimit,
 )
+from davdeploy.nova_apply_access import SPEND_BUDGET_ACTIONS, SPEND_COST_TAG_ACTIONS
 from davdeploy.spend_limits import (
     ACTUAL_THRESHOLDS,
     FORECAST_THRESHOLD,
     SPEND_SESSION_PREFIX,
     budget_name,
     delete_budget,
+    deploy_role_arn,
     read_spend,
-    spend_role_arn,
     sync_budget,
     validate_limit,
 )
@@ -41,7 +41,7 @@ _DEPLOYED = frozenset({"APPLIED_HEALTHY", "APPLIED_UNHEALTHY"})
 _FINISHED = _DEPLOYED | {"DESTROYED_VERIFIED"}
 # A budget that could not be kept in step is tried again when its page is next read.
 _RETRY_AFTER = timedelta(minutes=10)
-_ROLE_MISSING_CODES = frozenset({"AccessDenied", "AccessDeniedException"})
+_ROLE_UPDATE_CODES = frozenset({"AccessDenied", "AccessDeniedException"})
 
 
 class SpendLimitMixin:
@@ -171,9 +171,10 @@ class SpendLimitMixin:
                     result.budget_state, result.cost_tag_state, None)
         except ClientError as error:
             code = str(error.response.get("Error", {}).get("Code", ""))
-            if code in _ROLE_MISSING_CODES:
-                limit.budget_state = "ROLE_MISSING"
-                limit.last_error = "the connection's spend alerts role is not installed or not trusted"
+            if code in _ROLE_UPDATE_CODES:
+                # The deploy role's stack predates spend alerts: one stack update adds them.
+                limit.budget_state = "ROLE_UPDATE_REQUIRED"
+                limit.last_error = "the connection's deploy role stack needs its latest update"
             else:
                 limit.budget_state = "FAILED"
                 limit.last_error = f"AWS refused the budget change ({code or 'error'})"[:200]
@@ -182,16 +183,21 @@ class SpendLimitMixin:
         self.db.commit()
 
     def _spend_clients(self, connection: CloudConnection, account_id: str) -> tuple[Any, Any]:
-        """Budgets and Cost Explorer clients for the connection's spend alerts role."""
+        """Budgets and Cost Explorer clients from the connection's deploy role.
+
+        The session policy narrows the session to the spend alerts actions, so this
+        session can do nothing a deploy can, whatever else the role allows.
+        """
         factory = getattr(self, "spend_client_factory", None)
         if factory is not None:
             return factory(connection, account_id)
         external_id = self.connection_secrets.get_external_id(connection.external_id_secret_ref)
         assumed = boto3.client("sts").assume_role(
-            RoleArn=spend_role_arn(account_id, connection.id),
+            RoleArn=deploy_role_arn(account_id, connection.id),
             RoleSessionName=f"{SPEND_SESSION_PREFIX}{connection.id[:8]}",
             ExternalId=external_id,
             DurationSeconds=900,
+            Policy=json.dumps(spend_session_policy(account_id), separators=(",", ":")),
         )["Credentials"]
         session = boto3.Session(
             aws_access_key_id=assumed["AccessKeyId"],
@@ -210,62 +216,6 @@ class SpendLimitMixin:
         except (BotoCoreError, ClientError, ValueError, KeyError, TypeError):
             return None
 
-    # --- the role and its setup link -------------------------------------------------
-
-    def _spend_role_quick_create_setup(
-        self, principal: Any, connection: CloudConnection, account_id: str
-    ) -> dict[str, object]:
-        """Add the spend alerts role to a connection made before it was part of the connect stack."""
-        self._require_workspace_admin(principal)  # type: ignore[attr-defined]
-        template_url = os.getenv("DAVDEPLOY_AWS_SPEND_TEMPLATE_URL", "").strip()
-        broker = (os.getenv("DAVDEPLOY_DISCOVERY_BROKER_ROLE_ARN") or os.getenv(
-            "DAVDEPLOY_CONTROL_PLANE_ROLE_ARN") or "").strip()
-        if not template_url or not broker:
-            raise RuntimeError("spend alerts setup is not configured")
-        if (
-            connection.provider != "aws"
-            or connection.setup_state != "VERIFIED"
-            or not connection.external_id_secret_ref
-            or connection.account_id != account_id
-        ):
-            raise ValueError("verify this AWS connection before adding spend alerts")
-        external_id = self.connection_secrets.get_external_id(connection.external_id_secret_ref)
-        stack_name = f"davdeploy-Spend-{connection.id}"
-        parameters = {
-            "davdeployDiscoveryBrokerRoleArn": broker,
-            "ExternalId": external_id,
-            "ConnectionId": connection.id,
-        }
-        quick_create_url = (
-            "https://console.aws.amazon.com/cloudformation/home#/stacks/create/review?"
-            + urlencode({"templateURL": template_url, "stackName": stack_name})
-            + "&"
-            + urlencode({f"param_{key}": value for key, value in parameters.items()})
-        )
-        self.audit(  # type: ignore[attr-defined]
-            principal,
-            "cloud_connection.spend_role_setup_generated",
-            "cloud_connection",
-            connection.id,
-            {"account_id": account_id, "stack_name": stack_name},
-        )
-        self.db.commit()
-        return {
-            "connection_id": connection.id,
-            "account_id": account_id,
-            "stack_name": stack_name,
-            "template_path": "infrastructure/cloudformation/customer-spend-role.yaml",
-            "quick_create_url": quick_create_url,
-            "customer_steps": [
-                "Open the AWS Quick Create link in the connected AWS account.",
-                (
-                    "Create the stack. Its one role can manage only DavDeploy project budgets "
-                    "(named davdeploy-*) and turn on the DavDeployProject cost allocation tag."
-                ),
-                "Return to DavDeploy: spend alerts start on the next page load.",
-            ],
-        }
-
     # --- payloads --------------------------------------------------------------------
 
     @staticmethod
@@ -276,14 +226,18 @@ class SpendLimitMixin:
             "alerts_sent_by": "AWS Budgets",
         }
 
-    @staticmethod
-    def _spend_payload(limit: ProjectSpendLimit, spend: dict[str, Any] | None) -> dict[str, Any]:
+    def _spend_payload(self, limit: ProjectSpendLimit, spend: dict[str, Any] | None) -> dict[str, Any]:
+        connection = (
+            self.db.get(CloudConnection, limit.cloud_connection_id)
+            if limit.budget_state == "ROLE_UPDATE_REQUIRED" and limit.cloud_connection_id
+            else None
+        )
         return {
             "project_id": limit.project_id,
             "configured": True,
             "monthly_limit_usd": limit.monthly_limit_usd,
             "alert_emails": list(limit.alert_emails or ()),
-            **SpendLimitMixin._spend_constants(),
+            **self._spend_constants(),
             "budget": {
                 "name": limit.budget_name,
                 "state": limit.budget_state,
@@ -292,10 +246,24 @@ class SpendLimitMixin:
                 "cost_tag_state": limit.cost_tag_state,
                 "last_error": limit.last_error,
                 "synced_at": _aware(limit.synced_at).isoformat() if limit.synced_at else None,
+                # The one stack update that turns spend alerts on, as for any deploy role update.
+                "role_update": self._deploy_role_update(connection) if connection is not None else None,  # type: ignore[attr-defined]
             },
             "spend": spend,
             "updated_at": _aware(limit.updated_at).isoformat() if limit.updated_at else None,
         }
+
+
+def spend_session_policy(account_id: str) -> dict[str, Any]:
+    """The spend session's ceiling: only the project budgets and their cost tag."""
+    return {
+        "Version": "2012-10-17",
+        "Statement": [
+            {"Effect": "Allow", "Action": list(SPEND_BUDGET_ACTIONS),
+             "Resource": f"arn:aws:budgets::{account_id}:budget/davdeploy-*"},
+            {"Effect": "Allow", "Action": list(SPEND_COST_TAG_ACTIONS), "Resource": "*"},
+        ],
+    }
 
 
 def _aware(value: datetime | None) -> datetime | None:
