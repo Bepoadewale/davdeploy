@@ -10,6 +10,9 @@ from pydantic import BaseModel, ConfigDict, Field, HttpUrl, model_validator
 from davdeploy.contracts import EvidenceRef
 from davdeploy.generated_deployment_contract import RecoveryRequirement
 
+# Repository discovery's deployment hint when a repository has no root index.py, the
+# entrypoint the serverless blueprint packages; the planner then rejects serverless.
+NO_LAMBDA_HANDLER_HINT = "no root index.py handler"
 
 class EnvironmentName(StrEnum):
     STAGING = "staging"

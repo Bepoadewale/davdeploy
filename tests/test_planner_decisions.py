@@ -414,3 +414,14 @@ def test_a_self_hosted_gpu_model_selects_gpu_inference(budget):
 def test_a_gpu_is_not_chosen_without_a_gpu_requirement():
     assert selected(workload_type="ai_api", model_requirements=SELF_HOSTED, monthly_budget_usd=3000) \
         != "aws-gpu-inference"
+
+
+def test_a_repository_without_index_py_is_not_planned_serverless():
+    from davdeploy.domain import NO_LAMBDA_HANDLER_HINT
+
+    serverless = {"workload_type": "document_processor", "event_driven": True, "containerized": False}
+    assert selected(**serverless, repository_analysis={"deployment_hints": []}) == "aws-lambda-api"
+    result = plan(**serverless, repository_analysis={"deployment_hints": [NO_LAMBDA_HANDLER_HINT]})
+    assert result.selected_candidate_id != "aws-lambda-api"
+    lambda_candidate = next(item for item in result.candidates if item.candidate_id == "aws-lambda-api")
+    assert "the repository has no root index.py handler for a serverless function" in lambda_candidate.rejected_reasons

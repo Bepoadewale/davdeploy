@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from davdeploy.commercial_readiness import commercial_readiness
 from davdeploy.contracts import PlanningEvidence
 from davdeploy.domain import (
+    NO_LAMBDA_HANDLER_HINT,
     ArchitectureCandidate,
     ArchitectureComponent,
     ArchitecturePlan,
@@ -83,6 +84,16 @@ _NO_SELF_HOSTED_MODEL = frozenset({
     CandidateClass.STATIC, CandidateClass.SERVERLESS, CandidateClass.MANAGED_APPLICATION,
     CandidateClass.MANAGED_CONTAINERS, CandidateClass.MANAGED_AI, CandidateClass.VIRTUAL_MACHINE,
 })
+
+
+def _serverless_rejections(spec: WorkloadSpec, container_jobs: bool) -> list[str]:
+    """A function only for a short stateless handler the repository actually provides."""
+    rejected = []
+    if container_jobs or not (spec.event_driven or (not spec.containerized and spec.peak_rps <= 20)):
+        rejected.append("workload is not a short stateless event/API handler")
+    if NO_LAMBDA_HANDLER_HINT in (spec.repository_analysis.get("deployment_hints") or ()):
+        rejected.append("the repository has no root index.py handler for a serverless function")
+    return rejected
 
 
 def _host_control_rejections(spec: WorkloadSpec, klass: CandidateClass) -> list[str]:
@@ -462,10 +473,8 @@ class AwsV1Planner:
         if klass == CandidateClass.STATIC and not hosts_statically(spec):
             rejected.append("workload needs a runtime, not static hosting")
         container_jobs = _runs_container_jobs(spec)
-        if klass == CandidateClass.SERVERLESS and (container_jobs or not (
-            spec.event_driven or (not spec.containerized and spec.peak_rps <= 20)
-        )):
-            rejected.append("workload is not a short stateless event/API handler")
+        if klass == CandidateClass.SERVERLESS:
+            rejected.extend(_serverless_rejections(spec, container_jobs))
         if klass == CandidateClass.MANAGED_APPLICATION and (
             (spec.event_driven and not container_jobs)
             # The worker blueprint's web service and its worker are one app.
