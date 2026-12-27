@@ -33,7 +33,7 @@ def test_data_api_engine_uses_arn_connect_arguments(monkeypatch):
         return object()
 
     monkeypatch.setattr(db, "create_engine", fake_create_engine)
-    db.make_engine()
+    db._make_engine()
     assert captured["url"] == "postgresql+auroradataapi://:@/controlplane"
     assert captured["connect_args"] == {
         "aurora_cluster_arn": "arn:cluster",
