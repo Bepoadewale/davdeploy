@@ -68,6 +68,15 @@ def test_one_link_sets_up_discovery_plan_and_apply_roles(monkeypatch):
     with pytest.raises(ValueError, match="new connection"):
         service.aws_quick_create_setup(workspace_admin(), connection.id, "123456789012", access_mode="connect")
 
+    # Its deploy role is in that stack: the separate deploy-role link is neither offered nor allowed.
+    assert saved.connection_mode == "byoc_one_stack"
+    saved.setup_state = "VERIFIED"
+    saved.plan_role_setup_state = "PROFILE_VERIFIED"
+    service.db.commit()
+    assert service.apply_role_setup_available(saved) is False
+    with pytest.raises(ValueError, match="one-stack setup"):
+        service.aws_quick_create_setup(workspace_admin(), connection.id, "123456789012", access_mode="nova-apply")
+
 
 def test_one_stack_setup_needs_both_role_paths_configured(monkeypatch):
     _configure(monkeypatch)

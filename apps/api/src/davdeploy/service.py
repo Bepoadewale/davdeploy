@@ -871,6 +871,9 @@ def _aware(value: datetime | None) -> datetime | None:
     return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
 
 
+# A connection whose discovery, plan and deploy roles come from one customer stack.
+ONE_STACK_CONNECTION_MODE = "byoc_one_stack"
+
 class ProductService:
     def __init__(
         self,
@@ -8150,6 +8153,7 @@ class ProductService:
         """
         return bool(
             connection.provider == "aws"
+            and connection.connection_mode != ONE_STACK_CONNECTION_MODE
             and connection.setup_state == "VERIFIED"
             and connection.account_id
             and connection.discovery_role_arn
@@ -8406,6 +8410,8 @@ class ProductService:
         )
         connection.external_id = None
         connection.setup_state = "SETUP_LINK_GENERATED"
+        # The deploy role is part of this stack: the separate deploy-role link would collide with it.
+        connection.connection_mode = ONE_STACK_CONNECTION_MODE
         self.audit(
             principal,
             "cloud_connection.aws_quick_create_generated",
@@ -8447,6 +8453,10 @@ class ProductService:
         template_url = os.getenv("DAVDEPLOY_NOVA_APPLY_ROLE_TEMPLATE_URL", "").strip()
         if not broker_role_arn or not template_url:
             raise RuntimeError("Nova apply-role onboarding is not configured")
+        if connection.connection_mode == ONE_STACK_CONNECTION_MODE:
+            raise ValueError(
+                "this connection's deploy role is part of its one-stack setup; update that stack instead"
+            )
         if (
             connection.provider != "aws"
             or connection.setup_state != "VERIFIED"
