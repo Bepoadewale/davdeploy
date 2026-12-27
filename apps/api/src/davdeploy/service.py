@@ -24,7 +24,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import set_committed_value
 
-from davdeploy.app_settings import AppSettingsBinding, app_settings_binding
+from davdeploy.app_settings import AppSettingsBinding, AppSettingsError, app_settings_binding
 from davdeploy.app_settings_service import AppSettingsMixin
 from davdeploy.audit_log import record_audit
 from davdeploy.blog import BlogService
@@ -3035,9 +3035,10 @@ class ProductService(SpendLimitMixin, AppSettingsMixin):
         rejected = run.state == "RECONCILIATION_REQUIRED" and run.error_code == "PLAN_RESULT_RECONCILIATION_REQUIRED"
         # A failed plan (a build or role error, since fixed) has no result either.
         rejected = rejected or run.state == "FAILED"
-        if self._binds_older_permissions(run):
-            # The runner refuses a request bound to older permission versions;
-            # planning again is the same revision and mode as a new request.
+        if self._binds_older_permissions(run) or self._binds_older_settings(run):
+            # The runner refuses a request bound to older permission versions, and a
+            # request bound to older settings would roll out the old ones; planning
+            # again is the same revision and mode as a new request.
             mode = "destroy" if (run.request_document or {}).get("plan_mode") == "destroy" else "apply"
             return self.request_generated_plan_run(
                 principal, run.revision_id, run.revision_sha256, idempotency_key, mode=mode)
@@ -3077,6 +3078,21 @@ class ProductService(SpendLimitMixin, AppSettingsMixin):
             run, principal.organization_id, idempotency_sha256, request_sha256)
         self._wake_generated_plan_run(run)
         return self.generated_plan_run_detail(principal, run.id)
+
+    def _binds_older_settings(self, run: GeneratedPlanRun) -> bool:
+        """The project's application settings changed after this request bound them."""
+        revision = self.db.get(InfrastructurePlanRevision, run.revision_id)
+        plan = self.db.get(InfrastructurePlan, revision.infrastructure_plan_id) if revision is not None else None
+        document = run.request_document if isinstance(run.request_document, dict) else {}
+        if plan is None or document.get("plan_mode") == "destroy":
+            return False
+        current: dict[str, Any] = {}
+        try:
+            self._bind_app_settings(plan.project_id, (revision.content or {}).get("target") or {},
+                                    run.organization_id, current)
+        except AppSettingsError:
+            return True  # a fresh request reports why the settings must be saved again
+        return current.get("app_settings") != document.get("app_settings")
 
     @staticmethod
     def _binds_older_permissions(run: GeneratedPlanRun) -> bool:
