@@ -203,6 +203,7 @@ from davdeploy.nova_custom_domain import (
     custom_domain_state,
     normalize_custom_domain,
     record_published,
+    reported_certificate_status,
     serves_https,
 )
 from davdeploy.nova_eks_blueprint import is_eks_revision
@@ -2149,7 +2150,8 @@ class ProductService:
         stage = custom_domain_stage(
             status, None if validation is None else validation["published"], self.domain_serves_https
         )
-        return {"hostname": status.hostname, "stage": stage, "certificate_status": status.certificate_status,
+        return {"hostname": status.hostname, "stage": stage,
+                "certificate_status": reported_certificate_status(status, stage),
                 "records": records}
 
     def infrastructure_plan_revision_detail(

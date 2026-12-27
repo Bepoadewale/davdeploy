@@ -186,6 +186,12 @@ def custom_domain_stage(
     return "AWAITING_DNS" if validation_published is not None else "DEPLOY_TO_REQUEST_CERTIFICATE"
 
 
+def reported_certificate_status(status: CustomDomainState, stage: str) -> str | None:
+    """The certificate status to show. State records it when the certificate was requested, before
+    validation; serving the hostname over HTTPS with its own certificate (ATTACHED) proves it issued."""
+    return "ISSUED" if stage == "ATTACHED" else status.certificate_status
+
+
 def record_published(record: DnsRecord, resolve: Callable[[str], list[str]] = _doh_cname) -> bool:
     """True when public DNS answers the CNAME with exactly its value; False on any error."""
     try:

@@ -453,3 +453,14 @@ def test_serving_https_needs_a_certificate_naming_the_hostname():
         raise OSError("connection refused")
 
     assert not serves_https(HOST, refused)
+
+
+@pytest.mark.parametrize("stage,shown", [("ATTACHED", "ISSUED"), ("ATTACHING", "PENDING_VALIDATION"),
+                                         ("READY_TO_ATTACH", "PENDING_VALIDATION")])
+def test_an_attached_hostname_reports_its_certificate_issued(stage, shown):
+    """State keeps the request-time PENDING_VALIDATION; only serving the hostname proves issuance."""
+    from davdeploy.nova_custom_domain import reported_certificate_status
+
+    status = _state([HOST])
+    assert status.certificate_status == "PENDING_VALIDATION"
+    assert reported_certificate_status(status, stage) == shown
