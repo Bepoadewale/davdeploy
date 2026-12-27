@@ -190,10 +190,15 @@ def test_the_spend_role_can_manage_only_davdeploy_budgets_and_the_cost_tag():
 
 def test_the_broker_may_assume_the_spend_role_only_with_the_session_name_it_uses():
     """Cross-account, the broker's own policy must allow the session name (see #888)."""
-    main = (ROOT / "infrastructure/terraform/serverless-control-plane/main.tf").read_text()
-    block = main[main.index('"arn:aws:iam::*:role/davdeploySpend-*"') - 400:][:700]
+    bootstrap = (ROOT / "infrastructure/terraform/terraform-operations-bootstrap/main.tf").read_text()
+    block = bootstrap[bootstrap.index('resource "aws_iam_policy" "api_spend_alerts"'):][:1200]
+    assert ':role/davdeploySpend-*"' in block
     pattern = re.search(r'"sts:RoleSessionName" = "([^"]+)"', block).group(1)
     assert pattern == SPEND_SESSION_PREFIX + "*"
+    # The control plane only attaches it: davdeploy-api's inline policies are at AWS's size limit.
+    main = (ROOT / "infrastructure/terraform/serverless-control-plane/main.tf").read_text()
+    assert "davdeploySpend" not in main.split('resource "aws_iam_role_policy" "api"', 1)[1].split("\nresource ", 1)[0]
+    assert 'policy_arn = data.aws_iam_policy.api_spend_alerts.arn' in main
 
 
 def _service_with_project(target, clients=None):
