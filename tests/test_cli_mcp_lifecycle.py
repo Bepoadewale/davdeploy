@@ -192,3 +192,14 @@ def test_a_failed_region_discovery_stops_the_plan():
 
     with pytest.raises(RuntimeError, match="discovering eu-west-1 failed: AccessDenied"):
         lifecycle_client.ensure_region_inventory(Failing(), "c-1", "eu-west-1", sleep=lambda _: None)
+
+
+def test_the_live_service_is_read_from_the_cli_and_mcp():
+    recorder = Recorder()
+    _run(["operations", "--project-id", "p-1"], recorder)
+    _run(["operations", "--project-id", "p-1", "--hours", "6"], recorder)
+    mcp.davdeployMcp(_client(recorder)).call_tool("get_operations", {"project_id": "p-1", "hours": 48})
+    assert [(method, path) for method, path, _, _ in recorder.calls] == [
+        ("GET", "/api/v1/projects/p-1/operations?hours=24"),
+        ("GET", "/api/v1/projects/p-1/operations?hours=6"),
+        ("GET", "/api/v1/projects/p-1/operations?hours=48")]

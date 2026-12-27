@@ -204,9 +204,19 @@ def test_the_deploy_role_stack_carries_spend_alerts_for_davdeploy_budgets_only()
     assert policy["Roles"] == ["NovaApplyRole"]
     statements = policy["PolicyDocument"]["Statement"]
     actions = {action for statement in statements for action in statement["Action"]}
+    from davdeploy.nova_apply_access import (
+        OPS_ALARM_ACTIONS,
+        OPS_LOG_ACTIONS,
+        OPS_METRIC_ACTIONS,
+        OPS_TARGET_ACTIONS,
+        OPS_TOPIC_ACTIONS,
+    )
+
     assert actions == {"budgets:ModifyBudget", "budgets:ViewBudget",
                        "ce:ListCostAllocationTags", "ce:UpdateCostAllocationTagsStatus",
-                       "iam:GetPolicy", "iam:GetPolicyVersion"}
+                       "iam:GetPolicy", "iam:GetPolicyVersion",
+                       *OPS_LOG_ACTIONS, *OPS_METRIC_ACTIONS, *OPS_TARGET_ACTIONS, *OPS_ALARM_ACTIONS,
+                       *OPS_TOPIC_ACTIONS}
     budget_statement = next(s for s in statements if "budgets:ModifyBudget" in s["Action"])
     assert budget_statement["Resource"] == "arn:${AWS::Partition}:budgets::${AWS::AccountId}:budget/davdeploy-*"
     read_statement = next(s for s in statements if "iam:GetPolicy" in s["Action"])
@@ -227,7 +237,8 @@ def test_the_spend_session_can_do_nothing_but_the_budgets_and_cost_tag():
                  "Resource": f"arn:aws:iam::{ACCOUNT}:policy/davdeployNovaApplySpend-{CONNECTION_ID}"}
     # The role's policy also lets its own inspection read it back; the spend session cannot.
     assert role["Statement"][-1] == read_back
-    assert spend_session_policy(ACCOUNT) == {**role, "Statement": role["Statement"][:-1]}
+    # The same policy holds the operations allows; the spend session gets only the budgets'.
+    assert spend_session_policy(ACCOUNT) == {**role, "Statement": role["Statement"][:2]}
 
 
 def test_the_role_inspection_may_read_the_spend_alerts_policy():

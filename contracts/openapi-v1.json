@@ -6663,6 +6663,63 @@
         "summary": "List Generated Plan Runs"
       }
     },
+    "/api/v1/projects/{project_id}/operations": {
+      "get": {
+        "description": "The live service's health history, newest log lines and hourly requests and errors.",
+        "operationId": "get_project_operations_api_v1_projects__project_id__operations_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "hours",
+            "required": false,
+            "schema": {
+              "default": 24,
+              "title": "Hours",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": true,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Project Operations"
+      }
+    },
     "/api/v1/projects/{project_id}/repository": {
       "delete": {
         "operationId": "disconnect_project_repository_api_v1_projects__project_id__repository_delete",

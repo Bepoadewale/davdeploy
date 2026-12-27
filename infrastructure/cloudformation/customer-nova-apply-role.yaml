@@ -544,6 +544,33 @@ Resources:
           Resource: '*'
         - Effect: Allow
           Action:
+          - logs:FilterLogEvents
+          Resource: !Sub "arn:${AWS::Partition}:logs:*:${AWS::AccountId}:log-group:/aws/*/davdeploy-*"
+        - Effect: Allow
+          Action:
+          - cloudwatch:GetMetricData
+          - elasticloadbalancing:DescribeTags
+          - elasticloadbalancing:DescribeTargetGroups
+          Resource: '*'
+        - Effect: Allow
+          Action:
+          - cloudwatch:DeleteAlarms
+          - cloudwatch:DescribeAlarms
+          - cloudwatch:PutMetricAlarm
+          - cloudwatch:TagResource
+          Resource: !Sub "arn:${AWS::Partition}:cloudwatch:*:${AWS::AccountId}:alarm:davdeploy-*"
+        - Effect: Allow
+          Action:
+          - sns:CreateTopic
+          - sns:DeleteTopic
+          - sns:GetTopicAttributes
+          - sns:ListSubscriptionsByTopic
+          - sns:Subscribe
+          - sns:TagResource
+          - sns:Unsubscribe
+          Resource: !Sub "arn:${AWS::Partition}:sns:*:${AWS::AccountId}:davdeploy-*"
+        - Effect: Allow
+          Action:
           - iam:GetPolicy
           - iam:GetPolicyVersion
           Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/davdeployNovaApplySpend-${ConnectionId}"
@@ -1088,6 +1115,7 @@ Resources:
             - budgets:*
             - ce:*
             - cloudfront:*
+            - cloudwatch:*
             - dynamodb:CreateTable
             - dynamodb:DeleteTable
             - dynamodb:DescribeContinuousBackups
@@ -1146,6 +1174,7 @@ Resources:
             - logs:DeleteLogGroup
             - logs:DeleteRetentionPolicy
             - logs:DescribeLogGroups
+            - logs:FilterLogEvents
             - logs:ListTagsForResource
             - logs:ListTagsLogGroup
             - logs:PutRetentionPolicy
@@ -1177,6 +1206,7 @@ Resources:
             - s3:PutLifecycleConfiguration
             - s3:PutObject
             - secretsmanager:*
+            - sns:*
             - sqs:CreateQueue
             - sqs:DeleteQueue
             - sqs:GetQueueAttributes
