@@ -46,6 +46,7 @@ from davdeploy.nova_static_site_blueprint import (
     static_site_resources,
 )
 from davdeploy.nova_vm_blueprint import VM_BLUEPRINT, vm_resources
+from davdeploy.regions import require_supported
 
 
 class BlueprintSelection(BaseModel):
@@ -377,8 +378,7 @@ def _deployment_token(context: BlueprintContext) -> str:
 
 def _postgres_resources(context: BlueprintContext, name: str) -> list[dict]:
     """Private Aurora subnet group; SQL access uses the regional Data API."""
-    if context.region != "us-east-1":
-        raise ValueError("the PostgreSQL blueprint currently supports us-east-1 only")
+    require_supported(context.region, "PostgreSQL")
     vpc = _ref("database-vpc", "id", "resource_name")
     subnet_a = _ref("database-subnet-a", "id", "resource_name")
     subnet_b = _ref("database-subnet-b", "id", "resource_name")
@@ -390,7 +390,7 @@ def _postgres_resources(context: BlueprintContext, name: str) -> list[dict]:
             "cidr_block": "10.204.0.0/16", "enable_dns_support": True, "enable_dns_hostnames": True,
         }, outputs=[_output("id", "resource_name")]),
         *[_resource(f"database-subnet-{label}", "aws_subnet", {
-            "vpc_id": vpc, "cidr_block": cidr, "availability_zone": f"us-east-1{label}",
+            "vpc_id": vpc, "cidr_block": cidr, "availability_zone": f"{context.region}{label}",
             "map_public_ip_on_launch": False,
         }, outputs=[_output("id", "resource_name")]) for label, cidr in (("a", "10.204.0.0/24"), ("b", "10.204.1.0/24"))],
         _resource("database-security", "aws_security_group", {
@@ -628,8 +628,7 @@ def _custom_domain_limitations(domain: CustomDomainBinding | None) -> list[str]:
 def _compile_static_site(
     selection: BlueprintSelection, context: BlueprintContext, site: StaticSiteBinding,
 ) -> GeneratedDeploymentProposal:
-    if context.region != "us-east-1":
-        raise ValueError("the static website blueprint currently supports us-east-1 only")
+    require_supported(context.region, "static website")
     suffix = blueprint_name_suffix(context.account_id, context.region, context.organization_id,
                                    context.project_id, context.environment_id)
     return GeneratedDeploymentProposal.model_validate({

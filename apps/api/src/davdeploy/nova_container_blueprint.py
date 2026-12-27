@@ -17,6 +17,8 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from davdeploy.regions import require_supported
+
 CONTAINER_BLUEPRINT = "container-web-service-v1"
 # The same service plus a private Aurora PostgreSQL database in its VPC.
 CONTAINER_POSTGRES_BLUEPRINT = "container-postgres-v1"
@@ -163,8 +165,7 @@ def container_resources(*, account_id: str, region: str, connection_id: str, nam
     """The service; with ``final_snapshot``, also its private PostgreSQL database;
     with ``worker_boundary``, also a job queue and a worker bound by that boundary;
     with ``cache``, also a private Valkey cache."""
-    if region != "us-east-1":
-        raise ValueError("the container blueprint currently supports us-east-1 only")
+    require_supported(region, "container")
     if memory_mb not in FARGATE_SIZES.get(cpu, ()):
         raise ValueError("container CPU and memory are not a supported Fargate size")
     vpc = _ref("service-vpc", "id", "resource_name")

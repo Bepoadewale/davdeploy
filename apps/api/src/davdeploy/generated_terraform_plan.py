@@ -67,6 +67,11 @@ from davdeploy.nova_container_image_push import (
 )
 from davdeploy.nova_static_site_blueprint import PUBLISH_RESOURCE, static_site_publish_block
 from davdeploy.nova_terraform_state_client import TerraformHTTPBackend
+from davdeploy.regions import (
+    CERTIFICATE_PROVIDER_ALIAS,
+    CERTIFICATE_RESOURCE_TYPES,
+    CLOUDFRONT_CERTIFICATE_REGION,
+)
 from davdeploy.terraform_provider_pins import AWS_PROVIDER_V5, aws_provider_pin_for
 from davdeploy.terraform_state import TerraformStateError, terraform_state_scope_digest
 
@@ -144,6 +149,23 @@ def _stage_lambda_source_artifact(
     if not zipfile.is_zipfile(path):
         raise TerraformPlanExecutionError("trusted Lambda source artifact is not a ZIP file")
     return artifact.sha256
+
+
+def _certificates_from_cloudfront_region(generated: dict[str, Any], region: str) -> None:
+    """Outside us-east-1, ACM certificates come from a second, aliased us-east-1 provider,
+    because CloudFront accepts only those. Everything else stays in the plan's region."""
+    if region == CLOUDFRONT_CERTIFICATE_REGION:
+        return
+    blocks = [block for kind in CERTIFICATE_RESOURCE_TYPES
+              for block in (generated["resource"].get(kind) or {}).values()]
+    if not blocks:
+        return
+    generated["provider"] = {"aws": [
+        {"region": region},
+        {"alias": CERTIFICATE_PROVIDER_ALIAS, "region": CLOUDFRONT_CERTIFICATE_REGION},
+    ]}
+    for block in blocks:
+        block["provider"] = f"aws.{CERTIFICATE_PROVIDER_ALIAS}"
 
 
 @dataclass(frozen=True)
@@ -538,6 +560,7 @@ class GeneratedTerraformPlanRunner:
         }
         if "terraform_data" in generated["resource"]:
             raise TerraformPlanExecutionError("proposal uses a reserved trusted Terraform resource address")
+        _certificates_from_cloudfront_region(generated, region)
         generated["resource"]["terraform_data"] = {}
         # Only the runner talks to a cluster's Kubernetes API, with its own two fixed steps.
         generated["resource"]["terraform_data"].update(kubernetes_workload_blocks(proposal) or {})

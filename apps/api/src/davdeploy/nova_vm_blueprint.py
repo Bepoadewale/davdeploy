@@ -30,6 +30,7 @@ from davdeploy.nova_container_blueprint import (
     image_repository_name,
     image_repository_url,
 )
+from davdeploy.regions import CLOUDFRONT_ORIGIN_PREFIX_LISTS, require_supported
 
 VM_BLUEPRINT = "vm-web-service-v1"
 # Revisions DavDeploy deploys as the virtual machine blueprint.
@@ -48,7 +49,6 @@ GPU_IMAGE_PARAMETER = "/aws/service/ecs/optimized-ami/amazon-linux-2023/gpu/reco
 GPU_ROOT_VOLUME_GB = 60
 VM_HTTP_PORT = 80
 # CloudFront's origin-facing managed prefix list, per region.
-CLOUDFRONT_ORIGIN_PREFIX_LISTS = {"us-east-1": "pl-3b927c52"}
 # AWS managed CloudFront policies: no caching, and every viewer header except Host.
 CACHING_DISABLED_POLICY_ID = "4135ea2d-6df8-44a3-9df3-4b5a84be39ad"
 ALL_VIEWER_EXCEPT_HOST_POLICY_ID = "b689b0a8-53d0-40ab-baf2-68738e2966ac"
@@ -199,8 +199,7 @@ def _output(name: str, value_type: str) -> dict:
 def vm_resources(*, account_id: str, region: str, connection_id: str, name: str,
                  image: ContainerImageBinding, memory_mb: int, gpu: bool = False) -> list[dict[str, Any]]:
     """The network, the instance and the CloudFront distribution in front of it."""
-    if region not in CLOUDFRONT_ORIGIN_PREFIX_LISTS:
-        raise ValueError("the virtual machine blueprint currently supports us-east-1 only")
+    require_supported(region, "virtual machine")
     if not gpu and memory_mb not in VM_SIZES:
         raise ValueError("virtual machine memory is not a supported size")
     host = ({"image_id": f"resolve:ssm:{GPU_IMAGE_PARAMETER}"} if gpu else {

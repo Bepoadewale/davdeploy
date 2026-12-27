@@ -31,6 +31,7 @@ from davdeploy.model_gateway import (
     model_input_digest,
 )
 from davdeploy.module_catalogue import known_capabilities
+from davdeploy.regions import SUPPORTED_REGIONS
 
 MATERIAL_FIELDS = (
     "source_repository",
@@ -373,7 +374,7 @@ class DeterministicIntentProvider:
             monthly_budget_usd=budget,
             environments=environments,
             availability_target="99.9%" if "99.9" in lower else None,
-            region_constraints=["us-east-1"] if "us-east-1" in lower else [],
+            region_constraints=[region for region in SUPPORTED_REGIONS if region in lower][:1],
             model_requirements={"runtime": "containerized", **_self_hosted_model(lower)},
             integration_requirements=["slack"] if "slack" in lower else [],
             runtime="containerized" if "container" in lower or workload_type != "unknown" else None,
