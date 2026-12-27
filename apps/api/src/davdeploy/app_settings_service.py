@@ -61,7 +61,15 @@ class AppSettingsMixin:
 
     def app_settings_detail(self, principal: Any, project_id: str) -> dict[str, Any]:
         project = self._project(principal, project_id)  # type: ignore[attr-defined]
-        return self._app_settings_payload(project.id, self.db.get(ProjectAppSettings, project.id))
+        payload = self._app_settings_payload(project.id, self.db.get(ProjectAppSettings, project.id))
+        # The one stack update that lets DavDeploy store secrets, shown when a save
+        # is refused with role_update_required.
+        try:
+            connection = self._app_secret_target(principal, project)[0]
+        except AppSettingsError:
+            connection = None
+        payload["role_update"] = self._deploy_role_update(connection) if connection is not None else None  # type: ignore[attr-defined]
+        return payload
 
     # --- variables -----------------------------------------------------------------
 
