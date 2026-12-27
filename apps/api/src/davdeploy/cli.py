@@ -195,7 +195,7 @@ def _lifecycle_parsers(subparsers: Any) -> None:
     command.add_argument("--monthly-budget-usd", type=int, default=250)
     command.add_argument(
         "--workload", default="Web application",
-        choices=["AI API", "Web API", "Web application", "Background worker", "Data pipeline"])
+        choices=["AI API", "Web API", "Web application", "Static website", "Background worker", "Data pipeline"])
     command.add_argument("--availability", default="99.9%", choices=["99.5%", "99.9%", "99.95%", "99.99%"])
     command.add_argument("--data", default="restricted", choices=["restricted", "internal", "public"])
     command = add("get-revision", help="read a plan revision")

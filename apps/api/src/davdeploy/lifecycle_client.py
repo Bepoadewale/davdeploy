@@ -8,6 +8,7 @@ The API stays the authority for every check. These helpers only shape requests.
 
 from __future__ import annotations
 
+import time
 from typing import Any
 from urllib.parse import quote
 
@@ -33,6 +34,7 @@ def start_plan(
     workload: str = "Web application", data_classification: str = "restricted", average_rps: int = 5, peak_rps: int = 20,
 ) -> Json:
     """Repository evidence, intent, architecture plan and its customer review: the web app's New plan."""
+    ensure_region_inventory(client, connection_id, region)
     client.request("GET", f"/api/v1/projects/{_id(project_id)}/repository-discovery")
     constraints = (
         f"\n\nExplicit constraints: region={region}; data={data_classification}; monthly budget USD="
@@ -44,6 +46,29 @@ def start_plan(
     intent = client.request("POST", "/api/v1/intents", body, idempotent=True)
     plan = client.request("POST", f"/api/v1/intents/{_id(intent['id'])}/plans")
     return client.request("POST", f"/api/v1/deployment-plans/{_id(plan['id'])}/customer-review")
+
+
+def ensure_region_inventory(
+    client: ProductApiClient, connection_id: str, region: str, *, sleep: Any = None, polls: int = 60
+) -> None:
+    """Discover the plan's region in the connected account first, if DavDeploy has not yet.
+
+    Planning reads a verified inventory of the region. Connecting verifies us-east-1, so
+    the first plan in another region runs the same read-only discovery for it.
+    """
+    base = f"/api/v1/cloud-connections/{_id(connection_id)}"
+    snapshots = client.request("GET", f"{base}/inventory-snapshots") or []
+    if any(isinstance(item, dict) and item.get("region") == region for item in snapshots):
+        return
+    job = client.request("POST", f"{base}/aws-verify", {"region": region})
+    for _ in range(polls):
+        if job.get("state") == "SUCCEEDED":
+            return
+        if job.get("state") == "FAILED":
+            raise RuntimeError(f"discovering {region} failed: {job.get('error') or 'check the role in AWS'}")
+        (sleep or time.sleep)(5)
+        job = client.request("GET", f"{base}/aws-verification-jobs/{_id(job['id'])}")
+    raise RuntimeError(f"discovering {region} is still running; plan again in a minute")
 
 
 def get_revision(client: ProductApiClient, revision_id: str) -> Json:
