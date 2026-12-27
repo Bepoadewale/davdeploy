@@ -239,6 +239,7 @@ from davdeploy.nova_static_site_blueprint import is_static_site_revision, static
 from davdeploy.nova_static_site_build import ARTIFACT_KIND as STATIC_SITE_ARTIFACT_KIND
 from davdeploy.nova_static_site_build import SITE_ARCHIVE_NAME, verify_built_site
 from davdeploy.nova_vm_blueprint import is_gpu_revision, is_vm_revision
+from davdeploy.operations_service import OperationsMixin
 from davdeploy.planner import AwsV1Planner
 from davdeploy.policy import PolicyClient
 from davdeploy.security import IdentityClaims, Principal
@@ -900,7 +901,7 @@ def _pricing_finished_incomplete(manifest: Any) -> bool:
     return isinstance(pricing, dict) and pricing.get("status") != "COMPLETE"
 
 
-class ProductService(SpendLimitMixin, AppSettingsMixin):
+class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
     def __init__(
         self,
         db: Session,

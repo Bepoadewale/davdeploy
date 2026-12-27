@@ -155,3 +155,14 @@ def test_the_health_check_path_is_set_from_the_cli_and_mcp():
         ("PUT", "/api/v1/projects/p-1/app-settings/health-path", {"health_path": "/home"}),
         ("PUT", "/api/v1/projects/p-1/app-settings/health-path", {"health_path": None}),
         ("PUT", "/api/v1/projects/p-1/app-settings/health-path", {"health_path": "/up"})]
+
+
+def test_the_live_service_is_read_from_the_cli_and_mcp():
+    recorder = Recorder()
+    _run(["operations", "--project-id", "p-1"], recorder)
+    _run(["operations", "--project-id", "p-1", "--hours", "6"], recorder)
+    mcp.davdeployMcp(_client(recorder)).call_tool("get_operations", {"project_id": "p-1", "hours": 48})
+    assert [(method, path) for method, path, _, _ in recorder.calls] == [
+        ("GET", "/api/v1/projects/p-1/operations?hours=24"),
+        ("GET", "/api/v1/projects/p-1/operations?hours=6"),
+        ("GET", "/api/v1/projects/p-1/operations?hours=48")]
