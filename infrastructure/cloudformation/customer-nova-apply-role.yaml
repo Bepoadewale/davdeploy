@@ -1045,6 +1045,8 @@ Resources:
             - apigateway:PUT
             - apigateway:TagResource
             - apigateway:UntagResource
+            - budgets:*
+            - ce:*
             - cloudfront:*
             - dynamodb:CreateTable
             - dynamodb:DeleteTable
@@ -1068,11 +1070,9 @@ Resources:
             - iam:DeleteRole
             - iam:DeleteRolePolicy
             - iam:GetPolicy*
-            - iam:GetRole
-            - iam:GetRolePolicy
-            - iam:ListAttachedRolePolicies
+            - iam:GetRole*
+            - iam:List*RolePolicies
             - iam:ListInstanceProfilesForRole
-            - iam:ListRolePolicies
             - iam:PassRole
             - iam:PutRolePolicy
             - iam:SimulatePrincipalPolicy
