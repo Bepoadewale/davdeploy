@@ -646,6 +646,22 @@ class _Checker:
                       "The service uses exactly the plan's two subnets and ECS Express's own security group.")
 
 
+def _planned_app_settings(
+    document: dict[str, Any], service: dict[str, Any] | None,
+) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+    """For pricing only: the customer's settings as the plan has them, after the blueprint's own.
+    They cost nothing to run; policy checks them against the proposal before approval."""
+    containers = ((service or {}).get("values") or {}).get("primary_container") or [{}]
+    container = containers[0] if isinstance(containers[0], dict) else {}
+    environment, secrets = container.get("environment") or [], container.get("secret") or []
+    skip_secrets = 1 if DATABASE_ADDRESS in _configured(document) else 0
+    variables = [(item.get("name"), item.get("value")) for item in environment[len(_environment_shape(document)):]
+                 if isinstance(item, dict)]
+    customer = [(item.get("name"), item.get("value_from")) for item in secrets[skip_secrets:]
+                if isinstance(item, dict)]
+    return variables, customer
+
+
 def container_blueprint_shape_valid(
     document: dict[str, Any], resources: tuple[dict[str, Any], ...], *, region: str,
 ) -> bool:
@@ -658,6 +674,7 @@ def container_blueprint_shape_valid(
     checker = _Checker(document, resources, match[1], region)
     if not checker.inventory(require_push=False):
         return False
+    checker.customer_variables, checker.customer_secrets = _planned_app_settings(document, service)
     name = checker.service()
     if name is None:
         return False

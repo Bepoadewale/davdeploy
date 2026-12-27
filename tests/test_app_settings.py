@@ -180,6 +180,19 @@ def test_the_policy_accepts_exactly_the_compiled_settings():
     assert {severity for severity, _ in _findings(document, proposal)} == {"review"}
 
 
+def test_a_plan_with_settings_is_still_priced_as_the_blueprint():
+    # Found live: pricing checked the shape without the proposal, saw unexpected settings and
+    # left the plan without cost evidence, so it could never be approved.
+    from davdeploy.generated_plan_container_policy import container_blueprint_shape_valid
+
+    document, proposal = _fixture()
+    resources = tuple(document["planned_values"]["root_module"]["resources"])
+    assert container_blueprint_shape_valid(document, resources, region="us-east-1")
+    _with_settings(document, proposal)
+    resources = tuple(document["planned_values"]["root_module"]["resources"])
+    assert container_blueprint_shape_valid(document, resources, region="us-east-1")
+
+
 def test_the_policy_denies_a_changed_value_or_a_secret_the_workload_does_not_own():
     document, proposal = _fixture()
     _with_settings(document, proposal, value="tampered")
