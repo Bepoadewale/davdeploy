@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -208,6 +209,30 @@ def _signed_post(
         headers=dict(prepared.headers.items()),
         method=prepared.method,
     )
+    for delay in (*_RETRY_DELAYS_SECONDS, None):
+        try:
+            return _post_once(request, maximum_bytes=maximum_bytes, opener=opener)
+        except _TransientApiError as error:
+            if delay is None:
+                raise NovaApplyApiError(str(error)) from None
+            # The input and credential calls are safe to repeat for the active build: a
+            # timeout or gateway error (an API instance busy for the 29 s limit) is not a refusal.
+            _sleep(delay)
+    raise AssertionError("unreachable")
+
+
+class _TransientApiError(Exception):
+    pass
+
+
+_RETRY_DELAYS_SECONDS = (3, 8)
+
+
+def _sleep(seconds: float) -> None:
+    time.sleep(seconds)
+
+
+def _post_once(request: Request, *, maximum_bytes: int, opener: Callable[..., Any]) -> bytes:
     try:
         # Just under API Gateway's 30 s integration limit: the broker may take
         # most of it, and a client that gives up first discards issued credentials.
@@ -220,10 +245,14 @@ def _signed_post(
     except NovaApplyApiError:
         raise
     except HTTPError as error:
+        if int(error.code) in {502, 503, 504}:
+            raise _TransientApiError(f"Nova apply API request was rejected (HTTP {int(error.code)})") from None
         raise NovaApplyApiError(
             f"Nova apply API request was rejected (HTTP {int(error.code)}{_rejection_detail(error)})"
         ) from None
-    except (URLError, OSError, TimeoutError, TypeError, ValueError):
+    except (URLError, OSError, TimeoutError):
+        raise _TransientApiError("Nova apply API request failed") from None
+    except (TypeError, ValueError):
         raise NovaApplyApiError("Nova apply API request failed") from None
     if not isinstance(raw, bytes) or not raw or len(raw) > maximum_bytes:
         raise NovaApplyApiError("Nova apply API response exceeded its limit")
