@@ -481,14 +481,25 @@ class AppSettingsDocument(StrictContract):
 
     variables: dict[str, str] = Field(default_factory=dict)
     secrets: tuple[AppSecretItem, ...] = ()
+    health_path: str | None = None
 
     @model_validator(mode="after")
     def validate_settings(self) -> AppSettingsDocument:
         from davdeploy.app_settings import app_settings_binding
 
-        app_settings_binding({"app_settings": {
-            "variables": self.variables, "secrets": [item.model_dump() for item in self.secrets]}})
+        document: dict[str, Any] = {"variables": self.variables, "secrets": [item.model_dump() for item in self.secrets]}
+        if self.health_path is not None:
+            document["health_path"] = self.health_path
+        app_settings_binding({"app_settings": document})
         return self
+
+    @model_serializer(mode="wrap")
+    def _omit_absent_health_path(self, handler: Any) -> Any:
+        # Settings without a health path keep the digest they had before it existed.
+        data = handler(self)
+        if isinstance(data, dict) and data.get("health_path") is None:
+            data.pop("health_path", None)
+        return data
 
 
 class GeneratedDeploymentProposal(StrictContract):

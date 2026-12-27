@@ -24,6 +24,25 @@
         "title": "ApiCredentialRequest",
         "type": "object"
       },
+      "AppHealthPathRequest": {
+        "description": "The path the load balancer's health check requests; null returns to the image's own.",
+        "properties": {
+          "health_path": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Health Path"
+          }
+        },
+        "title": "AppHealthPathRequest",
+        "type": "object"
+      },
       "AppSecretRequest": {
         "description": "A secret's value, written straight to Secrets Manager in the project's AWS account.",
         "properties": {
@@ -6086,6 +6105,63 @@
           }
         },
         "summary": "Get Project App Settings"
+      }
+    },
+    "/api/v1/projects/{project_id}/app-settings/health-path": {
+      "put": {
+        "description": "Set the path the load balancer probes; the next plan uses it.",
+        "operationId": "put_project_app_health_path_api_v1_projects__project_id__app_settings_health_path_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": true,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppHealthPathRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Project App Health Path"
       }
     },
     "/api/v1/projects/{project_id}/app-settings/secrets/{name}": {

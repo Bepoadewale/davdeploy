@@ -26,6 +26,7 @@ from davdeploy.app_settings import (
     AppSettingsError,
     secret_name,
     secrets_session_policy,
+    validate_health_path,
     validate_name,
     validate_secret_value,
     validate_variables,
@@ -86,6 +87,20 @@ class AppSettingsMixin:
         self.audit(  # type: ignore[attr-defined]
             principal, "project.app_variables_set", "project", project.id,
             {"variable_names": sorted(values)},
+        )
+        self.db.commit()
+        return self._app_settings_payload(project.id, settings)
+
+    def set_app_health_path(self, principal: Any, project_id: str, health_path: object) -> dict[str, Any]:
+        """The path the load balancer's health check requests, or None for the image's own."""
+        self._require_workspace_admin(principal)  # type: ignore[attr-defined]
+        project = self._project(principal, project_id)  # type: ignore[attr-defined]
+        value = None if health_path in (None, "") else validate_health_path(health_path)
+        settings = self._app_settings_row(project, principal)
+        settings.health_path = value
+        settings.updated_by_subject = principal.subject
+        self.audit(  # type: ignore[attr-defined]
+            principal, "project.app_health_path_set", "project", project.id, {"health_path": value},
         )
         self.db.commit()
         return self._app_settings_payload(project.id, settings)
@@ -187,6 +202,7 @@ class AppSettingsMixin:
         binding = AppSettingsBinding(
             tuple(sorted((settings.variables or {}).items())),
             tuple(AppSecretReference(item["name"], item["secret_arn"]) for item in settings.secrets or ()),
+            settings.health_path,
         )
         if binding.empty:
             return
@@ -268,6 +284,7 @@ class AppSettingsMixin:
         return {
             "project_id": project_id,
             "variables": dict(sorted((settings.variables or {}).items())) if settings else {},
+            "health_path": settings.health_path if settings else None,
             "secrets": [
                 {key: item.get(key) for key in ("name", "secret_arn", "version_id", "account_id", "region", "updated_at")}
                 for item in (settings.secrets or () if settings else ())

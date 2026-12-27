@@ -546,3 +546,42 @@ def test_customer_templates_have_no_yaml_aliases_which_cloudformation_refuses(na
     """#900 published a template with ``&id001`` anchors; CloudFormation rejected the stack update."""
     text = (ROOT / "infrastructure" / "cloudformation" / name).read_text()
     assert not re.search(r"(^|\s)[&*]id\d+", text)
+
+
+# --- the health check path -----------------------------------------------------------------
+
+
+def test_a_health_check_path_is_a_setting_bound_into_the_next_plan():
+    # Found live: go-app serves /home and no /healthz, so every check of the default failed.
+    service, _db, project, _ = _service()
+    admin = workspace_admin()
+    assert service.set_app_health_path(admin, project.id, "/home")["health_path"] == "/home"
+    request: dict = {}
+    service._bind_app_settings(project.id, {"account_id": ACCOUNT, "region": "us-east-1"},
+                               project.organization_id, request)
+    assert request["app_settings"] == {"variables": {}, "secrets": [], "health_path": "/home"}
+    assert app_settings_binding(request).health_path == "/home"
+    for bad in ("home", "/a//b", "/../etc", "/" + "a" * 200, "/a?b"):
+        with pytest.raises(AppSettingsError):
+            service.set_app_health_path(admin, project.id, bad)
+    assert service.set_app_health_path(admin, project.id, None)["health_path"] is None
+    empty: dict = {}
+    service._bind_app_settings(project.id, {"account_id": ACCOUNT, "region": "us-east-1"},
+                               project.organization_id, empty)
+    assert "app_settings" not in empty
+
+
+def test_the_health_check_path_replaces_the_images_own_and_settings_without_it_keep_their_digest():
+    from davdeploy.app_settings import AppSettingsBinding
+    from davdeploy.generated_deployment_contract import AppSettingsDocument
+
+    from tests.test_container_web_service_blueprint import SELECTION, context
+
+    plain = compile_blueprint(SELECTION, context())
+    probed = compile_blueprint(SELECTION, context(app_settings=AppSettingsBinding(health_path="/home")))
+    service = next(r for r in probed.resources if r.resource_type == "aws_ecs_express_gateway_service")
+    assert service.arguments["health_check_path"] == "/home"
+    assert next(item for item in probed.health_assertions).path == "/home"
+    assert next(item for item in plain.health_assertions).path == "/healthz"
+    assert AppSettingsDocument(variables={"A": "b"}).model_dump(mode="json") == {"variables": {"A": "b"}, "secrets": []}
+    assert AppSettingsDocument(health_path="/home").model_dump(mode="json")["health_path"] == "/home"

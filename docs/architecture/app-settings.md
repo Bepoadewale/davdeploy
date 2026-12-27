@@ -59,3 +59,7 @@ stack update to run, as for any deploy-role change.
 - Referencing an existing secret or SSM parameter the customer already has. Today DavDeploy creates the secret.
 - Rotation. Set the secret again, then re-plan and apply.
 - Secrets for a static website's build.
+
+## Health check path
+
+The load balancer (or CloudFront, for a virtual machine) probes `/healthz` unless the image sets the `tech.davdeploy.health-path` label. An app without that route can set its own path as a project setting: `PUT /api/v1/projects/{id}/app-settings/health-path` with `{"health_path": "/home"}`, `davdeploy set-health-path --path /home`, or the MCP `set_health_path` tool. `null` returns to the image's own. Like the other settings, it is bound into the next plan request and compiled into the container, VM and Kubernetes blueprints.

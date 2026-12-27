@@ -148,16 +148,21 @@ class AppSettingsBinding:
 
     variables: tuple[tuple[str, str], ...] = ()
     secrets: tuple[AppSecretReference, ...] = ()
+    # The path the load balancer probes, when the customer set one (else the image's own).
+    health_path: str | None = None
 
     @property
     def empty(self) -> bool:
-        return not self.variables and not self.secrets
+        return not self.variables and not self.secrets and self.health_path is None
 
     def document(self) -> dict[str, Any]:
-        return {
+        document: dict[str, Any] = {
             "variables": dict(self.variables),
             "secrets": [{"name": item.name, "secret_arn": item.secret_arn} for item in self.secrets],
         }
+        if self.health_path is not None:
+            document["health_path"] = self.health_path
+        return document
 
     def check_target(self, account_id: str, region: str, workload: str) -> None:
         """Every secret lives in the plan's own account and region, under its workload's name."""
@@ -174,8 +179,10 @@ def app_settings_binding(document: object) -> AppSettingsBinding | None:
     if not isinstance(document, dict) or "app_settings" not in document:
         return None
     value = document["app_settings"]
-    if not isinstance(value, dict) or set(value) != {"variables", "secrets"} or not isinstance(value["secrets"], list):
+    if not isinstance(value, dict) or set(value) - {"health_path"} != {"variables", "secrets"} \
+            or not isinstance(value["secrets"], list):
         raise AppSettingsError("the plan request's application settings are invalid")
+    health_path = validate_health_path(value["health_path"]) if "health_path" in value else None
     variables = validate_variables(value["variables"])
     secrets: list[AppSecretReference] = []
     for item in value["secrets"]:
@@ -185,10 +192,20 @@ def app_settings_binding(document: object) -> AppSettingsBinding | None:
     names = [item.name for item in secrets]
     if len(secrets) > MAX_SECRETS or names != sorted(set(names)) or set(names) & set(variables):
         raise AppSettingsError("the plan request's application settings are invalid")
-    binding = AppSettingsBinding(tuple(variables.items()), tuple(secrets))
+    binding = AppSettingsBinding(tuple(variables.items()), tuple(secrets), health_path)
     if binding.empty:
         raise AppSettingsError("the plan request's application settings are invalid")
     return binding
+
+
+_HEALTH_PATH = re.compile(r"/[A-Za-z0-9._~/-]{0,127}")
+
+
+def validate_health_path(value: object) -> str:
+    """A path the load balancer's health check requests: absolute, plain, at most 128 characters."""
+    if not isinstance(value, str) or not _HEALTH_PATH.fullmatch(value) or "//" in value or "/../" in f"{value}/":
+        raise AppSettingsError("the health check path must start with / and use only letters, digits and ._~-/")
+    return value
 
 
 def settings_document(binding: AppSettingsBinding | None) -> dict[str, Any] | None:

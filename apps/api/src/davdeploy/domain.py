@@ -863,6 +863,12 @@ class AwsQuickCreateRequest(BaseModel):
     acknowledge_nova_apply_role_setup: bool = False
 
 
+class AppHealthPathRequest(BaseModel):
+    """The path the load balancer's health check requests; null returns to the image's own."""
+
+    health_path: str | None = Field(default=None, max_length=128)
+
+
 class AppVariablesRequest(BaseModel):
     """The project's plain environment variables (not secrets: they appear in plans and state)."""
 

@@ -227,6 +227,9 @@ def _lifecycle_parsers(subparsers: Any) -> None:
     command = add("set-variables", help="replace a project's variables (NAME=value ...)")
     command.add_argument("--project-id", required=True)
     command.add_argument("assignments", nargs="*", metavar="NAME=value")
+    command = add("set-health-path", help="the path the load balancer probes; omit --path for the image's own")
+    command.add_argument("--project-id", required=True)
+    command.add_argument("--path")
     command = add("set-secret", help="store a secret, read from standard input, in the project's AWS account")
     command.add_argument("--project-id", required=True)
     command.add_argument("--name", required=True)
@@ -282,6 +285,7 @@ def _run_lifecycle(args: argparse.Namespace, client: ProductApiClient) -> Any:
         "retry-apply-dispatch": lambda: lifecycle.retry_apply_dispatch(client, args.apply_run_id),
         "get-settings": lambda: lifecycle.get_settings(client, args.project_id),
         "set-variables": lambda: lifecycle.set_variables(client, args.project_id, _assignments(args.assignments)),
+        "set-health-path": lambda: lifecycle.set_health_path(client, args.project_id, args.path),
         "set-secret": lambda: lifecycle.set_secret(client, args.project_id, args.name, _secret_from_stdin()),
         "delete-secret": lambda: lifecycle.delete_secret(client, args.project_id, args.name),
         "get-spend-limit": lambda: lifecycle.get_spend_limit(client, args.project_id),
