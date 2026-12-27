@@ -100,6 +100,8 @@ class SpendLimitMixin:
         )
         self.db.commit()
         self._sync_spend_limit(limit)
+        # The alarms email the same recipients.
+        self.sync_alarms_for_project(limit.organization_id, limit.project_id)  # type: ignore[attr-defined]
         return self._spend_payload(limit, self._live_spend(limit) if limit.budget_state == "ACTIVE" else None)
 
     # --- keeping the AWS Budget in step ----------------------------------------------

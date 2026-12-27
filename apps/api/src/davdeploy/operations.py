@@ -13,7 +13,13 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
-from davdeploy.nova_apply_access import OPS_LOG_ACTIONS, OPS_METRIC_ACTIONS, OPS_TARGET_ACTIONS
+from davdeploy.nova_apply_access import (
+    OPS_ALARM_ACTIONS,
+    OPS_LOG_ACTIONS,
+    OPS_METRIC_ACTIONS,
+    OPS_TARGET_ACTIONS,
+    OPS_TOPIC_ACTIONS,
+)
 
 OPS_SESSION_PREFIX = "davdeploy-ops-"
 MAX_LOG_EVENTS = 100
@@ -78,16 +84,24 @@ def workload_from_state(raw: bytes | str | dict[str, Any] | None) -> Workload | 
     return Workload(kind, functions[0] if functions else None, groups, functions, distributions, project_tag, endpoint)
 
 
-def ops_session_policy(account_id: str, region: str) -> dict[str, Any]:
-    """The operations read session: DavDeploy's own log groups, metrics, and target group tags."""
-    return {
-        "Version": "2012-10-17",
-        "Statement": [
-            {"Effect": "Allow", "Action": list(OPS_LOG_ACTIONS),
-             "Resource": f"arn:aws:logs:{region}:{account_id}:log-group:/aws/*/davdeploy-*"},
-            {"Effect": "Allow", "Action": [*OPS_METRIC_ACTIONS, *OPS_TARGET_ACTIONS], "Resource": "*"},
-        ],
-    }
+def ops_session_policy(account_id: str, region: str, *, alarms: bool = False) -> dict[str, Any]:
+    """The operations session: reads of DavDeploy's own log groups, metrics, target group tags
+    and alarms; with ``alarms``, also writes of DavDeploy's own alarms and alert topic."""
+    statements: list[dict[str, Any]] = [
+        {"Effect": "Allow", "Action": list(OPS_LOG_ACTIONS),
+         "Resource": f"arn:aws:logs:{region}:{account_id}:log-group:/aws/*/davdeploy-*"},
+        {"Effect": "Allow", "Action": [*OPS_METRIC_ACTIONS, *OPS_TARGET_ACTIONS], "Resource": "*"},
+        {"Effect": "Allow", "Action": ["cloudwatch:DescribeAlarms"],
+         "Resource": f"arn:aws:cloudwatch:{region}:{account_id}:alarm:davdeploy-ops-*"},
+    ]
+    if alarms:
+        statements += [
+            {"Effect": "Allow", "Action": list(OPS_ALARM_ACTIONS),
+             "Resource": f"arn:aws:cloudwatch:{region}:{account_id}:alarm:davdeploy-ops-*"},
+            {"Effect": "Allow", "Action": list(OPS_TOPIC_ACTIONS),
+             "Resource": f"arn:aws:sns:{region}:{account_id}:davdeploy-ops-*"},
+        ]
+    return {"Version": "2012-10-17", "Statement": statements}
 
 
 def read_logs(logs: Any, groups: tuple[str, ...], *, since: datetime, limit: int = MAX_LOG_EVENTS) -> list[dict]:
@@ -185,3 +199,112 @@ def health_history(apply_runs: list[Any]) -> list[dict[str, Any]]:
             "at": (run.finished_at or run.updated_at or run.created_at).isoformat(),
         })
     return history
+
+
+# --- alarms -----------------------------------------------------------------------
+# CloudWatch alarms in the customer's account, sent by SNS email to the project's
+# spend-alert recipients: AWS sends every email, never DavDeploy.
+
+ALARM_PERIOD_SECONDS = 300
+ERROR_THRESHOLD = 5
+
+
+def alarm_prefix(project_id: str) -> str:
+    """``davdeploy-ops-<20 hex>``: every alarm and the topic of one project start with it."""
+    import hashlib
+
+    return f"davdeploy-ops-{hashlib.sha256(project_id.encode()).hexdigest()[:20]}"
+
+
+def alarm_specs(prefix: str, workload: Workload, targets: list[tuple[str, str]]) -> list[dict[str, Any]]:
+    """The alarms a workload gets: server errors, and (for containers) no healthy task."""
+    specs: list[dict[str, Any]] = []
+    for index, (group, balancer) in enumerate(targets):
+        dimensions = [{"Name": "TargetGroup", "Value": group}, {"Name": "LoadBalancer", "Value": balancer}]
+        specs.append({"AlarmName": f"{prefix}-server-errors-{index}", "Namespace": "AWS/ApplicationELB",
+                      "MetricName": "HTTPCode_Target_5XX_Count", "Statistic": "Sum", "Dimensions": dimensions,
+                      "Threshold": ERROR_THRESHOLD, "ComparisonOperator": "GreaterThanOrEqualToThreshold",
+                      "EvaluationPeriods": 1, "TreatMissingData": "notBreaching",
+                      "AlarmDescription": f"{workload.name}: {ERROR_THRESHOLD} or more server errors in 5 minutes"})
+        specs.append({"AlarmName": f"{prefix}-unhealthy-{index}", "Namespace": "AWS/ApplicationELB",
+                      "MetricName": "HealthyHostCount", "Statistic": "Minimum", "Dimensions": dimensions,
+                      "Threshold": 1, "ComparisonOperator": "LessThanThreshold", "EvaluationPeriods": 2,
+                      "TreatMissingData": "breaching",
+                      "AlarmDescription": f"{workload.name}: no healthy task for 10 minutes"})
+    for index, function in enumerate(workload.functions):
+        specs.append({"AlarmName": f"{prefix}-function-errors-{index}", "Namespace": "AWS/Lambda",
+                      "MetricName": "Errors", "Statistic": "Sum",
+                      "Dimensions": [{"Name": "FunctionName", "Value": function}],
+                      "Threshold": ERROR_THRESHOLD, "ComparisonOperator": "GreaterThanOrEqualToThreshold",
+                      "EvaluationPeriods": 1, "TreatMissingData": "notBreaching",
+                      "AlarmDescription": f"{function}: {ERROR_THRESHOLD} or more errors in 5 minutes"})
+    return specs
+
+
+def _alarm_names(cloudwatch: Any, prefix: str) -> set[str]:
+    names: set[str] = set()
+    for page in cloudwatch.get_paginator("describe_alarms").paginate(AlarmNamePrefix=f"{prefix}-",
+                                                                      AlarmTypes=["MetricAlarm"]):
+        names |= {item["AlarmName"] for item in page.get("MetricAlarms") or ()}
+    return names
+
+
+def _sync_subscriptions(sns: Any, topic_arn: str, emails: list[str]) -> None:
+    """Subscribe each address once; drop confirmed subscriptions of addresses no longer listed."""
+    current: dict[str, str] = {}
+    for page in sns.get_paginator("list_subscriptions_by_topic").paginate(TopicArn=topic_arn):
+        for item in page.get("Subscriptions") or ():
+            if item.get("Protocol") == "email":
+                current[str(item.get("Endpoint", "")).lower()] = str(item.get("SubscriptionArn", ""))
+    wanted = {email.lower() for email in emails}
+    for email in sorted(wanted - set(current)):
+        sns.subscribe(TopicArn=topic_arn, Protocol="email", Endpoint=email)
+    for email, arn in current.items():
+        # A pending subscription has no ARN yet and lapses by itself.
+        if email not in wanted and arn.startswith("arn:"):
+            sns.unsubscribe(SubscriptionArn=arn)
+
+
+def sync_alarms(cloudwatch: Any, sns: Any, elb: Any, workload: Workload, *, project_id: str, account_id: str,
+                region: str, emails: list[str]) -> dict[str, Any]:
+    """Make the project's alarms and topic match the workload and the recipients."""
+    prefix = alarm_prefix(project_id)
+    targets = _target_groups(elb, workload.project_tag) if workload.kind == "container" and workload.project_tag else []
+    specs = alarm_specs(prefix, workload, targets)
+    if not specs or not emails:
+        remove_alarms(cloudwatch, sns, project_id=project_id, account_id=account_id, region=region)
+        return {"state": "NO_RECIPIENTS" if specs else "NOT_SUPPORTED", "alarms": []}
+    tags = [{"Key": "ManagedBy", "Value": "davdeploy"}]
+    topic = sns.create_topic(Name=f"{prefix}-alerts", Tags=tags)["TopicArn"]
+    _sync_subscriptions(sns, topic, emails)
+    for spec in specs:
+        cloudwatch.put_metric_alarm(**spec, Period=ALARM_PERIOD_SECONDS, ActionsEnabled=True,
+                                    AlarmActions=[topic], OKActions=[topic], Tags=tags)
+    stale = sorted(_alarm_names(cloudwatch, prefix) - {spec["AlarmName"] for spec in specs})
+    if stale:
+        cloudwatch.delete_alarms(AlarmNames=stale)
+    return {"state": "ACTIVE", "alarms": [spec["AlarmName"] for spec in specs]}
+
+
+def topic_arn(project_id: str, *, account_id: str, region: str) -> str:
+    return f"arn:aws:sns:{region}:{account_id}:{alarm_prefix(project_id)}-alerts"
+
+
+def remove_alarms(cloudwatch: Any, sns: Any, *, project_id: str, account_id: str, region: str) -> None:
+    """Delete the project's alarms and its topic (and with it every subscription)."""
+    names = sorted(_alarm_names(cloudwatch, alarm_prefix(project_id)))
+    if names:
+        cloudwatch.delete_alarms(AlarmNames=names)
+    # DeleteTopic succeeds for a topic that does not exist.
+    sns.delete_topic(TopicArn=topic_arn(project_id, account_id=account_id, region=region))
+
+
+def read_alarms(cloudwatch: Any, project_id: str) -> list[dict[str, Any]]:
+    """Each alarm's name, what it watches and whether it is firing."""
+    alarms = []
+    for page in cloudwatch.get_paginator("describe_alarms").paginate(AlarmNamePrefix=f"{alarm_prefix(project_id)}-",
+                                                                      AlarmTypes=["MetricAlarm"]):
+        for item in page.get("MetricAlarms") or ():
+            alarms.append({"name": item["AlarmName"], "description": item.get("AlarmDescription"),
+                           "state": item.get("StateValue"), "since": str(item.get("StateUpdatedTimestamp") or "")})
+    return sorted(alarms, key=lambda item: item["name"])

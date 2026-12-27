@@ -1,6 +1,6 @@
 # Operating a live service
 
-*Current as of 27 December 2026.* The read side is described here. Alarms and rollback follow in later PRs.
+*Current as of 27 December 2026.* Rollback follows in a later PR.
 
 ## What the customer gets
 
@@ -36,3 +36,17 @@ The session can write nothing.
 The spend policy (`davdeployNovaApplySpend-<connection>`) gains `operations_statements`. These are the allows for the reads above, and for the alarms to come: `cloudwatch:PutMetricAlarm`, `DescribeAlarms`, `DeleteAlarms` and `TagResource` on `alarm:davdeploy-*`, plus the SNS topic actions on `davdeploy-*` topics. No SNS policy-setting action is allowed.
 
 The inline ceiling gains `logs:FilterLogEvents`, `cloudwatch:*` and `sns:*`, which brings it to 10,076 of 10,240 bytes. A ceiling only bounds what the attached policies allow, and CloudWatch has no resource-based policies, so the wildcards widen nothing.
+
+## Alarms
+
+After each deploy reaches `APPLIED_HEALTHY`, and whenever the spend limit's alert emails change, DavDeploy brings the project's CloudWatch alarms in step (`operations.sync_alarms`):
+
+- Containers get `<prefix>-server-errors-N` (target 5XX count of 5 or more in 5 minutes) and `<prefix>-unhealthy-N` (no healthy task for 10 minutes) per target group.
+- Functions get `<prefix>-function-errors-N` (5 or more errors in 5 minutes).
+- `<prefix>` is `davdeploy-ops-<first 20 hex of sha256(project_id)>`.
+- Every alarm notifies the SNS topic `<prefix>-alerts`, both when it fires and when it recovers. The topic emails the spend limit's alert addresses. **AWS sends the emails, never DavDeploy.** Each address first gets an AWS confirmation email, and alerts start once it is confirmed.
+- Removed addresses are unsubscribed. Stale alarms are deleted. With no recipients there are no alarms.
+- After `DESTROYED_VERIFIED`, the alarms and the topic are deleted.
+- A failed sync never fails the apply or the spend limit save.
+
+The sync runs in a `davdeploy-ops-*` session whose policy (`ops_session_policy(..., alarms=True)`) adds the alarm writes on `alarm:davdeploy-ops-*` and the topic actions on `davdeploy-ops-*` in the deployment's region. The read session adds only `cloudwatch:DescribeAlarms`, so the page can show each alarm's state (`alarms` and `alarm_recipients` in the response).
