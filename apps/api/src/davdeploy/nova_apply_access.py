@@ -1037,12 +1037,12 @@ def build_nova_apply_role_inspection_policy(role_arn: str) -> dict[str, Any]:
                 "Resource": role_arn,
             },
             {
-                # The role's three managed ceilings: containers, virtual machines and Kubernetes.
+                # The role's managed ceilings: containers, virtual machines, Kubernetes and spend alerts.
                 "Effect": "Allow",
                 "Action": list(CONTAINER_POLICY_READ_ACTIONS),
                 "Resource": [
                     arn(role_arn.split(":")[4], role_arn.split("davdeployNovaApply-")[1])
-                    for arn in (container_policy_arn, vm_policy_arn, kubernetes_policy_arn)
+                    for arn in (container_policy_arn, vm_policy_arn, kubernetes_policy_arn, spend_policy_arn)
                 ],
             },
             {"Effect": "Allow", "Action": "sts:GetCallerIdentity", "Resource": "*"},
@@ -2862,5 +2862,8 @@ def build_nova_apply_spend_policy(role_arn: str) -> dict[str, Any]:
             {"Effect": "Allow", "Action": list(SPEND_BUDGET_ACTIONS),
              "Resource": f"arn:aws:budgets::{account_id}:budget/davdeploy-*"},
             {"Effect": "Allow", "Action": list(SPEND_COST_TAG_ACTIONS), "Resource": "*"},
+            # Like each managed ceiling, it lets the role's inspection read it back.
+            {"Effect": "Allow", "Action": list(CONTAINER_POLICY_READ_ACTIONS),
+             "Resource": spend_policy_arn(account_id, match.group("connection"))},
         ],
     }

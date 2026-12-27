@@ -205,9 +205,13 @@ def test_the_deploy_role_stack_carries_spend_alerts_for_davdeploy_budgets_only()
     statements = policy["PolicyDocument"]["Statement"]
     actions = {action for statement in statements for action in statement["Action"]}
     assert actions == {"budgets:ModifyBudget", "budgets:ViewBudget",
-                       "ce:ListCostAllocationTags", "ce:UpdateCostAllocationTagsStatus"}
+                       "ce:ListCostAllocationTags", "ce:UpdateCostAllocationTagsStatus",
+                       "iam:GetPolicy", "iam:GetPolicyVersion"}
     budget_statement = next(s for s in statements if "budgets:ModifyBudget" in s["Action"])
     assert budget_statement["Resource"] == "arn:${AWS::Partition}:budgets::${AWS::AccountId}:budget/davdeploy-*"
+    read_statement = next(s for s in statements if "iam:GetPolicy" in s["Action"])
+    assert read_statement["Resource"] == (
+        "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/davdeployNovaApplySpend-${ConnectionId}")
     assert not (ROOT / "infrastructure/cloudformation/customer-spend-role.yaml").exists()
     connect = (ROOT / "infrastructure/cloudformation/customer-connect.yaml").read_text()
     assert "Spend" not in connect
@@ -219,7 +223,21 @@ def test_the_spend_session_can_do_nothing_but_the_budgets_and_cost_tag():
     from davdeploy.spend_limit_service import spend_session_policy
 
     role = build_nova_apply_spend_policy(f"arn:aws:iam::{ACCOUNT}:role/davdeployNovaApply-{CONNECTION_ID}")
-    assert spend_session_policy(ACCOUNT) == role
+    read_back = {"Effect": "Allow", "Action": ["iam:GetPolicy", "iam:GetPolicyVersion"],
+                 "Resource": f"arn:aws:iam::{ACCOUNT}:policy/davdeployNovaApplySpend-{CONNECTION_ID}"}
+    # The role's policy also lets its own inspection read it back; the spend session cannot.
+    assert role["Statement"][-1] == read_back
+    assert spend_session_policy(ACCOUNT) == {**role, "Statement": role["Statement"][:-1]}
+
+
+def test_the_role_inspection_may_read_the_spend_alerts_policy():
+    """The role check reads every attached policy; the spend one must be readable too."""
+    from davdeploy.nova_apply_access import build_nova_apply_role_inspection_policy
+
+    arn = f"arn:aws:iam::{ACCOUNT}:role/davdeployNovaApply-{CONNECTION_ID}"
+    reads = [statement for statement in build_nova_apply_role_inspection_policy(arn)["Statement"]
+             if "iam:GetPolicyVersion" in statement["Action"]]
+    assert any(f"policy/davdeployNovaApplySpend-{CONNECTION_ID}" in str(statement["Resource"]) for statement in reads)
 
 
 def test_the_broker_may_assume_the_deploy_role_for_spend_only_with_the_spend_session_name():
