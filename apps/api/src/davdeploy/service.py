@@ -7839,6 +7839,8 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             raise ValueError("nothing is deployed to roll back")
         latest = self._rollback_source(runs[0])
         for run in runs[1:]:
+            if run.state == "DESTROYED_VERIFIED":
+                break  # what ran before a teardown is not this deployment's past
             if run.state != "APPLIED_HEALTHY":
                 continue
             earlier = self._rollback_source(run)

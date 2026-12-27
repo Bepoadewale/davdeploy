@@ -74,3 +74,14 @@ def test_the_runner_accepts_only_a_well_formed_rollback_binding():
     assert _bound_rollback({}) == set()
     with pytest.raises(NovaPlanBuildError):
         _bound_rollback({"rollback_of_apply_run_id": "not-a-uuid"})
+
+
+def test_a_rollback_never_reaches_past_a_teardown():
+    service, db, _, _ = service_with_dispatcher()
+    project, _, revision = make_submitted_revision(service)
+    _deploy(service, db, project, revision, "rollback-deploy-0006", build=BUILD_OLD, minutes=-90, index=1)
+    _apply(db, project, revision, None, state="DESTROYED_VERIFIED", minutes=-60, index=2)
+    service.set_app_health_path(workspace_admin(), project.id, "/home")
+    _deploy(service, db, project, revision, "rollback-deploy-0007", build=BUILD_NEW, minutes=-5, index=3)
+    with pytest.raises(ValueError, match="no earlier healthy deploy"):
+        service.request_rollback_plan(founder(), project.id, "rollback-request-0005")
