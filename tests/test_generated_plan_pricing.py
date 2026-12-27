@@ -4076,3 +4076,24 @@ def test_an_unsized_serverless_revision_prices_from_davdeploy_bounds(capability,
     # Other profiles are unchanged.
     other = context({**revision, "summary": {"selected_profile": "aws-app-runner"}})
     assert other.serverless_usage_assumptions is None
+
+
+@pytest.mark.parametrize("unit", ["Requests", "Request"])
+def test_a_regional_unit_spelling_is_the_same_unit(unit):
+    """eu-west-1 publishes Lambda requests per "Request"; us-east-1 per "Requests"."""
+    from davdeploy.generated_plan_pricing import _parse_regional_product
+
+    attributes = {"productFamily": "Serverless", "group": "AWS-Lambda-Requests", "regionCode": "eu-west-1"}
+    document = {
+        "serviceCode": "AWSLambda", "publicationDate": "2026-12-01T00:00:00Z",
+        "product": {"sku": "SKU1", "productFamily": "Serverless",
+                    "attributes": {"group": "AWS-Lambda-Requests", "regionCode": "eu-west-1"}},
+        "terms": {"OnDemand": {"SKU1.T": {"sku": "SKU1", "effectiveDate": "2026-12-01T00:00:00Z",
+                                           "priceDimensions": {"SKU1.T.D": {
+                                               "unit": unit, "pricePerUnit": {"USD": "0.0000002000"},
+                                               "beginRange": "0", "endRange": "Inf"}}}}},
+    }
+    rate = _parse_regional_product(json.dumps(document), "AWSLambda", attributes, "Requests")
+    assert rate.unit == "Requests" and rate.unit_price_usd == "0.0000002000"
+    with pytest.raises(PlanPricingError, match="unit is unsupported"):
+        _parse_regional_product(json.dumps(document), "AWSLambda", attributes, "GB")

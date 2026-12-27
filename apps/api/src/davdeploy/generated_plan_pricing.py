@@ -6262,6 +6262,11 @@ def _parse_gp3_product(raw_product: Any, region: str) -> CatalogRate:
     return CatalogRate(sku, "GB-Mo", format(price, "f"), effective_at, published_at, digest)
 
 
+# The Price List spells some units differently by region: Lambda requests are "Requests" in
+# us-east-1 and "Request" in eu-west-1. Each spelling is the same unit; the rate keeps the canonical one.
+_UNIT_SPELLINGS = {"Requests": ("Requests", "Request")}
+
+
 def _parse_regional_product(
     raw_product: Any,
     service_code: str,
@@ -6303,7 +6308,8 @@ def _parse_regional_product(
     prices: list[Decimal] = []
     tier_ranges: list[tuple[Decimal, Decimal]] = []
     for dimension in dimensions.values():
-        if not isinstance(dimension, dict) or dimension.get("unit") != expected_unit:
+        if not isinstance(dimension, dict) or dimension.get("unit") not in _UNIT_SPELLINGS.get(
+                expected_unit, (expected_unit,)):
             raise PlanPricingError("AWS price unit is unsupported")
         price_per_unit = dimension.get("pricePerUnit")
         raw_price = price_per_unit.get("USD") if isinstance(price_per_unit, dict) else None
