@@ -9,7 +9,7 @@ import json
 import re
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_validator
 
 GENERATED_OUTPUT_PATH_PATTERN = (
     r"^[a-z][a-z0-9_]{0,62}(?:\[0\])?(?:\.[a-z][a-z0-9_]{0,62}(?:\[0\])?)*$"
@@ -17,8 +17,17 @@ GENERATED_OUTPUT_PATH_PATTERN = (
 
 
 
+def _names_a_secret(resource_type: str, normalized: str, parent_key: str | None, value: Any) -> bool:
+    """A typed ECS secret list, or a DavDeploy application secret's ARN: references, not values."""
+    from davdeploy.app_settings import parse_secret_arn
+
+    return (isinstance(value, str) and parse_secret_arn(value) is not None) or _is_typed_ecs_secret_list(
+        resource_type, normalized, parent_key, value)
+
+
 def _is_typed_ecs_secret_list(resource_type: str, normalized: str, parent_key: str | None, value: Any) -> bool:
-    """ECS injects a container's secrets at task start; each must name a typed secret reference."""
+    """ECS injects a container's secrets at task start; each must name a typed secret reference
+    or a DavDeploy application secret's ARN (never a value)."""
     if normalized != "secret" or resource_type != "aws_ecs_express_gateway_service" or (
         parent_key != "primary_container" or not isinstance(value, list) or not value
     ):
@@ -27,6 +36,14 @@ def _is_typed_ecs_secret_list(resource_type: str, normalized: str, parent_key: s
         if not isinstance(item, dict) or set(item) != {"name", "value_from"}:
             return False
         reference = item["value_from"]
+        if isinstance(reference, str):
+            # The customer's own application secret, by the ARN DavDeploy stored it under.
+            from davdeploy.app_settings import parse_secret_arn
+
+            parsed = parse_secret_arn(reference)
+            if parsed is None or parsed["name"] != item["name"]:
+                return False
+            continue
         if not isinstance(reference, dict) or reference.get("kind") != "resource_reference":
             return False
         if ResourceReference.model_validate(reference).value_type != "secret_reference":
@@ -148,7 +165,7 @@ class GeneratedResource(StrictContract):
                 if parent_key is not None
                 else None
             )
-            if type(value) is bool or _is_typed_ecs_secret_list(self.resource_type, normalized, parent_key, value):
+            if type(value) is bool or _names_a_secret(self.resource_type, normalized, parent_key, value):
                 return False
             if normalized in {
                 "passwordpolicy",
@@ -445,6 +462,35 @@ class CostAssumption(StrictContract):
     captured_at: str = Field(min_length=1, max_length=80)
 
 
+class AppSecretItem(StrictContract):
+    """One application secret, by its ARN in the customer's account: never its value."""
+
+    name: str
+    secret_arn: str
+
+    @model_validator(mode="after")
+    def validate_reference(self) -> AppSecretItem:
+        from davdeploy.app_settings import AppSecretReference
+
+        AppSecretReference(self.name, self.secret_arn)
+        return self
+
+
+class AppSettingsDocument(StrictContract):
+    """The customer's variables and secret references a virtual machine or Kubernetes plan runs with."""
+
+    variables: dict[str, str] = Field(default_factory=dict)
+    secrets: tuple[AppSecretItem, ...] = ()
+
+    @model_validator(mode="after")
+    def validate_settings(self) -> AppSettingsDocument:
+        from davdeploy.app_settings import app_settings_binding
+
+        app_settings_binding({"app_settings": {
+            "variables": self.variables, "secrets": [item.model_dump() for item in self.secrets]}})
+        return self
+
+
 class GeneratedDeploymentProposal(StrictContract):
     contract_version: Literal["1.1"]
     source_revision: str = Field(min_length=1, max_length=160)
@@ -456,6 +502,16 @@ class GeneratedDeploymentProposal(StrictContract):
     cost_assumptions: tuple[CostAssumption, ...] = Field(default=(), max_length=200)
     assumptions: tuple[str, ...] = Field(default=(), max_length=64)
     limitations: tuple[str, ...] = Field(default=(), max_length=64)
+    # Only where no resource carries them (the boot script, the Kubernetes step); left
+    # out of the document when absent, so earlier proposals keep their digests.
+    app_settings: AppSettingsDocument | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_absent_settings(self, handler: Any) -> dict[str, Any]:
+        data = handler(self)
+        if isinstance(data, dict) and data.get("app_settings") is None:
+            data.pop("app_settings", None)
+        return data
 
     @model_validator(mode="after")
     def validate_graph(self) -> GeneratedDeploymentProposal:

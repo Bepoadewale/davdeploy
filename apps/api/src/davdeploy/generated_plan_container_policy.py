@@ -127,21 +127,51 @@ def _environment_shape(document: dict[str, Any]) -> list[tuple[str, frozenset[st
 
 
 def _environment_bindings_proven(document: dict[str, Any]) -> bool:
-    """Each computed container value is this plan's own database or cache endpoint, or its secret."""
+    """Each computed container value is this plan's own database or cache endpoint, or its secret.
+
+    The customer's own settings follow the blueprint's and are constants: plain values,
+    and secrets named by a literal ARN (their exact values are checked against the proposal).
+    """
     container = _container_expression(document)
     environment, secrets = container.get("environment") or [], container.get("secret") or []
     shape = _environment_shape(document)
     database = DATABASE_ADDRESS in _configured(document)
-    if not (isinstance(environment, list) and len(environment) == len(shape)
-            and isinstance(secrets, list) and len(secrets) == (1 if database else 0)):
+    if not (isinstance(environment, list) and len(environment) >= len(shape)
+            and isinstance(secrets, list) and len(secrets) >= (1 if database else 0)):
         return False
-    for item, (name, references) in zip(environment, shape, strict=True):
-        if not isinstance(item, dict) or (item.get("name") or {}).get("constant_value") != name or set(
+    for index, item in enumerate(environment):
+        name, references = shape[index] if index < len(shape) else (None, frozenset())
+        if not isinstance(item, dict) or not isinstance((item.get("name") or {}).get("constant_value"), str) or (
+                name is not None and item["name"]["constant_value"] != name) or set(
                 (item.get("value") or {}).get("references") or ()) != references:
             return False
-    secret = secrets[0] if secrets and isinstance(secrets[0], dict) else {}
-    return not database or ((secret.get("name") or {}).get("constant_value") == "DATABASE_SECRET"
-                            and set((secret.get("value_from") or {}).get("references") or ()) == _SECRET_REFERENCES)
+    for index, item in enumerate(secrets):
+        if not isinstance(item, dict) or not isinstance((item.get("name") or {}).get("constant_value"), str):
+            return False
+        if database and index == 0:
+            if item["name"]["constant_value"] != "DATABASE_SECRET" or set(
+                    (item.get("value_from") or {}).get("references") or ()) != _SECRET_REFERENCES:
+                return False
+        elif (item.get("value_from") or {}).get("references"):
+            return False
+    return True
+
+
+def proposal_app_settings(proposal: GeneratedDeploymentProposal) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+    """The customer's variables and secret ARNs that DavDeploy compiled into the service."""
+    service = next((item for item in proposal.resources if item.resource_type == "aws_ecs_express_gateway_service"), None)
+    containers = service.arguments.get("primary_container") if service is not None else None
+    container = containers[0] if isinstance(containers, list) and containers and isinstance(containers[0], dict) else {}
+    variables = [(item["name"], item["value"]) for item in container.get("environment") or ()
+                 if isinstance(item, dict) and isinstance(item.get("value"), str)
+                 and not _system_name(item.get("name"))]
+    secrets = [(item["name"], item["value_from"]) for item in container.get("secret") or ()
+               if isinstance(item, dict) and isinstance(item.get("value_from"), str) and item.get("name") != "DATABASE_SECRET"]
+    return variables, secrets
+
+
+def _system_name(name: Any) -> bool:
+    return not isinstance(name, str) or name == "QUEUE_URL" or name.startswith(("DATABASE_", "REDIS_"))
 
 
 def _known_or_unknown(item: dict[str, Any], field: str, known: Any) -> bool:
@@ -150,9 +180,10 @@ def _known_or_unknown(item: dict[str, Any], field: str, known: Any) -> bool:
 
 
 def _environment_matches(container: dict[str, Any], expected: list[tuple[str, Any, bool]],
-                         secret: tuple[Any] | None) -> bool:
+                         secret: tuple[Any] | None, customer_secrets: list[tuple[str, str]] = ()) -> bool:
     """The planned environment is exactly ``expected``: (name, value, computed) in order;
-    with ``secret``, also the one database secret, whose ARN is ``secret[0]`` once known."""
+    with ``secret``, also the one database secret, whose ARN is ``secret[0]`` once known;
+    then exactly the customer's secrets, by name and ARN."""
     environment, secrets = container.get("environment") or [], container.get("secret") or []
     if not isinstance(environment, list) or len(environment) != len(expected):
         return False
@@ -160,11 +191,17 @@ def _environment_matches(container: dict[str, Any], expected: list[tuple[str, An
         if not isinstance(item, dict) or set(item) - {"name", "value"} or item.get("name") != name or not (
                 _known_or_unknown(item, "value", value) if computed else item.get("value") == value):
             return False
-    if secret is None:
-        return secrets in (None, [])
-    item = secrets[0] if isinstance(secrets, list) and len(secrets) == 1 and isinstance(secrets[0], dict) else {}
-    return (set(item) - {"name", "value_from"} == set() and item.get("name") == "DATABASE_SECRET"
-            and _known_or_unknown(item, "value_from", secret[0]))
+    secrets = secrets if isinstance(secrets, list) else []
+    if len(secrets) != (1 if secret is not None else 0) + len(customer_secrets):
+        return False
+    if secret is not None:
+        item = secrets[0] if isinstance(secrets[0], dict) else {}
+        if not (set(item) - {"name", "value_from"} == set() and item.get("name") == "DATABASE_SECRET"
+                and _known_or_unknown(item, "value_from", secret[0])):
+            return False
+    customer = secrets[1:] if secret is not None else secrets
+    return all(isinstance(item, dict) and item == {"name": name, "value_from": arn}
+               for item, (name, arn) in zip(customer, customer_secrets, strict=True))
 
 
 def _configured(document: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -242,6 +279,9 @@ class _Checker:
         self.database = DATABASE_ADDRESS in self.by_address
         self.worker = WORKER_ADDRESS in self.by_address
         self.cache = CACHE_ADDRESS in self.by_address
+        # The customer's settings, as DavDeploy compiled them into the trusted proposal.
+        self.customer_variables: list[tuple[str, str]] = []
+        self.customer_secrets: list[tuple[str, str]] = []
 
     def deny(self, code: str, address: str | None, message: str) -> None:
         self.findings.append(("deny", code, address, message))
@@ -317,7 +357,8 @@ class _Checker:
         environment_ok = _environment_matches(
             container, self.expected_environment(name),
             (_one(cluster.get("master_user_secret")).get("secret_arn"),) if self.database else None,
-        ) and _environment_bindings_proven(self.document)
+            self.customer_secrets,
+        ) and _environment_bindings_proven(self.document) and self.customer_secrets_owned(name)
         if (not isinstance(image, str) or re.fullmatch(image_re, image) is None
                 or not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 65535
                 or not environment_ok
@@ -342,7 +383,18 @@ class _Checker:
                          ("REDIS_PORT", "6379", False), ("REDIS_TLS", "true", False)]
         if self.worker:
             expected.append(("QUEUE_URL", self.queue_url(name), False))
-        return expected
+        return expected + [(key, value, False) for key, value in self.customer_variables]
+
+    def customer_secrets_owned(self, name: str) -> bool:
+        """Each customer secret is one of this workload's own application secrets, in this account and region."""
+        from davdeploy.app_settings import parse_secret_arn
+
+        for key, arn in self.customer_secrets:
+            parsed = parse_secret_arn(arn) or {}
+            if (parsed.get("name"), parsed.get("account"), parsed.get("region"), parsed.get("workload")) != (
+                    key, self.account_id, self.region, name):
+                return False
+        return True
 
     def cache_network(self, name: str) -> None:
         """Private subnets on the VPC's local-only main route table; Valkey over TLS from the VPC only."""
@@ -450,10 +502,12 @@ class _Checker:
                 or task.get("volume") not in (None, []) or task.get("pid_mode") or task.get("ipc_mode")
                 or not isinstance(definition, dict) or set(definition) != {
                     "name", "essential", "image", "command", "environment", "logConfiguration",
-                    *(("secrets",) if self.cache else ())}
-                or definition.get("secrets", None) != ([{
+                    *(("secrets",) if self.cache or self.customer_secrets else ())}
+                or definition.get("secrets", None) != ([*([{
                     "name": "REDIS_HOST", "valueFrom":
-                    f"arn:aws:ssm:{self.region}:{self.account_id}:parameter/{name}-cache-host"}] if self.cache else None)
+                    f"arn:aws:ssm:{self.region}:{self.account_id}:parameter/{name}-cache-host"}] if self.cache else []),
+                    *({"name": key, "valueFrom": arn} for key, arn in self.customer_secrets),
+                ] if self.cache or self.customer_secrets else None)
                 or definition.get("name") != "worker" or definition.get("essential") is not True
                 or not isinstance(image, str) or definition.get("image") != image
                 or not valid_worker_command(command)
@@ -668,6 +722,7 @@ def check_container_blueprint(
 ) -> tuple[list[Finding], frozenset[str]]:
     """Return policy findings and the one repository allowed to force-delete its images."""
     checker = _Checker(document, resources, account_id, region)
+    checker.customer_variables, checker.customer_secrets = proposal_app_settings(proposal)
     if not checker.inventory():
         return checker.findings, frozenset()
     name = checker.service()

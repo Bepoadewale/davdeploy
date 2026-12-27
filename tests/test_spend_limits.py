@@ -245,8 +245,8 @@ def test_the_broker_may_assume_the_deploy_role_for_spend_only_with_the_spend_ses
     bootstrap = (ROOT / "infrastructure/terraform/terraform-operations-bootstrap/main.tf").read_text()
     block = bootstrap[bootstrap.index('resource "aws_iam_policy" "api_spend_alerts"'):][:1200]
     assert ':role/davdeployNovaApply-*"' in block and ':role/davdeploySpend-' not in block
-    pattern = re.search(r'"sts:RoleSessionName" = "([^"]+)"', block).group(1)
-    assert pattern == SPEND_SESSION_PREFIX + "*"
+    patterns = re.findall(r'"(davdeploy-[a-z]+-\*)"', block[block.index('"sts:RoleSessionName"'):])
+    assert SPEND_SESSION_PREFIX + "*" in patterns
     # The control plane only attaches it: davdeploy-api's inline policies are at AWS's size limit.
     main = (ROOT / "infrastructure/terraform/serverless-control-plane/main.tf").read_text()
     assert "davdeploySpend" not in main

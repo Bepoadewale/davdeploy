@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import Any
 
 NOVA_APPLY_ACCESS_POLICY_VERSION = "nova-apply-plan-scope.v24"
-NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v34"
+NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v35"
 APPLY_ROLE_POLICY_NAME = "davdeployNovaApplyBoundedExecution"
 APPLY_ROLE_ACCESS_TAG = "nova-apply-bounded-v1"
 MAX_SESSION_POLICY_BYTES = 2048
@@ -533,7 +533,8 @@ def build_nova_apply_role_policy(role_arn: str) -> dict[str, Any]:
                 "NotAction": sorted(
                     # The EBS key's use is the VM managed policy's, bound to EC2 and its alias.
                     {action for action in _ROLE_ALLOWED_ACTIONS
-                     if action.split(":", 1)[0] not in {"ec2", "rds"} and not action.startswith("s3:GetBucket")
+                     if action.split(":", 1)[0] not in {"ec2", "rds", "secretsmanager"}
+                     and not action.startswith("s3:GetBucket")
                      and action != "kms:GenerateDataKey" and action not in _ROLE_CEILING_IAM_PAIRS}
                     # EKS and its load balancer are the Kubernetes managed policy's.
                     | {"kms:GenerateDataKey*", "kms:ReEncrypt*", "acm:*", "cloudfront:*", "ec2:*", "ecr:*", "ecs:*", "eks:*",
@@ -544,6 +545,9 @@ def build_nova_apply_role_policy(role_arn: str) -> dict[str, Any]:
                     # resource-based policies, so their wildcards cannot widen access past
                     # the spend policy's allows.
                     | {"iam:GetRole*", "iam:List*RolePolicies", "budgets:*", "ce:*"}
+                    # One pattern for the RDS secret actions above and the application
+                    # secrets policy's: every allow stays the explicit statements'.
+                    | {"secretsmanager:*"}
                 ),
                 "Resource": "*",
             },
@@ -1049,12 +1053,13 @@ def build_nova_apply_role_inspection_policy(role_arn: str) -> dict[str, Any]:
                 "Resource": role_arn,
             },
             {
-                # The role's managed ceilings: containers, virtual machines, Kubernetes and spend alerts.
+                # The role's managed ceilings: containers, virtual machines, Kubernetes, spend alerts and secrets.
                 "Effect": "Allow",
                 "Action": list(CONTAINER_POLICY_READ_ACTIONS),
                 "Resource": [
                     arn(role_arn.split(":")[4], role_arn.split("davdeployNovaApply-")[1])
-                    for arn in (container_policy_arn, vm_policy_arn, kubernetes_policy_arn, spend_policy_arn)
+                    for arn in (container_policy_arn, vm_policy_arn, kubernetes_policy_arn, spend_policy_arn,
+                                secrets_policy_arn)
                 ],
             },
             {"Effect": "Allow", "Action": "sts:GetCallerIdentity", "Resource": "*"},
@@ -1658,6 +1663,9 @@ def _kubernetes_scope_policy(*, account_id: str, region: str, scope: BlueprintAp
             # only EKS's and Elastic Load Balancing's service-linked roles.
             {"Effect": "Allow", "Action": ["iam:CreateServiceLinkedRole", "iam:PassRole"], "Resource": roles},
             {"Effect": "Allow", "Action": star, "Resource": "*"},
+            # The deploy step copies the workload's own application secrets into the cluster.
+            {"Effect": "Allow", "Action": "secretsmanager:GetSecretValue",
+             "Resource": f"arn:{partition}:secretsmanager:{region}:{account_id}:secret:{prefix}/app/*"},
             # A distribution and a cluster are created (against "*") only with the tenant tag.
             {"Effect": "Allow", "Action": ["cloudfront:CreateDistribution", "eks:CreateCluster"], "Resource": "*",
              "Condition": {"StringEquals": {"aws:RequestTag/DavDeployProject": scope.project_tag}}},
@@ -2415,7 +2423,7 @@ def kubernetes_simulation_targets(
     """Concrete probes for a Kubernetes session, or None if it is not exactly one."""
     match = _APPLY_ROLE_ARN.fullmatch(role_arn) if isinstance(role_arn, str) else None
     statements = session_policy.get("Statement") if isinstance(session_policy, dict) else None
-    if match is None or not isinstance(statements, list) or len(statements) != 6:
+    if match is None or not isinstance(statements, list) or len(statements) != 7:
         return None
     first, network = statements[0], statements[1]
     resources = first.get("Resource") if isinstance(first, dict) else None
@@ -2464,6 +2472,9 @@ def kubernetes_simulation_targets(
                                                   "cloudfront:ListTagsForResource", "cloudfront:TagResource"},
          dict(tags)),
         ("*", frozenset({"cloudfront:CreateDistribution"}), request),
+        # The deploy step reads the workload's own application secrets.
+        (f"arn:aws:secretsmanager:{region}:{account}:secret:{prefix}/app/{_PROBE}",
+         frozenset({"secretsmanager:GetSecretValue"}), {}),
         ("*", EC2_READ_ACTIONS | EC2_PUBLIC_READ_ACTIONS | {"elasticloadbalancing:DescribeLoadBalancers",
                                                             "elasticloadbalancing:DescribeTargetGroups",
                                                             "elasticloadbalancing:DescribeListeners",
@@ -2761,7 +2772,9 @@ def build_nova_workload_boundary_policy(account_id: str) -> dict[str, Any]:
             {
                 "Effect": "Allow",
                 "Action": "secretsmanager:GetSecretValue",
-                "Resource": f"arn:aws:secretsmanager:*:{account_id}:secret:rds!cluster-*",
+                "Resource": [f"arn:aws:secretsmanager:*:{account_id}:secret:rds!cluster-*",
+                             # The customer's application secrets (davdeploy.app_settings).
+                             f"arn:aws:secretsmanager:*:{account_id}:{APP_SECRET_PATTERN}"],
             },
             {
                 # Amazon Nova models, the catalogue in nova_model_access.
@@ -2879,3 +2892,39 @@ def build_nova_apply_spend_policy(role_arn: str) -> dict[str, Any]:
              "Resource": spend_policy_arn(account_id, match.group("connection"))},
         ],
     }
+
+
+# Application secrets: the customer's own values, which DavDeploy writes to Secrets
+# Manager in a session limited to them, and which the Kubernetes deploy step reads.
+SECRETS_POLICY_PREFIX = "davdeployNovaApplySecrets-"
+APP_SECRET_PATTERN = "secret:davdeploy-*/app/*"
+APP_SECRET_ACTIONS = (
+    "secretsmanager:CreateSecret",
+    "secretsmanager:DeleteSecret",
+    "secretsmanager:DescribeSecret",
+    "secretsmanager:GetSecretValue",
+    "secretsmanager:PutSecretValue",
+    "secretsmanager:TagResource",
+)
+
+
+def secrets_policy_arn(account_id: str, connection_id: str) -> str:
+    return f"arn:aws:iam::{account_id}:policy/{SECRETS_POLICY_PREFIX}{connection_id}"
+
+
+def build_nova_apply_secrets_policy(role_arn: str) -> dict[str, Any]:
+    """Manage only DavDeploy application secrets (``davdeploy-<workload>/app/<NAME>``)."""
+    match = _APPLY_ROLE_ARN.fullmatch(role_arn) if isinstance(role_arn, str) else None
+    if match is None:
+        raise NovaApplyAccessPolicyError("dedicated Nova apply role ARN is invalid")
+    account_id = match.group("account")
+    return {
+        "Version": "2012-10-17",
+        "Statement": [
+            {"Effect": "Allow", "Action": list(APP_SECRET_ACTIONS),
+             "Resource": f"arn:aws:secretsmanager:*:{account_id}:{APP_SECRET_PATTERN}"},
+            {"Effect": "Allow", "Action": list(CONTAINER_POLICY_READ_ACTIONS),
+             "Resource": secrets_policy_arn(account_id, match.group("connection"))},
+        ],
+    }
+

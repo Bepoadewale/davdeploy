@@ -24,6 +24,7 @@ from typing import Any
 import boto3
 from botocore.exceptions import BotoCoreError, ClientError
 
+from davdeploy.app_settings import AppSettingsError, app_settings_binding
 from davdeploy.generated_deployment_contract import GeneratedDeploymentProposal
 from davdeploy.generated_plan_artifacts import (
     S3GeneratedPlanArtifactStore,
@@ -784,6 +785,17 @@ def _bound_custom_domain(request_document: object) -> set[str]:
     return {"custom_domain"}
 
 
+def _bound_app_settings(request_document: object) -> set[str]:
+    """A plan request records the variables and secret references (never values) it compiles."""
+    if not isinstance(request_document, dict) or "app_settings" not in request_document:
+        return set()
+    try:
+        app_settings_binding(request_document)
+    except AppSettingsError:
+        raise NovaPlanBuildError("durable plan request binding is invalid") from None
+    return {"app_settings"}
+
+
 def _bound_source_build(request_document: object) -> set[str]:
     """A plan request names the packaging run it plans, so a new package is a new plan."""
     if not isinstance(request_document, dict) or "source_artifact_run_id" not in request_document:
@@ -842,7 +854,9 @@ def _validate_input_document(
         document.get("request_document")
     ) | _bound_plan_mode(document.get("request_document")) | _bound_source_build(
         document.get("request_document")
-    ) | _bound_custom_domain(document.get("request_document"))
+    ) | _bound_custom_domain(document.get("request_document")) | _bound_app_settings(
+        document.get("request_document")
+    )
     request_document = document.get("request_document")
     request_sha256 = document.get("request_sha256")
     control_plane_run_id = document.get("control_plane_run_id")

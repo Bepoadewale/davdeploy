@@ -18,6 +18,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from davdeploy.app_settings import app_secrets_owned
 from davdeploy.generated_deployment_contract import GeneratedDeploymentProposal
 from davdeploy.generated_plan_vm_policy import _configured, _one, _references
 from davdeploy.nova_container_image_push import (
@@ -299,6 +300,11 @@ def check_eks_blueprint(
         checker.deny("eks_runner_steps_invalid", IMAGE_PUSH_ADDRESS,
                      "The image push and Kubernetes steps must be the runner's own fixed steps for the "
                      "approved digest.")
+    cluster = next((item.arguments.get("name") for item in proposal.resources
+                    if item.resource_type == "aws_eks_cluster"), None)
+    if not app_secrets_owned(proposal.app_settings, str(cluster), region, account_id):
+        checker.deny("eks_app_settings_invalid", CLUSTER_ADDRESS,
+                     "Every application secret must be this workload's own, in this plan's account and region.")
     checker.findings.extend([
         ("review", "eks_origin_http_review", EDGE_ADDRESS,
          ("Viewers reach the service over HTTPS. CloudFront reaches the load balancer over plain HTTP on port 80, "

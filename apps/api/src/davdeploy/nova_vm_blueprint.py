@@ -21,8 +21,10 @@ from __future__ import annotations
 
 import base64
 import re
+import shlex
 from typing import Any
 
+from davdeploy.app_settings import binding_of
 from davdeploy.nova_container_blueprint import (
     ContainerImageBinding,
     image_repository_name,
@@ -103,8 +105,13 @@ def vm_launch(description: object) -> tuple[str, str, int, str] | None:
     return match["image"], match["region"], int(match["port"]), match["logs"]
 
 
-def vm_user_data(description: object) -> str:
-    """The boot script for a launch template description, base64 encoded as EC2 expects."""
+def vm_user_data(description: object, settings: Any = None) -> str:
+    """The boot script for a launch template description, base64 encoded as EC2 expects.
+
+    With ``settings`` (the proposal's ``app_settings``), the container also gets the
+    customer's variables, and each secret, which the script reads with the instance
+    role when it boots: the value is never in the boot script, the plan or state.
+    """
     launch = vm_launch(description)
     if launch is None:
         raise ValueError("the launch template does not describe a DavDeploy virtual machine")
@@ -123,15 +130,44 @@ def vm_user_data(description: object) -> str:
         "until aws ecr get-login-password --region " + region
         + f" | docker login --username AWS --password-stdin {registry}; do sleep 5; done",
         'until docker pull "$IMAGE"; do sleep 5; done',
+        *_settings_lines(settings, region),
         ("docker run --detach --restart=always --name app"
          + (" --gpus all" if gpu else "") +
          f" --publish {VM_HTTP_PORT}:{port} --env PORT={port}"
-         f" --log-driver=awslogs --log-opt awslogs-region={region}"
+         + "".join(f" --env {name}" for name in _settings_names(settings))
+         + f" --log-driver=awslogs --log-opt awslogs-region={region}"
          f" --log-opt awslogs-group={logs} --log-opt awslogs-stream=app"
          ' "$IMAGE"'),
         "",
     ])
+    if len(script.encode("utf-8")) > VM_USER_DATA_LIMIT:
+        raise ValueError("the settings are too large for a virtual machine's boot script (16 KB)")
     return base64.b64encode(script.encode("utf-8")).decode("ascii")
+
+
+# EC2 accepts at most 16 KB of user data.
+VM_USER_DATA_LIMIT = 16_384
+
+
+def _settings_names(settings: Any) -> list[str]:
+    binding = binding_of(settings)
+    if binding is None:
+        return []
+    return sorted([name for name, _value in binding.variables] + [item.name for item in binding.secrets])
+
+
+def _settings_lines(settings: Any, region: str) -> list[str]:
+    """Export each variable, and each secret read with the instance role, for ``docker run --env NAME``."""
+    binding = binding_of(settings)
+    if binding is None:
+        return []
+    lines = [f"export {name}={shlex.quote(value)}" for name, value in binding.variables]
+    for item in binding.secrets:
+        lines.append(
+            f"until {item.name}=\"$(aws secretsmanager get-secret-value --region {region}"
+            f" --secret-id {shlex.quote(item.secret_arn)} --query SecretString --output text)\"; do sleep 5; done")
+        lines.append(f"export {item.name}")
+    return lines
 
 
 VM_ADDRESSES = frozenset({

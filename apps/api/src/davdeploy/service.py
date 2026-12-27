@@ -24,6 +24,8 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import set_committed_value
 
+from davdeploy.app_settings import AppSettingsBinding, app_settings_binding
+from davdeploy.app_settings_service import AppSettingsMixin
 from davdeploy.audit_log import record_audit
 from davdeploy.blog import BlogService
 from davdeploy.cloud_execution import (
@@ -367,6 +369,7 @@ def _nova_blueprint_context(
     source_artifact_document: dict[str, Any] | None,
     plan_run_id: str | None = None,
     custom_domain: CustomDomainBinding | None = None,
+    app_settings: AppSettingsBinding | None = None,
 ) -> BlueprintContext:
     """The trusted facts one blueprint compiles from (``model_access`` for serverless APIs only)."""
     revision_content = revision.content or {}
@@ -427,6 +430,8 @@ def _nova_blueprint_context(
         model_access=(model_access_of(revision_content)
                       if container_image is None and static_site is None else None),
         plan_run_id=plan_run_id,
+        # A static website has no runtime to configure.
+        app_settings=app_settings if static_site is None else None,
     )
 
 
@@ -890,7 +895,7 @@ def _snapshot_choice_fields(choice: str) -> dict[str, str]:
     """Bound into the apply request only when chosen, so every earlier request keeps its digest."""
     return {"database_final_snapshot": "DISCARD"} if choice == "DISCARD" else {}
 
-class ProductService(SpendLimitMixin):
+class ProductService(SpendLimitMixin, AppSettingsMixin):
     def __init__(
         self,
         db: Session,
@@ -2828,6 +2833,7 @@ class ProductService(SpendLimitMixin):
         self._bind_source_build(principal, revision, customer_plan.project_id, request_document)
         self._bind_plan_mode(principal, revision.id, request_document, mode)
         self._bind_custom_domain(principal, revision, customer_plan, request_document)
+        self._bind_app_settings(project.id, target, principal.organization_id, request_document)
         request_sha256 = canonical_json_digest(request_document)
         idempotency_sha256 = hashlib.sha256(idempotency_key.encode("utf-8")).hexdigest()
         existing = self._generated_plan_run_for_idempotency_key(
@@ -5209,6 +5215,7 @@ class ProductService(SpendLimitMixin):
                     source_artifact_document,
                     plan_run_id=run.id,
                     custom_domain=bound_custom_domain(request_document),
+                    app_settings=app_settings_binding(request_document),
                 )
                 generated = self.nova_blueprint_selector(
                     gateway=getattr(self.terraform_generator, "gateway", None),
