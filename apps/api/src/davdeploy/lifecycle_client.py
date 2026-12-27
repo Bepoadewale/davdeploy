@@ -127,7 +127,9 @@ def get_artifact(client: ProductApiClient, artifact_id: str) -> Json:
 
 def preflight(client: ProductApiClient, artifact_id: str) -> Json:
     """Check the customer's deploy role against this exact plan before it is approved."""
-    return client.request("POST", f"/api/v1/generated-plan-artifacts/{_id(artifact_id)}/permission-preflight")
+    # A read-only check of the role against the plan: safe to repeat.
+    return client.request("POST", f"/api/v1/generated-plan-artifacts/{_id(artifact_id)}/permission-preflight",
+                          retry_safe=True)
 
 
 def approve_artifact(client: ProductApiClient, artifact_id: str, manifest_sha256: str) -> Json:

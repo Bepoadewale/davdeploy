@@ -305,3 +305,24 @@ def test_the_client_asks_a_token_provider_on_every_request():
     client.request("GET", "/api/v1/me")
     client.request("GET", "/api/v1/me")
     assert seen == ["Bearer first", "Bearer second"]
+
+
+def test_the_client_retries_a_gateway_error_only_when_the_request_is_safe_to_repeat():
+    import httpx
+    from davdeploy.client import ProductApiClient
+
+    statuses, seen = iter([503, 504, 200, 503, 503]), []
+
+    def handler(request):
+        seen.append(request.method)
+        return httpx.Response(next(statuses), json={"ok": True})
+
+    client = ProductApiClient("https://api.example.test", "token",
+                              client=httpx.Client(transport=httpx.MockTransport(handler)))
+    client.sleep = lambda _seconds: None
+    assert client.request("GET", "/api/v1/me") == {"ok": True}
+    assert seen == ["GET", "GET", "GET"]
+    # A plain POST is not repeated: it may have taken effect.
+    with pytest.raises(RuntimeError, match="503"):
+        client.request("POST", "/api/v1/projects", {"name": "x"})
+    assert seen[-1] == "POST" and seen.count("POST") == 1

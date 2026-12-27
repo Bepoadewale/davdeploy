@@ -197,3 +197,48 @@ def test_input_client_reports_the_api_status_and_refusal_reason():
     assert str(caught.value) == (
         "Nova apply API request was rejected (HTTP 409: Durable apply request failed integrity validation)"
     )
+
+
+def _fetch_input(opener):
+    document = _staged_request_document()
+    return request_nova_apply_input(
+        input_url=API + "/api/v1/nova-apply/input", run_id=RUN_ID,
+        codebuild_project=document["codebuild_project"], codebuild_build_arn=BUILD_ARN,
+        artifact_bucket=document["saved_plan"]["bucket"], credentials=Credentials(), opener=opener,
+    )
+
+
+def test_a_timeout_or_gateway_error_is_retried_and_a_refusal_is_not(monkeypatch):
+    from urllib.error import HTTPError, URLError
+
+    from davdeploy import nova_apply_clients
+    from davdeploy.nova_apply_clients import NovaApplyApiError
+
+    slept = []
+    monkeypatch.setattr(nova_apply_clients, "_sleep", slept.append)
+    failures = iter([URLError("timed out"), HTTPError(API, 503, "Service Unavailable", {}, None)])
+
+    def flaky(request, *, timeout):
+        failure = next(failures, None)
+        if failure is not None:
+            raise failure
+        return Response(_staged_request_document())
+
+    assert _fetch_input(flaky).run_id == RUN_ID
+    assert slept == [3, 8]
+
+    def always_busy(request, *, timeout):
+        raise HTTPError(API, 504, "Gateway Timeout", {}, None)
+
+    with pytest.raises(NovaApplyApiError, match="HTTP 504"):
+        _fetch_input(always_busy)
+
+    calls = []
+
+    def refused(request, *, timeout):
+        calls.append(1)
+        raise HTTPError(API, 403, "Forbidden", {}, None)
+
+    with pytest.raises(NovaApplyApiError, match="HTTP 403"):
+        _fetch_input(refused)
+    assert calls == [1]
