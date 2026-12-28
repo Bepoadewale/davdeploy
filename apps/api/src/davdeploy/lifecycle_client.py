@@ -296,7 +296,7 @@ def revise_requirements(client: ProductApiClient, revision_id: str, *, monthly_b
                         model_access: str | None = None) -> Json:
     """Change a plan's requirements, as Change requirements does: a new draft revision to review.
 
-    ``custom_domain`` is a static website's hostname and ``model_access`` a serverless API's
+    ``custom_domain`` is the service's or static website's own hostname and ``model_access`` a serverless API's
     Bedrock model; "" removes either. What is deployed stays until the new revision is deployed.
     """
     changes = {"monthly_budget_usd": monthly_budget_usd, "availability_target": availability_target,
@@ -310,7 +310,7 @@ def revise_requirements(client: ProductApiClient, revision_id: str, *, monthly_b
 
 
 def custom_domain_status(client: ProductApiClient, revision_id: str) -> Json:
-    """A static website's hostname: its stage and the DNS records to add."""
+    """The service's or static website's own hostname: its stage and the DNS records to add."""
     return client.request("GET", f"/api/v1/customer-plan-revisions/{_id(revision_id)}/custom-domain")
 
 

@@ -17,7 +17,14 @@ import re
 from typing import Any
 
 from davdeploy.generated_deployment_contract import GeneratedDeploymentProposal
-from davdeploy.nova_container_blueprint import FARGATE_SIZES, worker_egress
+from davdeploy.generated_plan_custom_domain_policy import CustomDomainCheck
+from davdeploy.nova_container_blueprint import (
+    ALL_VIEWER_EXCEPT_HOST_POLICY_ID,
+    CACHING_DISABLED_POLICY_ID,
+    FARGATE_SIZES,
+    SERVICE_ENDPOINT_OUTPUT,
+    worker_egress,
+)
 from davdeploy.nova_container_image_push import container_image_push_block
 
 SERVICE_ADDRESS = "aws_ecs_express_gateway_service.service"
@@ -78,6 +85,13 @@ _CLIENT_SETTINGS = {
 _POOL_DEFAULTS = {"alias_attributes": ([], None), "admin_create_user_config": (
     [{"allow_admin_create_user_only": False, "invite_message_template": []}],)}
 # The container worker blueprint adds a job queue and a Fargate worker.
+EDGE_ADDRESS = "aws_cloudfront_distribution.service_edge"
+CERTIFICATE_ADDRESS = "aws_acm_certificate.edge_certificate"
+_ENDPOINT = f"{SERVICE_ADDRESS}.{SERVICE_ENDPOINT_OUTPUT}"
+# The origin is the service's own endpoint, without its scheme: exactly this expression.
+_ORIGIN_EXPRESSION = "${trimprefix(" + _ENDPOINT + ', "https://")}'
+_ORIGIN_REFERENCES = {_ENDPOINT, f"{SERVICE_ADDRESS}.ingress_paths[0]", f"{SERVICE_ADDRESS}.ingress_paths",
+                      SERVICE_ADDRESS}
 WORKER_ADDRESS = "aws_ecs_service.worker"
 _WORKER_ADDRESSES = {
     "aws_sqs_queue.jobs", "aws_sqs_queue.jobs_dead_letter", "aws_iam_role.task_role",
@@ -309,6 +323,10 @@ class _Checker:
         self.worker = WORKER_ADDRESS in self.by_address
         self.cache = CACHE_ADDRESS in self.by_address
         self.identity = POOL_ADDRESS in self.by_address
+        # A custom domain: a distribution in front of the service, and the hostname's certificate.
+        self.edge = EDGE_ADDRESS in self.by_address
+        self.domain = CustomDomainCheck(document, self.by_address, certificate_address=CERTIFICATE_ADDRESS,
+                                        distribution_address=EDGE_ADDRESS)
         # The customer's settings, as DavDeploy compiled them into the trusted proposal.
         self.customer_variables: list[tuple[str, str]] = []
         self.customer_secrets: list[tuple[str, str]] = []
@@ -330,8 +348,10 @@ class _Checker:
                     | (_WORKER_ADDRESSES if self.worker else set())
                     | (_CACHE_ADDRESSES if self.cache else set())
                     | ({CACHE_PARAMETER_ADDRESS} if self.cache and self.worker else set())
-                    | (_IDENTITY_ADDRESSES if self.identity else set()))
-        if self.database and self.worker or self.identity and self.worker:
+                    | (_IDENTITY_ADDRESSES if self.identity else set())
+                    | ({EDGE_ADDRESS, *self.domain.addresses()} if self.edge else set()))
+        if (self.database and self.worker or self.identity and self.worker
+                or self.edge and (self.domain.hostname is None or self.identity or self.worker)):
             expected = set()  # Not offered together yet.
         if addresses - data != expected or not (
             data == {_GUARD_ADDRESS, IMAGE_PUSH_ADDRESS} if require_push else data <= {_GUARD_ADDRESS, IMAGE_PUSH_ADDRESS}
@@ -479,6 +499,39 @@ class _Checker:
                     or _references(self.document, CACHE_PARAMETER_ADDRESS, "value") != _CACHE_HOST_REFERENCES):
                 self.deny("container_cache_parameter_invalid", CACHE_PARAMETER_ADDRESS,
                           "The worker's parameter holds only the plan's own cache endpoint.")
+
+    def service_edge(self, name: str) -> None:
+        """CloudFront sends every request, uncached, to this plan's service, over HTTPS."""
+        values = self.values(EDGE_ADDRESS)
+        origin = _one(values.get("origin"))
+        custom = _one(origin.get("custom_origin_config"))
+        behavior = _one(values.get("default_cache_behavior"))
+        configured = _one((_configured(self.document).get(EDGE_ADDRESS, {}).get("expressions") or {}).get("origin"))
+        domain_name = configured.get("domain_name") if isinstance(configured.get("domain_name"), dict) else {}
+        if (values.get("comment") != f"{name} container service" or values.get("enabled") is not True
+                or not self.domain.aliases_ok(values.get("aliases")) or values.get("web_acl_id") not in (None, "")
+                or values.get("ordered_cache_behavior") not in (None, [])
+                or values.get("logging_config") not in (None, [])
+                or len(values.get("origin") or []) != 1 or origin.get("origin_id") != "service"
+                or origin.get("origin_path") not in (None, "") or origin.get("custom_header") not in (None, [])
+                or origin.get("origin_access_control_id") not in (None, "")
+                or domain_name.get("constant_value") != _ORIGIN_EXPRESSION
+                or set(domain_name.get("references") or []) != _ORIGIN_REFERENCES
+                or custom.get("https_port") != 443 or custom.get("origin_protocol_policy") != "https-only"
+                or custom.get("origin_ssl_protocols") != ["TLSv1.2"]
+                or behavior.get("target_origin_id") != "service"
+                or behavior.get("viewer_protocol_policy") != "redirect-to-https"
+                or behavior.get("cache_policy_id") != CACHING_DISABLED_POLICY_ID
+                or behavior.get("origin_request_policy_id") != ALL_VIEWER_EXCEPT_HOST_POLICY_ID
+                or behavior.get("function_association") not in (None, [])
+                or behavior.get("lambda_function_association") not in (None, [])
+                or behavior.get("trusted_key_groups") not in (None, [])
+                or not self.domain.viewer_certificate_ok(_one(values.get("viewer_certificate")))):
+            self.deny("container_edge_invalid", EDGE_ADDRESS,
+                      "CloudFront must send every request, uncached, to this plan's service only, over HTTPS, with "
+                      "its default certificate or, once attached, the plan's own certificate for the approved "
+                      "hostname.")
+        self.domain.check_certificate(self.deny, "container", "service")
 
     def identity_pool(self, name: str) -> None:
         """The plan's own user pool, with the blueprint's exact sign-up and sign-in settings, and its
@@ -746,6 +799,8 @@ def container_blueprint_shape_valid(
         checker.cache_network(name)
     if checker.identity:
         checker.identity_pool(name)
+    if checker.edge:
+        checker.service_edge(name)
     return not any(severity == "deny" for severity, *_rest in checker.findings)
 
 
@@ -814,7 +869,12 @@ def check_container_blueprint(
             checker.cache_network(name)
         if checker.identity:
             checker.identity_pool(name)
+        if checker.edge:
+            checker.service_edge(name)
     checker.network()
+    if not checker.domain.matches(proposal):
+        checker.deny("container_custom_domain_invalid", CERTIFICATE_ADDRESS,
+                     "The plan's custom domain is exactly the approved hostname, attached only when approved.")
     expected_push = container_image_push_block(proposal)
     configured = ((trusted_configuration or {}).get("resource") or {}).get("terraform_data", {})
     if expected_push is None or configured.get("container_image_push") != expected_push[0]:

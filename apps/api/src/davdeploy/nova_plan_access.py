@@ -480,11 +480,14 @@ def _refresh_metadata_access(
 
 
 def _is_vm_blueprint_proposal(proposal: GeneratedDeploymentProposal) -> bool:
-    """The virtual machine or Kubernetes blueprint's shape: its launch template or cluster and its one
-    distribution, no access control."""
+    """The virtual machine, Kubernetes or container blueprint's shape: its launch template, cluster or
+    service and its one distribution, no access control."""
     addresses = {f"{item.resource_type}.{item.name}" for item in proposal.resources}
     return ({"aws_launch_template.vm_template", "aws_cloudfront_distribution.vm_edge"} <= addresses
-            or {"aws_eks_cluster.cluster", "aws_cloudfront_distribution.eks_edge"} <= addresses) and not any(
+            or {"aws_eks_cluster.cluster", "aws_cloudfront_distribution.eks_edge"} <= addresses
+            # A container service's distribution, in front of its endpoint for its custom domain.
+            or {"aws_ecs_express_gateway_service.service", "aws_cloudfront_distribution.service_edge"}
+            <= addresses) and not any(
         item.resource_type == "aws_cloudfront_origin_access_control" for item in proposal.resources)
 
 

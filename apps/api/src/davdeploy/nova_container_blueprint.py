@@ -17,6 +17,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from davdeploy.nova_static_site_blueprint import custom_domain_edge, custom_domain_resources
 from davdeploy.regions import require_supported
 
 CONTAINER_BLUEPRINT = "container-web-service-v1"
@@ -52,6 +53,12 @@ CONTAINER_PROFILES = frozenset({"aws-app-runner", "aws-ecs-fargate", CPU_INFEREN
 # A self-hosted CPU model's service: one vCPU, and 4 GB (or 8 GB when asked for more memory).
 INFERENCE_CPU = 1024
 INFERENCE_MEMORY_MB = (4096, 8192)
+# AWS managed CloudFront policies: no caching, and every viewer header except Host.
+CACHING_DISABLED_POLICY_ID = "4135ea2d-6df8-44a3-9df3-4b5a84be39ad"
+ALL_VIEWER_EXCEPT_HOST_POLICY_ID = "b689b0a8-53d0-40ab-baf2-68738e2966ac"
+# The service's own address, as CloudFront's origin: its HTTPS endpoint without the scheme.
+SERVICE_ENDPOINT_OUTPUT = "ingress_paths[0].endpoint"
+EDGE_CERTIFICATE_ID = "edge-certificate"
 
 
 
@@ -161,11 +168,14 @@ def _output(name: str, value_type: str) -> dict:
 def container_resources(*, account_id: str, region: str, connection_id: str, name: str,
                         image: ContainerImageBinding, cpu: int, memory_mb: int,
                         final_snapshot: str | None = None, worker_boundary: str | None = None,
-                        cache: bool = False, identity: bool = False, settings: Any = None) -> list[dict]:
+                        cache: bool = False, identity: bool = False, settings: Any = None,
+                        custom_domain: Any = None) -> list[dict]:
     """The service; with ``final_snapshot``, also its private PostgreSQL database;
     with ``worker_boundary``, also a job queue and a worker bound by that boundary;
     with ``cache``, also a private Valkey cache; with ``identity``, also a Cognito
-    user pool for the app's own users, and the app's client of it."""
+    user pool for the app's own users, and the app's client of it; with
+    ``custom_domain``, also a CloudFront distribution in front of the service and the
+    hostname's certificate."""
     require_supported(region, "container")
     if memory_mb not in FARGATE_SIZES.get(cpu, ()):
         raise ValueError("container CPU and memory are not a supported Fargate size")
@@ -205,6 +215,9 @@ def container_resources(*, account_id: str, region: str, connection_id: str, nam
     worker = worker_boundary is not None
     if worker and identity:
         raise ValueError("user sign-in and background jobs are not offered together yet")
+    if custom_domain is not None and (worker or identity):
+        # Their deploy session would exceed the size STS allows a session policy.
+        raise ValueError("a custom domain is not offered with user sign-in or background jobs yet")
     if worker and not image.worker_command:
         raise ValueError("the worker blueprint needs the image's tech.davdeploy.worker-command label")
     if worker:
@@ -266,7 +279,9 @@ def container_resources(*, account_id: str, region: str, connection_id: str, nam
                        "service-route-b", *(("records", "database-writer") if database else ()),
                        *(("task-role", "task-queue-access", "jobs") if worker else ()),
                        *(("cache",) if cache else ()), *(("users", "web-client") if identity else ())),
-            outputs=[_output("service_arn", "aws_arn")]),
+            outputs=[_output("service_arn", "aws_arn"),
+                     *([_output(SERVICE_ENDPOINT_OUTPUT, "https_host")] if custom_domain is not None else [])]),
+        *(service_edge_resources(name, custom_domain) if custom_domain is not None else []),
         *(_database_resources(name, region, final_snapshot) if final_snapshot is not None else []),
         *(_cache_resources(name, region, parameter=worker) if cache else []),
         *(identity_resources(name) if identity else []),
@@ -274,6 +289,40 @@ def container_resources(*, account_id: str, region: str, connection_id: str, nam
                             image=image, environment=container.get("environment", []), boundary=worker_boundary,
                             cache=cache, secrets=secrets)
           if worker_boundary is not None else []),
+    ]
+
+
+def service_edge_resources(name: str, domain: Any) -> list[dict]:
+    """A CloudFront distribution in front of the service's own HTTPS endpoint, uncached, and
+    the hostname's certificate: CloudFront's own until the hostname is validated, then its."""
+    edge_domain, edge_waits = custom_domain_edge(domain, EDGE_CERTIFICATE_ID)
+    rationale = "Serves the container service at the customer's own hostname."
+    return [
+        {**_resource("service-edge", "aws_cloudfront_distribution", {
+            "enabled": True, "is_ipv6_enabled": True, "comment": f"{name} container service",
+            "price_class": "PriceClass_100", "http_version": "http2and3",
+            "wait_for_deployment": True, "retain_on_delete": False,
+            "origin": [{
+                "origin_id": "service", "domain_name": _ref("service", SERVICE_ENDPOINT_OUTPUT, "https_host"),
+                "connection_attempts": 3, "connection_timeout": 10,
+                # ECS Express routes by its own hostname, which CloudFront sends as the origin's.
+                "custom_origin_config": [{"http_port": 80, "https_port": 443,
+                                          "origin_protocol_policy": "https-only",
+                                          "origin_ssl_protocols": ["TLSv1.2"],
+                                          "origin_read_timeout": 60, "origin_keepalive_timeout": 5}],
+            }],
+            "default_cache_behavior": [{
+                "target_origin_id": "service", "viewer_protocol_policy": "redirect-to-https",
+                "allowed_methods": ["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT"],
+                "cached_methods": ["GET", "HEAD"],
+                "cache_policy_id": CACHING_DISABLED_POLICY_ID,
+                "origin_request_policy_id": ALL_VIEWER_EXCEPT_HOST_POLICY_ID, "compress": True,
+            }],
+            "restrictions": [{"geo_restriction": [{"restriction_type": "none", "locations": []}]}],
+            **edge_domain,
+        }, depends_on=edge_waits, outputs=[_output("id", "resource_name"), _output("domain_name", "resource_name")]),
+         "rationale": rationale},
+        *custom_domain_resources(domain, EDGE_CERTIFICATE_ID, rationale=rationale, provider_v6=True),
     ]
 
 

@@ -3750,7 +3750,7 @@
     },
     "/api/v1/customer-plan-revisions/{revision_id}/custom-domain": {
       "get": {
-        "description": "The static website's own hostname: its stage and the DNS records the customer adds.",
+        "description": "The service's or static website's own hostname: its stage and the DNS records the customer adds.",
         "operationId": "get_customer_plan_revision_custom_domain_api_v1_customer_plan_revisions__revision_id__custom_domain_get",
         "parameters": [
           {
