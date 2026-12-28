@@ -1,5 +1,36 @@
 # Implementation Status
 
+## 28 December 2026 (later) — the same capabilities in the browser, CLI and MCP
+
+The CLI and MCP now do what the website does for connecting accounts and changing a plan, with the website's own requests (#931, #932):
+- **Connections:** `connections`, `connect-account`, `connection-setup-link` (again, or a `plan-only` or `nova-apply` role update), `verify-connection` and `disconnect-connection`.
+  - A setup link holds the ExternalId, so it is saved to a file only its owner can read and never printed.
+  - Connecting needs the deploy role acknowledged, as in the website.
+  - An account keeps one connection, and the one returned is the one whose plan role is verified.
+- **Requirements:** `revise-requirements` (budget, availability, data, public access, custom domain, model) and `custom-domain`.
+- **MCP:** the same tools, plus `migrate_connection` and `complete_connection_migration`.
+
+| Capability | Website | CLI | MCP |
+| --- | --- | --- | --- |
+| Deploy lifecycle, settings, spend limit, operations, rollback | yes | yes | yes |
+| Approve the exact deployment plan | yes | yes | no, by design |
+| Secrets | yes | yes | no, by design |
+| Connect, verify, set up and update roles | yes | yes | yes |
+| Disconnect an account | yes | yes | no, by design |
+| One-stack migration | yes | yes | yes |
+| Change requirements, custom domain status | yes | yes | yes |
+| Team, API credentials, review comments, evidence download | yes | no | no |
+
+The MCP gaps are deliberate. A person approves a plan, types a secret's value, and decides to remove an account's access; an agent does none of these.
+
+Live, in account `654654474502`:
+- `connect-account` returned the existing connection `3964addb` and created nothing.
+- `verify-connection` succeeded, and MCP `list_connections` and `get_custom_domain` answered.
+- `revise-requirements` created a draft revision with the new budget.
+- `disconnect-connection` retired the discovery-only connection `b9e6faf1`, and its stack `davdeploy-Discovery-b9e6faf1` and its four IAM roles were deleted.
+
+Still listed: `ccc6a1b3`, a setup link generated in October and never completed. It has no stack or roles in AWS.
+
 ## 28 December 2026 — the browser certified, and the clients made uniform
 
 ### The browser
@@ -28,7 +59,6 @@ The second account's connection (`381491967415`) now runs from its one connect s
 ### Open
 
 - A failed service create says only that the deployment needs attention. It should say the tasks failed their health check at the probed path, and point to the health-check path setting.
-- An account can keep a superseded discovery-only connection; it should be retired.
 
 ## 27 December 2026 (evening) — eu-west-1, the CLI and MCP, and operating a live service
 
