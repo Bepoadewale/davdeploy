@@ -554,6 +554,7 @@ def _compile_vm(
         "resources": vm_resources(
             account_id=context.account_id, region=context.region, connection_id=context.connection_id,
             name=name, image=image, memory_mb=max(selection.memory_mb, 512), gpu=context.gpu,
+            custom_domain=context.custom_domain,
         ),
         "health_assertions": [
             {"kind": "http_response", "target_resource_id": "vm-edge", "path": image.health_path,
@@ -571,6 +572,7 @@ def _compile_vm(
             ("A new image replaces the instance, so anything written to its disk is lost and the service is briefly "
              "unavailable during an update; keep lasting data elsewhere."),
             *_gpu_limitations(context.gpu),
+            *_custom_domain_limitations(context.custom_domain, "service"),
         ],
     })
 
@@ -587,7 +589,8 @@ def _compile_eks(
         "contract_version": "1.1", "source_revision": context.revision_id,
         "context_digest": context.context_sha256, "requirements": context.requirements.model_dump(mode="json"),
         "resources": eks_resources(account_id=context.account_id, region=context.region,
-                                   connection_id=context.connection_id, name=name, image=image),
+                                   connection_id=context.connection_id, name=name, image=image,
+                                   custom_domain=context.custom_domain),
         "health_assertions": [
             {"kind": "http_response", "target_resource_id": "eks-edge", "path": image.health_path,
              "description": "The service answers its health path through CloudFront over HTTPS."},
@@ -604,6 +607,7 @@ def _compile_eks(
             ("Only DavDeploy's apply role administers the cluster: DavDeploy applies the Deployment, Service and "
              "load balancer binding itself, and removes them, and so the nodes, before the cluster is destroyed."),
             "Creating the cluster takes about fifteen minutes; the cluster bills every hour it exists.",
+            *_custom_domain_limitations(context.custom_domain, "service"),
         ],
     })
 
@@ -618,14 +622,14 @@ def _gpu_limitations(gpu: bool) -> list[str]:
              "operating system, the image and the weights.")]
 
 
-def _custom_domain_limitations(domain: CustomDomainBinding | None) -> list[str]:
+def _custom_domain_limitations(domain: CustomDomainBinding | None, served: str = "site") -> list[str]:
     if domain is None:
         return []
     if domain.attach:
-        return [(f"The site is also served at https://{domain.hostname} once AWS issues its certificate; point "
+        return [(f"The {served} is also served at https://{domain.hostname} once AWS issues its certificate; point "
                  f"{domain.hostname} at the distribution with a CNAME (or your DNS provider's ALIAS).")]
     return [(f"This deploy requests a certificate for {domain.hostname}. Add the DNS records DavDeploy shows "
-             "after it finishes; the next plan then serves the site at that hostname.")]
+             f"after it finishes; the next plan then serves the {served} at that hostname.")]
 
 
 def _compile_static_site(

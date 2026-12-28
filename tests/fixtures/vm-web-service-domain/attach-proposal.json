@@ -1,0 +1,533 @@
+{
+ "contract_version": "1.1",
+ "source_revision": "33b2c67b-6686-4915-8aa7-0aa729b2b5f0",
+ "context_digest": "5e87e8dbeb799165cec8d4f6c323420fb9eb6d5858f62c7b1f52116f8d2f3587",
+ "resources": [
+  {
+   "resource_id": "vm-vpc",
+   "resource_type": "aws_vpc",
+   "name": "vm_vpc",
+   "arguments": {
+    "cidr_block": "10.207.0.0/16",
+    "enable_dns_support": true,
+    "enable_dns_hostnames": true
+   },
+   "depends_on": [],
+   "outputs": [
+    {
+     "name": "id",
+     "value_type": "resource_name",
+     "sensitive": false
+    }
+   ],
+   "rationale": "Implements the selected virtual machine web service."
+  },
+  {
+   "resource_id": "vm-gateway",
+   "resource_type": "aws_internet_gateway",
+   "name": "vm_gateway",
+   "arguments": {
+    "vpc_id": {
+     "kind": "resource_reference",
+     "resource_id": "vm-vpc",
+     "output_name": "id",
+     "value_type": "resource_name"
+    }
+   },
+   "depends_on": [],
+   "outputs": [
+    {
+     "name": "id",
+     "value_type": "resource_name",
+     "sensitive": false
+    }
+   ],
+   "rationale": "Implements the selected virtual machine web service."
+  },
+  {
+   "resource_id": "vm-subnet",
+   "resource_type": "aws_subnet",
+   "name": "vm_subnet",
+   "arguments": {
+    "vpc_id": {
+     "kind": "resource_reference",
+     "resource_id": "vm-vpc",
+     "output_name": "id",
+     "value_type": "resource_name"
+    },
+    "cidr_block": "10.207.0.0/24",
+    "availability_zone": "us-east-1a",
+    "map_public_ip_on_launch": false
+   },
+   "depends_on": [],
+   "outputs": [
+    {
+     "name": "id",
+     "value_type": "resource_name",
+     "sensitive": false
+    }
+   ],
+   "rationale": "Implements the selected virtual machine web service."
+  },
+  {
+   "resource_id": "vm-routes",
+   "resource_type": "aws_route_table",
+   "name": "vm_routes",
+   "arguments": {
+    "vpc_id": {
+     "kind": "resource_reference",
+     "resource_id": "vm-vpc",
+     "output_name": "id",
+     "value_type": "resource_name"
+    }
+   },
+   "depends_on": [],
+   "outputs": [
+    {
+     "name": "id",
+     "value_type": "resource_name",
+     "sensitive": false
+    }
+   ],
+   "rationale": "Implements the selected virtual machine web service."
+  },
+  {
+   "resource_id": "vm-internet-route",
+   "resource_type": "aws_route",
+   "name": "vm_internet_route",
+   "arguments": {
+    "route_table_id": {
+     "kind": "resource_reference",
+     "resource_id": "vm-routes",
+     "output_name": "id",
+     "value_type": "resource_name"
+    },
+    "destination_cidr_block": "0.0.0.0/0",
+    "gateway_id": {
+     "kind": "resource_reference",
+     "resource_id": "vm-gateway",
+     "output_name": "id",
+     "value_type": "resource_name"
+    }
+   },
+   "depends_on": [],
+   "outputs": [],
+   "rationale": "Implements the selected virtual machine web service."
+  },
+  {
+   "resource_id": "vm-route",
+   "resource_type": "aws_route_table_association",
+   "name": "vm_route",
+   "arguments": {
+    "subnet_id": {
+     "kind": "resource_reference",
+     "resource_id": "vm-subnet",
+     "output_name": "id",
+     "value_type": "resource_name"
+    },
+    "route_table_id": {
+     "kind": "resource_reference",
+     "resource_id": "vm-routes",
+     "output_name": "id",
+     "value_type": "resource_name"
+    }
+   },
+   "depends_on": [],
+   "outputs": [],
+   "rationale": "Implements the selected virtual machine web service."
+  },
+  {
+   "resource_id": "vm-firewall",
+   "resource_type": "aws_security_group",
+   "name": "vm_firewall",
+   "arguments": {
+    "name": "davdeploy-c17534630b5dfcafebe9-vm",
+    "description": "HTTP from CloudFront only; HTTPS out to AWS and package mirrors.",
+    "vpc_id": {
+     "kind": "resource_reference",
+     "resource_id": "vm-vpc",
+     "output_name": "id",
+     "value_type": "resource_name"
+    },
+    "ingress": [
+     {
+      "ipv6_cidr_blocks": [],
+      "security_groups": [],
+      "self": false,
+      "protocol": "tcp",
+      "description": "HTTP from CloudFront",
+      "from_port": 80,
+      "to_port": 80,
+      "cidr_blocks": [],
+      "prefix_list_ids": [
+       "pl-3b927c52"
+      ]
+     }
+    ],
+    "egress": [
+     {
+      "ipv6_cidr_blocks": [],
+      "security_groups": [],
+      "self": false,
+      "protocol": "tcp",
+      "description": "HTTPS out",
+      "from_port": 443,
+      "to_port": 443,
+      "cidr_blocks": [
+       "0.0.0.0/0"
+      ],
+      "prefix_list_ids": []
+     }
+    ]
+   },
+   "depends_on": [],
+   "outputs": [
+    {
+     "name": "id",
+     "value_type": "resource_name",
+     "sensitive": false
+    }
+   ],
+   "rationale": "Implements the selected virtual machine web service."
+  },
+  {
+   "resource_id": "image-repository",
+   "resource_type": "aws_ecr_repository",
+   "name": "image_repository",
+   "arguments": {
+    "name": "davdeploy-c17534630b5dfcafebe9-app",
+    "image_tag_mutability": "IMMUTABLE",
+    "force_delete": true,
+    "image_scanning_configuration": [
+     {
+      "scan_on_push": true
+     }
+    ],
+    "encryption_configuration": [
+     {
+      "encryption_type": "AES256"
+     }
+    ]
+   },
+   "depends_on": [],
+   "outputs": [
+    {
+     "name": "repository_url",
+     "value_type": "resource_name",
+     "sensitive": false
+    }
+   ],
+   "rationale": "Implements the selected virtual machine web service."
+  },
+  {
+   "resource_id": "vm-logs",
+   "resource_type": "aws_cloudwatch_log_group",
+   "name": "vm_logs",
+   "arguments": {
+    "name": "/davdeploy/vm/davdeploy-c17534630b5dfcafebe9",
+    "retention_in_days": 30,
+    "log_group_class": "STANDARD"
+   },
+   "depends_on": [],
+   "outputs": [],
+   "rationale": "Implements the selected virtual machine web service."
+  },
+  {
+   "resource_id": "vm-template",
+   "resource_type": "aws_launch_template",
+   "name": "vm_template",
+   "arguments": {
+    "name": "davdeploy-c17534630b5dfcafebe9-vm",
+    "image_id": "resolve:ssm:/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64",
+    "update_default_version": true,
+    "credit_specification": [
+     {
+      "cpu_credits": "standard"
+     }
+    ],
+    "description": "DavDeploy virtual machine: image 654654474502.dkr.ecr.us-east-1.amazonaws.com/davdeploy-c17534630b5dfcafebe9-app@sha256:5109d629cc3514d8f76c678344bc5b5c77b18a32cb5be7bb73ed2f15a456a60b, port 8000, logs /davdeploy/vm/davdeploy-c17534630b5dfcafebe9",
+    "iam_instance_profile": [
+     {
+      "name": "davdeployEc2Instance-3964addb-9f00-4c87-b829-2c3cd3b0b48c"
+     }
+    ],
+    "metadata_options": [
+     {
+      "http_endpoint": "enabled",
+      "http_tokens": "required",
+      "http_put_response_hop_limit": 2,
+      "instance_metadata_tags": "disabled"
+     }
+    ],
+    "block_device_mappings": [
+     {
+      "device_name": "/dev/xvda",
+      "ebs": [
+       {
+        "volume_size": 20,
+        "volume_type": "gp3",
+        "encrypted": "true",
+        "delete_on_termination": "true"
+       }
+      ]
+     }
+    ],
+    "network_interfaces": [
+     {
+      "device_index": 0,
+      "subnet_id": {
+       "kind": "resource_reference",
+       "resource_id": "vm-subnet",
+       "output_name": "id",
+       "value_type": "resource_name"
+      },
+      "associate_public_ip_address": "true",
+      "security_groups": [
+       {
+        "kind": "resource_reference",
+        "resource_id": "vm-firewall",
+        "output_name": "id",
+        "value_type": "resource_name"
+       }
+      ],
+      "delete_on_termination": "true"
+     }
+    ]
+   },
+   "depends_on": [],
+   "outputs": [
+    {
+     "name": "id",
+     "value_type": "resource_name",
+     "sensitive": false
+    }
+   ],
+   "rationale": "Implements the selected virtual machine web service."
+  },
+  {
+   "resource_id": "vm",
+   "resource_type": "aws_instance",
+   "name": "vm",
+   "arguments": {
+    "launch_template": [
+     {
+      "id": {
+       "kind": "resource_reference",
+       "resource_id": "vm-template",
+       "output_name": "id",
+       "value_type": "resource_name"
+      },
+      "version": "$Latest"
+     }
+    ],
+    "instance_type": "t3.micro",
+    "metadata_options": [
+     {
+      "http_endpoint": "enabled",
+      "http_tokens": "required",
+      "http_put_response_hop_limit": 2,
+      "instance_metadata_tags": "disabled"
+     }
+    ],
+    "user_data_replace_on_change": true
+   },
+   "depends_on": [
+    "image-repository",
+    "vm-logs",
+    "vm-internet-route",
+    "vm-route"
+   ],
+   "outputs": [
+    {
+     "name": "id",
+     "value_type": "resource_name",
+     "sensitive": false
+    },
+    {
+     "name": "public_dns",
+     "value_type": "resource_name",
+     "sensitive": false
+    }
+   ],
+   "rationale": "Implements the selected virtual machine web service."
+  },
+  {
+   "resource_id": "vm-edge",
+   "resource_type": "aws_cloudfront_distribution",
+   "name": "vm_edge",
+   "arguments": {
+    "enabled": true,
+    "is_ipv6_enabled": true,
+    "comment": "davdeploy-c17534630b5dfcafebe9 virtual machine",
+    "price_class": "PriceClass_100",
+    "http_version": "http2and3",
+    "wait_for_deployment": true,
+    "retain_on_delete": false,
+    "origin": [
+     {
+      "origin_id": "vm",
+      "domain_name": {
+       "kind": "resource_reference",
+       "resource_id": "vm",
+       "output_name": "public_dns",
+       "value_type": "resource_name"
+      },
+      "connection_attempts": 3,
+      "connection_timeout": 10,
+      "custom_origin_config": [
+       {
+        "http_port": 80,
+        "https_port": 443,
+        "origin_protocol_policy": "http-only",
+        "origin_ssl_protocols": [
+         "TLSv1.2"
+        ],
+        "origin_read_timeout": 60,
+        "origin_keepalive_timeout": 5
+       }
+      ]
+     }
+    ],
+    "default_cache_behavior": [
+     {
+      "target_origin_id": "vm",
+      "viewer_protocol_policy": "redirect-to-https",
+      "allowed_methods": [
+       "DELETE",
+       "GET",
+       "HEAD",
+       "OPTIONS",
+       "PATCH",
+       "POST",
+       "PUT"
+      ],
+      "cached_methods": [
+       "GET",
+       "HEAD"
+      ],
+      "cache_policy_id": "4135ea2d-6df8-44a3-9df3-4b5a84be39ad",
+      "origin_request_policy_id": "b689b0a8-53d0-40ab-baf2-68738e2966ac",
+      "compress": true
+     }
+    ],
+    "restrictions": [
+     {
+      "geo_restriction": [
+       {
+        "restriction_type": "none",
+        "locations": []
+       }
+      ]
+     }
+    ],
+    "viewer_certificate": [
+     {
+      "acm_certificate_arn": {
+       "kind": "resource_reference",
+       "resource_id": "edge-certificate",
+       "output_name": "arn",
+       "value_type": "resource_name"
+      },
+      "ssl_support_method": "sni-only",
+      "minimum_protocol_version": "TLSv1.2_2021"
+     }
+    ],
+    "aliases": [
+     "app.davdeploy.tech"
+    ]
+   },
+   "depends_on": [
+    "edge-certificate-ready"
+   ],
+   "outputs": [
+    {
+     "name": "id",
+     "value_type": "resource_name",
+     "sensitive": false
+    },
+    {
+     "name": "domain_name",
+     "value_type": "resource_name",
+     "sensitive": false
+    }
+   ],
+   "rationale": "Implements the selected virtual machine web service."
+  },
+  {
+   "resource_id": "edge-certificate",
+   "resource_type": "aws_acm_certificate",
+   "name": "edge_certificate",
+   "arguments": {
+    "domain_name": "app.davdeploy.tech",
+    "validation_method": "DNS",
+    "key_algorithm": "RSA_2048",
+    "options": [
+     {
+      "certificate_transparency_logging_preference": "ENABLED"
+     }
+    ]
+   },
+   "depends_on": [],
+   "outputs": [
+    {
+     "name": "arn",
+     "value_type": "resource_name",
+     "sensitive": false
+    }
+   ],
+   "rationale": "Implements the selected virtual machine web service."
+  },
+  {
+   "resource_id": "edge-certificate-ready",
+   "resource_type": "aws_acm_certificate_validation",
+   "name": "edge_certificate_ready",
+   "arguments": {
+    "certificate_arn": {
+     "kind": "resource_reference",
+     "resource_id": "edge-certificate",
+     "output_name": "arn",
+     "value_type": "resource_name"
+    }
+   },
+   "depends_on": [],
+   "outputs": [],
+   "rationale": "Implements the selected virtual machine web service."
+  }
+ ],
+ "requirements": {
+  "region": "us-east-1",
+  "monthly_budget_minor": 35000,
+  "currency": "USD",
+  "data_residency": [],
+  "availability": null,
+  "downtime_tolerance": null
+ },
+ "health_assertions": [
+  {
+   "target_resource_id": "vm-edge",
+   "description": "The instance answers its health path through CloudFront over HTTPS.",
+   "kind": "http_response",
+   "path": "/healthz",
+   "method": "GET",
+   "expected_status_code": 200,
+   "max_response_bytes": 4096,
+   "timeout_seconds": 15
+  }
+ ],
+ "recovery": {
+  "backup_required": false,
+  "recovery_point_objective_minutes": null,
+  "recovery_time_objective_minutes": null,
+  "destructive_change_notes": null
+ },
+ "cost_assumptions": [],
+ "assumptions": [
+  "local replay",
+  "The image serves HTTP on port 8000 and answers /healthz."
+ ],
+ "limitations": [
+  "This blueprint requires a verified container image and exact-plan review before execution.",
+  "One EC2 instance runs the image with Docker behind CloudFront's HTTPS endpoint. CloudFront does not cache its responses. There is no SSH access; the instance can pull its images and write its logs only.",
+  "A new image replaces the instance, so anything written to its disk is lost and the service is briefly unavailable during an update; keep lasting data elsewhere."
+ ]
+}

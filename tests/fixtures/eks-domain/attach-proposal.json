@@ -1,0 +1,642 @@
+{
+ "contract_version": "1.1",
+ "source_revision": "33b2c67b-6686-4915-8aa7-0aa729b2b5f0",
+ "context_digest": "5e87e8dbeb799165cec8d4f6c323420fb9eb6d5858f62c7b1f52116f8d2f3587",
+ "resources": [
+  {
+   "resource_id": "eks-vpc",
+   "resource_type": "aws_vpc",
+   "name": "eks_vpc",
+   "arguments": {
+    "cidr_block": "10.208.0.0/16",
+    "enable_dns_support": true,
+    "enable_dns_hostnames": true
+   },
+   "depends_on": [],
+   "outputs": [
+    {
+     "name": "id",
+     "value_type": "resource_name",
+     "sensitive": false
+    }
+   ],
+   "rationale": "Implements the selected Kubernetes web service."
+  },
+  {
+   "resource_id": "eks-gateway",
+   "resource_type": "aws_internet_gateway",
+   "name": "eks_gateway",
+   "arguments": {
+    "vpc_id": {
+     "kind": "resource_reference",
+     "resource_id": "eks-vpc",
+     "output_name": "id",
+     "value_type": "resource_name"
+    }
+   },
+   "depends_on": [],
+   "outputs": [
+    {
+     "name": "id",
+     "value_type": "resource_name",
+     "sensitive": false
+    }
+   ],
+   "rationale": "Implements the selected Kubernetes web service."
+  },
+  {
+   "resource_id": "eks-routes",
+   "resource_type": "aws_route_table",
+   "name": "eks_routes",
+   "arguments": {
+    "vpc_id": {
+     "kind": "resource_reference",
+     "resource_id": "eks-vpc",
+     "output_name": "id",
+     "value_type": "resource_name"
+    }
+   },
+   "depends_on": [],
+   "outputs": [
+    {
+     "name": "id",
+     "value_type": "resource_name",
+     "sensitive": false
+    }
+   ],
+   "rationale": "Implements the selected Kubernetes web service."
+  },
+  {
+   "resource_id": "eks-internet-route",
+   "resource_type": "aws_route",
+   "name": "eks_internet_route",
+   "arguments": {
+    "route_table_id": {
+     "kind": "resource_reference",
+     "resource_id": "eks-routes",
+     "output_name": "id",
+     "value_type": "resource_name"
+    },
+    "destination_cidr_block": "0.0.0.0/0",
+    "gateway_id": {
+     "kind": "resource_reference",
+     "resource_id": "eks-gateway",
+     "output_name": "id",
+     "value_type": "resource_name"
+    }
+   },
+   "depends_on": [],
+   "outputs": [],
+   "rationale": "Implements the selected Kubernetes web service."
+  },
+  {
+   "resource_id": "eks-subnet-a",
+   "resource_type": "aws_subnet",
+   "name": "eks_subnet_a",
+   "arguments": {
+    "vpc_id": {
+     "kind": "resource_reference",
+     "resource_id": "eks-vpc",
+     "output_name": "id",
+     "value_type": "resource_name"
+    },
+    "cidr_block": "10.208.0.0/20",
+    "availability_zone": "us-east-1a",
+    "map_public_ip_on_launch": true
+   },
+   "depends_on": [],
+   "outputs": [
+    {
+     "name": "id",
+     "value_type": "resource_name",
+     "sensitive": false
+    }
+   ],
+   "rationale": "Implements the selected Kubernetes web service."
+  },
+  {
+   "resource_id": "eks-route-a",
+   "resource_type": "aws_route_table_association",
+   "name": "eks_route_a",
+   "arguments": {
+    "subnet_id": {
+     "kind": "resource_reference",
+     "resource_id": "eks-subnet-a",
+     "output_name": "id",
+     "value_type": "resource_name"
+    },
+    "route_table_id": {
+     "kind": "resource_reference",
+     "resource_id": "eks-routes",
+     "output_name": "id",
+     "value_type": "resource_name"
+    }
+   },
+   "depends_on": [],
+   "outputs": [],
+   "rationale": "Implements the selected Kubernetes web service."
+  },
+  {
+   "resource_id": "eks-subnet-b",
+   "resource_type": "aws_subnet",
+   "name": "eks_subnet_b",
+   "arguments": {
+    "vpc_id": {
+     "kind": "resource_reference",
+     "resource_id": "eks-vpc",
+     "output_name": "id",
+     "value_type": "resource_name"
+    },
+    "cidr_block": "10.208.16.0/20",
+    "availability_zone": "us-east-1b",
+    "map_public_ip_on_launch": true
+   },
+   "depends_on": [],
+   "outputs": [
+    {
+     "name": "id",
+     "value_type": "resource_name",
+     "sensitive": false
+    }
+   ],
+   "rationale": "Implements the selected Kubernetes web service."
+  },
+  {
+   "resource_id": "eks-route-b",
+   "resource_type": "aws_route_table_association",
+   "name": "eks_route_b",
+   "arguments": {
+    "subnet_id": {
+     "kind": "resource_reference",
+     "resource_id": "eks-subnet-b",
+     "output_name": "id",
+     "value_type": "resource_name"
+    },
+    "route_table_id": {
+     "kind": "resource_reference",
+     "resource_id": "eks-routes",
+     "output_name": "id",
+     "value_type": "resource_name"
+    }
+   },
+   "depends_on": [],
+   "outputs": [],
+   "rationale": "Implements the selected Kubernetes web service."
+  },
+  {
+   "resource_id": "lb-firewall",
+   "resource_type": "aws_security_group",
+   "name": "lb_firewall",
+   "arguments": {
+    "name": "davdeploy-c17534630b5dfcafebe9-lb",
+    "description": "HTTP from CloudFront only; to the pods on their port.",
+    "vpc_id": {
+     "kind": "resource_reference",
+     "resource_id": "eks-vpc",
+     "output_name": "id",
+     "value_type": "resource_name"
+    },
+    "ingress": [
+     {
+      "ipv6_cidr_blocks": [],
+      "security_groups": [],
+      "self": false,
+      "protocol": "tcp",
+      "description": "HTTP from CloudFront",
+      "from_port": 80,
+      "to_port": 80,
+      "cidr_blocks": [],
+      "prefix_list_ids": [
+       "pl-3b927c52"
+      ]
+     }
+    ],
+    "egress": [
+     {
+      "ipv6_cidr_blocks": [],
+      "security_groups": [],
+      "self": false,
+      "protocol": "tcp",
+      "description": "To the pods",
+      "from_port": 8000,
+      "to_port": 8000,
+      "cidr_blocks": [
+       "10.208.0.0/16"
+      ],
+      "prefix_list_ids": []
+     }
+    ]
+   },
+   "depends_on": [],
+   "outputs": [
+    {
+     "name": "id",
+     "value_type": "resource_name",
+     "sensitive": false
+    }
+   ],
+   "rationale": "Implements the selected Kubernetes web service."
+  },
+  {
+   "resource_id": "image-repository",
+   "resource_type": "aws_ecr_repository",
+   "name": "image_repository",
+   "arguments": {
+    "name": "davdeploy-c17534630b5dfcafebe9-app",
+    "image_tag_mutability": "IMMUTABLE",
+    "force_delete": true,
+    "image_scanning_configuration": [
+     {
+      "scan_on_push": true
+     }
+    ],
+    "encryption_configuration": [
+     {
+      "encryption_type": "AES256"
+     }
+    ]
+   },
+   "depends_on": [],
+   "outputs": [
+    {
+     "name": "repository_url",
+     "value_type": "resource_name",
+     "sensitive": false
+    }
+   ],
+   "rationale": "Implements the selected Kubernetes web service."
+  },
+  {
+   "resource_id": "cluster",
+   "resource_type": "aws_eks_cluster",
+   "name": "cluster",
+   "arguments": {
+    "name": "davdeploy-c17534630b5dfcafebe9",
+    "role_arn": "arn:aws:iam::654654474502:role/davdeployEksCluster-3964addb-9f00-4c87-b829-2c3cd3b0b48c",
+    "bootstrap_self_managed_addons": false,
+    "access_config": [
+     {
+      "authentication_mode": "API",
+      "bootstrap_cluster_creator_admin_permissions": true
+     }
+    ],
+    "compute_config": [
+     {
+      "enabled": true,
+      "node_pools": [
+       "system"
+      ],
+      "node_role_arn": "arn:aws:iam::654654474502:role/davdeployEksNode-3964addb-9f00-4c87-b829-2c3cd3b0b48c"
+     }
+    ],
+    "kubernetes_network_config": [
+     {
+      "elastic_load_balancing": [
+       {
+        "enabled": true
+       }
+      ]
+     }
+    ],
+    "storage_config": [
+     {
+      "block_storage": [
+       {
+        "enabled": true
+       }
+      ]
+     }
+    ],
+    "vpc_config": [
+     {
+      "subnet_ids": [
+       {
+        "kind": "resource_reference",
+        "resource_id": "eks-subnet-a",
+        "output_name": "id",
+        "value_type": "resource_name"
+       },
+       {
+        "kind": "resource_reference",
+        "resource_id": "eks-subnet-b",
+        "output_name": "id",
+        "value_type": "resource_name"
+       }
+      ],
+      "endpoint_public_access": true,
+      "endpoint_private_access": true
+     }
+    ],
+    "tags": {
+     "workload:image": "654654474502.dkr.ecr.us-east-1.amazonaws.com/davdeploy-c17534630b5dfcafebe9-app@sha256:5109d629cc3514d8f76c678344bc5b5c77b18a32cb5be7bb73ed2f15a456a60b",
+     "workload:port": "8000",
+     "workload:health": "/healthz"
+    }
+   },
+   "depends_on": [
+    "eks-internet-route",
+    "eks-route-a",
+    "eks-route-b"
+   ],
+   "outputs": [
+    {
+     "name": "arn",
+     "value_type": "resource_name",
+     "sensitive": false
+    }
+   ],
+   "rationale": "Implements the selected Kubernetes web service."
+  },
+  {
+   "resource_id": "edge-balancer",
+   "resource_type": "aws_lb",
+   "name": "edge_balancer",
+   "arguments": {
+    "name": "davdeploy-c17534630b5dfcafebe9",
+    "load_balancer_type": "application",
+    "internal": false,
+    "security_groups": [
+     {
+      "kind": "resource_reference",
+      "resource_id": "lb-firewall",
+      "output_name": "id",
+      "value_type": "resource_name"
+     }
+    ],
+    "subnets": [
+     {
+      "kind": "resource_reference",
+      "resource_id": "eks-subnet-a",
+      "output_name": "id",
+      "value_type": "resource_name"
+     },
+     {
+      "kind": "resource_reference",
+      "resource_id": "eks-subnet-b",
+      "output_name": "id",
+      "value_type": "resource_name"
+     }
+    ],
+    "drop_invalid_header_fields": true
+   },
+   "depends_on": [],
+   "outputs": [
+    {
+     "name": "arn",
+     "value_type": "resource_name",
+     "sensitive": false
+    },
+    {
+     "name": "dns_name",
+     "value_type": "resource_name",
+     "sensitive": false
+    }
+   ],
+   "rationale": "Implements the selected Kubernetes web service."
+  },
+  {
+   "resource_id": "pods",
+   "resource_type": "aws_lb_target_group",
+   "name": "pods",
+   "arguments": {
+    "name": "davdeploy-c17534630b5dfcafebe9",
+    "port": 8000,
+    "protocol": "HTTP",
+    "target_type": "ip",
+    "vpc_id": {
+     "kind": "resource_reference",
+     "resource_id": "eks-vpc",
+     "output_name": "id",
+     "value_type": "resource_name"
+    },
+    "health_check": [
+     {
+      "path": "/healthz",
+      "matcher": "200-399"
+     }
+    ],
+    "tags": {
+     "eks:eks-cluster-name": "davdeploy-c17534630b5dfcafebe9"
+    }
+   },
+   "depends_on": [],
+   "outputs": [
+    {
+     "name": "arn",
+     "value_type": "resource_name",
+     "sensitive": false
+    }
+   ],
+   "rationale": "Implements the selected Kubernetes web service."
+  },
+  {
+   "resource_id": "http",
+   "resource_type": "aws_lb_listener",
+   "name": "http",
+   "arguments": {
+    "load_balancer_arn": {
+     "kind": "resource_reference",
+     "resource_id": "edge-balancer",
+     "output_name": "arn",
+     "value_type": "resource_name"
+    },
+    "port": 80,
+    "protocol": "HTTP",
+    "default_action": [
+     {
+      "type": "forward",
+      "target_group_arn": {
+       "kind": "resource_reference",
+       "resource_id": "pods",
+       "output_name": "arn",
+       "value_type": "resource_name"
+      }
+     }
+    ]
+   },
+   "depends_on": [],
+   "outputs": [],
+   "rationale": "Implements the selected Kubernetes web service."
+  },
+  {
+   "resource_id": "eks-edge",
+   "resource_type": "aws_cloudfront_distribution",
+   "name": "eks_edge",
+   "arguments": {
+    "enabled": true,
+    "is_ipv6_enabled": true,
+    "comment": "davdeploy-c17534630b5dfcafebe9 Kubernetes",
+    "price_class": "PriceClass_100",
+    "http_version": "http2and3",
+    "wait_for_deployment": true,
+    "retain_on_delete": false,
+    "origin": [
+     {
+      "origin_id": "cluster",
+      "domain_name": {
+       "kind": "resource_reference",
+       "resource_id": "edge-balancer",
+       "output_name": "dns_name",
+       "value_type": "resource_name"
+      },
+      "connection_attempts": 3,
+      "connection_timeout": 10,
+      "custom_origin_config": [
+       {
+        "http_port": 80,
+        "https_port": 443,
+        "origin_protocol_policy": "http-only",
+        "origin_ssl_protocols": [
+         "TLSv1.2"
+        ],
+        "origin_read_timeout": 60,
+        "origin_keepalive_timeout": 5
+       }
+      ]
+     }
+    ],
+    "default_cache_behavior": [
+     {
+      "target_origin_id": "cluster",
+      "viewer_protocol_policy": "redirect-to-https",
+      "allowed_methods": [
+       "DELETE",
+       "GET",
+       "HEAD",
+       "OPTIONS",
+       "PATCH",
+       "POST",
+       "PUT"
+      ],
+      "cached_methods": [
+       "GET",
+       "HEAD"
+      ],
+      "cache_policy_id": "4135ea2d-6df8-44a3-9df3-4b5a84be39ad",
+      "origin_request_policy_id": "b689b0a8-53d0-40ab-baf2-68738e2966ac",
+      "compress": true
+     }
+    ],
+    "restrictions": [
+     {
+      "geo_restriction": [
+       {
+        "restriction_type": "none",
+        "locations": []
+       }
+      ]
+     }
+    ],
+    "viewer_certificate": [
+     {
+      "acm_certificate_arn": {
+       "kind": "resource_reference",
+       "resource_id": "edge-certificate",
+       "output_name": "arn",
+       "value_type": "resource_name"
+      },
+      "ssl_support_method": "sni-only",
+      "minimum_protocol_version": "TLSv1.2_2021"
+     }
+    ],
+    "aliases": [
+     "app.davdeploy.tech"
+    ]
+   },
+   "depends_on": [
+    "http",
+    "edge-certificate-ready"
+   ],
+   "outputs": [
+    {
+     "name": "id",
+     "value_type": "resource_name",
+     "sensitive": false
+    },
+    {
+     "name": "domain_name",
+     "value_type": "resource_name",
+     "sensitive": false
+    }
+   ],
+   "rationale": "Implements the selected Kubernetes web service."
+  },
+  {
+   "resource_id": "edge-certificate",
+   "resource_type": "aws_acm_certificate",
+   "name": "edge_certificate",
+   "arguments": {
+    "domain_name": "app.davdeploy.tech",
+    "validation_method": "DNS",
+    "key_algorithm": "RSA_2048",
+    "options": [
+     {
+      "certificate_transparency_logging_preference": "ENABLED"
+     }
+    ]
+   },
+   "depends_on": [],
+   "outputs": [
+    {
+     "name": "arn",
+     "value_type": "resource_name",
+     "sensitive": false
+    }
+   ],
+   "rationale": "Implements the selected Kubernetes web service."
+  },
+  {
+   "resource_id": "edge-certificate-ready",
+   "resource_type": "aws_acm_certificate_validation",
+   "name": "edge_certificate_ready",
+   "arguments": {
+    "certificate_arn": {
+     "kind": "resource_reference",
+     "resource_id": "edge-certificate",
+     "output_name": "arn",
+     "value_type": "resource_name"
+    }
+   },
+   "depends_on": [],
+   "outputs": [],
+   "rationale": "Implements the selected Kubernetes web service."
+  }
+ ],
+ "requirements": {
+  "region": "us-east-1",
+  "monthly_budget_minor": 35000,
+  "currency": "USD",
+  "data_residency": [],
+  "availability": null,
+  "downtime_tolerance": null
+ },
+ "health_assertions": [
+  {
+   "target_resource_id": "eks-edge",
+   "description": "The service answers its health path through CloudFront over HTTPS.",
+   "kind": "http_response",
+   "path": "/healthz",
+   "method": "GET",
+   "expected_status_code": 200,
+   "max_response_bytes": 4096,
+   "timeout_seconds": 15
+  }
+ ],
+ "recovery": {
+  "backup_required": false,
+  "recovery_point_objective_minutes": null,
+  "recovery_time_objective_minutes": null,
+  "destructive_change_notes": null
+ },
+ "cost_assumptions": [],
+ "assumptions": [
+  "local replay",
+  "The image serves HTTP on port 8000 and answers /healthz."
+ ],
+ "limitations": [
+  "This blueprint requires a verified container image and exact-plan review before execution.",
+  "One EKS Auto Mode cluster runs the image as one Kubernetes Deployment on DavDeploy's own node pool (on-demand m6i.large, at most 2) behind an Application Load Balancer and CloudFront's HTTPS endpoint. CloudFront does not cache its responses.",
+  "Only DavDeploy's apply role administers the cluster: DavDeploy applies the Deployment, Service and load balancer binding itself, and removes them, and so the nodes, before the cluster is destroyed.",
+  "Creating the cluster takes about fifteen minutes; the cluster bills every hour it exists."
+ ]
+}

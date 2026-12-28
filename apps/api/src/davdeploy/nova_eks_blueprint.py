@@ -26,6 +26,7 @@ from davdeploy.nova_container_blueprint import (
     image_repository_name,
     image_repository_url,
 )
+from davdeploy.nova_static_site_blueprint import custom_domain_edge, custom_domain_resources
 from davdeploy.nova_vm_blueprint import (
     ALL_VIEWER_EXCEPT_HOST_POLICY_ID,
     CACHING_DISABLED_POLICY_ID,
@@ -133,8 +134,10 @@ def _network(region: str) -> list[dict[str, Any]]:
 
 
 def eks_resources(*, account_id: str, region: str, connection_id: str, name: str,
-                  image: ContainerImageBinding) -> list[dict[str, Any]]:
-    """The network, the cluster, the balancer and the CloudFront distribution in front of it."""
+                  image: ContainerImageBinding, custom_domain: Any = None) -> list[dict[str, Any]]:
+    """The network, the cluster, the balancer and the CloudFront distribution in front of it (with the
+    customer's own hostname, when one is approved)."""
+    edge_domain, edge_waits = custom_domain_edge(custom_domain, "edge-certificate")
     require_supported(region, "Kubernetes")
     vpc = _ref("eks-vpc", "id")
     subnets = [_ref("eks-subnet-a", "id"), _ref("eks-subnet-b", "id")]
@@ -210,6 +213,8 @@ def eks_resources(*, account_id: str, region: str, connection_id: str, name: str
                 "origin_request_policy_id": ALL_VIEWER_EXCEPT_HOST_POLICY_ID, "compress": True,
             }],
             "restrictions": [{"geo_restriction": [{"restriction_type": "none", "locations": []}]}],
-            "viewer_certificate": [{"cloudfront_default_certificate": True}],
-        }, depends_on=("http",), outputs=["id", "domain_name"]),
+            **edge_domain,
+        }, depends_on=("http", *edge_waits), outputs=["id", "domain_name"]),
+        *custom_domain_resources(custom_domain, "edge-certificate",
+                                 rationale="Implements the selected Kubernetes web service."),
     ]

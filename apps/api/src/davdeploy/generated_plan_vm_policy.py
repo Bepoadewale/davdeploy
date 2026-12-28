@@ -19,6 +19,7 @@ from typing import Any
 
 from davdeploy.app_settings import app_secrets_owned
 from davdeploy.generated_deployment_contract import GeneratedDeploymentProposal
+from davdeploy.generated_plan_custom_domain_policy import CustomDomainCheck
 from davdeploy.nova_container_image_push import container_image_push_block
 from davdeploy.nova_vm_blueprint import (
     ALL_VIEWER_EXCEPT_HOST_POLICY_ID,
@@ -44,6 +45,7 @@ from davdeploy.nova_vm_blueprint import (
 INSTANCE_ADDRESS = "aws_instance.vm"
 TEMPLATE_ADDRESS = "aws_launch_template.vm_template"
 EDGE_ADDRESS = "aws_cloudfront_distribution.vm_edge"
+CERTIFICATE_ADDRESS = "aws_acm_certificate.edge_certificate"
 REPOSITORY_ADDRESS = "aws_ecr_repository.image_repository"
 LOGS_ADDRESS = "aws_cloudwatch_log_group.vm_logs"
 IMAGE_PUSH_ADDRESS = "terraform_data.container_image_push"
@@ -118,6 +120,8 @@ class _Checker:
         self.configured = _configured(document)
         self.findings: list[Finding] = []
         self.app_settings: Any = None
+        self.domain = CustomDomainCheck(document, self.by_address, certificate_address=CERTIFICATE_ADDRESS,
+                                        distribution_address=EDGE_ADDRESS)
 
     def deny(self, code: str, address: str | None, message: str) -> None:
         self.findings.append(("deny", code, address, message))
@@ -137,7 +141,8 @@ class _Checker:
         addresses = set(self.by_address)
         data = {address for address in addresses if str(address).startswith("terraform_data.")}
         pushes = {_GUARD_ADDRESS, IMAGE_PUSH_ADDRESS}
-        if addresses - data != VM_ADDRESSES or not (data == pushes if require_push else data <= pushes):
+        if addresses - data != VM_ADDRESSES | self.domain.addresses() or not (
+                data == pushes if require_push else data <= pushes):
             self.deny("vm_inventory_unsupported", INSTANCE_ADDRESS,
                       "The virtual machine blueprint supports only its exact single-instance inventory.")
             return False
@@ -261,7 +266,7 @@ class _Checker:
         behavior = _one(values.get("default_cache_behavior"))
         certificate = _one(values.get("viewer_certificate"))
         if (values.get("comment") != f"{name} virtual machine" or values.get("enabled") is not True
-                or values.get("aliases") not in (None, []) or values.get("web_acl_id") not in (None, "")
+                or not self.domain.aliases_ok(values.get("aliases")) or values.get("web_acl_id") not in (None, "")
                 or values.get("ordered_cache_behavior") not in (None, [])
                 or values.get("logging_config") not in (None, [])
                 or len(values.get("origin") or []) != 1 or origin.get("origin_id") != "vm"
@@ -274,10 +279,12 @@ class _Checker:
                 or behavior.get("origin_request_policy_id") != ALL_VIEWER_EXCEPT_HOST_POLICY_ID
                 or behavior.get("function_association") not in (None, [])
                 or behavior.get("lambda_function_association") not in (None, [])
-                or certificate.get("cloudfront_default_certificate") is not True):
+                or not self.domain.viewer_certificate_ok(certificate)):
             self.deny("vm_edge_invalid", EDGE_ADDRESS,
                       "CloudFront must send every request, uncached, to this plan's instance only, over its "
-                      "default HTTPS certificate.")
+                      "default HTTPS certificate or, once attached, the plan's own certificate for the approved "
+                      "hostname.")
+        self.domain.check_certificate(self.deny, "vm", "service")
 
 
 def vm_blueprint_shape_valid(document: dict[str, Any], resources: tuple[dict[str, Any], ...], *, region: str) -> bool:
@@ -317,6 +324,9 @@ def check_vm_blueprint(
     repository_ok = checker.storage(name)
     checker.instance(checker.template(name))
     checker.edge(name)
+    if not checker.domain.matches(proposal):
+        checker.deny("vm_custom_domain_invalid", CERTIFICATE_ADDRESS,
+                     "The plan's custom domain is exactly the approved hostname, attached only when approved.")
     expected_push = container_image_push_block(proposal)
     configured = ((trusted_configuration or {}).get("resource") or {}).get("terraform_data", {})
     if expected_push is None or configured.get("container_image_push") != expected_push[0]:

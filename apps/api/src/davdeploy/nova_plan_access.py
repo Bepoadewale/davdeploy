@@ -15,6 +15,7 @@ from dataclasses import dataclass
 
 from davdeploy.generated_deployment_contract import GeneratedDeploymentProposal, GeneratedResource
 from davdeploy.generated_plan_static_site_policy import publishes_static_site
+from davdeploy.regions import CLOUDFRONT_CERTIFICATE_REGION
 
 PLAN_ROLE_ACCESS_POLICY_VERSION = "nova-plan-read-v1.14"
 # Refreshing an Aurora cluster lists global clusters with no resource ARN.
@@ -495,8 +496,9 @@ def _static_site_plan_resources(
     base = f"arn:{partition}:cloudfront::{account_id}:"
     found = {"cloudfront": {base + "distribution/*", base + "origin-access-control/*"}}
     if "aws_acm_certificate" in kinds:
-        # The custom domain's certificate; its ID is AWS-assigned too.
-        found["acm"] = {f"arn:{partition}:acm:{region}:{account_id}:certificate/*"}
+        # The custom domain's certificate; its ID is AWS-assigned too. CloudFront takes
+        # certificates only from us-east-1, so that is where it is, whatever the plan's region.
+        found["acm"] = {f"arn:{partition}:acm:{CLOUDFRONT_CERTIFICATE_REGION}:{account_id}:certificate/*"}
     return found
 
 

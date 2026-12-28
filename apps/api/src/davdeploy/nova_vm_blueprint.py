@@ -30,6 +30,7 @@ from davdeploy.nova_container_blueprint import (
     image_repository_name,
     image_repository_url,
 )
+from davdeploy.nova_static_site_blueprint import custom_domain_edge, custom_domain_resources
 from davdeploy.regions import CLOUDFRONT_ORIGIN_PREFIX_LISTS, require_supported
 
 VM_BLUEPRINT = "vm-web-service-v1"
@@ -197,8 +198,11 @@ def _output(name: str, value_type: str) -> dict:
 
 
 def vm_resources(*, account_id: str, region: str, connection_id: str, name: str,
-                 image: ContainerImageBinding, memory_mb: int, gpu: bool = False) -> list[dict[str, Any]]:
-    """The network, the instance and the CloudFront distribution in front of it."""
+                 image: ContainerImageBinding, memory_mb: int, gpu: bool = False,
+                 custom_domain: Any = None) -> list[dict[str, Any]]:
+    """The network, the instance and the CloudFront distribution in front of it (with the
+    customer's own hostname, when one is approved)."""
+    edge_domain, edge_waits = custom_domain_edge(custom_domain, "edge-certificate")
     require_supported(region, "virtual machine")
     if not gpu and memory_mb not in VM_SIZES:
         raise ValueError("virtual machine memory is not a supported size")
@@ -291,6 +295,8 @@ def vm_resources(*, account_id: str, region: str, connection_id: str, name: str,
                 "origin_request_policy_id": ALL_VIEWER_EXCEPT_HOST_POLICY_ID, "compress": True,
             }],
             "restrictions": [{"geo_restriction": [{"restriction_type": "none", "locations": []}]}],
-            "viewer_certificate": [{"cloudfront_default_certificate": True}],
-        }, outputs=[_output("id", "resource_name"), _output("domain_name", "resource_name")]),
+            **edge_domain,
+        }, depends_on=edge_waits, outputs=[_output("id", "resource_name"), _output("domain_name", "resource_name")]),
+        *custom_domain_resources(custom_domain, "edge-certificate",
+                                 rationale="Implements the selected virtual machine web service."),
     ]

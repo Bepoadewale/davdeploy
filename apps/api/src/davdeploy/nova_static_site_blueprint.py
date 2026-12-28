@@ -113,30 +113,43 @@ def site_bucket_policy(account_id: str, bucket: str) -> str:
 CUSTOM_DOMAIN_TLS_POLICY = "TLSv1.2_2021"
 
 
-def _custom_domain_resources(domain: Any) -> list[dict]:
-    """The hostname's DNS-validated certificate; once attached, the wait for ACM to issue it."""
+def custom_domain_resources(domain: Any, certificate_id: str = "site-certificate", *,
+                            rationale: str = "Implements the selected static website.") -> list[dict]:
+    """The hostname's DNS-validated certificate; once attached, the wait for ACM to issue it.
+
+    Every blueprint behind CloudFront uses these, under its own resource id.
+    """
     if domain is None:
         return []
-    resources = [_resource("site-certificate", "aws_acm_certificate", {
+    resources = [{**_resource(certificate_id, "aws_acm_certificate", {
         "domain_name": domain.hostname, "validation_method": "DNS", "key_algorithm": "RSA_2048",
         # The pinned provider (5.x) cannot request an exportable certificate.
         "options": [{"certificate_transparency_logging_preference": "ENABLED"}],
-    }, outputs=[_output("arn", "resource_name")])]
+    }, outputs=[_output("arn", "resource_name")]), "rationale": rationale}]
     if domain.attach:
-        resources.append(_resource("site-certificate-ready", "aws_acm_certificate_validation", {
-            "certificate_arn": _ref("site-certificate", "arn", "resource_name"),
-        }))
+        resources.append({**_resource(f"{certificate_id}-ready", "aws_acm_certificate_validation", {
+            "certificate_arn": _ref(certificate_id, "arn", "resource_name"),
+        }), "rationale": rationale})
     return resources
 
 
-def _viewer_certificate(domain: Any) -> dict:
+def viewer_certificate(domain: Any, certificate_id: str = "site-certificate") -> dict:
+    """CloudFront's own certificate, or the hostname's once it is attached."""
     if domain is None or not domain.attach:
         return {"cloudfront_default_certificate": True}
     return {
         # The distribution depends on the validation, so it waits for the issued certificate.
-        "acm_certificate_arn": _ref("site-certificate", "arn", "resource_name"),
+        "acm_certificate_arn": _ref(certificate_id, "arn", "resource_name"),
         "ssl_support_method": "sni-only", "minimum_protocol_version": CUSTOM_DOMAIN_TLS_POLICY,
     }
+
+
+def custom_domain_edge(domain: Any, certificate_id: str) -> tuple[dict, tuple[str, ...]]:
+    """A distribution's alias and certificate arguments, and what it must wait for."""
+    attached = domain is not None and domain.attach
+    arguments = {"viewer_certificate": [viewer_certificate(domain, certificate_id)],
+                 **({"aliases": [domain.hostname]} if attached else {})}
+    return arguments, ((f"{certificate_id}-ready",) if attached else ())
 
 
 def static_site_resources(*, account_id: str, suffix: str, site: StaticSiteBinding,
@@ -149,7 +162,7 @@ def static_site_resources(*, account_id: str, suffix: str, site: StaticSiteBindi
     # the app's index, which is how single-page applications route.
     not_found = ({"error_code": 404, "response_code": 404, "response_page_path": "/404.html"} if site.not_found_page
                  else {"error_code": 404, "response_code": 200, "response_page_path": "/index.html"})
-    return [*_custom_domain_resources(custom_domain),
+    return [*custom_domain_resources(custom_domain),
         _resource("site-bucket", "aws_s3_bucket", {
             # The bucket holds only what DavDeploy published; teardown empties it before deleting it.
             "bucket": bucket, "force_destroy": False, "object_lock_enabled": False,
@@ -189,7 +202,7 @@ def static_site_resources(*, account_id: str, suffix: str, site: StaticSiteBindi
             }],
             "custom_error_response": [{**not_found, "error_caching_min_ttl": 10}],
             "restrictions": [{"geo_restriction": [{"restriction_type": "none", "locations": []}]}],
-            "viewer_certificate": [_viewer_certificate(custom_domain)],
+            "viewer_certificate": [viewer_certificate(custom_domain)],
             **({"aliases": [custom_domain.hostname]} if attached else {}),
         }, depends_on=("site-policy", *(("site-certificate-ready",) if attached else ())),
             outputs=[_output("id", "resource_name"), _output("domain_name", "resource_name")]),

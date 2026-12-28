@@ -370,6 +370,16 @@ def _optional_number(value: Any) -> float | None:
     return float(value)
 
 
+def served_custom_domain(
+    custom_domain: CustomDomainBinding | None, revision_content: object, *, static_site: bool
+) -> CustomDomainBinding | None:
+    """The hostname, for a service served through CloudFront: the static website, the
+    virtual machine and Kubernetes (a container service has no distribution of its own)."""
+    if static_site or is_vm_revision(revision_content) or is_eks_revision(revision_content):
+        return custom_domain
+    return None
+
+
 def _nova_blueprint_context(
     principal: Principal,
     revision: InfrastructurePlanRevision,
@@ -431,7 +441,7 @@ def _nova_blueprint_context(
         recovery=recovery,
         container_image=container_image,
         static_site=static_site,
-        custom_domain=custom_domain if static_site is not None else None,
+        custom_domain=served_custom_domain(custom_domain, revision_content, static_site=static_site is not None),
         virtual_machine=is_vm_revision(revision_content),
         gpu=is_gpu_revision(revision_content),
         kubernetes=is_eks_revision(revision_content),
@@ -786,7 +796,7 @@ def _trusted_apply_access_fields(
     container_cache: bool = False,
     vm: bool = False,
     kubernetes: bool = False,
-    static_site_domain: bool = False,
+    domain_certificate: bool = False,
 ) -> dict[str, Any]:
     """Apply access for the rebuilt manifest, recomputed from trusted inputs only.
 
@@ -812,7 +822,7 @@ def _trusted_apply_access_fields(
                 container_database=container_database,
                 container_worker=container_worker,
                 container_cache=container_cache,
-                static_site_domain=static_site_domain and static_site,
+                domain_certificate=domain_certificate and (static_site or vm or kubernetes),
                 vm=vm,
                 kubernetes=kubernetes,
             ),
