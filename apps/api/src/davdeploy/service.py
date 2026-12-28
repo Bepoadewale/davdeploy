@@ -6382,12 +6382,14 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             "started_at": apply_run.started_at.isoformat() if apply_run.started_at else None,
             "finished_at": apply_run.finished_at.isoformat() if apply_run.finished_at else None,
             "error_code": error_code,
+            **(failure := apply_failure_view(apply_run.result_metadata if error_code else None)),
+            # The first specific finding, so every client shows why, not only that, it failed.
             "error_summary": (
-                "The apply did not complete successfully. Verify the run outcome before retrying."
+                (failure.get("failure_guidance") or [{}])[0].get("action")
+                or "The apply did not complete successfully. Verify the run outcome before retrying."
                 if error_code
                 else None
             ),
-            **apply_failure_view(apply_run.result_metadata if error_code else None),
             "endpoint": ProductService._deployment_endpoint(apply_run),
             "database_snapshots": ProductService._database_snapshots(apply_run),
             "execution_boundary": (

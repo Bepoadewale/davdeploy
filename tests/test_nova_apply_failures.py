@@ -156,3 +156,44 @@ def test_terraform_block_lines_are_accepted_by_the_reader():
     worker._record_failure(bucket, SimpleNamespace(run_id=RUN_ID), BUILD_ARN, lines,
                            bucket="plans", owner="111111111111", kms_key=KMS)
     assert _dispatcher(bucket).read_failure(RUN_ID, BUILD_ID, BUILD_ARN) == lines
+
+
+def test_a_health_check_failure_names_the_path_the_port_and_the_fix():
+    view = apply_failure_view({"failure_diagnostics": [
+        "ECS service tasks failed health checks path=/healthz port=8080 codes=404",
+        "Terraform aws_ecs_express_gateway_service.service creating ECS",
+    ]})
+    [guidance] = view["failure_guidance"]
+    assert guidance["code"] == "APP_HEALTH_CHECK_FAILED"
+    assert "GET /healthz on port 8080" in guidance["action"] and "HTTP 404" in guidance["action"]
+    assert "davdeploy set-health-path" in guidance["action"]
+
+
+def test_a_service_that_never_became_healthy_still_says_what_to_check():
+    [guidance] = apply_failure_view({"failure_diagnostics": [
+        "Terraform aws_ecs_express_gateway_service.service creating ECS"]})["failure_guidance"]
+    assert guidance["code"] == "APP_NOT_HEALTHY" and "/healthz" in guidance["action"]
+    [start] = apply_failure_view({"failure_diagnostics": ["ECS service tasks failed to start"]})["failure_guidance"]
+    assert start["code"] == "APP_FAILED_TO_START"
+
+
+@pytest.mark.parametrize("line", [
+    "ECS service tasks failed health checks path=/healthz port=8080 codes=404",
+    "ECS service tasks failed health checks path=unknown port=unknown container",
+    "ECS service tasks failed to start",
+])
+def test_the_control_plane_reads_the_service_facts(line):
+    bucket = _Bucket()
+    worker._record_failure(bucket, SimpleNamespace(run_id=RUN_ID), BUILD_ARN, (line,),
+                           bucket="plans", owner="111111111111", kms_key=KMS)
+    assert _dispatcher(bucket).read_failure(RUN_ID, BUILD_ID, BUILD_ARN) == (line,)
+
+
+def test_the_run_summary_says_why_it_failed():
+    run = SimpleNamespace(
+        id="r", project_id="p", revision_id="v", source_plan_run_id="s", artifact_id="a", state="RECONCILIATION_REQUIRED",
+        created_at=None, started_at=None, finished_at=None, error_code="APPLY_BUILD_FAILED",
+        result_metadata={"failure_diagnostics": ["ECS service tasks failed to start"]},
+    )
+    payload = ProductService._generated_plan_apply_run_payload(run, "Plan", 1)
+    assert payload["error_summary"].startswith("Your app's container stopped before it could serve")

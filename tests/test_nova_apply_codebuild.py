@@ -187,7 +187,8 @@ def test_runner_stops_before_any_credentials_when_remote_state_is_disabled(monke
     assert calls == []
 
 
-def test_nonzero_saved_plan_apply_requires_reconciliation(monkeypatch, tmp_path):
+def _failed_apply(monkeypatch, tmp_path, *, stderr="", **build_kwargs):
+    """Run the build with a Terraform apply that exits 1; returns the error, the calls and the bucket."""
     request = _request()
     environment = _environment(request)
     s3 = FakeS3()
@@ -233,7 +234,8 @@ def test_nonzero_saved_plan_apply_requires_reconciliation(monkeypatch, tmp_path)
         calls.append(arguments)
         stdout = json.dumps({"terraform_version": "1.14.7"}) if arguments == ["version", "-json"] else ""
         status = 1 if arguments[0] == "apply" else 0
-        return subprocess.CompletedProcess(arguments, status, stdout=stdout, stderr="")
+        return subprocess.CompletedProcess(arguments, status, stdout=stdout,
+                                           stderr=stderr if arguments[0] == "apply" else "")
 
     with pytest.raises(worker.NovaApplyBuildError, match="requires reconciliation") as error:
         worker.run_nova_apply_build(
@@ -245,10 +247,52 @@ def test_nonzero_saved_plan_apply_requires_reconciliation(monkeypatch, tmp_path)
             credential_requester=lambda **_kwargs: applied_credentials,
             terraform_runner=terraform_runner,
             workspace_root=tmp_path,
+            **build_kwargs,
         )
-    assert error.value.outcome_uncertain
+    return error.value, calls, s3
+
+
+def test_nonzero_saved_plan_apply_requires_reconciliation(monkeypatch, tmp_path):
+    error, calls, s3 = _failed_apply(monkeypatch, tmp_path)
+    assert error.outcome_uncertain
     assert calls[-1][0] == "apply"
     assert s3.puts == []
+
+
+def test_a_failed_container_service_create_records_why_from_its_events(monkeypatch, tmp_path):
+    asked = []
+
+    def service_events(request, credentials):
+        asked.append(credentials.role_arn)
+        return ("ECS service tasks failed health checks path=/healthz port=8080 codes=404",)
+
+    stderr = ("Error: creating ECS Express Gateway Service\n\n  with aws_ecs_express_gateway_service.service,\n"
+              "  on main.tf line 9\n")
+    error, _calls, _s3 = _failed_apply(monkeypatch, tmp_path, stderr=stderr, service_events=service_events)
+    assert error.diagnostics[0] == "ECS service tasks failed health checks path=/healthz port=8080 codes=404"
+    assert error.diagnostics[1].startswith("Terraform aws_ecs_express_gateway_service.service creating ECS")
+    assert asked and asked[0].endswith(":role/davdeployNovaApply-connection-1")
+    # Any other failure never asks ECS.
+    asked.clear()
+    _failed_apply(monkeypatch, tmp_path, stderr="Error: creating ALB\n\n  with aws_lb.edge,\n",
+                  service_events=service_events)
+    assert asked == []
+
+
+def test_service_events_become_fixed_vocabulary_facts():
+    unhealthy = ("(service davdeploy-0123) (port 8080) is unhealthy in (target-group arn:aws:elasticloadbalancing:"
+                 "us-east-1:111111111111:targetgroup/secret/abc) due to (reason Health checks failed with these "
+                 "codes: [404, 500]).")
+    assert worker.service_event_diagnostics([{"message": "(service x) has started 1 tasks: (task 1)."},
+                                             {"message": unhealthy}], "/healthz") == (
+        "ECS service tasks failed health checks path=/healthz port=8080 codes=404,500",)
+    timed_out = "(service x) (port 80) is unhealthy in (target-group t) due to (reason Request timed out)."
+    assert worker.service_event_diagnostics([{"message": timed_out}], None) == (
+        "ECS service tasks failed health checks path=unknown port=80 timeout",)
+    assert worker.service_event_diagnostics(
+        [{"message": "(service x) is unable to consistently start tasks successfully."}], "/") == (
+        "ECS service tasks failed to start",)
+    assert worker.service_event_diagnostics([{"message": "(service x) has reached a steady state."}], "/") == ()
 
 
 def test_runner_refuses_to_apply_when_credentials_cannot_cover_full_timeout(monkeypatch, tmp_path):
