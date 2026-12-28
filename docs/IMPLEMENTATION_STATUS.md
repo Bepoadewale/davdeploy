@@ -1,5 +1,36 @@
 # Implementation Status
 
+## 28 December 2026 (night) — deploy on push, sign-in, two databases, container domains
+
+### Built and merged
+
+- **Deploy on push (#944, frontend #135; #948, #950):** a GitHub push webhook packages the commit and plans it.
+  - A plan that changes only the image or settings deploys under the administrator's standing approval; anything else waits for approval.
+  - A newer push supersedes one not yet deploying, ordered by the database (#948: Aurora's timestamp precision had made a push older than itself).
+  - A push whose plan result is refused fails at once (#950).
+- **Adversarial checks (#946):** a tenant sweep, one deploy at a time per project, no request input echoed in validation errors. Re-checked live.
+- **Two databases (#947):** a serverless API with PostgreSQL and a DynamoDB table, with a health check at `/items`.
+- **User sign-in (#949):** container services get a Cognito user pool (Lite tier) and a public app client. Not with background jobs.
+  - Deploy role profile v38: a new managed policy, `davdeployNovaApplyIdentity-<connection>`, in the same stack. Plan role profile v12.
+- **Container custom domains (#952):** a CloudFront distribution in front of the ECS Express endpoint, with the shared certificate flow.
+  - Not with sign-in or background jobs: their sessions would exceed the 2,048-byte STS limit.
+  - Fixed for every blueprint: outside us-east-1, no hostname could attach (ownership refused the certificate provider).
+- **Smaller items:** IAM simulations shared between resources with the same context (#942), VM and Kubernetes custom domains (#943), test reports for PRs 806 to 898 (#945).
+- **Diagnosis (#950):** a refused plan result names the class, function and line (or AWS operation and code) of an unclassified error, never its message.
+
+### Hosted plans were refused from 20:15 (UTC+1)
+
+- #947 added a blueprint flag, `relational_table`, that the control plane's plan verification did not accept.
+- Every finished plan was then refused as "Failed check: unclassified".
+- #951 fixes it, with a test that fails whenever a new flag is not accepted. It is merged, but not yet deployed: the deploy waits for #949's new discovery-role template to be published, which needs an operator with AWS credentials.
+
+### Not yet certified live
+
+- **Deploy on push:** push 1 was wrongly superseded (fixed by #948), and push 2 was refused by the bug above. Still to run: a push that deploys, a push that waits for approval, then teardown.
+- **Two databases:** the first request was refused because it did not ask for file storage; the second plan was refused by the bug above.
+- **User sign-in:** waits for the customer stack update to v38 and v12.
+- **Container custom domains:** not applied with a real hostname; the flow it shares was certified for the static website.
+
 ## 28 December 2026 (evening) — failures explain themselves, plans are buildable, the permission check is a job
 
 ### A failed deploy or packaging run says why and what to change
