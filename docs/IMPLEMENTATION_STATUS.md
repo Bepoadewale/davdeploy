@@ -44,13 +44,14 @@ Each was planned, priced, permission-checked, approved, applied to `APPLIED_HEAL
 | `container-worker-queue-v1` | `aws-app-runner` | 20, $94.93 | DavDeploy's HTTPS health gate on `/healthz` |
 | `container-postgres-v1` | `aws-app-runner` | 19, $275.86 | DavDeploy's HTTPS health gate on `/healthz` |
 | `serverless-api-postgres-async-v1` | `aws-lambda-api` | 27, $236.37 | DavDeploy's health gate |
+| `serverless-api-data-async-v1` (DynamoDB) | `aws-lambda-api` | 20, $26.16 | DavDeploy's health gate |
 | `vm-web-service-v1` | `aws-ec2-managed` | 14, $25.37 | `GET /home` 200 through CloudFront |
 | CPU inference | `aws-cpu-inference` | 13, $137.36 | DavDeploy's health gate |
 | `eks-web-service-v1` | `aws-eks-governed` | 19, $314.80 | `GET /home` 200 |
 
-Not run in `eu-west-1`:
-- `serverless-api-data-async-v1` (DynamoDB): the only repository with a Lambda handler declares PostgreSQL, so the planner always chose the PostgreSQL variant.
-- GPU: it runs only when the owner asks.
+Not run in `eu-west-1`: GPU, which runs only when the owner asks.
+
+The DynamoDB variant ran on 28 December from the fitness-backend branch `fixture/serverless-dynamodb`. That branch drops the PostgreSQL driver, which only the Flask container uses, from `requirements.txt`. With the driver listed, the planner always chose the PostgreSQL variant. On the branch it asked for `events`, `file_storage` and `nosql_data`.
 
 The runs found and fixed:
 - **#919:** Aurora Data API duplicates returned 500.
