@@ -95,6 +95,17 @@ def test_an_account_keeps_one_connection():
     assert [path for path, _ in unfinished.posts()] == ["/api/v1/cloud-connections/c-2/aws-quick-create"]
 
 
+def test_an_account_with_two_connections_answers_with_the_one_that_can_plan():
+    account = Account([
+        {"id": "c-discovery", "account_id": "123456789012", "setup_state": "VERIFIED",
+         "plan_role_setup_state": "NOT_CONFIGURED"},
+        {"id": "c-planning", "account_id": "123456789012", "setup_state": "VERIFIED",
+         "plan_role_setup_state": "PROFILE_VERIFIED"},
+    ])
+    result = lifecycle_client.connect_account(_client(account), "123456789012", acknowledge_deploy_role=True)
+    assert result["connection_id"] == "c-planning" and account.posts() == []
+
+
 def test_a_role_update_link_is_saved_for_the_connections_account(tmp_path):
     account = Account()
     result = _cli(["connection-setup-link", "--connection-id", "c-1", "--access-mode", "plan-only",
