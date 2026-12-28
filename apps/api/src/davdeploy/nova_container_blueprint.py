@@ -161,10 +161,11 @@ def _output(name: str, value_type: str) -> dict:
 def container_resources(*, account_id: str, region: str, connection_id: str, name: str,
                         image: ContainerImageBinding, cpu: int, memory_mb: int,
                         final_snapshot: str | None = None, worker_boundary: str | None = None,
-                        cache: bool = False, settings: Any = None) -> list[dict]:
+                        cache: bool = False, identity: bool = False, settings: Any = None) -> list[dict]:
     """The service; with ``final_snapshot``, also its private PostgreSQL database;
     with ``worker_boundary``, also a job queue and a worker bound by that boundary;
-    with ``cache``, also a private Valkey cache."""
+    with ``cache``, also a private Valkey cache; with ``identity``, also a Cognito
+    user pool for the app's own users, and the app's client of it."""
     require_supported(region, "container")
     if memory_mb not in FARGATE_SIZES.get(cpu, ()):
         raise ValueError("container CPU and memory are not a supported Fargate size")
@@ -198,7 +199,12 @@ def container_resources(*, account_id: str, region: str, connection_id: str, nam
             {"name": "REDIS_HOST", "value": _ref("cache", "endpoint[0].address", "resource_name")},
             *_cache_environment(),
         ]
+    if identity:
+        # Public values: the app (and its browser code) signs users in with them.
+        container["environment"] = [*container.get("environment", []), *identity_environment(region)]
     worker = worker_boundary is not None
+    if worker and identity:
+        raise ValueError("user sign-in and background jobs are not offered together yet")
     if worker and not image.worker_command:
         raise ValueError("the worker blueprint needs the image's tech.davdeploy.worker-command label")
     if worker:
@@ -259,14 +265,49 @@ def container_resources(*, account_id: str, region: str, connection_id: str, nam
         }, depends_on=("image-repository", "service-logs", "service-internet-route", "service-route-a",
                        "service-route-b", *(("records", "database-writer") if database else ()),
                        *(("task-role", "task-queue-access", "jobs") if worker else ()),
-                       *(("cache",) if cache else ())),
+                       *(("cache",) if cache else ()), *(("users", "web-client") if identity else ())),
             outputs=[_output("service_arn", "aws_arn")]),
         *(_database_resources(name, region, final_snapshot) if final_snapshot is not None else []),
         *(_cache_resources(name, region, parameter=worker) if cache else []),
+        *(identity_resources(name) if identity else []),
         *(_worker_resources(account_id=account_id, region=region, connection_id=connection_id, name=name,
                             image=image, environment=container.get("environment", []), boundary=worker_boundary,
                             cache=cache, secrets=secrets)
           if worker_boundary is not None else []),
+    ]
+
+
+def identity_environment(region: str) -> list[dict]:
+    """Where the app's users sign in: the pool, its app client and the region."""
+    return [{"name": "COGNITO_USER_POOL_ID", "value": _ref("users", "id", "resource_name")},
+            {"name": "COGNITO_CLIENT_ID", "value": _ref("web-client", "id", "resource_name")},
+            {"name": "COGNITO_REGION", "value": region}]
+
+
+def identity_resources(name: str) -> list[dict]:
+    """A user pool for the app's own users (email sign-up, self-service, verified by
+    email) and one public app client, with no secret, for sign-in from the app."""
+    return [
+        _resource("users", "aws_cognito_user_pool", {
+            "name": f"{name}-users",
+            "username_attributes": ["email"], "auto_verified_attributes": ["email"],
+            # The Lite tier: free for the first 10,000 monthly active users.
+            "user_pool_tier": "LITE", "deletion_protection": "INACTIVE", "mfa_configuration": "OFF",
+            "admin_create_user_config": [{"allow_admin_create_user_only": False}],
+            "account_recovery_setting": [{"recovery_mechanism": [{"name": "verified_email", "priority": 1}]}],
+            "email_configuration": [{"email_sending_account": "COGNITO_DEFAULT"}],
+            "password_policy": [{"minimum_length": 8, "require_lowercase": True, "require_numbers": True,
+                                 "require_symbols": False, "require_uppercase": True,
+                                 "temporary_password_validity_days": 7}],
+        }, outputs=[_output("id", "resource_name"), _output("arn", "aws_arn")]),
+        _resource("web-client", "aws_cognito_user_pool_client", {
+            "name": f"{name}-web", "user_pool_id": _ref("users", "id", "resource_name"),
+            "generate_secret": False,
+            "explicit_auth_flows": ["ALLOW_REFRESH_TOKEN_AUTH", "ALLOW_USER_PASSWORD_AUTH", "ALLOW_USER_SRP_AUTH"],
+            "prevent_user_existence_errors": "ENABLED", "enable_token_revocation": True,
+            "access_token_validity": 60, "id_token_validity": 60, "refresh_token_validity": 30,
+            "token_validity_units": [{"access_token": "minutes", "id_token": "minutes", "refresh_token": "days"}],
+        }, depends_on=("users",), outputs=[_output("id", "resource_name")]),
     ]
 
 

@@ -28,7 +28,7 @@ _KIND_BY_PROFILE = {
 }
 # A self-hosted model is what these profiles are for: "ai" is theirs.
 _SELF_HOSTED_MODEL = frozenset({"aws-cpu-inference", "aws-gpu-inference"})
-_CONTAINER_ADD_ONS = frozenset({"relational_data", "backup_recovery", "jobs"})
+_CONTAINER_ADD_ONS = frozenset({"relational_data", "backup_recovery", "jobs", "identity"})
 _SERVERLESS_CAPABILITIES = frozenset(
     {"backup_recovery", "file_storage", "nosql_data", "relational_data", "jobs", "events"}
 )
@@ -56,10 +56,13 @@ def capability_gap(kind: str, required: set[str]) -> str | None:
                 f"{_names(required)} yet") if required else None
     if kind == CONTAINER:
         # One web container: with one PostgreSQL database (and its backups), or with a job queue
-        # and a worker from the same image; either way, optionally with a cache.
+        # and a worker from the same image; either way, optionally with a cache. User sign-in
+        # goes with the database and the cache, not yet with background jobs.
         rest = required - {"cache"}
         if rest - _CONTAINER_ADD_ONS:
             return f"DavDeploy's container blueprints cannot build {_names(rest - _CONTAINER_ADD_ONS)} yet"
+        if "jobs" in rest and "identity" in rest:
+            return "DavDeploy's container blueprints offer user sign-in or background jobs, not both yet"
         if "jobs" in rest and rest != {"jobs"}:
             return "DavDeploy's container blueprints run a database or background jobs, not both yet"
         if "backup_recovery" in rest and "relational_data" not in rest:
