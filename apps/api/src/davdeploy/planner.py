@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
+from davdeploy.blueprint_capabilities import profile_capability_gap
 from davdeploy.commercial_readiness import commercial_readiness
 from davdeploy.contracts import PlanningEvidence
 from davdeploy.domain import (
@@ -127,8 +128,10 @@ class AwsV1Planner:
 
     catalog_version = "aws-v1-fixture-2026-10-minimum-infrastructure"
 
-    def __init__(self, cheapest_viable_band: float = 0.10):
+    def __init__(self, cheapest_viable_band: float = 0.10, *, blueprints_only: bool = False):
         self.cheapest_viable_band = cheapest_viable_band
+        # Hosted plans are built by DavDeploy's blueprints: offer only what one of them builds.
+        self.blueprints_only = blueprints_only
 
     def plan(
         self,
@@ -445,6 +448,11 @@ class AwsV1Planner:
             ],
         )
 
+    def _blueprint_rejections(self, candidate: ArchitectureCandidate, spec: WorkloadSpec) -> list[str]:
+        """Never offer what DavDeploy's blueprint for this profile would refuse to build."""
+        gap = self.blueprints_only and profile_capability_gap(candidate.candidate_id, spec.capability_requirements)
+        return [gap] if gap else []
+
     def _evaluate(
         self,
         candidate: ArchitectureCandidate,
@@ -490,6 +498,7 @@ class AwsV1Planner:
                 "managed container profile lacks the required accelerator or Kubernetes control"
             )
         rejected.extend(_host_control_rejections(spec, klass))
+        rejected.extend(self._blueprint_rejections(candidate, spec))
         if klass == CandidateClass.MANAGED_AI and (
             spec.requires_gpu
             or spec.data_classification == "restricted"

@@ -18,6 +18,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from davdeploy.app_settings import LAMBDA_SECRET_SUFFIX, AppSettingsBinding, settings_document
+from davdeploy.blueprint_capabilities import CONTAINER, HOST, SERVERLESS, STATIC, capability_gap
 from davdeploy.generated_deployment_contract import (
     GeneratedDeploymentProposal,
     RecoveryRequirement,
@@ -134,11 +135,7 @@ def _validate_container_context(context: BlueprintContext, required: set[str]) -
     """One web container, optionally with one PostgreSQL database and its
     backups, or with a job queue and a worker from the same image; any of them
     optionally with a cache."""
-    required = required - {"cache"}
-    if not isinstance(context.container_image, ContainerImageBinding) or not (
-        not required or ("relational_data" in required and required <= {"relational_data", "backup_recovery"})
-        or required == {"jobs"}
-    ):
+    if not isinstance(context.container_image, ContainerImageBinding) or capability_gap(CONTAINER, required):
         raise ValueError("workload requirements are not supported by this blueprint")
     if "jobs" in required and not context.container_image.worker_command:
         raise ValueError("a container with background jobs needs the image's worker-command label")
@@ -160,21 +157,19 @@ def validate_blueprint_context(context: BlueprintContext) -> None:
         required.discard("ai")
     if context.static_site is not None:
         # One public site and nothing else: it has no runtime, data or jobs.
-        if (not isinstance(context.static_site, StaticSiteBinding) or required
+        if (not isinstance(context.static_site, StaticSiteBinding) or capability_gap(STATIC, required)
                 or context.container_image is not None):
             raise ValueError("workload requirements are not supported by this blueprint")
         return
     if context.virtual_machine or context.kubernetes:
         # One web container on one instance or cluster: no managed data, jobs or cache yet.
-        if not isinstance(context.container_image, ContainerImageBinding) or required:
+        if not isinstance(context.container_image, ContainerImageBinding) or capability_gap(HOST, required):
             raise ValueError("workload requirements are not supported by this blueprint")
         return
     if context.container_image is not None:
         _validate_container_context(context, required)
         return
-    if ("file_storage" not in required or not required.intersection({"jobs", "events"})
-            or len(required.intersection({"nosql_data", "relational_data"})) != 1
-            or not required <= {"backup_recovery", "file_storage", "nosql_data", "relational_data", "jobs", "events"}):
+    if capability_gap(SERVERLESS, required):
         raise ValueError("workload requirements are not supported by this blueprint")
     if "backup_recovery" in required:
         _require_recovery_objectives(context)

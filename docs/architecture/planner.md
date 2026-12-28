@@ -19,6 +19,7 @@ natural-language request
 2. Check the requested region against approved regions.
 3. Generate AWS candidates from lower to higher operational complexity.
 4. Reject options that cannot meet GPU, Kubernetes, runtime, availability, privacy, model-control, or budget requirements.
+   Where hosted Nova planning runs, also reject an option whose blueprint cannot build the required capabilities (`blueprint_capabilities.py`). The blueprint compiler applies the same rule, so the customer never approves a plan that cannot be built. With nothing left, planning stops and names what no blueprint builds yet.
 5. Reuse an approved suitable service before proposing a duplicate.
 6. Find the lowest estimated cost among viable candidates.
 7. Consider candidates within the configured 10% cheapest viable band equivalent on cost.

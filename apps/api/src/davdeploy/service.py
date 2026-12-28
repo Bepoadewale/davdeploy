@@ -358,6 +358,9 @@ def _optional_int(value: Any) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
+_DATABASE_CAPABILITIES = frozenset({"relational_data", "nosql_data"})
+
+
 def _optional_number(value: Any) -> float | None:
     if isinstance(value, bool) or not isinstance(value, int | float):
         return None
@@ -944,7 +947,10 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
     ):
         self.db = db
         self.intent_provider = intent_provider or configured_intent_provider()
-        self.planner = AwsV1Planner()
+        # Where hosted Nova planning runs, DavDeploy's blueprints build every plan.
+        self.planner = AwsV1Planner(
+            blueprints_only=os.getenv("DAVDEPLOY_NOVA_PLAN_RUNNER_READY", "false").lower() == "true"
+        )
         self.cloud_discovery = FixtureAwsDiscovery()
         self.github = github or configured_github_connection()
         self.public_github = public_github or PublicGitHubRepositoryReader()
@@ -13139,18 +13145,18 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
                 or "containerized" in repository_analysis.analysis.get("runtime_hints", [])
                 or "Dockerfile" in repository_analysis.analysis.get("manifests", [])
             )
-            if repository_analysis.analysis.get("database_hints"):
-                spec_payload["stateful"] = True
-                spec_payload["capability_requirements"] = sorted(
-                    set(spec_payload.get("capability_requirements", [])) | {"relational_data"}
-                )
+            requested = set(spec_payload.get("capability_requirements", []))
             repository_capabilities = self._capabilities_from_repository_analysis(
                 repository_analysis.analysis
             )
+            if requested & _DATABASE_CAPABILITIES:
+                # The request names its database: a driver in the repository (often used by
+                # another part of it, such as a container beside the function) adds no second one.
+                repository_capabilities -= _DATABASE_CAPABILITIES
+            if repository_capabilities & _DATABASE_CAPABILITIES:
+                spec_payload["stateful"] = True
             if repository_capabilities:
-                spec_payload["capability_requirements"] = sorted(
-                    set(spec_payload.get("capability_requirements", [])) | repository_capabilities
-                )
+                spec_payload["capability_requirements"] = sorted(requested | repository_capabilities)
         state = LifecycleState.NEEDS_INPUT if spec.unknowns else LifecycleState.PLANNED
         intent = WorkloadIntent(
             organization_id=principal.organization_id,
@@ -13245,6 +13251,15 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             for item in analysis.get(field, [])
         )
         capabilities: set[str] = set()
+        # A database driver in the manifests: a server database is relational data, MongoDB is
+        # NoSQL and Redis is a cache; SQLite is a file inside the app and needs no service.
+        databases = {str(item).lower() for item in analysis.get("database_hints", [])}
+        if databases & {"postgresql", "mysql"}:
+            capabilities.add("relational_data")
+        if "mongodb" in databases:
+            capabilities.add("nosql_data")
+        if "redis" in databases:
+            capabilities.add("cache")
         if any(token in hints for token in ("postgres", "mysql", "prisma", "sqlalchemy")):
             capabilities.add("relational_data")
         if any(token in hints for token in ("dynamodb", "mongodb")):
