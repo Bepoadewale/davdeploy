@@ -1,14 +1,18 @@
 # Project Status
 
-## Current state — 27 December 2026
+## Current state — 28 December 2026
 
-Backend `main` is PR #898 (`8a56002`) and is deployed to the hosted control
-plane. Frontend `main` is PR #122 (`f15beca`), on Cloudflare Pages.
+Backend `main` is PR #940 (`c3b5bf0`); its code, through #939, is deployed to
+the hosted control plane. Frontend `main` is PR #132 (`74f79e4`), on
+Cloudflare Pages.
 
 - **Customer deployments work end to end.** Every workload blueprint has been planned, approved, applied to `APPLIED_HEALTHY` and torn down to `DESTROYED_VERIFIED` in account `654654474502`. The blueprints cover a serverless API (DynamoDB or PostgreSQL), containers (alone, with PostgreSQL, or with a worker and queue, optionally with a cache), a static site with a custom domain, Bedrock access, a VM with CPU or GPU inference, and EKS.
 - **A separate customer account** (`381491967415`) repeated every type except GPU, which its new account's vCPU quota blocked.
 - **Customers connect with one CloudFormation stack** and update it when DavDeploy asks.
 - **Spend limits** become AWS Budgets that email the customer directly.
+- **`eu-west-1`** is certified for every blueprint except GPU.
+- **The website, CLI and MCP** do the same lifecycle, except that only a person approves a plan, types a secret or disconnects an account.
+- **Failures explain themselves.** A failed deploy names the health check that failed, and a failed packaging run names its step. The planner offers only plans a blueprint builds, and the permission check runs as a worker job.
 
 Details and PR references: [implementation status](docs/IMPLEMENTATION_STATUS.md).
 Open work: [backlog](CODEX_BACKLOG.md).

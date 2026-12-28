@@ -59,7 +59,7 @@ Live, in account `654654474502`:
 - `revise-requirements` created a draft revision with the new budget.
 - `disconnect-connection` retired the discovery-only connection `b9e6faf1`, and its stack `davdeploy-Discovery-b9e6faf1` and its four IAM roles were deleted.
 
-Still listed: `ccc6a1b3`, a setup link generated in October and never completed. It has no stack or roles in AWS.
+Later the same day, `ccc6a1b3` (a setup link generated in October and never completed) was disconnected. The discovery stack `davdeploy-Discovery-0dc9b546` and its roles were deleted.
 
 ## 28 December 2026 — the browser certified, and the clients made uniform
 
@@ -107,7 +107,7 @@ Each was planned, priced, permission-checked, approved, applied to `APPLIED_HEAL
 
 Not run in `eu-west-1`: GPU, which runs only when the owner asks.
 
-The DynamoDB variant ran on 28 December from the fitness-backend branch `fixture/serverless-dynamodb`. That branch drops the PostgreSQL driver, which only the Flask container uses, from `requirements.txt`. With the driver listed, the planner always chose the PostgreSQL variant. On the branch it asked for `events`, `file_storage` and `nosql_data`.
+The DynamoDB variant ran on 28 December from the fitness-backend branch `fixture/serverless-dynamodb`. That branch drops the PostgreSQL driver, which only the Flask container uses, from `requirements.txt`. With the driver listed, the planner always chose the PostgreSQL variant. On the branch it asked for `events`, `file_storage` and `nosql_data`. #937 fixed this: a database the request names is no longer joined by one from a repository driver.
 
 The runs found and fixed:
 - **#919:** Aurora Data API duplicates returned 500.
