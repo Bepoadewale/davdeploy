@@ -72,6 +72,8 @@ class NovaApplyPermissionGapError(NovaApplyRoleProfileError):
 
 # IAM simulations run at once by a permission preflight; IAM throttles well above this.
 _SIMULATION_WORKERS = 6
+# Resources with the same context share one simulation, up to this many.
+_SIMULATION_BATCH = 20
 
 def _policy_actions(document: dict[str, Any]) -> set[str]:
     statements = document.get("Statement") if isinstance(document, dict) else None
@@ -292,6 +294,92 @@ def _record_simulation_result(
     verified.append((resource, action))
 
 
+def _record_batch_result(
+    result: dict[str, Any],
+    needed: dict[str, set[str]],
+    remaining: dict[str, set[str]],
+    verified: list[tuple[str, str]],
+    missing: list[dict[str, str]],
+) -> None:
+    """File one action's per-resource results from a simulation of several resources.
+
+    IAM evaluates every action against every resource; only the pairs the plan needs count.
+    """
+    action = result.get("EvalActionName")
+    specific = result.get("ResourceSpecificResults")
+    if not isinstance(action, str) or not isinstance(specific, list):
+        raise NovaApplyRoleProfileError("IAM permission simulation response is invalid")
+    named = [item.get("EvalResourceName") if isinstance(item, dict) else None for item in specific]
+    if sorted(map(str, named)) != sorted(needed) or len(set(named)) != len(named):
+        raise NovaApplyRoleProfileError("IAM permission simulation response is invalid")
+    # The action's own MissingContextValues combines every resource in the call; each
+    # resource's list is its own (a single-resource simulation reports the same list).
+    for item, resource in zip(specific, named, strict=True):
+        if action not in needed[resource]:
+            continue
+        if action not in remaining[resource]:
+            raise NovaApplyRoleProfileError("IAM permission simulation response is invalid")
+        remaining[resource].remove(action)
+        decision = item.get("EvalResourceDecision")
+        if decision != "allowed" or item.get("MissingContextValues") not in (None, []):
+            missing.append({
+                "action": action,
+                "resource": resource,
+                "decision": decision if isinstance(decision, str) else "unknown",
+            })
+        else:
+            verified.append((resource, action))
+
+
+class _MixedAuthorization(Exception):
+    """IAM refused to simulate these actions together; simulate them by action set."""
+
+
+def _mixed_authorization(error: Exception) -> bool:
+    response = getattr(error, "response", None)
+    details = response.get("Error", {}) if isinstance(response, dict) else {}
+    return details.get("Code") == "InvalidInput" and "different authorization" in str(details.get("Message", ""))
+
+
+def _record_simulation_page(
+    response: Any,
+    needed: dict[str, set[str]],
+    remaining: dict[str, set[str]],
+    verified: list[tuple[str, str]],
+    missing: list[dict[str, str]],
+) -> None:
+    """File one page of simulation results, for one resource or several."""
+    results = response.get("EvaluationResults") if isinstance(response, dict) else None
+    if not isinstance(results, list):
+        raise NovaApplyRoleProfileError("IAM permission simulation response is invalid")
+    for result in results:
+        if not isinstance(result, dict):
+            raise NovaApplyRoleProfileError("IAM permission simulation response is invalid")
+        if len(needed) == 1:
+            (resource,) = needed
+            _record_simulation_result(result, resource, remaining[resource], verified, missing)
+        else:
+            _record_batch_result(result, needed, remaining, verified, missing)
+
+
+def _simulation_batches(
+    actions_by_resource: dict[str, set[str]],
+    context_by_resource: dict[str, dict[str, Any]],
+    account_id: str,
+) -> list[tuple[list[str], list[dict[str, Any]]]]:
+    """Group resources that share a context; "*" is always alone."""
+    groups: dict[str, tuple[list[str], list[dict[str, Any]]]] = {}
+    for resource in sorted(actions_by_resource):
+        entries = _context_entries(resource, context_by_resource.get(resource, {}), account_id)
+        key = resource if resource == "*" else json.dumps(entries, sort_keys=True)
+        groups.setdefault(key, ([], entries))[0].append(resource)
+    return [
+        (resources[start:start + _SIMULATION_BATCH], entries)
+        for resources, entries in groups.values()
+        for start in range(0, len(resources), _SIMULATION_BATCH)
+    ]
+
+
 def _seed_container_targets(
     session_policy: dict[str, Any],
     statements: list[Any],
@@ -313,6 +401,78 @@ def _seed_container_targets(
         actions_by_resource.setdefault(resource, set()).update(concrete)
         context_by_resource.setdefault(resource, {}).update(context)
     return []
+
+
+@dataclass(frozen=True)
+class _Simulator:
+    """Simulate a plan's resources against the deploy role, a batch at a time."""
+
+    simulate: Any
+    role_arn: str
+    boundary: str
+    actions_by_resource: dict[str, set[str]]
+
+    def batch(
+        self, batch: tuple[list[str], list[dict[str, Any]]],
+    ) -> tuple[list[tuple[str, str]], list[dict[str, str]]]:
+        resources, entries = batch
+        try:
+            return self.resources(resources, entries)
+        except _MixedAuthorization:
+            pass
+        # Some actions need different authorization information (API Gateway's path actions
+        # and its tagging, for one): simulate each set of actions on its own.
+        by_actions: dict[tuple[str, ...], list[str]] = {}
+        for resource in resources:
+            by_actions.setdefault(tuple(sorted(self.actions_by_resource[resource])), []).append(resource)
+        verified: list[tuple[str, str]] = []
+        missing: list[dict[str, str]] = []
+        for group in by_actions.values():
+            found, gaps = self.resources(group, entries)
+            verified.extend(found)
+            missing.extend(gaps)
+        return verified, missing
+
+    def resources(
+        self, resources: list[str], entries: list[dict[str, Any]]
+    ) -> tuple[list[tuple[str, str]], list[dict[str, str]]]:
+        needed = {resource: set(self.actions_by_resource[resource]) for resource in resources}
+        actions = sorted(set().union(*needed.values()))
+        verified: list[tuple[str, str]] = []
+        missing: list[dict[str, str]] = []
+        marker: str | None = None
+        seen_markers: set[str] = set()
+        remaining = {resource: set(wanted) for resource, wanted in needed.items()}
+        for _ in range(100):
+            request: dict[str, Any] = {
+                "PolicySourceArn": self.role_arn,
+                "ActionNames": actions,
+                "ResourceArns": resources,
+                "PermissionsBoundaryPolicyInputList": [self.boundary],
+                "MaxItems": 1000,
+            }
+            if entries:
+                request["ContextEntries"] = entries
+            if marker:
+                request["Marker"] = marker
+            try:
+                response = self.simulate(**request)
+            except Exception as error:
+                if _mixed_authorization(error) and len({frozenset(item) for item in needed.values()}) > 1:
+                    raise _MixedAuthorization from error
+                raise NovaApplyRoleProfileError("IAM permission simulation failed") from error
+            _record_simulation_page(response, needed, remaining, verified, missing)
+            if response.get("IsTruncated") is not True:
+                break
+            marker = response.get("Marker")
+            if not isinstance(marker, str) or not marker or marker in seen_markers:
+                raise NovaApplyRoleProfileError("IAM permission simulation pagination is invalid")
+            seen_markers.add(marker)
+        else:
+            raise NovaApplyRoleProfileError("IAM permission simulation exceeded its page limit")
+        if any(remaining.values()):
+            raise NovaApplyRoleProfileError("IAM permission simulation omitted plan actions")
+        return verified, missing
 
 
 def _simulate_plan_permissions(
@@ -363,53 +523,13 @@ def _simulate_plan_permissions(
         raise NovaApplyRoleProfileError("IAM permission simulation is unavailable")
     boundary = json.dumps(session_policy, sort_keys=True, separators=(",", ":"))
 
-    def simulate_resource(item: tuple[str, set[str]]) -> tuple[list[tuple[str, str]], list[dict[str, str]]]:
-        resource, actions = item
-        verified: list[tuple[str, str]] = []
-        missing: list[dict[str, str]] = []
-        marker: str | None = None
-        seen_markers: set[str] = set()
-        remaining = set(actions)
-        for _ in range(100):
-            request: dict[str, Any] = {
-                "PolicySourceArn": role_arn,
-                "ActionNames": sorted(actions),
-                "ResourceArns": [resource],
-                "PermissionsBoundaryPolicyInputList": [boundary],
-                "MaxItems": 1000,
-            }
-            entries = _context_entries(resource, context_by_resource.get(resource, {}), account_id)
-            if entries:
-                request["ContextEntries"] = entries
-            if marker:
-                request["Marker"] = marker
-            try:
-                response = simulate(**request)
-            except Exception as error:
-                raise NovaApplyRoleProfileError("IAM permission simulation failed") from error
-            results = response.get("EvaluationResults") if isinstance(response, dict) else None
-            if not isinstance(results, list):
-                raise NovaApplyRoleProfileError("IAM permission simulation response is invalid")
-            for result in results:
-                if not isinstance(result, dict):
-                    raise NovaApplyRoleProfileError("IAM permission simulation response is invalid")
-                _record_simulation_result(result, resource, remaining, verified, missing)
-            if response.get("IsTruncated") is not True:
-                break
-            marker = response.get("Marker")
-            if not isinstance(marker, str) or not marker or marker in seen_markers:
-                raise NovaApplyRoleProfileError("IAM permission simulation pagination is invalid")
-            seen_markers.add(marker)
-        else:
-            raise NovaApplyRoleProfileError("IAM permission simulation exceeded its page limit")
-        if remaining:
-            raise NovaApplyRoleProfileError("IAM permission simulation omitted plan actions")
-        return verified, missing
-
-    # One simulation per resource, a few at once: a large plan simulated serially took most
-    # of the API's 29-second limit. Results are combined in resource order, as before.
+    simulator = _Simulator(simulate, role_arn, boundary, actions_by_resource)
+    # Resources with the same context share a simulation (IAM reports each resource's
+    # decision separately), and a few simulations run at once: a large plan
+    # simulated one resource at a time took most of the API's 29-second limit.
+    batches = _simulation_batches(actions_by_resource, context_by_resource, account_id)
     with ThreadPoolExecutor(max_workers=_SIMULATION_WORKERS) as pool:
-        outcomes = list(pool.map(simulate_resource, sorted(actions_by_resource.items())))
+        outcomes = list(pool.map(simulator.batch, batches))
     verified = [entry for found, _ in outcomes for entry in found]
     missing = [entry for _, gaps in outcomes for entry in gaps]
     if missing:

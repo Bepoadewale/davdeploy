@@ -52,6 +52,28 @@ def plan_scope():
     ).document
 
 
+
+def iam_answer(request, decide=lambda action, resource: "allowed", missing_context=None):
+    """Answer a simulation as IAM does: one resource by name, several broken down per resource."""
+    resources = request["ResourceArns"]
+    results = []
+    for action in request["ActionNames"]:
+        decisions = {resource: decide(action, resource) for resource in resources}
+        result = {"EvalActionName": action,
+                  "EvalDecision": "allowed" if set(decisions.values()) == {"allowed"} else "implicitDeny"}
+        if len(resources) == 1:
+            result.update(EvalResourceName=resources[0], EvalDecision=decisions[resources[0]])
+        else:
+            result["EvalResourceName"] = "arn:aws:service:${Region}:${Account}:.+"
+        result["ResourceSpecificResults"] = [
+            {"EvalResourceName": resource, "EvalResourceDecision": decision,
+             **({"MissingContextValues": missing_context} if missing_context else {})}
+            for resource, decision in decisions.items()]
+        if missing_context:
+            result["MissingContextValues"] = missing_context
+        results.append(result)
+    return {"EvaluationResults": results, "IsTruncated": False}
+
 class FakeIam:
     def __init__(self):
         self.role = {
@@ -133,18 +155,7 @@ class FakeIam:
         assert request["PermissionsBoundaryPolicyInputList"] == [
             json.dumps(self.expected_session_policy or plan_scope(), sort_keys=True, separators=(",", ":"))
         ]
-        resource = request["ResourceArns"][0]
-        return {
-            "EvaluationResults": [
-                {
-                    "EvalActionName": action,
-                    "EvalResourceName": resource,
-                    "EvalDecision": "allowed",
-                }
-                for action in request["ActionNames"]
-            ],
-            "IsTruncated": False,
-        }
+        return iam_answer(request)
 
 
 def verify(iam):
@@ -235,17 +246,7 @@ def test_apply_role_profile_fails_closed_when_plan_permission_is_denied():
     def simulate(**request):
         if not denied:
             denied.add(request["ActionNames"][0])
-        return {
-            "EvaluationResults": [
-                {
-                    "EvalActionName": action,
-                    "EvalResourceName": request["ResourceArns"][0],
-                    "EvalDecision": "implicitDeny" if action in denied else "allowed",
-                }
-                for action in request["ActionNames"]
-            ],
-            "IsTruncated": False,
-        }
+        return iam_answer(request, lambda action, _resource: "implicitDeny" if action in denied else "allowed")
 
     iam.simulate_principal_policy = simulate
 
@@ -260,14 +261,7 @@ def test_apply_role_profile_reports_every_denied_action_in_one_pass():
     from davdeploy.nova_apply_role_profile import NovaApplyPermissionGapError
 
     iam = FakeIam()
-    iam.simulate_principal_policy = lambda **request: {
-        "EvaluationResults": [
-            {"EvalActionName": action, "EvalResourceName": request["ResourceArns"][0],
-             "EvalDecision": "explicitDeny"}
-            for action in request["ActionNames"]
-        ],
-        "IsTruncated": False,
-    }
+    iam.simulate_principal_policy = lambda **request: iam_answer(request, lambda _a, _r: "explicitDeny")
     with pytest.raises(NovaApplyPermissionGapError) as caught:
         verify(iam)
     assert len(caught.value.missing) > 1
@@ -306,18 +300,8 @@ def test_apply_role_profile_fails_closed_when_simulation_is_unavailable():
 
 def test_apply_role_profile_fails_closed_when_simulation_has_missing_context():
     iam = FakeIam()
-    iam.simulate_principal_policy = lambda **request: {
-        "EvaluationResults": [
-            {
-                "EvalActionName": action,
-                "EvalResourceName": request["ResourceArns"][0],
-                "EvalDecision": "allowed",
-                "MissingContextValues": ["aws:ResourceAccount"],
-            }
-            for action in request["ActionNames"]
-        ],
-        "IsTruncated": False,
-    }
+    iam.simulate_principal_policy = lambda **request: iam_answer(
+        request, missing_context=["aws:ResourceAccount"])
 
     with pytest.raises(NovaApplyRoleProfileError, match="exact approved plan scope"):
         verify(iam)
@@ -376,9 +360,19 @@ def test_blueprint_prefix_scope_simulates_concrete_ceiling_actions_with_conditio
         iam, account_id=ACCOUNT, connection_id=CONNECTION, broker_role_arn=BROKER_ARN,
         external_id=EXTERNAL_ID, session_policy=policy,
     )
-    by_resource = {request["ResourceArns"][0]: request for request in requests}
+    by_resource = {resource: request for request in requests for resource in request["ResourceArns"]}
+    # A simulation shares resources with the same context, so name what each resource was checked for.
+    from davdeploy.nova_apply_role_profile import _simulate_plan_permissions
+
+    checked: dict[str, list[str]] = {}
+    recorded = len(requests)
+    for resource, action in _simulate_plan_permissions(
+        iam, role_arn=ROLE_ARN, account_id=ACCOUNT, session_policy=policy
+    ):
+        checked.setdefault(resource, []).append(action)
+    del requests[recorded:]
     role_probe = f"arn:aws:iam::{ACCOUNT}:role/davdeploy-{'a' * 20}-probe"
-    assert "iam:CreateRole" in by_resource[role_probe]["ActionNames"]
+    assert "iam:CreateRole" in checked[role_probe]
     contexts = {
         entry["ContextKeyName"]: entry["ContextKeyValues"][0]
         for entry in by_resource[role_probe]["ContextEntries"]
@@ -406,24 +400,24 @@ def test_blueprint_prefix_scope_simulates_concrete_ceiling_actions_with_conditio
     assert len(keys) == 3
     assert all(re.fullmatch(rf"arn:aws:kms:[a-z0-9-]+:{ACCOUNT}:key/[0-9a-f-]{{36}}", key) for key in keys)
     via_key, direct_key, lambda_key = keys
-    assert by_resource[lambda_key]["ActionNames"] == ["kms:Decrypt", "kms:Encrypt"]
+    assert checked[lambda_key] == ["kms:Decrypt", "kms:Encrypt"]
     lambda_context = {e["ContextKeyName"]: e for e in by_resource[lambda_key]["ContextEntries"]}
     assert lambda_context["kms:ResourceAliases"]["ContextKeyValues"] == ["alias/aws/lambda"]
     assert re.fullmatch(r"lambda\.[a-z0-9-]+\.amazonaws\.com", lambda_context["kms:ViaService"]["ContextKeyValues"][0])
-    assert by_resource[via_key]["ActionNames"] == ["kms:CreateGrant", "kms:DescribeKey"]
+    assert checked[via_key] == ["kms:CreateGrant", "kms:DescribeKey"]
     (via,) = by_resource[via_key]["ContextEntries"]
     assert via["ContextKeyName"] == "kms:ViaService"
     assert re.fullmatch(r"dynamodb\.[a-z0-9-]+\.amazonaws\.com", via["ContextKeyValues"][0])
     # The provider reads the managed key directly: no calling service, alias-bound.
-    assert by_resource[direct_key]["ActionNames"] == ["kms:DescribeKey"]
+    assert checked[direct_key] == ["kms:DescribeKey"]
     assert by_resource[direct_key]["ContextEntries"] == [{
         "ContextKeyName": "kms:ResourceAliases", "ContextKeyValues": ["alias/aws/dynamodb"],
         "ContextKeyType": "stringList",
     }]
     stages = next(arn for arn in by_resource if arn.endswith("/stages"))
-    assert by_resource[stages]["ActionNames"] == ["apigateway:TagResource", "apigateway:UntagResource"]
+    assert checked[stages] == ["apigateway:TagResource", "apigateway:UntagResource"]
     slr = f"arn:aws:iam::{ACCOUNT}:role/aws-service-role/ops.apigateway.amazonaws.com/AWSServiceRoleForAPIGateway"
-    assert by_resource[slr]["ActionNames"] == ["iam:CreateServiceLinkedRole"]
+    assert checked[slr] == ["iam:CreateServiceLinkedRole"]
     assert by_resource[slr]["ContextEntries"] == [{
         "ContextKeyName": "iam:AWSServiceName", "ContextKeyValues": ["ops.apigateway.amazonaws.com"],
         "ContextKeyType": "string",
@@ -434,7 +428,7 @@ def test_blueprint_prefix_scope_simulates_concrete_ceiling_actions_with_conditio
         r"arn:aws:lambda:[a-z0-9-]+:\d{12}:function:davdeploy-[a-f0-9]{20}-probe",
         star_context["lambda:FunctionArn"],
     )
-    assert all("*" not in request["ResourceArns"][0] for request in requests if request not in star)
+    assert all("*" not in resource for request in requests if request not in star for resource in request["ResourceArns"])
     assert profile.simulated_action_resource_pairs > 50
 
 
@@ -483,7 +477,8 @@ def test_a_container_session_is_probed_at_its_tenant_service_repository_and_stac
     simulate = iam.simulate_principal_policy
 
     def record(**request):
-        probed.setdefault(request["ResourceArns"][0], set()).update(request["ActionNames"])
+        for resource in request["ResourceArns"]:
+            probed.setdefault(resource, set()).update(request["ActionNames"])
         return simulate(**request)
 
     iam.simulate_principal_policy = record
@@ -563,7 +558,7 @@ def test_a_role_without_the_spend_alerts_policy_is_outdated():
 
 
 
-def test_preflight_simulations_run_at_once_and_report_in_resource_order():
+def test_preflight_simulations_run_at_once_and_report_in_resource_order(monkeypatch):
     """A large plan simulated serially took most of the API's 29 seconds; the result is unchanged."""
     import threading
     import time as _time
@@ -574,6 +569,8 @@ def test_preflight_simulations_run_at_once_and_report_in_resource_order():
         {"mode": "managed", "type": "aws_dynamodb_table", "address": f"aws_dynamodb_table.t{index}",
          "change": {"actions": ["create"], "before": None, "after": {"name": f"pilot-table-{index}"}}}
         for index in range(4)]}, account_id=ACCOUNT, region="us-east-1").document
+    # One resource a simulation, so they can run at once.
+    monkeypatch.setattr(profile, "_SIMULATION_BATCH", 1)
     active, peak, lock = [0], [0], threading.Lock()
 
     def simulate(**request):
@@ -584,9 +581,7 @@ def test_preflight_simulations_run_at_once_and_report_in_resource_order():
         _time.sleep(0.01 + 0.02 * (int(request["ResourceArns"][0][-1]) % 3))
         with lock:
             active[0] -= 1
-        return {"IsTruncated": False, "EvaluationResults": [
-            {"EvalActionName": action, "EvalResourceName": request["ResourceArns"][0], "EvalDecision": "allowed"}
-            for action in request["ActionNames"]]}
+        return iam_answer(request)
 
     class Iam:
         simulate_principal_policy = staticmethod(simulate)
@@ -596,3 +591,152 @@ def test_preflight_simulations_run_at_once_and_report_in_resource_order():
     resources = [resource for resource, _action in verified]
     assert resources == sorted(resources) and len(set(resources)) == 4
     assert 1 < peak[0] <= profile._SIMULATION_WORKERS
+
+
+def test_resources_with_the_same_actions_and_context_share_one_simulation(monkeypatch):
+    from davdeploy import nova_apply_role_profile as profile
+
+    monkeypatch.setattr(profile, "_SIMULATION_BATCH", 4)
+    policy = build_nova_apply_access_policy({"resource_changes": [
+        {"mode": "managed", "type": "aws_dynamodb_table", "address": f"aws_dynamodb_table.t{index}",
+         "change": {"actions": ["create"], "before": None, "after": {"name": f"pilot-table-{index}"}}}
+        for index in range(5)]}, account_id=ACCOUNT, region="us-east-1").document
+    requests = []
+
+    class Iam:
+        @staticmethod
+        def simulate_principal_policy(**request):
+            requests.append(request)
+            return iam_answer(request)
+
+    verified = profile._simulate_plan_permissions(Iam(), role_arn=ROLE_ARN, account_id=ACCOUNT,
+                                                  session_policy=policy)
+    tables = [request for request in requests if any("table/pilot-table-" in arn for arn in request["ResourceArns"])]
+    # Five tables, at most four a simulation: two calls, not five.
+    assert sorted(len(request["ResourceArns"]) for request in tables) == [1, 4]
+    assert len({resource for resource, _ in verified if "pilot-table-" in resource}) == 5
+
+
+def test_a_denial_in_a_shared_simulation_names_only_its_resource():
+    from davdeploy import nova_apply_role_profile as profile
+
+    policy = build_nova_apply_access_policy({"resource_changes": [
+        {"mode": "managed", "type": "aws_dynamodb_table", "address": f"aws_dynamodb_table.t{index}",
+         "change": {"actions": ["create"], "before": None, "after": {"name": f"pilot-table-{index}"}}}
+        for index in range(3)]}, account_id=ACCOUNT, region="us-east-1").document
+
+    class Iam:
+        @staticmethod
+        def simulate_principal_policy(**request):
+            return iam_answer(request, lambda action, resource: "implicitDeny" if resource.endswith(
+                "pilot-table-1") and action == "dynamodb:CreateTable" else "allowed")
+
+    with pytest.raises(profile.NovaApplyPermissionGapError) as caught:
+        profile._simulate_plan_permissions(Iam(), role_arn=ROLE_ARN, account_id=ACCOUNT, session_policy=policy)
+    assert [(gap["action"], gap["resource"].rsplit("/", 1)[-1]) for gap in caught.value.missing] == [
+        ("dynamodb:CreateTable", "pilot-table-1")]
+
+
+@pytest.mark.parametrize("damage", ["missing", "extra", "duplicate"])
+def test_a_shared_simulation_that_misreports_its_resources_fails_closed(damage):
+    from davdeploy import nova_apply_role_profile as profile
+
+    policy = build_nova_apply_access_policy({"resource_changes": [
+        {"mode": "managed", "type": "aws_dynamodb_table", "address": f"aws_dynamodb_table.t{index}",
+         "change": {"actions": ["create"], "before": None, "after": {"name": f"pilot-table-{index}"}}}
+        for index in range(3)]}, account_id=ACCOUNT, region="us-east-1").document
+
+    class Iam:
+        @staticmethod
+        def simulate_principal_policy(**request):
+            answer = iam_answer(request)
+            if len(request["ResourceArns"]) > 1:
+                specific = answer["EvaluationResults"][0]["ResourceSpecificResults"]
+                if damage == "missing":
+                    specific.pop()
+                elif damage == "extra":
+                    specific.append({"EvalResourceName": "arn:aws:dynamodb:us-east-1:1:table/other",
+                                     "EvalResourceDecision": "allowed"})
+                else:
+                    specific[-1] = dict(specific[0])
+            return answer
+
+    with pytest.raises(NovaApplyRoleProfileError, match="response is invalid"):
+        profile._simulate_plan_permissions(Iam(), role_arn=ROLE_ARN, account_id=ACCOUNT, session_policy=policy)
+
+
+def test_actions_iam_will_not_simulate_together_are_simulated_by_action_set():
+    from davdeploy import nova_apply_role_profile as profile
+    from davdeploy.nova_apply_access import BlueprintApplyScope, _blueprint_scope_policy
+
+    policy = _blueprint_scope_policy(account_id=ACCOUNT, region="us-east-1",
+                                     scope=BlueprintApplyScope("a" * 20, "sha256:" + "b" * 64))
+    requests = []
+
+    class Refused(Exception):
+        def __init__(self):
+            super().__init__()
+            self.response = {"Error": {"Code": "InvalidInput", "Message": (
+                "Invalid Input Actions: [apigateway:GET] and [apigateway:TagResource] "
+                "require different authorization information.")}}
+
+    class Iam:
+        @staticmethod
+        def simulate_principal_policy(**request):
+            requests.append(request)
+            services = {action for action in request["ActionNames"] if action.startswith("apigateway:")}
+            if "apigateway:TagResource" in services and "apigateway:GET" in services:
+                raise Refused()
+            return iam_answer(request)
+
+    verified = profile._simulate_plan_permissions(Iam(), role_arn=ROLE_ARN, account_id=ACCOUNT,
+                                                  session_policy=policy)
+    stages = next(resource for resource, _ in verified if resource.endswith("/stages"))
+    assert sorted(action for resource, action in verified if resource == stages) == [
+        "apigateway:TagResource", "apigateway:UntagResource"]
+    # The refused shared call was simulated again by action set, so the stage kept its own actions.
+    assert any(len(request["ResourceArns"]) > 1 for request in requests)
+
+
+def test_other_simulation_errors_still_fail_closed():
+    from davdeploy import nova_apply_role_profile as profile
+    from davdeploy.nova_apply_access import BlueprintApplyScope, _blueprint_scope_policy
+
+    policy = _blueprint_scope_policy(account_id=ACCOUNT, region="us-east-1",
+                                     scope=BlueprintApplyScope("a" * 20, "sha256:" + "b" * 64))
+
+    class Throttled(Exception):
+        def __init__(self):
+            super().__init__()
+            self.response = {"Error": {"Code": "Throttling", "Message": "Rate exceeded"}}
+
+    class Iam:
+        @staticmethod
+        def simulate_principal_policy(**request):
+            raise Throttled()
+
+    with pytest.raises(NovaApplyRoleProfileError, match="simulation failed"):
+        profile._simulate_plan_permissions(Iam(), role_arn=ROLE_ARN, account_id=ACCOUNT, session_policy=policy)
+
+
+def test_another_resources_missing_context_does_not_fail_this_one():
+    """IAM's action-level list joins every resource's; only a resource's own list counts."""
+    from davdeploy import nova_apply_role_profile as profile
+
+    policy = build_nova_apply_access_policy({"resource_changes": [
+        {"mode": "managed", "type": "aws_dynamodb_table", "address": f"aws_dynamodb_table.t{index}",
+         "change": {"actions": ["create"], "before": None, "after": {"name": f"pilot-table-{index}"}}}
+        for index in range(2)]}, account_id=ACCOUNT, region="us-east-1").document
+
+    class Iam:
+        @staticmethod
+        def simulate_principal_policy(**request):
+            answer = iam_answer(request)
+            if len(request["ResourceArns"]) > 1:
+                for result in answer["EvaluationResults"]:
+                    result["MissingContextValues"] = ["aws:ResourceTag/DavDeployProject"]
+            return answer
+
+    verified = profile._simulate_plan_permissions(Iam(), role_arn=ROLE_ARN, account_id=ACCOUNT,
+                                                  session_policy=policy)
+    assert len({resource for resource, _ in verified if "pilot-table-" in resource}) == 2
