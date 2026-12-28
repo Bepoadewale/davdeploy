@@ -425,3 +425,31 @@ def test_the_cli_saves_the_webhook_secret_readable_only_by_you_and_never_prints_
         assert handle.read().strip() == secret
     assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
     assert "Payload URL https://api.example.test/api/v1/push-webhooks/x" in result["next"]
+
+
+def test_a_push_read_back_with_less_precision_is_not_older_than_itself(monkeypatch):
+    # The Aurora Data API can return created_at truncated; the push must still go ahead.
+    from sqlalchemy.orm.attributes import set_committed_value
+
+    service, db, _, _ = service_with_dispatcher()
+    project, _, _, _ = _deployed(service, db)
+    service.push_deploys.configure(workspace_admin(), project.id, auto_apply=True)
+    monkeypatch.setattr(service, "create_cloud_execution_run_for_revision", lambda *a, **k: {"id": BUILD_NEW})
+    monkeypatch.setattr(service, "queue_cloud_execution_run", lambda *a, **k: None)
+    stored = datetime(2026, 12, 28, 19, 7, 24, 573495, tzinfo=UTC)
+    push = _recorded(service, db, project, created=stored)
+    set_committed_value(push, "created_at", stored.replace(microsecond=573000))
+    assert service.push_deploys.advance(push)
+    assert db.get(PushDeployment, push.id).state == "PACKAGING"
+
+
+def test_of_two_pushes_in_the_same_second_only_the_later_goes_ahead():
+    service, db, _, _ = service_with_dispatcher()
+    project, _, _, _ = _deployed(service, db)
+    service.push_deploys.configure(workspace_admin(), project.id, auto_apply=True)
+    second = datetime(2026, 12, 28, 19, 7, 24, tzinfo=UTC)
+    earlier = _recorded(service, db, project, created=second.replace(microsecond=200000))
+    later = _recorded(service, db, project, created=second.replace(microsecond=700000))
+    assert service.push_deploys.advance(earlier)
+    assert db.get(PushDeployment, earlier.id).state == "SUPERSEDED"
+    assert db.get(PushDeployment, later.id).state == "RECEIVED"

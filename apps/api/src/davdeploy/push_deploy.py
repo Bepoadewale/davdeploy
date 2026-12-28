@@ -297,11 +297,13 @@ class PushDeploys:
         if record is None:
             push.state, push.detail = "FAILED", "Deploy on push was turned off."
             return
-        newer = self.db.scalar(
+        # The database orders the pushes itself: a timestamp read back through the Aurora Data
+        # API can lose precision, and a push must never look older than its own row.
+        newest = self.db.scalar(
             select(PushDeployment.id).where(
-                PushDeployment.project_id == push.project_id, PushDeployment.created_at > push.created_at,
-                PushDeployment.state != "FAILED").limit(1))
-        if newer is not None and push.state in ("RECEIVED", "PACKAGING", "PLANNING"):
+                PushDeployment.project_id == push.project_id, PushDeployment.state != "FAILED")
+            .order_by(PushDeployment.created_at.desc(), PushDeployment.id.desc()).limit(1))
+        if newest not in (None, push.id) and push.state in ("RECEIVED", "PACKAGING", "PLANNING"):
             push.state, push.detail = "SUPERSEDED", "A later push replaced this one."
             return
         principal = self._acting_principal(record)
