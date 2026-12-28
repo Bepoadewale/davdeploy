@@ -1,5 +1,35 @@
 # Implementation Status
 
+## 28 December 2026 — the browser certified, and the clients made uniform
+
+### The browser
+
+In the website at davdeploy.tech, in account `654654474502`, `us-east-1`:
+- Signed in with an authenticator code. The site's 30-day refresh cookie kept the session across browser restarts, with no further codes.
+- Created project `browser-cert-my6hn43e` from `go-app` through New plan. The plan was submitted, approved, packaged and planned (13 to create), then permission-checked, approved and deployed.
+- The deploy failed its health check: the service was probed at `/healthz`, which `go-app` does not serve. The run recovered in the website: health-check path set to `/home`, Plan again (1 replacement, 12 unchanged), approved, deployed, "Deployed and healthy", and `/home` returned 200.
+- Teardown planned, approved and run from the website (13 to delete), and it reached "Torn down". No ECS service remained.
+
+The browser run found and fixed:
+- **Frontend #129:** New plan used the first verified connection for an account, here an early discovery-only one with no plan role, so planning was refused. It now prefers the connection whose plan role is verified.
+- **Frontend #130:** the browser follows the CLI and MCP conventions. A 502/503/504 is retried after 2, 5 and 10 seconds when the request is a read, carries its Idempotency-Key, or is a read-only check such as permission preflight; a plain mutation is never repeated. New plan defaults to $250 and "Web application", as `start_plan` does.
+
+### Sign-in lifetime
+
+All three clients sign in once with an authenticator code for 30 days, the Cognito refresh token's lifetime (access and ID tokens last 15 minutes):
+- **CLI:** keeps the refresh token in the macOS Keychain.
+- **MCP:** shares the CLI's Keychain session.
+- **Browser:** keeps it in the HttpOnly `davdeploy_browser_refresh` cookie (`Max-Age` 30 days), which the site's own server renews from.
+
+### Connection migration
+
+The second account's connection (`381491967415`) now runs from its one connect stack. Its owner ran the script, and `davdeploy complete-connection-migration` returned `byoc_one_stack`.
+
+### Open
+
+- A failed service create says only that the deployment needs attention. It should say the tasks failed their health check at the probed path, and point to the health-check path setting.
+- An account can keep a superseded discovery-only connection; it should be retired.
+
 ## 27 December 2026 (evening) — eu-west-1, the CLI and MCP, and operating a live service
 
 ### Blueprints certified in `eu-west-1`
@@ -46,8 +76,6 @@ The runs found and fixed:
 
 ### Open
 
-- Browser certification of the full lifecycle (it needs the owner's authenticator code).
-- The second account's one-stack migration (its owner runs the script).
 - Permission preflight runs inside one API request. It should become an asynchronous job, batching resources that share a simulation.
 - The planner can choose an architecture whose blueprint later rejects the capabilities: two databases, or `identity`. It should reject such a candidate before the customer approves.
 - A failed packaging run shows only `FAILED`, and a failed service create doesn't say its tasks failed their health checks.
@@ -106,7 +134,7 @@ the blueprints support today. Every one except GPU reached `APPLIED_HEALTHY` and
 
 ### Open
 
-- Browser, CLI and MCP parity: see the evening section above (the CLI and MCP certified; the browser open).
+- Browser, CLI and MCP parity: certified; see the 28 December section.
 - There is no automatic pause when a limit is reached; the budget alerts only.
 - Workload test reports (`docs/test/testN.md`) were not written for PRs #806–#898. Their evidence is in each PR's verification report.
 
