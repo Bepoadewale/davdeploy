@@ -13,8 +13,15 @@ from pathlib import Path
 import pytest
 from botocore.exceptions import ClientError
 from davdeploy.blueprint_capabilities import profile_capability_gap
-from davdeploy.generated_deployment_contract import GeneratedDeploymentProposal, WorkloadRequirements
-from davdeploy.generated_plan_container_policy import CLIENT_ADDRESS, POOL_ADDRESS, check_container_blueprint
+from davdeploy.generated_deployment_contract import (
+    GeneratedDeploymentProposal,
+    WorkloadRequirements,
+)
+from davdeploy.generated_plan_container_policy import (
+    CLIENT_ADDRESS,
+    POOL_ADDRESS,
+    check_container_blueprint,
+)
 from davdeploy.generated_plan_pricing import _conditional_zero_charge_error
 from davdeploy.nova_apply_access import (
     BlueprintApplyScope,
@@ -31,7 +38,11 @@ from davdeploy.nova_blueprints import BlueprintContext, BlueprintSelection, comp
 from davdeploy.nova_container_blueprint import ContainerImageBinding, container_resources
 from davdeploy.nova_container_image_push import container_image_push_block
 from davdeploy.nova_plan_access import build_nova_plan_access_policy
-from davdeploy.nova_teardown import NovaTeardownError, blueprint_resources, verify_blueprint_teardown
+from davdeploy.nova_teardown import (
+    NovaTeardownError,
+    blueprint_resources,
+    verify_blueprint_teardown,
+)
 
 FIXTURES = Path(__file__).parent / "fixtures" / "container-identity"
 ACCOUNT = "654654474502"
