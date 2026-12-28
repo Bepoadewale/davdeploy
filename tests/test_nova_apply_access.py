@@ -562,3 +562,31 @@ def test_ec2_request_tag_denies_never_cover_the_parent_vpc_of_a_subnet_or_securi
         assert "*" not in resources
         if actions & {"ec2:CreateSubnet", "ec2:CreateSecurityGroup"}:
             assert not any(resource.endswith(":vpc/*") for resource in resources)
+
+
+def test_a_relational_plan_may_change_its_table_only_when_the_proposal_has_one():
+    from davdeploy.nova_apply_access import (
+        MAX_SESSION_POLICY_BYTES,
+        BlueprintApplyScope,
+        NovaApplyAccessPolicyError,
+        build_nova_apply_access_policy,
+    )
+
+    document, suffix, tag = _relational_plan(
+        extra=[("aws_dynamodb_table", {"name": f"davdeploy-{'c' * 20}-table"})])
+    with pytest.raises(NovaApplyAccessPolicyError, match="relational and key-value"):
+        build_nova_apply_access_policy(document, account_id=ACCOUNT, region="us-east-1",
+                                       blueprint_scope=BlueprintApplyScope(name_suffix=suffix, project_tag=tag))
+    result = build_nova_apply_access_policy(
+        document, account_id=ACCOUNT, region="us-east-1",
+        blueprint_scope=BlueprintApplyScope(name_suffix=suffix, project_tag=tag, relational=True,
+                                            relational_table=True))
+    assert {"dynamodb:*", "rds:*"} <= set(result.document["Statement"][0]["Action"])
+    assert len(json.dumps(result.document, sort_keys=True, separators=(",", ":")).encode()) <= MAX_SESSION_POLICY_BYTES
+    # Another tenant's table is still outside the scope.
+    foreign, _, _ = _relational_plan(extra=[("aws_dynamodb_table", {"name": f"davdeploy-{'e' * 20}-table"})])
+    with pytest.raises(NovaApplyAccessPolicyError, match="outside its tenant prefix"):
+        build_nova_apply_access_policy(
+            foreign, account_id=ACCOUNT, region="us-east-1",
+            blueprint_scope=BlueprintApplyScope(name_suffix=suffix, project_tag=tag, relational=True,
+                                                relational_table=True))

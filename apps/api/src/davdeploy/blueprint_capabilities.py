@@ -68,8 +68,6 @@ def capability_gap(kind: str, required: set[str]) -> str | None:
     if kind == SERVERLESS:
         if required - _SERVERLESS_CAPABILITIES:
             return f"DavDeploy's serverless blueprints cannot build {_names(required - _SERVERLESS_CAPABILITIES)} yet"
-        if len(required & _DATABASES) > 1:
-            return "DavDeploy's serverless blueprints use one database, PostgreSQL or DynamoDB, not both"
         if not required & _DATABASES or "file_storage" not in required or not required & {"jobs", "events"}:
             return ("DavDeploy's serverless blueprints build an API with file storage, events or background jobs, "
                     "and one database")

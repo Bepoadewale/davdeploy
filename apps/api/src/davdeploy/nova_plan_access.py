@@ -605,7 +605,27 @@ def _fit_session_policy(
             {"Effect": "Allow", "Action": "*", "Resource": "*"},
             *(item for item in statements if item.get("Effect") == "Deny"),
         ]
+    if _policy_bytes(statements) > 2048 and scoped_resources:
+        # Still over (PostgreSQL with a DynamoDB table): one service's several names under
+        # the tenant's prefix become that prefix. The session only reads, and the 20-hex
+        # suffix keeps every pattern to this tenant's own resources.
+        grouped = _tenant_prefix_patterns(scoped_resources)
+        for item in statements:
+            if item.get("NotResource") == scoped_resources:
+                item["NotResource"] = grouped
     return statements
+
+
+_TENANT_ARN = re.compile(r"(arn:[a-z-]+:[a-z0-9-]+:[a-z0-9-]*:\d{12}:)[^*]*?(davdeploy-[a-f0-9]{20})-[^*]*")
+
+
+def _tenant_prefix_patterns(resources: list[str]) -> list[str]:
+    groups: dict[str, list[str]] = {}
+    for arn in resources:
+        match = _TENANT_ARN.fullmatch(arn)
+        key = f"{match.group(1)}*{match.group(2)}-*" if match else arn
+        groups.setdefault(key, []).append(arn)
+    return sorted(key if len(arns) > 1 else arns[0] for key, arns in groups.items())
 
 
 def _deleted_mapping_get_statements(

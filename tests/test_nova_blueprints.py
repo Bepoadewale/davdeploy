@@ -435,3 +435,52 @@ def test_literal_permission_function_binding_requires_exact_planned_dependency()
     assert _owned_api_permission_function_binding(other_name, proposal) is None
     no_dependency = permission.model_copy(update={"depends_on": ()})
     assert _owned_api_permission_function_binding(no_dependency, proposal) is None
+
+
+def test_a_postgres_service_can_have_a_dynamodb_table_beside_its_database():
+    from davdeploy.nova_apply_access import (
+        BlueprintApplyScope,
+        blueprint_apply_access_policy,
+        blueprint_simulation_targets,
+        proposal_blueprint_flags,
+    )
+
+    selection = BlueprintSelection(blueprint="serverless-api-postgres-async-v1", rationale="Both databases.")
+    both = replace(context(), required_capabilities=("file_storage", "relational_data", "nosql_data", "jobs"))
+    proposal = compile_blueprint(selection, both)
+    resources = {resource.resource_id: resource for resource in proposal.resources}
+    assert resources["records"].resource_type == "aws_rds_cluster"
+    assert resources["items"].resource_type == "aws_dynamodb_table"
+    assert resources["items"].arguments["deletion_protection_enabled"] is True
+    function = resources["api-function"]
+    variables = function.arguments["environment"][0]["variables"]
+    assert variables["DATABASE_SECRET_ARN"]["resource_id"] == "records"
+    assert variables["DYNAMODB_TABLE_NAME"].endswith("-table")
+    assert "items" in function.depends_on
+    runtime = json.loads(resources["runtime-policy"].arguments["policy"])
+    actions = {action for statement in runtime["Statement"] for action in statement["Action"]}
+    assert {"rds-data:ExecuteStatement", "dynamodb:PutItem"} <= actions
+    assert {item.target_resource_id for item in proposal.health_assertions if item.kind == "database_roundtrip"} == {
+        "records", "items"}
+    plan_policy = build_nova_plan_access_policy(proposal, account_id=both.account_id, region=both.region)
+    assert len(json.dumps(plan_policy.document, separators=(",", ":"))) <= 2048
+
+    # Deploying it: the trusted proposal says the table is expected, and the session fits STS.
+    flags = proposal_blueprint_flags({item.resource_type for item in proposal.resources})
+    assert flags["relational"] and flags["relational_table"]
+    scope = BlueprintApplyScope(name_suffix="c" * 20, project_tag="sha256:" + "d" * 64,
+                                relational=True, relational_table=True)
+    policy = blueprint_apply_access_policy(account_id="654654474502", region="eu-west-1", scope=scope)
+    encoded = json.dumps(policy.document, sort_keys=True, separators=(",", ":"))
+    assert len(encoded) <= 2048
+    services = policy.document["Statement"][0]
+    assert {"dynamodb:*", "rds:*"} <= set(services["Action"])
+    # The permission check still probes each service on its own ARN.
+    role = "arn:aws:iam::654654474502:role/davdeployNovaApply-3964addb-9f00-4c87-b829-2c3cd3b0b48c"
+    probed = {target for target, _, _ in blueprint_simulation_targets(services, role_arn=role)}
+    prefix = "davdeploy-" + "c" * 20
+    assert any(target.startswith(f"arn:aws:dynamodb:eu-west-1:654654474502:table/{prefix}-") for target in probed)
+    assert any(target.startswith(f"arn:aws:rds:eu-west-1:654654474502:cluster:{prefix}-") for target in probed)
+    assert any(target.startswith(f"arn:aws:sqs:eu-west-1:654654474502:{prefix}-") for target in probed)
+    with pytest.raises(ValueError):
+        BlueprintApplyScope(name_suffix="c" * 20, project_tag="sha256:" + "d" * 64, relational_table=True)

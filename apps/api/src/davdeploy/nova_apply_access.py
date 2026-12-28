@@ -1197,6 +1197,8 @@ class BlueprintApplyScope:
     vm: bool = False
     # The Kubernetes blueprint's scope: its cluster, balancer, VPC, repository and distribution.
     kubernetes: bool = False
+    # With ``relational``: the DynamoDB table a PostgreSQL service may have beside its database.
+    relational_table: bool = False
 
     def __post_init__(self) -> None:
         flags = (self.relational, self.container, self.static_site, self.vm, self.kubernetes)
@@ -1204,7 +1206,7 @@ class BlueprintApplyScope:
             r"sha256:[a-f0-9]{64}", self.project_tag or ""
         ) or not all(isinstance(flag, bool) for flag in (
             *flags, self.container_database, self.container_worker, self.container_cache,
-            self.domain_certificate)) or (
+            self.domain_certificate, self.relational_table)) or (self.relational_table and not self.relational) or (
             sum(flags) > 1
         ) or ((self.container_database or self.container_worker or self.container_cache) and not self.container) or (
             # The runner passes it before the plan's changes name the blueprint.
@@ -1796,6 +1798,16 @@ def _blueprint_scope_policy(
     service_actions = ["dynamodb:*", "iam:*", "lambda:*", "logs:*", "s3:*", "sqs:*"]
     if scope.relational:
         service_actions = ["iam:*", "lambda:*", "logs:*", "rds:*", "s3:*", "sqs:*"]
+    if scope.relational_table:
+        # PostgreSQL and a DynamoDB table: to fit the STS limit, one pattern names the tenant's
+        # regional resources (its cluster, table, function, log group and queue). The action
+        # list bounds the services; the 20-hex suffix bounds the names to this tenant.
+        service_actions = sorted([*service_actions, "dynamodb:*"])
+        named = sorted([
+            f"arn:{partition}:*:{region}:{account_id}:*{prefix}-*",
+            f"arn:{partition}:iam::{account_id}:role/{prefix}-*",
+            service_linked_roles,
+        ])
     return {
         "Version": "2012-10-17",
         "Statement": [
@@ -1925,9 +1937,12 @@ def _build_named_blueprint_apply_access_policy(
         item["type"] == "aws_acm_certificate" for item in changes))
     if static_site and (container or relational):
         raise NovaApplyAccessPolicyError("saved plan mixes the static website with another blueprint")
+    # The table beside PostgreSQL only when the trusted proposal has one: a plan cannot add it.
+    relational_table = relational and scope.relational_table
     if relational or container or static_site:
         scope = BlueprintApplyScope(name_suffix=scope.name_suffix, project_tag=scope.project_tag,
                                     relational=relational, container=container, static_site=static_site,
+                                    relational_table=relational_table,
                                     container_database=container_database, container_worker=container_worker,
                                     container_cache=container_cache, domain_certificate=domain_certificate)
     supported = (
@@ -1942,7 +1957,7 @@ def _build_named_blueprint_apply_access_policy(
             | (RELATIONAL_BLUEPRINT_TYPES if relational else frozenset())
         )
     )
-    if relational and any(item["type"] == "aws_dynamodb_table" for item in changes):
+    if relational and not relational_table and any(item["type"] == "aws_dynamodb_table" for item in changes):
         raise NovaApplyAccessPolicyError("saved plan mixes the relational and key-value blueprints")
     if static_site and not _aliases_are_certified(changes):
         raise NovaApplyAccessPolicyError("saved plan serves a hostname its own certificate does not cover")
@@ -2029,6 +2044,7 @@ def proposal_blueprint_flags(resource_types: set[str] | frozenset[str]) -> dict[
         "vm": "aws_launch_template" in resource_types,
         "kubernetes": "aws_eks_cluster" in resource_types,
         "relational": database and not container,
+        "relational_table": database and not container and "aws_dynamodb_table" in resource_types,
         "container": container,
         "container_database": container and database,
         "container_worker": container and "aws_ecs_service" in resource_types,
@@ -2635,6 +2651,30 @@ _EC2_CREATES_BY_KIND = {
 }
 
 
+_REGIONAL_TENANT_PATTERN = re.compile(r"arn:aws:\*:([a-z0-9-]+):(\d{12}):\*(davdeploy-[a-f0-9]{20})-\*")
+
+
+def _expand_regional_tenant_pattern(resources: list[Any], services: set[str]) -> list[Any]:
+    """The one pattern a PostgreSQL-and-table policy uses for the tenant's regional resources,
+    as the per-service patterns it stands for, so each service is probed on its own ARN."""
+    expanded: list[Any] = []
+    for resource in resources:
+        match = _REGIONAL_TENANT_PATTERN.fullmatch(resource) if isinstance(resource, str) else None
+        if match is None:
+            expanded.append(resource)
+            continue
+        region, account, prefix = match.groups()
+        per_service = {
+            "dynamodb": f"arn:aws:dynamodb:{region}:{account}:table/{prefix}-*",
+            "lambda": f"arn:aws:lambda:{region}:{account}:function:{prefix}-*",
+            "logs": f"arn:aws:logs:{region}:{account}:log-group:/aws/lambda/{prefix}-*",
+            "rds": f"arn:aws:rds:{region}:{account}:*:{prefix}-*",
+            "sqs": f"arn:aws:sqs:{region}:{account}:{prefix}-*",
+        }
+        expanded.extend(pattern for service, pattern in sorted(per_service.items()) if service in services)
+    return expanded
+
+
 def blueprint_simulation_targets(
     statement: dict[str, Any], *, role_arn: str
 ) -> list[tuple[str, frozenset[str], dict[str, str]]] | None:
@@ -2660,6 +2700,7 @@ def blueprint_simulation_targets(
     if any(not isinstance(action, str) or not re.fullmatch(r"[a-z0-9-]+:\*", action) for action in actions):
         return None
     services = {action.split(":", 1)[0] for action in actions}
+    resources = _expand_regional_tenant_pattern(resources, services)
     account = match.group("account")
     boundary = workload_boundary_arn(account, match.group("connection"))
     condition = statement.get("Condition") or {}

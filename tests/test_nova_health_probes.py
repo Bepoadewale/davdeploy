@@ -24,8 +24,9 @@ ASSERTIONS = [
 class FakeWorkload:
     """In-memory model of the blueprint workload routes."""
 
-    def __init__(self, *, process_jobs=True, keep_records=False, health_status=200):
+    def __init__(self, *, process_jobs=True, keep_records=False, health_status=200, items=False):
         self.records, self.objects, self.jobs = {}, {}, {}
+        self.items = {} if items else None
         self.process_jobs, self.keep_records, self.health_status = process_jobs, keep_records, health_status
         self.calls = []
 
@@ -37,6 +38,15 @@ class FakeWorkload:
         key = hashlib.sha256(headers.get("Idempotency-Key", "").encode()).hexdigest()
         if (method, path) == ("GET", "/health"):
             return self.health_status, {"status": "ok"}
+        if self.items is not None and path.startswith("/items"):
+            if method == "POST":
+                self.items[key] = payload
+                return 201, {"id": key, "record": payload}
+            iid = path.rsplit("/", 1)[1]
+            if method == "GET":
+                return (200, {"id": iid, "record": self.items[iid]}) if iid in self.items else (404, {})
+            self.items.pop(iid, None)
+            return 204, None
         if (method, path) == ("POST", "/records"):
             self.records[key] = payload
             return 201, {"id": key, "record": payload}
@@ -188,3 +198,18 @@ def test_a_non_repeatable_write_is_never_retried():
     context = _ProbeContext(ENDPOINT, send, "key", clock.sleep, clock.monotonic)
     assert context.call("POST", "/records", {"x": 1})[0] == 503
     assert calls == ["POST"]
+
+
+def test_a_table_beside_postgres_is_checked_at_its_own_path():
+    both = [*ASSERTIONS, {"kind": "database_roundtrip", "target_resource_id": "items"}]
+    clock = Clock()
+
+    def check(workload):
+        return run_blueprint_health(both, endpoint=ENDPOINT, send=workload, run_id="run-1",
+                                    sleep=clock.sleep, monotonic=clock.monotonic)
+
+    workload = FakeWorkload(items=True)
+    assert [r.code for r in check(workload)] == ["PASSED"] * 5
+    assert ("POST", "/items") in workload.calls and workload.items == {}
+    # An app that serves only /records fails the table's check.
+    assert [r.code for r in check(FakeWorkload())][-1] == "WRITE_HTTP_404"

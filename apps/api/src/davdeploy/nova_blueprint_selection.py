@@ -29,7 +29,7 @@ from davdeploy.nova_blueprints import (
 )
 from davdeploy.terraform_generation import _generation_failure, generation_context_digest
 
-NOVA_BLUEPRINT_SELECTION_PROMPT_VERSION = "nova-blueprint-selection-v9"
+NOVA_BLUEPRINT_SELECTION_PROMPT_VERSION = "nova-blueprint-selection-v10"
 _RATIONALE_MAX = 500
 _NOSQL_BLUEPRINT = "serverless-api-data-async-v1"
 _POSTGRES_BLUEPRINT = "serverless-api-postgres-async-v1"
@@ -68,7 +68,7 @@ _GPU_SELECTION_TASK = (
     "one or two sentences, under 300 characters.")
 
 
-def _selection_task(expected: str) -> str:
+def _selection_task(expected: str, with_table: bool = False) -> str:
     if expected == _STATIC_SITE_BLUEPRINT:
         return ("Decide whether the one blueprint offered fits the workload. It serves the "
                 "repository's built static files (HTML, CSS, JavaScript, images) from a private "
@@ -132,8 +132,8 @@ def _selection_task(expected: str) -> str:
                 "Keep rationale to one or two sentences, under 300 characters.")
     return ("Decide whether the one blueprint offered fits the workload, and size it. "
             "It provides a serverless HTTP API, object storage, an SQS queue and "
-            + ("PostgreSQL through the Aurora Data API" if expected == _POSTGRES_BLUEPRINT
-               else "a DynamoDB table")
+            + ("PostgreSQL through the Aurora Data API" + (" and a DynamoDB table" if with_table else "")
+               if expected == _POSTGRES_BLUEPRINT else "a DynamoDB table")
             + ". Choose it only if one Python handler serves HTTP and SQS events; "
             "otherwise choose unsupported. The approved plan's module list names every "
             "candidate the planner considered, not the modules to build. "
@@ -202,7 +202,8 @@ def select_blueprint(
     _validate_selection_binding(approved_plan, tenant, context)
     expected = required_blueprint(context)
     document = {
-        "task": _GPU_SELECTION_TASK if context.gpu else _selection_task(expected),
+        "task": _GPU_SELECTION_TASK if context.gpu else _selection_task(
+            expected, with_table="nosql_data" in context.required_capabilities),
         "offered_blueprint": expected,
         "approved_plan": approved_plan,
     }
