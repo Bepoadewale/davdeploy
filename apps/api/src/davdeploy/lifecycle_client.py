@@ -228,9 +228,11 @@ def connect_account(client: ProductApiClient, account_id: str, *, acknowledge_de
     one gets a fresh link, rather than a second connection to choose between.
     """
     existing = [item for item in list_connections(client) if item["account_id"] == account_id]
-    for item in existing:
-        if item["setup_state"] == "VERIFIED":
-            return {"connection_id": item["id"], "already_connected": True, "connection": item}
+    verified = [item for item in existing if item["setup_state"] == "VERIFIED"]
+    # As New plan chooses: the connection whose plan role is verified, before a discovery-only one.
+    verified.sort(key=lambda item: item["plan_role_setup_state"] != "PROFILE_VERIFIED")
+    if verified:
+        return {"connection_id": verified[0]["id"], "already_connected": True, "connection": verified[0]}
     connection_id = existing[0]["id"] if existing else client.request(
         "POST", "/api/v1/cloud-connections", {"display_name": f"AWS account {account_id}", "provider": "aws"})["id"]
     return connection_setup_link(client, connection_id, "connect", acknowledge_deploy_role=acknowledge_deploy_role,
