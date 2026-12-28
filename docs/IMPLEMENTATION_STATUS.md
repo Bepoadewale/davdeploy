@@ -153,7 +153,7 @@ PR's verification report holds its evidence.
 | `container-worker-queue-v1` | Web container, worker service, SQS job queue | #838, #845–#849 |
 | Redis-compatible cache add-on | ElastiCache for the container blueprints | #839–#843, #848 |
 | `static-website-v1` | S3 and CloudFront, built in an isolated CodeBuild project | #819–#827 |
-| Custom domain | ACM certificate validated through public DNS, attached only once it serves HTTPS | #850–#860, #889 |
+| Custom domain | ACM certificate validated through public DNS, attached only once it serves HTTPS; static website, virtual machine and Kubernetes | #850–#860, #889, #943 |
 | Amazon Bedrock access | Amazon Nova model invocation from a serverless API | #853 |
 | `vm-web-service-v1` | A container on one EC2 instance behind CloudFront | #861–#872 |
 | CPU inference (`aws-cpu-inference`) | Self-hosted model on the VM blueprint | #867 |
