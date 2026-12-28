@@ -12,7 +12,7 @@ from typing import Any
 
 from davdeploy.regions import CLOUDFRONT_CERTIFICATE_REGION
 
-NOVA_APPLY_ACCESS_POLICY_VERSION = "nova-apply-plan-scope.v25"
+NOVA_APPLY_ACCESS_POLICY_VERSION = "nova-apply-plan-scope.v26"
 NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v38"
 APPLY_ROLE_POLICY_NAME = "davdeployNovaApplyBoundedExecution"
 APPLY_ROLE_ACCESS_TAG = "nova-apply-bounded-v1"
@@ -1207,7 +1207,8 @@ class BlueprintApplyScope:
     container_cache: bool = False
     # With ``container``: the sign-in add-on's Cognito user pool and its app client.
     container_identity: bool = False
-    # With ``static_site``, ``vm`` or ``kubernetes``: the custom domain's ACM certificate.
+    # With ``static_site``, ``vm``, ``kubernetes`` or ``container``: the custom domain's ACM
+    # certificate (and, for a container, the distribution in front of the service).
     domain_certificate: bool = False
     # The virtual machine blueprint's scope: its instance, template, VPC, repository and distribution.
     vm: bool = False
@@ -1228,12 +1229,15 @@ class BlueprintApplyScope:
         ) or ((self.container_database or self.container_worker or self.container_cache
                or self.container_identity) and not self.container) or (
             # The runner passes it before the plan's changes name the blueprint.
-            self.domain_certificate and (self.relational or self.container)
+            self.domain_certificate and self.relational
         ) or (
             self.container_database and self.container_worker
         ) or (
-            # Sign-in and background jobs together exceed the STS session policy limit.
+            # Sign-in and background jobs together exceed the STS session policy limit, as
+            # does either with a custom domain.
             self.container_identity and self.container_worker
+        ) or (
+            self.container and self.domain_certificate and (self.container_identity or self.container_worker)
         ):
             raise NovaApplyAccessPolicyError("blueprint apply scope is invalid")
 
@@ -1449,7 +1453,8 @@ def _cloudfront_change_in_scope(resource_type: str, values: dict[str, Any], *, p
         resource_type == "aws_cloudfront_distribution"
         and isinstance(tags, dict) and tags.get("DavDeployProject") == project_tag
         and (str(values.get("comment") or "").startswith(_STATIC_SITE_COMMENT_PREFIX)
-             or values.get("comment") in {f"{prefix} virtual machine", f"{prefix} Kubernetes"})
+             or values.get("comment") in {f"{prefix} virtual machine", f"{prefix} Kubernetes",
+                                         f"{prefix} container service"})
         # At most the custom domain; CloudFront serves it only with a valid certificate
         # for it, and the plan policy binds it to the approved hostname.
         and (not values.get("aliases") or (isinstance(values["aliases"], list) and len(values["aliases"]) == 1))
@@ -1587,6 +1592,11 @@ def _container_scope_policy(*, account_id: str, region: str, scope: BlueprintApp
     star_allows = list(star_reads)
     extra_not_resource: list[str] = []
     tagged: list[dict[str, Any]] = []
+    # Created against "*" only with the tenant tag: a user pool, a distribution, a certificate.
+    tag_creates: list[str] = []
+    # Changed only while carrying the tenant tag: the user pool, the certificate.
+    owned_actions: list[str] = []
+    owned_resources: list[str] = []
     if scope.container_worker:
         # The job queues and the boundary-limited task role carry the tenant
         # prefix; task definitions authorize only against "*".
@@ -1619,13 +1629,36 @@ def _container_scope_policy(*, account_id: str, region: str, scope: BlueprintApp
         # created only with it, and changed (with its app client) only while it has it.
         star_reads = [*star_reads, COGNITO_CREATE_POOL, COGNITO_LIST_POOLS]
         star_allows = [*star_allows, COGNITO_LIST_POOLS]
-        tagged = [
-            {"Effect": "Allow", "Action": COGNITO_CREATE_POOL, "Resource": "*",
-             "Condition": {"StringEquals": {"aws:RequestTag/DavDeployProject": scope.project_tag}}},
-            {"Effect": "Allow", "Action": "cognito-idp:*",
-             "Resource": f"arn:{partition}:cognito-idp:{region}:{account_id}:userpool/*",
-             "Condition": {"StringEquals": {"aws:ResourceTag/DavDeployProject": scope.project_tag}}},
-        ]
+        tag_creates.append(COGNITO_CREATE_POOL)
+        owned_actions.append("cognito-idp:*")
+        owned_resources.append(f"arn:{partition}:cognito-idp:{region}:{account_id}:userpool/*")
+    ec2_actions: str | list[str] = "ec2:*"
+    ec2_resources: str | list[str] = f"arn:{partition}:ec2:{region}:{account_id}:*"
+    if scope.domain_certificate:
+        # The distribution in front of the service, by its tag (its ID is AWS-assigned), and
+        # the hostname's certificate, in us-east-1 whatever the service's region.
+        cloudfront = f"arn:{partition}:cloudfront::{account_id}:*"
+        certificates = f"arn:{partition}:acm:{CLOUDFRONT_CERTIFICATE_REGION}:{account_id}:certificate/*"
+        reads, requests, _owned, exempt = _host_domain(scope, certificates)
+        ec2_actions, ec2_resources = ["cloudfront:*", "ec2:*"], [ec2_resources, cloudfront]
+        # kms:* (with the database) already covers ACM's key reads.
+        star_allows = sorted({*star_allows, *(read for read in reads
+                                              if not (read.startswith("kms:") and "kms:*" in star_allows))})
+        # CloudFront is global: its allows above already bind it to the tenant tag.
+        star_reads = [*star_reads, "cloudfront:*", *exempt]
+        tag_creates += ["cloudfront:CreateDistribution", *requests]
+        owned_actions.insert(0, "acm:*")
+        owned_resources.insert(0, certificates)
+    if tag_creates:
+        tagged.append({"Effect": "Allow", "Action": tag_creates[0] if len(tag_creates) == 1 else sorted(tag_creates),
+                       "Resource": "*",
+                       "Condition": {"StringEquals": {"aws:RequestTag/DavDeployProject": scope.project_tag}}})
+    if owned_actions:
+        # Each action matches only its own service's ARNs.
+        tagged.append({"Effect": "Allow",
+                       "Action": owned_actions[0] if len(owned_actions) == 1 else owned_actions,
+                       "Resource": owned_resources[0] if len(owned_resources) == 1 else owned_resources,
+                       "Condition": {"StringEquals": {"aws:ResourceTag/DavDeployProject": scope.project_tag}}})
     return {
         "Version": "2012-10-17",
         "Statement": [
@@ -1647,8 +1680,8 @@ def _container_scope_policy(*, account_id: str, region: str, scope: BlueprintApp
             {"Effect": "Allow", "Action": sorted(star_allows), "Resource": "*"},
             {
                 "Effect": "Allow",
-                "Action": "ec2:*",
-                "Resource": f"arn:{partition}:ec2:{region}:{account_id}:*",
+                "Action": ec2_actions,
+                "Resource": ec2_resources,
                 "Condition": {
                     "StringEqualsIfExists": {
                         "aws:RequestTag/DavDeployProject": scope.project_tag,
@@ -1986,12 +2019,13 @@ def _build_named_blueprint_apply_access_policy(
     ) or (container_database and any(item["type"].startswith("aws_iam_") for item in changes)):
         raise NovaApplyAccessPolicyError("saved plan mixes the relational and container blueprints")
     relational = (relational or scope.relational) and not container
-    # A static website plan always changes its distribution: its comment names the site.
-    static_site = scope.static_site or any(
+    # A static website plan always changes its distribution: its comment names the site. A
+    # container service's distribution (its custom domain) is the container blueprint's.
+    static_site = scope.static_site or (not container and any(
         item["type"].startswith("aws_cloudfront_") and _MUTATING_ACTIONS.intersection(item["change"]["actions"])
         for item in changes
-    )
-    domain_certificate = static_site and (scope.domain_certificate or any(
+    ))
+    domain_certificate = (static_site or container) and (scope.domain_certificate or any(
         item["type"] == "aws_acm_certificate" for item in changes))
     if static_site and (container or relational):
         raise NovaApplyAccessPolicyError("saved plan mixes the static website with another blueprint")
@@ -2010,6 +2044,7 @@ def _build_named_blueprint_apply_access_policy(
         | (CONTAINER_WORKER_TYPES if container_worker else frozenset())
         | (CONTAINER_CACHE_TYPES if container_cache else frozenset())
         | (CONTAINER_IDENTITY_TYPES if container_identity else frozenset())
+        | (DOMAIN_CERTIFICATE_TYPES | {"aws_cloudfront_distribution"} if domain_certificate else frozenset())
     ) if container else (
         (STATIC_SITE_BLUEPRINT_TYPES | {"terraform_data"}
          | (DOMAIN_CERTIFICATE_TYPES if domain_certificate else frozenset())) if static_site else (
@@ -2019,7 +2054,7 @@ def _build_named_blueprint_apply_access_policy(
     )
     if relational and not relational_table and any(item["type"] == "aws_dynamodb_table" for item in changes):
         raise NovaApplyAccessPolicyError("saved plan mixes the relational and key-value blueprints")
-    if static_site and not _aliases_are_certified(changes):
+    if (static_site or container) and not _aliases_are_certified(changes):
         raise NovaApplyAccessPolicyError("saved plan serves a hostname its own certificate does not cover")
     mutating = 0
     for item in changes:
@@ -2359,7 +2394,7 @@ def container_simulation_targets(
     """
     match = _APPLY_ROLE_ARN.fullmatch(role_arn) if isinstance(role_arn, str) else None
     statements = session_policy.get("Statement") if isinstance(session_policy, dict) else None
-    if match is None or not isinstance(statements, list) or len(statements) not in (7, 9):
+    if match is None or not isinstance(statements, list) or not 7 <= len(statements) <= 9:
         return None
     ec2, first = statements[5], statements[0]
     resources = first.get("Resource") if isinstance(first, dict) else None
@@ -2373,15 +2408,20 @@ def container_simulation_targets(
     database = isinstance(first.get("Action"), list) and "rds:*" in first["Action"]
     worker = isinstance(first.get("Action"), list) and "sqs:*" in first["Action"]
     cache = isinstance(first.get("Action"), list) and "elasticache:*" in first["Action"]
-    identity = len(statements) == 9
-    try:
-        scope = BlueprintApplyScope(name_suffix=suffix, project_tag=tag, container=True,
-                                    container_database=database, container_worker=worker, container_cache=cache,
-                                    container_identity=identity)
-    except NovaApplyAccessPolicyError:
+    found_scope = None
+    for identity, domain in ((False, False), (True, False), (False, True)):
+        try:
+            scope = BlueprintApplyScope(name_suffix=suffix, project_tag=tag, container=True,
+                                        container_database=database, container_worker=worker, container_cache=cache,
+                                        container_identity=identity, domain_certificate=domain)
+        except NovaApplyAccessPolicyError:
+            continue
+        if session_policy == _container_scope_policy(account_id=account, region=region, scope=scope):
+            found_scope = scope
+            break
+    if found_scope is None:
         return None
-    if session_policy != _container_scope_policy(account_id=account, region=region, scope=scope):
-        return None
+    identity, domain = found_scope.container_identity, found_scope.domain_certificate
     prefix = f"davdeploy-{suffix}"
     ecs = f"arn:aws:ecs:{region}:{account}"
     connection = match.group("connection")
@@ -2433,6 +2473,16 @@ def container_simulation_targets(
         targets.append(("*", frozenset({COGNITO_LIST_POOLS}), {}))
         targets.append((f"arn:aws:cognito-idp:{region}:{account}:userpool/{region}_{_PROBE}",
                         COGNITO_POOL_ACTIONS, {"aws:ResourceTag/DavDeployProject": tag}))
+    if domain:
+        # The distribution in front of the service, by its tag, and the hostname's certificate.
+        targets.extend([
+            (f"arn:aws:cloudfront::{account}:distribution/{_PROBE}",
+             CLOUDFRONT_DISTRIBUTION_OWNED_ACTIONS | {"cloudfront:GetDistribution", "cloudfront:GetDistributionConfig",
+                                                      "cloudfront:ListTagsForResource", "cloudfront:TagResource"},
+             dict(tags)),
+            ("*", frozenset({"cloudfront:CreateDistribution"}), {"aws:RequestTag/DavDeployProject": tag}),
+            *_certificate_probes(account, tag, tags),
+        ])
     if database:
         targets.extend(_tag_bound_probes("rds", f"arn:aws:rds:{region}:{account}:*:{prefix}-*", _RDS_ACTIONS, {}))
         targets.extend(_tag_bound_probes("ec2", f"arn:aws:ec2:{region}:{account}:*",

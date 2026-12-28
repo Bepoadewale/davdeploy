@@ -26,6 +26,8 @@ from typing import Any
 
 from davdeploy.app_settings import binding_of
 from davdeploy.nova_container_blueprint import (
+    ALL_VIEWER_EXCEPT_HOST_POLICY_ID,
+    CACHING_DISABLED_POLICY_ID,
     ContainerImageBinding,
     image_repository_name,
     image_repository_url,
@@ -50,9 +52,6 @@ GPU_IMAGE_PARAMETER = "/aws/service/ecs/optimized-ami/amazon-linux-2023/gpu/reco
 GPU_ROOT_VOLUME_GB = 60
 VM_HTTP_PORT = 80
 # CloudFront's origin-facing managed prefix list, per region.
-# AWS managed CloudFront policies: no caching, and every viewer header except Host.
-CACHING_DISABLED_POLICY_ID = "4135ea2d-6df8-44a3-9df3-4b5a84be39ad"
-ALL_VIEWER_EXCEPT_HOST_POLICY_ID = "b689b0a8-53d0-40ab-baf2-68738e2966ac"
 # Instance metadata needs IMDSv2 tokens; two hops so the container can reach it.
 VM_METADATA_OPTIONS = {"http_endpoint": "enabled", "http_tokens": "required",
                      "http_put_response_hop_limit": 2, "instance_metadata_tags": "disabled"}

@@ -1,0 +1,620 @@
+{
+ "terraform": {
+  "required_version": "= 1.14.0",
+  "required_providers": {
+   "aws": {
+    "source": "hashicorp/aws",
+    "version": "~> 6.0"
+   }
+  }
+ },
+ "provider": {
+  "aws": [
+   {
+    "region": "eu-west-1"
+   },
+   {
+    "alias": "cloudfront_certificates",
+    "region": "us-east-1"
+   }
+  ]
+ },
+ "data": {
+  "aws_caller_identity": {
+   "trusted": {}
+  }
+ },
+ "resource": {
+  "aws_vpc": {
+   "service_vpc": {
+    "cidr_block": "10.206.0.0/16",
+    "enable_dns_support": true,
+    "enable_dns_hostnames": true,
+    "tags": {
+     "DavDeployManagedBy": "davdeploy",
+     "DavDeployOrganization": "sha256:88c2028b7e70d2d4cd4e09ae314e007c7f3705ec24b86ef3e78c88804f099614",
+     "DavDeployWorkspace": "sha256:4f46e114804a61a1556de49bc79c2a0b2d30eeb26b54e3cf713ad8370702c314",
+     "DavDeployProject": "sha256:f210b82459953d6d90205d686f9c1051d13fc1d88067f1bb24f027549d73220a",
+     "DavDeployPlanId": "sha256:09f5915eb947e09d23084735a8c764de635a1447e2164107f79b320debd60131",
+     "DavDeploySourceRevision": "sha256:d2ce0da10e6584b43f94dea961c8efeb99a396d6604521664507ca9badd8290e"
+    }
+   }
+  },
+  "aws_internet_gateway": {
+   "service_gateway": {
+    "vpc_id": "${aws_vpc.service_vpc.id}",
+    "tags": {
+     "DavDeployManagedBy": "davdeploy",
+     "DavDeployOrganization": "sha256:88c2028b7e70d2d4cd4e09ae314e007c7f3705ec24b86ef3e78c88804f099614",
+     "DavDeployWorkspace": "sha256:4f46e114804a61a1556de49bc79c2a0b2d30eeb26b54e3cf713ad8370702c314",
+     "DavDeployProject": "sha256:f210b82459953d6d90205d686f9c1051d13fc1d88067f1bb24f027549d73220a",
+     "DavDeployPlanId": "sha256:09f5915eb947e09d23084735a8c764de635a1447e2164107f79b320debd60131",
+     "DavDeploySourceRevision": "sha256:d2ce0da10e6584b43f94dea961c8efeb99a396d6604521664507ca9badd8290e"
+    }
+   }
+  },
+  "aws_subnet": {
+   "service_subnet_a": {
+    "vpc_id": "${aws_vpc.service_vpc.id}",
+    "cidr_block": "10.206.0.0/24",
+    "availability_zone": "eu-west-1a",
+    "map_public_ip_on_launch": false,
+    "tags": {
+     "DavDeployManagedBy": "davdeploy",
+     "DavDeployOrganization": "sha256:88c2028b7e70d2d4cd4e09ae314e007c7f3705ec24b86ef3e78c88804f099614",
+     "DavDeployWorkspace": "sha256:4f46e114804a61a1556de49bc79c2a0b2d30eeb26b54e3cf713ad8370702c314",
+     "DavDeployProject": "sha256:f210b82459953d6d90205d686f9c1051d13fc1d88067f1bb24f027549d73220a",
+     "DavDeployPlanId": "sha256:09f5915eb947e09d23084735a8c764de635a1447e2164107f79b320debd60131",
+     "DavDeploySourceRevision": "sha256:d2ce0da10e6584b43f94dea961c8efeb99a396d6604521664507ca9badd8290e"
+    }
+   },
+   "service_subnet_b": {
+    "vpc_id": "${aws_vpc.service_vpc.id}",
+    "cidr_block": "10.206.1.0/24",
+    "availability_zone": "eu-west-1b",
+    "map_public_ip_on_launch": false,
+    "tags": {
+     "DavDeployManagedBy": "davdeploy",
+     "DavDeployOrganization": "sha256:88c2028b7e70d2d4cd4e09ae314e007c7f3705ec24b86ef3e78c88804f099614",
+     "DavDeployWorkspace": "sha256:4f46e114804a61a1556de49bc79c2a0b2d30eeb26b54e3cf713ad8370702c314",
+     "DavDeployProject": "sha256:f210b82459953d6d90205d686f9c1051d13fc1d88067f1bb24f027549d73220a",
+     "DavDeployPlanId": "sha256:09f5915eb947e09d23084735a8c764de635a1447e2164107f79b320debd60131",
+     "DavDeploySourceRevision": "sha256:d2ce0da10e6584b43f94dea961c8efeb99a396d6604521664507ca9badd8290e"
+    }
+   },
+   "database_subnet_a": {
+    "vpc_id": "${aws_vpc.service_vpc.id}",
+    "cidr_block": "10.206.10.0/24",
+    "availability_zone": "eu-west-1a",
+    "map_public_ip_on_launch": false,
+    "tags": {
+     "DavDeployManagedBy": "davdeploy",
+     "DavDeployOrganization": "sha256:88c2028b7e70d2d4cd4e09ae314e007c7f3705ec24b86ef3e78c88804f099614",
+     "DavDeployWorkspace": "sha256:4f46e114804a61a1556de49bc79c2a0b2d30eeb26b54e3cf713ad8370702c314",
+     "DavDeployProject": "sha256:f210b82459953d6d90205d686f9c1051d13fc1d88067f1bb24f027549d73220a",
+     "DavDeployPlanId": "sha256:09f5915eb947e09d23084735a8c764de635a1447e2164107f79b320debd60131",
+     "DavDeploySourceRevision": "sha256:d2ce0da10e6584b43f94dea961c8efeb99a396d6604521664507ca9badd8290e"
+    }
+   },
+   "database_subnet_b": {
+    "vpc_id": "${aws_vpc.service_vpc.id}",
+    "cidr_block": "10.206.11.0/24",
+    "availability_zone": "eu-west-1b",
+    "map_public_ip_on_launch": false,
+    "tags": {
+     "DavDeployManagedBy": "davdeploy",
+     "DavDeployOrganization": "sha256:88c2028b7e70d2d4cd4e09ae314e007c7f3705ec24b86ef3e78c88804f099614",
+     "DavDeployWorkspace": "sha256:4f46e114804a61a1556de49bc79c2a0b2d30eeb26b54e3cf713ad8370702c314",
+     "DavDeployProject": "sha256:f210b82459953d6d90205d686f9c1051d13fc1d88067f1bb24f027549d73220a",
+     "DavDeployPlanId": "sha256:09f5915eb947e09d23084735a8c764de635a1447e2164107f79b320debd60131",
+     "DavDeploySourceRevision": "sha256:d2ce0da10e6584b43f94dea961c8efeb99a396d6604521664507ca9badd8290e"
+    }
+   },
+   "cache_subnet_a": {
+    "vpc_id": "${aws_vpc.service_vpc.id}",
+    "cidr_block": "10.206.20.0/24",
+    "availability_zone": "eu-west-1a",
+    "map_public_ip_on_launch": false,
+    "tags": {
+     "DavDeployManagedBy": "davdeploy",
+     "DavDeployOrganization": "sha256:88c2028b7e70d2d4cd4e09ae314e007c7f3705ec24b86ef3e78c88804f099614",
+     "DavDeployWorkspace": "sha256:4f46e114804a61a1556de49bc79c2a0b2d30eeb26b54e3cf713ad8370702c314",
+     "DavDeployProject": "sha256:f210b82459953d6d90205d686f9c1051d13fc1d88067f1bb24f027549d73220a",
+     "DavDeployPlanId": "sha256:09f5915eb947e09d23084735a8c764de635a1447e2164107f79b320debd60131",
+     "DavDeploySourceRevision": "sha256:d2ce0da10e6584b43f94dea961c8efeb99a396d6604521664507ca9badd8290e"
+    }
+   },
+   "cache_subnet_b": {
+    "vpc_id": "${aws_vpc.service_vpc.id}",
+    "cidr_block": "10.206.21.0/24",
+    "availability_zone": "eu-west-1b",
+    "map_public_ip_on_launch": false,
+    "tags": {
+     "DavDeployManagedBy": "davdeploy",
+     "DavDeployOrganization": "sha256:88c2028b7e70d2d4cd4e09ae314e007c7f3705ec24b86ef3e78c88804f099614",
+     "DavDeployWorkspace": "sha256:4f46e114804a61a1556de49bc79c2a0b2d30eeb26b54e3cf713ad8370702c314",
+     "DavDeployProject": "sha256:f210b82459953d6d90205d686f9c1051d13fc1d88067f1bb24f027549d73220a",
+     "DavDeployPlanId": "sha256:09f5915eb947e09d23084735a8c764de635a1447e2164107f79b320debd60131",
+     "DavDeploySourceRevision": "sha256:d2ce0da10e6584b43f94dea961c8efeb99a396d6604521664507ca9badd8290e"
+    }
+   }
+  },
+  "aws_route_table": {
+   "service_routes": {
+    "vpc_id": "${aws_vpc.service_vpc.id}",
+    "tags": {
+     "DavDeployManagedBy": "davdeploy",
+     "DavDeployOrganization": "sha256:88c2028b7e70d2d4cd4e09ae314e007c7f3705ec24b86ef3e78c88804f099614",
+     "DavDeployWorkspace": "sha256:4f46e114804a61a1556de49bc79c2a0b2d30eeb26b54e3cf713ad8370702c314",
+     "DavDeployProject": "sha256:f210b82459953d6d90205d686f9c1051d13fc1d88067f1bb24f027549d73220a",
+     "DavDeployPlanId": "sha256:09f5915eb947e09d23084735a8c764de635a1447e2164107f79b320debd60131",
+     "DavDeploySourceRevision": "sha256:d2ce0da10e6584b43f94dea961c8efeb99a396d6604521664507ca9badd8290e"
+    }
+   }
+  },
+  "aws_route": {
+   "service_internet_route": {
+    "route_table_id": "${aws_route_table.service_routes.id}",
+    "destination_cidr_block": "0.0.0.0/0",
+    "gateway_id": "${aws_internet_gateway.service_gateway.id}"
+   }
+  },
+  "aws_route_table_association": {
+   "service_route_a": {
+    "subnet_id": "${aws_subnet.service_subnet_a.id}",
+    "route_table_id": "${aws_route_table.service_routes.id}"
+   },
+   "service_route_b": {
+    "subnet_id": "${aws_subnet.service_subnet_b.id}",
+    "route_table_id": "${aws_route_table.service_routes.id}"
+   }
+  },
+  "aws_ecr_repository": {
+   "image_repository": {
+    "name": "davdeploy-f30f019244fc49bc32f8-app",
+    "image_tag_mutability": "IMMUTABLE",
+    "force_delete": true,
+    "image_scanning_configuration": [
+     {
+      "scan_on_push": true
+     }
+    ],
+    "encryption_configuration": [
+     {
+      "encryption_type": "AES256"
+     }
+    ],
+    "tags": {
+     "DavDeployManagedBy": "davdeploy",
+     "DavDeployOrganization": "sha256:88c2028b7e70d2d4cd4e09ae314e007c7f3705ec24b86ef3e78c88804f099614",
+     "DavDeployWorkspace": "sha256:4f46e114804a61a1556de49bc79c2a0b2d30eeb26b54e3cf713ad8370702c314",
+     "DavDeployProject": "sha256:f210b82459953d6d90205d686f9c1051d13fc1d88067f1bb24f027549d73220a",
+     "DavDeployPlanId": "sha256:09f5915eb947e09d23084735a8c764de635a1447e2164107f79b320debd60131",
+     "DavDeploySourceRevision": "sha256:d2ce0da10e6584b43f94dea961c8efeb99a396d6604521664507ca9badd8290e"
+    }
+   }
+  },
+  "aws_cloudwatch_log_group": {
+   "service_logs": {
+    "name": "/aws/ecs/davdeploy-f30f019244fc49bc32f8",
+    "retention_in_days": 30,
+    "log_group_class": "STANDARD",
+    "tags": {
+     "DavDeployManagedBy": "davdeploy",
+     "DavDeployOrganization": "sha256:88c2028b7e70d2d4cd4e09ae314e007c7f3705ec24b86ef3e78c88804f099614",
+     "DavDeployWorkspace": "sha256:4f46e114804a61a1556de49bc79c2a0b2d30eeb26b54e3cf713ad8370702c314",
+     "DavDeployProject": "sha256:f210b82459953d6d90205d686f9c1051d13fc1d88067f1bb24f027549d73220a",
+     "DavDeployPlanId": "sha256:09f5915eb947e09d23084735a8c764de635a1447e2164107f79b320debd60131",
+     "DavDeploySourceRevision": "sha256:d2ce0da10e6584b43f94dea961c8efeb99a396d6604521664507ca9badd8290e"
+    }
+   }
+  },
+  "aws_ecs_express_gateway_service": {
+   "service": {
+    "service_name": "davdeploy-f30f019244fc49bc32f8",
+    "execution_role_arn": "arn:aws:iam::654654474502:role/davdeployEcsTaskExecution-3964addb-9f00-4c87-b829-2c3cd3b0b48c",
+    "infrastructure_role_arn": "arn:aws:iam::654654474502:role/davdeployEcsInfrastructure-3964addb-9f00-4c87-b829-2c3cd3b0b48c",
+    "cpu": "256",
+    "memory": "512",
+    "health_check_path": "/healthz",
+    "wait_for_steady_state": true,
+    "primary_container": [
+     {
+      "image": "654654474502.dkr.ecr.eu-west-1.amazonaws.com/davdeploy-f30f019244fc49bc32f8-app@sha256:5109d629cc3514d8f76c678344bc5b5c77b18a32cb5be7bb73ed2f15a456a60b",
+      "container_port": 8000,
+      "aws_logs_configuration": [
+       {
+        "log_group": "/aws/ecs/davdeploy-f30f019244fc49bc32f8",
+        "log_stream_prefix": "app"
+       }
+      ],
+      "environment": [
+       {
+        "name": "DATABASE_HOST",
+        "value": "${aws_rds_cluster.records.endpoint}"
+       },
+       {
+        "name": "DATABASE_PORT",
+        "value": "5432"
+       },
+       {
+        "name": "DATABASE_NAME",
+        "value": "application"
+       },
+       {
+        "name": "DATABASE_USER",
+        "value": "davdeploy"
+       },
+       {
+        "name": "REDIS_HOST",
+        "value": "${aws_elasticache_serverless_cache.cache.endpoint[0].address}"
+       },
+       {
+        "name": "REDIS_PORT",
+        "value": "6379"
+       },
+       {
+        "name": "REDIS_TLS",
+        "value": "true"
+       }
+      ],
+      "secret": [
+       {
+        "name": "DATABASE_SECRET",
+        "value_from": "${aws_rds_cluster.records.master_user_secret[0].secret_arn}"
+       }
+      ]
+     }
+    ],
+    "network_configuration": [
+     {
+      "security_groups": null,
+      "subnets": [
+       "${aws_subnet.service_subnet_a.id}",
+       "${aws_subnet.service_subnet_b.id}"
+      ]
+     }
+    ],
+    "scaling_target": [
+     {
+      "auto_scaling_metric": "AVERAGE_CPU",
+      "auto_scaling_target_value": 70,
+      "min_task_count": 1,
+      "max_task_count": 1
+     }
+    ],
+    "depends_on": [
+     "aws_cloudwatch_log_group.service_logs",
+     "aws_ecr_repository.image_repository",
+     "aws_elasticache_serverless_cache.cache",
+     "aws_rds_cluster.records",
+     "aws_rds_cluster_instance.database_writer",
+     "aws_route.service_internet_route",
+     "aws_route_table_association.service_route_a",
+     "aws_route_table_association.service_route_b",
+     "terraform_data.container_image_push"
+    ],
+    "tags": {
+     "DavDeployManagedBy": "davdeploy",
+     "DavDeployOrganization": "sha256:88c2028b7e70d2d4cd4e09ae314e007c7f3705ec24b86ef3e78c88804f099614",
+     "DavDeployWorkspace": "sha256:4f46e114804a61a1556de49bc79c2a0b2d30eeb26b54e3cf713ad8370702c314",
+     "DavDeployProject": "sha256:f210b82459953d6d90205d686f9c1051d13fc1d88067f1bb24f027549d73220a",
+     "DavDeployPlanId": "sha256:09f5915eb947e09d23084735a8c764de635a1447e2164107f79b320debd60131",
+     "DavDeploySourceRevision": "sha256:d2ce0da10e6584b43f94dea961c8efeb99a396d6604521664507ca9badd8290e"
+    }
+   }
+  },
+  "aws_cloudfront_distribution": {
+   "service_edge": {
+    "enabled": true,
+    "is_ipv6_enabled": true,
+    "comment": "davdeploy-f30f019244fc49bc32f8 container service",
+    "price_class": "PriceClass_100",
+    "http_version": "http2and3",
+    "wait_for_deployment": true,
+    "retain_on_delete": false,
+    "origin": [
+     {
+      "origin_id": "service",
+      "domain_name": "${trimprefix(aws_ecs_express_gateway_service.service.ingress_paths[0].endpoint, \"https://\")}",
+      "connection_attempts": 3,
+      "connection_timeout": 10,
+      "custom_origin_config": [
+       {
+        "http_port": 80,
+        "https_port": 443,
+        "origin_protocol_policy": "https-only",
+        "origin_ssl_protocols": [
+         "TLSv1.2"
+        ],
+        "origin_read_timeout": 60,
+        "origin_keepalive_timeout": 5
+       }
+      ]
+     }
+    ],
+    "default_cache_behavior": [
+     {
+      "target_origin_id": "service",
+      "viewer_protocol_policy": "redirect-to-https",
+      "allowed_methods": [
+       "DELETE",
+       "GET",
+       "HEAD",
+       "OPTIONS",
+       "PATCH",
+       "POST",
+       "PUT"
+      ],
+      "cached_methods": [
+       "GET",
+       "HEAD"
+      ],
+      "cache_policy_id": "4135ea2d-6df8-44a3-9df3-4b5a84be39ad",
+      "origin_request_policy_id": "b689b0a8-53d0-40ab-baf2-68738e2966ac",
+      "compress": true
+     }
+    ],
+    "restrictions": [
+     {
+      "geo_restriction": [
+       {
+        "restriction_type": "none",
+        "locations": []
+       }
+      ]
+     }
+    ],
+    "viewer_certificate": [
+     {
+      "acm_certificate_arn": "${aws_acm_certificate.edge_certificate.arn}",
+      "ssl_support_method": "sni-only",
+      "minimum_protocol_version": "TLSv1.2_2021"
+     }
+    ],
+    "aliases": [
+     "app.davdeploy.tech"
+    ],
+    "depends_on": [
+     "aws_acm_certificate_validation.edge_certificate_ready"
+    ],
+    "tags": {
+     "DavDeployManagedBy": "davdeploy",
+     "DavDeployOrganization": "sha256:88c2028b7e70d2d4cd4e09ae314e007c7f3705ec24b86ef3e78c88804f099614",
+     "DavDeployWorkspace": "sha256:4f46e114804a61a1556de49bc79c2a0b2d30eeb26b54e3cf713ad8370702c314",
+     "DavDeployProject": "sha256:f210b82459953d6d90205d686f9c1051d13fc1d88067f1bb24f027549d73220a",
+     "DavDeployPlanId": "sha256:09f5915eb947e09d23084735a8c764de635a1447e2164107f79b320debd60131",
+     "DavDeploySourceRevision": "sha256:d2ce0da10e6584b43f94dea961c8efeb99a396d6604521664507ca9badd8290e"
+    }
+   }
+  },
+  "aws_acm_certificate": {
+   "edge_certificate": {
+    "domain_name": "app.davdeploy.tech",
+    "validation_method": "DNS",
+    "key_algorithm": "RSA_2048",
+    "options": [
+     {
+      "certificate_transparency_logging_preference": "ENABLED",
+      "export": "DISABLED"
+     }
+    ],
+    "provider": "aws.cloudfront_certificates",
+    "tags": {
+     "DavDeployManagedBy": "davdeploy",
+     "DavDeployOrganization": "sha256:88c2028b7e70d2d4cd4e09ae314e007c7f3705ec24b86ef3e78c88804f099614",
+     "DavDeployWorkspace": "sha256:4f46e114804a61a1556de49bc79c2a0b2d30eeb26b54e3cf713ad8370702c314",
+     "DavDeployProject": "sha256:f210b82459953d6d90205d686f9c1051d13fc1d88067f1bb24f027549d73220a",
+     "DavDeployPlanId": "sha256:09f5915eb947e09d23084735a8c764de635a1447e2164107f79b320debd60131",
+     "DavDeploySourceRevision": "sha256:d2ce0da10e6584b43f94dea961c8efeb99a396d6604521664507ca9badd8290e"
+    }
+   }
+  },
+  "aws_acm_certificate_validation": {
+   "edge_certificate_ready": {
+    "certificate_arn": "${aws_acm_certificate.edge_certificate.arn}",
+    "provider": "aws.cloudfront_certificates"
+   }
+  },
+  "aws_security_group": {
+   "database_security": {
+    "name": "davdeploy-f30f019244fc49bc32f8-database",
+    "description": "Aurora PostgreSQL reachable only from its own VPC.",
+    "vpc_id": "${aws_vpc.service_vpc.id}",
+    "ingress": [
+     {
+      "description": "PostgreSQL from the service VPC",
+      "protocol": "tcp",
+      "from_port": 5432,
+      "to_port": 5432,
+      "cidr_blocks": [
+       "10.206.0.0/16"
+      ],
+      "ipv6_cidr_blocks": [],
+      "prefix_list_ids": [],
+      "security_groups": [],
+      "self": false
+     }
+    ],
+    "egress": [],
+    "tags": {
+     "DavDeployManagedBy": "davdeploy",
+     "DavDeployOrganization": "sha256:88c2028b7e70d2d4cd4e09ae314e007c7f3705ec24b86ef3e78c88804f099614",
+     "DavDeployWorkspace": "sha256:4f46e114804a61a1556de49bc79c2a0b2d30eeb26b54e3cf713ad8370702c314",
+     "DavDeployProject": "sha256:f210b82459953d6d90205d686f9c1051d13fc1d88067f1bb24f027549d73220a",
+     "DavDeployPlanId": "sha256:09f5915eb947e09d23084735a8c764de635a1447e2164107f79b320debd60131",
+     "DavDeploySourceRevision": "sha256:d2ce0da10e6584b43f94dea961c8efeb99a396d6604521664507ca9badd8290e"
+    }
+   },
+   "cache_security": {
+    "name": "davdeploy-f30f019244fc49bc32f8-cache",
+    "description": "Valkey reachable only from its own VPC.",
+    "vpc_id": "${aws_vpc.service_vpc.id}",
+    "ingress": [
+     {
+      "description": "Valkey from the service VPC",
+      "protocol": "tcp",
+      "from_port": 6379,
+      "to_port": 6380,
+      "cidr_blocks": [
+       "10.206.0.0/16"
+      ],
+      "ipv6_cidr_blocks": [],
+      "prefix_list_ids": [],
+      "security_groups": [],
+      "self": false
+     }
+    ],
+    "egress": [],
+    "tags": {
+     "DavDeployManagedBy": "davdeploy",
+     "DavDeployOrganization": "sha256:88c2028b7e70d2d4cd4e09ae314e007c7f3705ec24b86ef3e78c88804f099614",
+     "DavDeployWorkspace": "sha256:4f46e114804a61a1556de49bc79c2a0b2d30eeb26b54e3cf713ad8370702c314",
+     "DavDeployProject": "sha256:f210b82459953d6d90205d686f9c1051d13fc1d88067f1bb24f027549d73220a",
+     "DavDeployPlanId": "sha256:09f5915eb947e09d23084735a8c764de635a1447e2164107f79b320debd60131",
+     "DavDeploySourceRevision": "sha256:d2ce0da10e6584b43f94dea961c8efeb99a396d6604521664507ca9badd8290e"
+    }
+   }
+  },
+  "aws_db_subnet_group": {
+   "database_subnet_group": {
+    "name": "davdeploy-f30f019244fc49bc32f8-database",
+    "subnet_ids": [
+     "${aws_subnet.database_subnet_a.id}",
+     "${aws_subnet.database_subnet_b.id}"
+    ],
+    "tags": {
+     "DavDeployManagedBy": "davdeploy",
+     "DavDeployOrganization": "sha256:88c2028b7e70d2d4cd4e09ae314e007c7f3705ec24b86ef3e78c88804f099614",
+     "DavDeployWorkspace": "sha256:4f46e114804a61a1556de49bc79c2a0b2d30eeb26b54e3cf713ad8370702c314",
+     "DavDeployProject": "sha256:f210b82459953d6d90205d686f9c1051d13fc1d88067f1bb24f027549d73220a",
+     "DavDeployPlanId": "sha256:09f5915eb947e09d23084735a8c764de635a1447e2164107f79b320debd60131",
+     "DavDeploySourceRevision": "sha256:d2ce0da10e6584b43f94dea961c8efeb99a396d6604521664507ca9badd8290e"
+    }
+   }
+  },
+  "aws_rds_cluster": {
+   "records": {
+    "cluster_identifier": "davdeploy-f30f019244fc49bc32f8-database",
+    "engine": "aurora-postgresql",
+    "engine_version": "16.8",
+    "engine_mode": "provisioned",
+    "engine_lifecycle_support": "open-source-rds-extended-support-disabled",
+    "storage_type": "aurora",
+    "port": 5432,
+    "database_name": "application",
+    "master_username": "davdeploy",
+    "manage_master_user_password": true,
+    "db_subnet_group_name": "${aws_db_subnet_group.database_subnet_group.name}",
+    "vpc_security_group_ids": [
+     "${aws_security_group.database_security.id}"
+    ],
+    "storage_encrypted": true,
+    "backup_retention_period": 7,
+    "deletion_protection": true,
+    "skip_final_snapshot": false,
+    "final_snapshot_identifier": "davdeploy-f30f019244fc49bc32f8-final-e684ace819f3",
+    "enable_http_endpoint": false,
+    "serverlessv2_scaling_configuration": [
+     {
+      "min_capacity": 0,
+      "max_capacity": 2,
+      "seconds_until_auto_pause": 900
+     }
+    ],
+    "tags": {
+     "DavDeployManagedBy": "davdeploy",
+     "DavDeployOrganization": "sha256:88c2028b7e70d2d4cd4e09ae314e007c7f3705ec24b86ef3e78c88804f099614",
+     "DavDeployWorkspace": "sha256:4f46e114804a61a1556de49bc79c2a0b2d30eeb26b54e3cf713ad8370702c314",
+     "DavDeployProject": "sha256:f210b82459953d6d90205d686f9c1051d13fc1d88067f1bb24f027549d73220a",
+     "DavDeployPlanId": "sha256:09f5915eb947e09d23084735a8c764de635a1447e2164107f79b320debd60131",
+     "DavDeploySourceRevision": "sha256:d2ce0da10e6584b43f94dea961c8efeb99a396d6604521664507ca9badd8290e"
+    }
+   }
+  },
+  "aws_rds_cluster_instance": {
+   "database_writer": {
+    "identifier": "davdeploy-f30f019244fc49bc32f8-writer",
+    "cluster_identifier": "${aws_rds_cluster.records.id}",
+    "instance_class": "db.serverless",
+    "engine": "aurora-postgresql",
+    "publicly_accessible": false,
+    "db_subnet_group_name": "${aws_db_subnet_group.database_subnet_group.name}",
+    "performance_insights_enabled": false,
+    "tags": {
+     "DavDeployManagedBy": "davdeploy",
+     "DavDeployOrganization": "sha256:88c2028b7e70d2d4cd4e09ae314e007c7f3705ec24b86ef3e78c88804f099614",
+     "DavDeployWorkspace": "sha256:4f46e114804a61a1556de49bc79c2a0b2d30eeb26b54e3cf713ad8370702c314",
+     "DavDeployProject": "sha256:f210b82459953d6d90205d686f9c1051d13fc1d88067f1bb24f027549d73220a",
+     "DavDeployPlanId": "sha256:09f5915eb947e09d23084735a8c764de635a1447e2164107f79b320debd60131",
+     "DavDeploySourceRevision": "sha256:d2ce0da10e6584b43f94dea961c8efeb99a396d6604521664507ca9badd8290e"
+    }
+   }
+  },
+  "aws_elasticache_serverless_cache": {
+   "cache": {
+    "name": "davdeploy-f30f019244fc49bc32f8-cache",
+    "engine": "valkey",
+    "major_engine_version": "8",
+    "description": "DavDeploy cache for the container service.",
+    "subnet_ids": [
+     "${aws_subnet.cache_subnet_a.id}",
+     "${aws_subnet.cache_subnet_b.id}"
+    ],
+    "security_group_ids": [
+     "${aws_security_group.cache_security.id}"
+    ],
+    "snapshot_retention_limit": 0,
+    "cache_usage_limits": [
+     {
+      "data_storage": [
+       {
+        "maximum": 1,
+        "unit": "GB"
+       }
+      ],
+      "ecpu_per_second": [
+       {
+        "maximum": 1000
+       }
+      ]
+     }
+    ],
+    "tags": {
+     "DavDeployManagedBy": "davdeploy",
+     "DavDeployOrganization": "sha256:88c2028b7e70d2d4cd4e09ae314e007c7f3705ec24b86ef3e78c88804f099614",
+     "DavDeployWorkspace": "sha256:4f46e114804a61a1556de49bc79c2a0b2d30eeb26b54e3cf713ad8370702c314",
+     "DavDeployProject": "sha256:f210b82459953d6d90205d686f9c1051d13fc1d88067f1bb24f027549d73220a",
+     "DavDeployPlanId": "sha256:09f5915eb947e09d23084735a8c764de635a1447e2164107f79b320debd60131",
+     "DavDeploySourceRevision": "sha256:d2ce0da10e6584b43f94dea961c8efeb99a396d6604521664507ca9badd8290e"
+    }
+   }
+  },
+  "terraform_data": {
+   "container_image_push": {
+    "triggers_replace": [
+     "sha256:5109d629cc3514d8f76c678344bc5b5c77b18a32cb5be7bb73ed2f15a456a60b",
+     "${aws_ecr_repository.image_repository.name}"
+    ],
+    "depends_on": [
+     "aws_ecr_repository.image_repository"
+    ],
+    "provisioner": [
+     {
+      "local-exec": {
+       "command": "python3.12 -m davdeploy.container_image_archive customer-image.tar ${aws_ecr_repository.image_repository.name} sha256:5109d629cc3514d8f76c678344bc5b5c77b18a32cb5be7bb73ed2f15a456a60b"
+      }
+     }
+    ]
+   },
+   "account_guard": {
+    "lifecycle": {
+     "precondition": {
+      "condition": "${data.aws_caller_identity.trusted.account_id == \"654654474502\"}",
+      "error_message": "Terraform credentials do not match the approved AWS account."
+     }
+    }
+   }
+  }
+ }
+}

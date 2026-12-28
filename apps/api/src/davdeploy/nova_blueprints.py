@@ -83,7 +83,7 @@ class BlueprintContext:
     container_image: ContainerImageBinding | None = None
     # Set only for a revision packaged as a static website.
     static_site: StaticSiteBinding | None = None
-    # A static website's own hostname, and whether its validation record is published.
+    # The service's or static website's own hostname, and whether its validation record is published.
     custom_domain: CustomDomainBinding | None = None
     # A serverless API's Amazon Bedrock model (an inference profile id).
     model_access: str | None = None
@@ -521,6 +521,7 @@ def _compile_container(
             worker_boundary=(workload_boundary_arn(context.account_id, context.connection_id)
                              if worker and context.connection_id else None),
             cache=cache, identity=identity, settings=context.app_settings,
+            custom_domain=context.custom_domain,
         ),
         "health_assertions": [
             {"kind": "http_response", "target_resource_id": "service", "path": image.health_path,
@@ -546,6 +547,7 @@ def _compile_container(
                 "and COGNITO_REGION; the client has no secret, so the app's own pages can use it. Cognito sends "
                 "the verification emails, at most 50 a day; there is no hosted sign-in page.")]
               if identity else []),
+            *_custom_domain_limitations(context.custom_domain, "service"),
             *([(f"The model runs on {INFERENCE_CPU // 1024} vCPU and {_container_size(selection, context)['memory_mb'] // 1024}"
                 " GB of memory, with no GPU; it must load within ten minutes of the task starting.")]
               if context.cpu_inference else []),

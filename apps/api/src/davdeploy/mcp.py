@@ -366,12 +366,12 @@ LIFECYCLE_TOOLS = [
     _tool("complete_connection_migration", "After the migration script ran: use the connection's one stack.",
           ["connection_id"], {"connection_id": _S}),
     _tool("revise_requirements", "Change a plan's requirements: a new draft revision to review. custom_domain is a "
-          "static website's hostname and model_access a serverless API's Bedrock model (\"\" removes either).",
+          "service's or static website's own hostname and model_access a serverless API's Bedrock model (\"\" removes either).",
           ["revision_id"], {"revision_id": _S, "monthly_budget_usd": {"type": "integer"},
                             "availability_target": {"type": "string", "enum": ["99.9%", "99.99%"]},
                             "data_classification": {"type": "string", "enum": ["public", "internal", "restricted"]},
                             "public_access": {"type": "boolean"}, "custom_domain": _S, "model_access": _S}),
-    _tool("get_custom_domain", "A static website's hostname: its stage and the DNS records to add.",
+    _tool("get_custom_domain", "The service's or static website's own hostname: its stage and the DNS records to add.",
           ["revision_id"], {"revision_id": _S}),
 ]
 TOOL_DEFINITIONS = [*TOOL_DEFINITIONS, *LIFECYCLE_TOOLS]

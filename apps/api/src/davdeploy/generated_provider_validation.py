@@ -14,6 +14,10 @@ from davdeploy.generated_deployment_contract import (
     terraform_resource_blocks,
 )
 
+# Value types a string attribute carries; ``https_host`` is an HTTPS URL's host, which
+# the compiler takes from the URL (a CloudFront origin in front of an endpoint).
+_STRING_VALUE_TYPES = frozenset({"resource_name", "aws_arn", "https_url", "https_host", "aws_queue_url",
+                                 "secret_reference"})
 
 class GeneratedProviderSchemaError(ValueError):
     """The proposal does not match the pinned AWS provider schema."""
@@ -159,7 +163,7 @@ def _validate_block(
             if expected != ref.value_type and not (
                 expected == "string"
                 and ref.value_type
-                in {"resource_name", "aws_arn", "https_url", "aws_queue_url", "secret_reference"}
+                in _STRING_VALUE_TYPES
             ):
                 raise GeneratedProviderSchemaError(
                     f"{address}.{name} reference type does not match the provider schema"
@@ -288,7 +292,7 @@ def validate_generated_proposal(
                 and not (
                     _schema_value_type(resolved[0]) == "string"
                     and output.value_type
-                    in {"resource_name", "aws_arn", "https_url", "aws_queue_url", "secret_reference"}
+                    in _STRING_VALUE_TYPES
                 )
             ):
                 raise GeneratedProviderSchemaError(
@@ -319,7 +323,7 @@ def validate_generated_proposal(
                 and not (
                     _schema_value_type(target_output[0]) == "string"
                     and ref.value_type
-                    in {"resource_name", "aws_arn", "https_url", "aws_queue_url", "secret_reference"}
+                    in _STRING_VALUE_TYPES
                 )
             ):
                 raise GeneratedProviderSchemaError(

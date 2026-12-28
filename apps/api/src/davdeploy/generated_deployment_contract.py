@@ -868,7 +868,11 @@ def terraform_resource_blocks(
         if isinstance(value, dict) and value.get("kind") == "resource_reference":
             reference = ResourceReference.model_validate(value)
             target = by_id[reference.resource_id]
-            return chr(36) + "{" + target.resource_type + "." + target.name + "." + reference.output_name + "}"
+            expression = target.resource_type + "." + target.name + "." + reference.output_name
+            if reference.value_type == "https_host":
+                # The host of an HTTPS URL output: the one fixed function the contract emits.
+                return chr(36) + "{trimprefix(" + expression + ', "https://")}'
+            return chr(36) + "{" + expression + "}"
         if isinstance(value, dict):
             return {key: encode(child) for key, child in value.items()}
         if isinstance(value, list):

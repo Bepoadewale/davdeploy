@@ -114,7 +114,8 @@ CUSTOM_DOMAIN_TLS_POLICY = "TLSv1.2_2021"
 
 
 def custom_domain_resources(domain: Any, certificate_id: str = "site-certificate", *,
-                            rationale: str = "Implements the selected static website.") -> list[dict]:
+                            rationale: str = "Implements the selected static website.",
+                            provider_v6: bool = False) -> list[dict]:
     """The hostname's DNS-validated certificate; once attached, the wait for ACM to issue it.
 
     Every blueprint behind CloudFront uses these, under its own resource id.
@@ -123,8 +124,9 @@ def custom_domain_resources(domain: Any, certificate_id: str = "site-certificate
         return []
     resources = [{**_resource(certificate_id, "aws_acm_certificate", {
         "domain_name": domain.hostname, "validation_method": "DNS", "key_algorithm": "RSA_2048",
-        # The pinned provider (5.x) cannot request an exportable certificate.
-        "options": [{"certificate_transparency_logging_preference": "ENABLED"}],
+        # Provider 5.x cannot request an exportable certificate; 6.x computes the choice unless it is set.
+        "options": [{"certificate_transparency_logging_preference": "ENABLED",
+                     **({"export": "DISABLED"} if provider_v6 else {})}],
     }, outputs=[_output("arn", "resource_name")]), "rationale": rationale}]
     if domain.attach:
         resources.append({**_resource(f"{certificate_id}-ready", "aws_acm_certificate_validation", {

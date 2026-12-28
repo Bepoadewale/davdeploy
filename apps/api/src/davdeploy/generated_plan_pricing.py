@@ -45,6 +45,7 @@ from davdeploy.generated_plan_container_policy import (
     container_blueprint_shape_valid,
     is_container_blueprint_plan,
 )
+from davdeploy.generated_plan_container_policy import EDGE_ADDRESS as CONTAINER_EDGE_ADDRESS
 from davdeploy.generated_plan_eks_policy import BALANCER_ADDRESS as EKS_BALANCER_ADDRESS
 from davdeploy.generated_plan_eks_policy import DEFAULT_EKS_USAGE, eks_blueprint_shape_valid
 from davdeploy.generated_plan_eks_policy import EDGE_ADDRESS as EKS_EDGE_ADDRESS
@@ -1875,6 +1876,7 @@ def evaluate_generated_plan_pricing(
 
     _price_cloudfront_distributions(
         run, distributions=groups.cloudfront_distributions, document=document, resources=resources,
+        region=region,
     )
 
     _price_sqs_queues(
@@ -3242,16 +3244,19 @@ def _price_vm_blueprint(
 
 def _price_cloudfront_distributions(
     run: _PricingRun, *, distributions: list[dict[str, Any]], document: dict[str, Any],
-    resources: tuple[dict[str, Any], ...],
+    resources: tuple[dict[str, Any], ...], region: str = "",
 ) -> None:
-    """The static website's distribution, priced at its worst location's rates over fixed bounds."""
+    """The static website's distribution, or the one in front of a container service, priced at its
+    worst location's rates over fixed bounds (an AWS origin's transfer to CloudFront is free)."""
     if not distributions:
         return
     address = distributions[0]["address"]
-    if len(distributions) != 1 or not static_site_shape_valid(document, resources):
+    shape_valid = (container_blueprint_shape_valid(document, resources, region=region)
+                   if address == CONTAINER_EDGE_ADDRESS else static_site_shape_valid(document, resources))
+    if len(distributions) != 1 or not shape_valid:
         run.findings.append(PlanPricingFinding(
             "cloudfront_distribution_unpriced", address,
-            "CloudFront is priced only for DavDeploy's static website blueprint.",
+            "CloudFront is priced only for DavDeploy's static website and container blueprints.",
         ))
         return
     try:

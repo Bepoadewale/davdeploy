@@ -379,8 +379,9 @@ def served_custom_domain(
     custom_domain: CustomDomainBinding | None, revision_content: object, *, static_site: bool
 ) -> CustomDomainBinding | None:
     """The hostname, for a service served through CloudFront: the static website, the
-    virtual machine and Kubernetes (a container service has no distribution of its own)."""
-    if static_site or is_vm_revision(revision_content) or is_eks_revision(revision_content):
+    virtual machine, Kubernetes and a container service (in front of its own endpoint)."""
+    if (static_site or is_vm_revision(revision_content) or is_eks_revision(revision_content)
+            or is_container_revision(revision_content)):
         return custom_domain
     return None
 
@@ -841,7 +842,7 @@ def _trusted_apply_access_fields(
                 container_worker=container_worker,
                 container_cache=container_cache,
                 container_identity=container_identity,
-                domain_certificate=domain_certificate and (static_site or vm or kubernetes),
+                domain_certificate=domain_certificate and (static_site or vm or kubernetes or container),
                 vm=vm,
                 kubernetes=kubernetes,
             ),
@@ -2055,7 +2056,7 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
     def _apply_custom_domain_constraint(
         constraints: dict[str, Any], target: dict[str, Any], next_constraints: dict[str, Any]
     ) -> None:
-        """Set (or, with "", remove) the static website's own hostname."""
+        """Set (or, with "", remove) the service's or static website's own hostname."""
         value = constraints.get("custom_domain")
         if value is None:
             return

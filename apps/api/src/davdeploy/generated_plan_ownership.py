@@ -9,6 +9,8 @@ from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
+from davdeploy.regions import CERTIFICATE_PROVIDER_ALIAS
+
 
 class PlanOwnershipError(ValueError):
     """Ownership cannot be represented or verified safely for this plan."""
@@ -207,8 +209,11 @@ def _untagged_relationship_is_bound(resources: dict[str, Any], kind: str, argume
                 and set(arguments) <= {"subnet_id", "route_table_id"})
     if kind == "aws_acm_certificate_validation":
         # Waits on exactly one of this plan's certificates.
+        # Outside us-east-1 the runner gives it, with the certificate, CloudFront's certificate provider.
+        provider = arguments.get("provider", f"aws.{CERTIFICATE_PROVIDER_ALIAS}")
         return (_same_plan_reference(resources, arguments.get("certificate_arn"), "aws_acm_certificate", "arn")
-                and set(arguments) == {"certificate_arn"})
+                and set(arguments) - {"provider"} == {"certificate_arn"}
+                and provider == f"aws.{CERTIFICATE_PROVIDER_ALIAS}")
     if kind == "aws_cognito_user_pool_client":
         return _same_plan_reference(resources, arguments.get("user_pool_id"), "aws_cognito_user_pool", "id")
     if kind == "aws_lambda_permission":
