@@ -955,6 +955,10 @@ def _pricing_finished_incomplete(manifest: Any) -> bool:
     return isinstance(pricing, dict) and pricing.get("status") != "COMPLETE"
 
 
+# An apply in these states may still change the project's resources.
+APPLY_IN_FLIGHT_STATES = ("QUEUED", "DISPATCHING", "BUILD_STARTED")
+
+
 class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
     def __init__(
         self,
@@ -6071,6 +6075,7 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
                 raise ValueError("apply request conflicts with an existing exact-plan run")
             self._wake_generated_plan_apply_run(existing)
             return self.generated_plan_apply_run_detail(principal, existing.id)
+        self._require_no_apply_in_flight(artifact)
 
         run_id = str(uuid.uuid4())
         run = GeneratedPlanApplyRun(
@@ -6125,6 +6130,20 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             return self.generated_plan_apply_run_detail(principal, existing.id)
         self._wake_generated_plan_apply_run(run)
         return self.generated_plan_apply_run_detail(principal, run.id)
+
+    def _require_no_apply_in_flight(self, artifact: GeneratedPlanArtifact) -> None:
+        """One deploy per project at a time. The project row is locked so two requests cannot both pass;
+        Terraform's state lock and the saved plan's state serial remain the runner's own guards."""
+        self.db.scalar(select(Project).where(Project.id == artifact.project_id).with_for_update())
+        running = self.db.scalar(
+            select(GeneratedPlanApplyRun.id).where(
+                GeneratedPlanApplyRun.organization_id == artifact.organization_id,
+                GeneratedPlanApplyRun.project_id == artifact.project_id,
+                GeneratedPlanApplyRun.state.in_(APPLY_IN_FLIGHT_STATES),
+            ).limit(1)
+        )
+        if running is not None:
+            raise ValueError("another deploy of this project is running; wait for it to finish")
 
     def _wake_generated_plan_apply_run(self, run: GeneratedPlanApplyRun) -> None:
         """Wake the durable worker for queued runs, including safe idempotent retries."""

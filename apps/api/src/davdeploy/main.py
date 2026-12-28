@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 import boto3
 from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
@@ -208,6 +209,14 @@ def _is_terraform_state_backend_request(request: Request) -> bool:
 
 
 _NOVA_APPLY_RUNNER_PATHS = frozenset({"/api/v1/nova-apply/input", "/api/v1/nova-apply/credentials"})
+
+@app.exception_handler(RequestValidationError)
+async def validation_error_without_input(_request: Request, error: RequestValidationError) -> JSONResponse:
+    """Say what was wrong and where, never echo what was sent: a request body can hold a secret."""
+    detail = [{"type": item.get("type"), "loc": list(item.get("loc", ())), "msg": item.get("msg")}
+              for item in error.errors()]
+    return JSONResponse(status_code=422, content={"detail": detail})
+
 
 @app.middleware("http")
 async def apply_api_guardrails(request: Request, call_next):
