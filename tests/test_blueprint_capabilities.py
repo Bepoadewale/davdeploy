@@ -28,7 +28,8 @@ def _subsets():
 
 
 def _previous_rule(kind: str, required: set[str]) -> bool:
-    """The compiler's rules as they were written inline before #937, kept here as the reference."""
+    """The compiler's rules as they were written inline before #937, kept here as the reference.
+    Since then a serverless API may have both databases: PostgreSQL with a DynamoDB table beside it."""
     if kind in {STATIC, HOST}:
         return not required
     if kind == CONTAINER:
@@ -36,7 +37,7 @@ def _previous_rule(kind: str, required: set[str]) -> bool:
         return (not rest or ("relational_data" in rest and rest <= {"relational_data", "backup_recovery"})
                 or rest == {"jobs"})
     return not ("file_storage" not in required or not required.intersection({"jobs", "events"})
-                or len(required.intersection({"nosql_data", "relational_data"})) != 1
+                or not required.intersection({"nosql_data", "relational_data"})
                 or not required <= {"backup_recovery", "file_storage", "nosql_data", "relational_data", "jobs",
                                     "events"})
 
@@ -52,8 +53,8 @@ def test_each_profile_uses_its_blueprints_rule():
     assert profile_capability_gap("aws-gpu-inference", {"ai"}) is None
     assert "AI model access" in profile_capability_gap("aws-app-runner", {"ai"})
     assert profile_capability_gap("aws-app-runner", {"relational_data", "cache"}) is None
-    assert "not both" in profile_capability_gap("aws-lambda-api",
-                                                {"file_storage", "events", "nosql_data", "relational_data"})
+    assert profile_capability_gap("aws-lambda-api",
+                                  {"file_storage", "events", "nosql_data", "relational_data"}) is None
     assert profile_capability_gap("aws-unknown", set()) == "DavDeploy has no blueprint for this profile"
 
 

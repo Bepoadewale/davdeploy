@@ -206,19 +206,30 @@ def _require_recovery_objectives(context: BlueprintContext) -> None:
         raise ValueError("backup recovery needs explicit typed RPO and RTO objectives")
 
 
+def _with_table(context: BlueprintContext) -> bool:
+    """A PostgreSQL service that also asked for a key-value store gets a DynamoDB table beside it."""
+    return "nosql_data" in context.required_capabilities
+
+
+def _table_id(relational: bool) -> str:
+    # The only database is "records"; beside PostgreSQL (which is "records") the table is "items".
+    return "items" if relational else "records"
+
+
 def _runtime_policy(context: BlueprintContext, name: str, bucket: str, relational: bool) -> str:
     queue = f"arn:aws:sqs:{context.region}:{context.account_id}:{name}-queue"
     table = f"arn:aws:dynamodb:{context.region}:{context.account_id}:table/{name}-table"
     logs = f"arn:aws:logs:{context.region}:{context.account_id}:log-group:/aws/lambda/{name}-api:*"
-    database = ({"Effect": "Allow", "Action": ["rds-data:ExecuteStatement", "rds-data:BatchExecuteStatement"],
-                 "Resource": f"arn:aws:rds:{context.region}:{context.account_id}:cluster:{name}-database"}
-                if relational else
-                {"Effect": "Allow", "Action": ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem"], "Resource": table})
+    sql = {"Effect": "Allow", "Action": ["rds-data:ExecuteStatement", "rds-data:BatchExecuteStatement"],
+           "Resource": f"arn:aws:rds:{context.region}:{context.account_id}:cluster:{name}-database"}
+    items = {"Effect": "Allow", "Action": ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem",
+                                           "dynamodb:DeleteItem"], "Resource": table}
+    databases = [sql, *([items] if _with_table(context) else [])] if relational else [items]
     return json.dumps({"Version": "2012-10-17", "Statement": [
         {"Effect": "Allow", "Action": ["logs:CreateLogStream", "logs:PutLogEvents"], "Resource": logs},
         {"Effect": "Allow", "Action": ["s3:ListBucket"], "Resource": f"arn:aws:s3:::{bucket}"},
         {"Effect": "Allow", "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], "Resource": f"arn:aws:s3:::{bucket}/*"},
-        database,
+        *databases,
         {"Effect": "Allow", "Action": ["sqs:SendMessage", "sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes"], "Resource": queue},
         *([model_access_statement(context.account_id, context.region, context.model_access)]
           if context.model_access is not None else []),
@@ -258,7 +269,7 @@ def _data_resources(context: BlueprintContext, name: str, bucket: str, timeout: 
             "bucket": _ref("uploads", "id", "resource_name"),
             "versioning_configuration": [{"status": "Enabled"}],
         }),
-        *([] if relational else [_resource("records", "aws_dynamodb_table", {
+        *([] if relational and not _with_table(context) else [_resource(_table_id(relational), "aws_dynamodb_table", {
             "name": f"{name}-table", "billing_mode": "PAY_PER_REQUEST", "hash_key": "id",
             "attribute": [{"name": "id", "type": "S"}],
             # Plan policy requires each of these to be explicit and known.
@@ -294,7 +305,7 @@ def _compute_resources(context: BlueprintContext, selection: BlueprintSelection,
     if relational:
         variables.update({"DATABASE_SECRET_ARN": secret, "DATABASE_NAME": "application",
                           "DATABASE_CLUSTER_ARN": f"arn:aws:rds:{context.region}:{context.account_id}:cluster:{name}-database"})
-    else:
+    if not relational or _with_table(context):
         variables["DYNAMODB_TABLE_NAME"] = f"{name}-table"
     if context.model_access is not None:
         variables[MODEL_ID_VARIABLE] = context.model_access
@@ -328,7 +339,8 @@ def _compute_resources(context: BlueprintContext, selection: BlueprintSelection,
             "tracing_config": [{"mode": "PassThrough"}],
             "environment": [{"variables": variables}],
         }, depends_on=("runtime-logs", "runtime-role", "runtime-policy", "uploads", "records", "queue",
-                       *(("database-secret-access", "database-writer") if relational else ())),
+                       *(("database-secret-access", "database-writer") if relational else ()),
+                       *(("items",) if relational and _with_table(context) else ())),
             outputs=(
                 _output("arn", "aws_arn"),
                 _output("invoke_arn", "aws_arn"),
@@ -467,6 +479,9 @@ def compile_blueprint(selection: BlueprintSelection, context: BlueprintContext) 
         "health_assertions": [
             {"kind": "http_response", "target_resource_id": "stage", "path": "/health", "description": "The application responds to its health probe."},
             {"kind": "database_roundtrip", "target_resource_id": "records", "description": "A synthetic record can be written and removed."},
+            *([{"kind": "database_roundtrip", "target_resource_id": "items",
+                "description": "A synthetic item can be written to and removed from the DynamoDB table."}]
+              if relational and _with_table(context) else []),
             {"kind": "storage_roundtrip", "target_resource_id": "uploads", "description": "A synthetic object can be written and removed."},
             {"kind": "event_processing", "target_resource_id": "api-function", "source_resource_id": "queue", "description": "The function processes a queued synthetic event."},
         ],

@@ -18,7 +18,7 @@ describe the workload + repository → package the approved branch head (isolate
 | Blueprint | What runs in the customer's account |
 | --- | --- |
 | `serverless-api-data-async-v1` | Lambda HTTP API with DynamoDB, S3 and an SQS event queue |
-| `serverless-api-postgres-async-v1` | The same API on Aurora PostgreSQL Serverless v2 |
+| `serverless-api-postgres-async-v1` | The same API on Aurora PostgreSQL Serverless v2, with a DynamoDB table beside it when the service needs both (the app serves the table at `/items`) |
 | `container-web-service-v1` | A container on ECS Express |
 | `container-postgres-v1` | A container with Aurora PostgreSQL |
 | `container-worker-queue-v1` | A web container, a worker service and an SQS job queue |

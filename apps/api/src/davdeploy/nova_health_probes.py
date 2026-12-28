@@ -5,7 +5,8 @@ request signed with the apply session's credentials. Each health assertion maps
 to the blueprint's workload contract:
 
 - ``http_response``: ``GET <path>`` returns the expected status.
-- ``database_roundtrip``: a synthetic record is written, read back, deleted,
+- ``database_roundtrip``: a synthetic record is written, read back, deleted
+  (at ``/records``, or ``/items`` for a DynamoDB table beside PostgreSQL),
   and is then absent.
 - ``storage_roundtrip``: a synthetic object is written, read back with a
   matching SHA-256, and deleted.
@@ -337,19 +338,21 @@ def _http_response(context: _ProbeContext, assertion: dict[str, Any]) -> str:
     return "PASSED" if status == int(assertion.get("expected_status_code", 200)) else f"HTTP_{status}"
 
 
-def _database_roundtrip(context: _ProbeContext, _assertion: dict[str, Any]) -> str:
+def _database_roundtrip(context: _ProbeContext, assertion: dict[str, Any]) -> str:
+    # The only database answers at /records; a DynamoDB table beside PostgreSQL at /items.
+    collection = "/items" if assertion.get("target_resource_id") == "items" else "/records"
     payload = {"davdeploy_health_probe": context.key}
-    status, created = context.call("POST", "/records", payload, idempotent_write=True)
+    status, created = context.call("POST", collection, payload, idempotent_write=True)
     record_id = (created or {}).get("id")
     if status not in (200, 201) or not isinstance(record_id, str) or not re.fullmatch(r"[a-f0-9]{64}", record_id):
         return f"WRITE_HTTP_{status}"
-    status, read = context.call("GET", f"/records/{record_id}")
+    status, read = context.call("GET", f"{collection}/{record_id}")
     if status != 200 or (read or {}).get("record") != payload:
         return f"READ_HTTP_{status}" if status != 200 else "READ_MISMATCH"
-    status, _ = context.call("DELETE", f"/records/{record_id}")
+    status, _ = context.call("DELETE", f"{collection}/{record_id}")
     if status != 204:
         return f"DELETE_HTTP_{status}"
-    status, _ = context.call("GET", f"/records/{record_id}")
+    status, _ = context.call("GET", f"{collection}/{record_id}")
     return "PASSED" if status == 404 else "CLEANUP_NOT_VERIFIED"
 
 
