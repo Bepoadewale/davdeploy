@@ -60,8 +60,10 @@ def test_each_profile_uses_its_blueprints_rule():
 def test_hosted_planning_never_offers_an_architecture_no_blueprint_builds():
     request = spec(capability_requirements=["identity"])
     assert AwsV1Planner().plan(request).selected_candidate_id  # the general planner still plans it
-    with pytest.raises(ValueError, match="cannot build user sign-in"):
+    with pytest.raises(ValueError, match="cannot build user sign-in") as refused:
         AwsV1Planner(blueprints_only=True).plan(request)
+    # Only what no blueprint builds: not every other reason each candidate was set aside.
+    assert "Kubernetes-specific capability is not required" not in str(refused.value)
 
 
 def test_hosted_planning_passes_over_a_cheaper_candidate_it_cannot_build():
