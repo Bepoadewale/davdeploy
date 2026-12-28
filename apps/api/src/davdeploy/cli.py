@@ -236,6 +236,32 @@ def _lifecycle_parsers(subparsers: Any) -> None:
     command = add("delete-secret", help="delete a secret from the project's AWS account")
     command.add_argument("--project-id", required=True)
     command.add_argument("--name", required=True)
+    command = add("connections", help="your cloud connections and whether their roles are verified")
+    command = add("connect-account", help="connect an AWS account: save its one-stack setup link (mode 600)")
+    command.add_argument("--account-id", required=True)
+    command.add_argument("--acknowledge-deploy-role", action="store_true",
+                         help="connecting creates a role that deploys only plans you approve")
+    command.add_argument("--directory", default=".", help="where to save the link (mode 600)")
+    command = add("connection-setup-link", help="save a connection's stack link again, or a role update's")
+    command.add_argument("--connection-id", required=True)
+    command.add_argument("--access-mode", choices=lifecycle.SETUP_ACCESS_MODES, default="connect")
+    command.add_argument("--acknowledge-deploy-role", action="store_true")
+    command.add_argument("--directory", default=".", help="where to save the link (mode 600)")
+    command = add("verify-connection", help="verify a connection's roles and discover a region, read-only")
+    command.add_argument("--connection-id", required=True)
+    command.add_argument("--region", default="us-east-1")
+    command = add("disconnect-connection", help="remove a connection from DavDeploy (its stack stays in AWS)")
+    command.add_argument("--connection-id", required=True)
+    command = add("revise-requirements", help="change a plan's budget, availability, data, access or custom domain")
+    command.add_argument("--revision-id", required=True)
+    command.add_argument("--monthly-budget-usd", type=int)
+    command.add_argument("--availability", choices=["99.9%", "99.99%"])
+    command.add_argument("--data", choices=["public", "internal", "restricted"])
+    command.add_argument("--public-access", action=argparse.BooleanOptionalAction, default=None)
+    command.add_argument("--custom-domain", help="a static website's hostname; \"\" removes it")
+    command.add_argument("--model-access", help="a serverless API's Bedrock model; \"\" removes it")
+    command = add("custom-domain", help="a static website's hostname: its stage and the DNS records to add")
+    command.add_argument("--revision-id", required=True)
     command = add("migrate-connection", help="save the script that moves an earlier connection into one stack")
     command.add_argument("--connection-id", required=True)
     command.add_argument("--directory", default=".", help="where to save the script (mode 600)")
@@ -300,6 +326,7 @@ def _run_lifecycle(args: argparse.Namespace, client: ProductApiClient) -> Any:
         "delete-secret": lambda: lifecycle.delete_secret(client, args.project_id, args.name),
         "operations": lambda: lifecycle.operations(client, args.project_id, args.hours),
         "rollback": lambda: lifecycle.rollback(client, args.project_id),
+        **_connection_commands(args, client),
         "migrate-connection": lambda: lifecycle.write_one_stack_migration(client, args.connection_id, args.directory),
         "complete-connection-migration": lambda: lifecycle.complete_one_stack_migration(client, args.connection_id),
         "get-spend-limit": lambda: lifecycle.get_spend_limit(client, args.project_id),
@@ -307,6 +334,24 @@ def _run_lifecycle(args: argparse.Namespace, client: ProductApiClient) -> Any:
             client, args.project_id, args.monthly_limit_usd, args.alert_email),
     }
     return commands[args.command]() if args.command in commands else None
+
+
+def _connection_commands(args: argparse.Namespace, client: ProductApiClient) -> dict[str, Any]:
+    return {
+        "connections": lambda: lifecycle.list_connections(client),
+        "connect-account": lambda: lifecycle.connect_account(
+            client, args.account_id, acknowledge_deploy_role=args.acknowledge_deploy_role, directory=args.directory),
+        "connection-setup-link": lambda: lifecycle.connection_setup_link(
+            client, args.connection_id, args.access_mode, acknowledge_deploy_role=args.acknowledge_deploy_role,
+            directory=args.directory),
+        "verify-connection": lambda: lifecycle.verify_connection(client, args.connection_id, args.region),
+        "disconnect-connection": lambda: lifecycle.disconnect_connection(client, args.connection_id),
+        "revise-requirements": lambda: lifecycle.revise_requirements(
+            client, args.revision_id, monthly_budget_usd=args.monthly_budget_usd, availability_target=args.availability,
+            data_classification=args.data, public_access=args.public_access, custom_domain=args.custom_domain,
+            model_access=args.model_access),
+        "custom-domain": lambda: lifecycle.custom_domain_status(client, args.revision_id),
+    }
 
 
 def run(args: argparse.Namespace, client: ProductApiClient) -> Any:
@@ -500,7 +545,7 @@ def main(argv: list[str] | None = None) -> int:
         )
     try:
         result = run(args, ProductApiClient(args.api_url, token))
-    except RuntimeError as error:
+    except (RuntimeError, ValueError) as error:
         print(f"davdeploy: {error}", file=sys.stderr)
         return 1
     print(json.dumps(result, indent=2, default=str))

@@ -291,8 +291,8 @@ def _tool(name: str, description: str, required: list[str], properties: dict[str
 
 _S = {"type": "string"}
 # The customer lifecycle. There is deliberately no tool to approve an exact Terraform plan,
-# and none that takes a secret's value: a person approves (in the web app or the CLI), and
-# secret values are typed by a person, never handed to an agent.
+# none that takes a secret's value, and none that disconnects an account: a person approves
+# (in the web app or the CLI), types secret values, and decides to remove an account's access.
 LIFECYCLE_TOOLS = [
     _tool("create_project", "Create a project for one repository.", ["name", "repository_url"],
           {"name": _S, "repository_url": _S, "branch": _S}),
@@ -342,6 +342,29 @@ LIFECYCLE_TOOLS = [
           ["project_id", "monthly_limit_usd", "alert_emails"],
           {"project_id": _S, "monthly_limit_usd": {"type": "integer"},
            "alert_emails": {"type": "array", "items": _S}}),
+    _tool("list_connections", "Your cloud connections: each account, and whether its roles are verified.", [], {}),
+    _tool("connect_account", "Connect an AWS account with one stack. Saves its setup link to a file only you can "
+          "read (the link holds the connection's ExternalId): a person opens it in AWS and creates the stack. "
+          "An account keeps one connection.", ["account_id", "acknowledge_deploy_role"],
+          {"account_id": _S, "acknowledge_deploy_role": {"type": "boolean"}, "directory": _S}),
+    _tool("connection_setup_link", "Save a connection's stack link again (connect), or a role update's "
+          "(plan-only, nova-apply), to a file only you can read.", ["connection_id"],
+          {"connection_id": _S, "access_mode": {"type": "string", "enum": ["connect", "plan-only", "nova-apply"]},
+           "acknowledge_deploy_role": {"type": "boolean"}, "directory": _S}),
+    _tool("verify_connection", "Verify a connection's roles and discover a region, read-only.", ["connection_id"],
+          {"connection_id": _S, "region": _S}),
+    _tool("migrate_connection", "Save the script that moves an earlier connection into one stack, to a file only "
+          "you can read. A person runs it in AWS CloudShell.", ["connection_id"], {"connection_id": _S, "directory": _S}),
+    _tool("complete_connection_migration", "After the migration script ran: use the connection's one stack.",
+          ["connection_id"], {"connection_id": _S}),
+    _tool("revise_requirements", "Change a plan's requirements: a new draft revision to review. custom_domain is a "
+          "static website's hostname and model_access a serverless API's Bedrock model (\"\" removes either).",
+          ["revision_id"], {"revision_id": _S, "monthly_budget_usd": {"type": "integer"},
+                            "availability_target": {"type": "string", "enum": ["99.9%", "99.99%"]},
+                            "data_classification": {"type": "string", "enum": ["public", "internal", "restricted"]},
+                            "public_access": {"type": "boolean"}, "custom_domain": _S, "model_access": _S}),
+    _tool("get_custom_domain", "A static website's hostname: its stage and the DNS records to add.",
+          ["revision_id"], {"revision_id": _S}),
 ]
 TOOL_DEFINITIONS = [*TOOL_DEFINITIONS, *LIFECYCLE_TOOLS]
 
@@ -523,6 +546,26 @@ class davdeployMcp:
         raise ValueError(f"unknown MCP tool: {name}")
 
 
+def _connection_calls(client: ProductApiClient, a: dict[str, Any]) -> dict[str, Any]:
+    directory = a.get("directory") or "."
+    return {
+        "list_connections": lambda: lifecycle.list_connections(client),
+        "connect_account": lambda: lifecycle.connect_account(
+            client, a["account_id"], acknowledge_deploy_role=bool(a.get("acknowledge_deploy_role")), directory=directory),
+        "connection_setup_link": lambda: lifecycle.connection_setup_link(
+            client, a["connection_id"], a.get("access_mode") or "connect",
+            acknowledge_deploy_role=bool(a.get("acknowledge_deploy_role")), directory=directory),
+        "verify_connection": lambda: lifecycle.verify_connection(client, a["connection_id"], a.get("region") or "us-east-1"),
+        "migrate_connection": lambda: lifecycle.write_one_stack_migration(client, a["connection_id"], directory),
+        "complete_connection_migration": lambda: lifecycle.complete_one_stack_migration(client, a["connection_id"]),
+        "revise_requirements": lambda: lifecycle.revise_requirements(
+            client, a["revision_id"], **{name: a[name] for name in (
+                "monthly_budget_usd", "availability_target", "data_classification", "public_access", "custom_domain",
+                "model_access") if name in a}),
+        "get_custom_domain": lambda: lifecycle.custom_domain_status(client, a["revision_id"]),
+    }
+
+
 def _lifecycle_calls(client: ProductApiClient, a: dict[str, Any]) -> dict[str, Any]:
     return {
         "create_project": lambda: lifecycle.create_project(
@@ -549,6 +592,7 @@ def _lifecycle_calls(client: ProductApiClient, a: dict[str, Any]) -> dict[str, A
         "rollback": lambda: lifecycle.rollback(client, a["project_id"]),
         "get_operations": lambda: lifecycle.operations(client, a["project_id"], a.get("hours", 24)),
         "get_spend_limit": lambda: lifecycle.get_spend_limit(client, a["project_id"]),
+        **_connection_calls(client, a),
         "set_spend_limit": lambda: lifecycle.set_spend_limit(
             client, a["project_id"], int(a["monthly_limit_usd"]), list(a["alert_emails"])),
     }
