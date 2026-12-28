@@ -804,6 +804,7 @@ _SAFE_RESULT_CHECK = re.compile(r"[A-Za-z0-9 ,.'()_-]{1,200}")
 def _trusted_apply_access_fields(
     reported: object, *, account_id: str, region: str, ownership_scope: PlanOwnershipScope,
     relational: bool = False,
+    relational_table: bool = False,
     container: bool = False,
     static_site: bool = False,
     container_database: bool = False,
@@ -833,6 +834,7 @@ def _trusted_apply_access_fields(
                 ),
                 project_tag=ownership_scope.tags()["DavDeployProject"],
                 relational=relational,
+                relational_table=relational_table,
                 container=container,
                 static_site=static_site,
                 container_database=container_database,
