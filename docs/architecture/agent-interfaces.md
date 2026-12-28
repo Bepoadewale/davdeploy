@@ -5,8 +5,8 @@ davdeploy has one governed product API. The browser, CLI, and MCP server use it 
 | Interface | Local capability | Safety boundary |
 | --- | --- | --- |
 | REST | Create intent, plan, inspect plan/environment/audit, execute an eligible plan, and create a destroy plan | Bearer identity, tenant checks, policy, immutable plans and approval stay server-side |
-| CLI | A thin authenticated REST client | It does not fetch cloud credentials or bypass API checks |
-| MCP | Stdio tools for analysis, planning, comparison, cost, plan/status/audit reads, eligible execution, and destroy-plan creation | It has no approval tool and no shell, Terraform, kubectl, cloud-admin or secret tool |
+| CLI | A thin authenticated REST client for the whole customer lifecycle, including connecting an account | It does not fetch cloud credentials or bypass API checks |
+| MCP | Stdio tools for the same lifecycle as the CLI: connecting an account, planning, packaging, the permission check, apply, settings, spend limit, operations, rollback and teardown | It has no plan-approval, secret-value or disconnect tool, and no shell, Terraform, kubectl or cloud-admin tool |
 
 The MCP `execute_approved_plan` name is deliberate: it forwards a request to the API, which rejects denied, stale, and unapproved protected plans. The MCP process never decides that a plan is approved.
 

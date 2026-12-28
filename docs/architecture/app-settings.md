@@ -63,3 +63,5 @@ stack update to run, as for any deploy-role change.
 ## Health check path
 
 The load balancer (or CloudFront, for a virtual machine) probes `/healthz` unless the image sets the `tech.davdeploy.health-path` label. An app without that route can set its own path as a project setting: `PUT /api/v1/projects/{id}/app-settings/health-path` with `{"health_path": "/home"}`, `davdeploy set-health-path --path /home`, or the MCP `set_health_path` tool. `null` returns to the image's own. Like the other settings, it is bound into the next plan request and compiled into the container, VM and Kubernetes blueprints.
+
+When a container service never becomes healthy, the deploy reads the service's ECS events and says why in the run's `error_summary`: the path, port and HTTP status the check got, or that the tasks failed to start. It then names this setting and the Dockerfile's `EXPOSE` (#934).

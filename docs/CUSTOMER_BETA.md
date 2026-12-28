@@ -2,7 +2,7 @@
 
 ## Current launch boundary
 
-*Updated 27 December 2026.* DavDeploy is ready for a small, operator-supported design-partner
+*Updated 28 December 2026.* DavDeploy is ready for a small, operator-supported design-partner
 beta that deploys real applications. It connects a repository and the customer's AWS account, plans
 one reviewed blueprint, and prices it. An administrator approves the exact plan; DavDeploy then
 applies it with the customer's own deploy role, checks its health, and tears it down with verified
@@ -34,8 +34,8 @@ evidence. Individual workflow claims remain limited to their recorded evidence.
    ([Connect an AWS account](customer-aws-connection.md)). It creates a read-only discovery role,
    a plan role and a deploy role limited to DavDeploy-tagged resources. The customer understands
    they will update that stack when DavDeploy asks.
-6. The workload fits a blueprint and runs in `us-east-1`, the only region the blueprints support
-   today. For GPU, the account's G/VT on-demand vCPU quota is at least 4.
+6. The workload fits a blueprint and runs in `us-east-1` or `eu-west-1`, the regions the blueprints
+   support today. For GPU, the account's G/VT on-demand vCPU quota is at least 4.
 7. A spend limit and alert emails are set for each project. AWS Budgets in the customer's account
    sends those alerts; DavDeploy does not.
 
@@ -56,11 +56,11 @@ evidence. Individual workflow claims remain limited to their recorded evidence.
 
 ## Explicitly unavailable in beta
 
-- Workloads outside the blueprints, and regions other than `us-east-1`.
-- Customer-supplied application secrets and environment variables.
+- Workloads outside the blueprints, and regions other than `us-east-1` and `eu-west-1`. No
+  blueprint builds user sign-in or two databases in one service; the planner refuses those
+  requests.
 - Deploy on push, self-service GitHub App installation initiation, or public webhook delivery.
 - Acting on a spend limit (pausing or stopping resources); the limit only alerts.
-- Logs, metrics and alarms for a running service in the DavDeploy UI.
 - Enterprise SSO, subscription billing, and automated remediation.
 
 ## Operational checks

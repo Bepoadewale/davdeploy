@@ -58,3 +58,10 @@ The sync runs in a `davdeploy-ops-*` session whose policy (`ops_session_policy(.
 The plan goes through the same review, preflight and approval as any plan. A replan of a rollback keeps the earlier settings rather than rebinding the current ones.
 
 Boundaries: a secret that was deleted since the earlier deploy fails the apply, as any missing secret does. A replan forced by newer permission versions plans the current build and settings.
+
+## When a deploy or packaging fails
+
+A failed run says what went wrong and what to change, in the same words in the website, CLI and MCP:
+- **Deploy (#934):** when a container service never becomes healthy, the deploy build reads the service's ECS events with the apply session. It records fixed facts, such as `ECS service tasks failed health checks path=/healthz port=8080 codes=404`. The run's `error_summary` and `failure_guidance` then name the path, port and status, and point to the [health-check path](app-settings.md#health-check-path) and the Dockerfile's `EXPOSE`.
+- **Packaging (#935):** the image and site builds print a `DAVDEPLOY_STEP` marker before each step. After a failure, the API reads only that build's log stream for the markers, Docker's one-line failure and the Lambda packager's refusal (`packaging_failures.py`). The run's `failure_reason` names the failed step and how to fix it. URLs and control characters are removed.
+- **Access:** the log read is the API role's managed policy `davdeploy-api-packaging-logs`, created by `terraform-operations-bootstrap` (#936). The API role's inline policies are at IAM's 10,240-byte limit, so new grants go in managed policies.
