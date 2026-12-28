@@ -228,3 +228,77 @@ def test_an_automatic_preflight_failure_never_breaks_plan_reconciliation(service
     monkeypatch.setattr(service, "run_generated_plan_permission_preflight", boom)
     service._auto_permission_preflight(ORG, ARTIFACT)  # does not raise
     assert service._permission_preflight_view(_artifact(service))["status"] == "REQUIRED"
+
+
+def _records(service):
+    return service.db.scalars(select(GeneratedPlanPermissionPreflight)).all()
+
+
+def test_a_customer_check_is_queued_for_the_worker_and_returns_at_once(service, monkeypatch):
+    monkeypatch.setenv("DAVDEPLOY_WORKER_QUEUE_URL", "https://sqs.example/queue")
+    woken = []
+    monkeypatch.setattr(service, "_wake_worker", lambda kind, job_id: woken.append((kind, job_id)))
+    queued = service.queue_generated_plan_permission_preflight(ADMIN, ARTIFACT)
+    assert queued["status"] == "QUEUED" and queued["blocker"] == "PERMISSION_PREFLIGHT_RUNNING"
+    assert woken == [("permission_preflight", _records(service)[0].id)]
+    # Approval waits for the result, and asking again does not queue a second check.
+    assert "PERMISSION_PREFLIGHT_RUNNING" in service.generated_plan_artifact_detail(ADMIN, ARTIFACT)["approval_blockers"]
+    assert service.queue_generated_plan_permission_preflight(ADMIN, ARTIFACT)["status"] == "QUEUED"
+    assert len(_records(service)) == 1
+
+    verifier = Verifier(None)
+    assert service.run_next_permission_preflight(verifier=verifier) is True
+    assert len(verifier.calls) == 1
+    assert service.permission_preflight_status(ADMIN, ARTIFACT)["status"] == "PASSED"
+    assert service.run_next_permission_preflight(verifier=verifier) is False
+
+
+def test_the_worker_records_every_gap_it_finds(service, monkeypatch):
+    monkeypatch.setenv("DAVDEPLOY_WORKER_QUEUE_URL", "https://sqs.example/queue")
+    monkeypatch.setattr(service, "_wake_worker", lambda *_: None)
+    service.queue_generated_plan_permission_preflight(ADMIN, ARTIFACT)
+    gaps = [{"action": "ecs:CreateService", "resource": "*", "decision": "implicitDeny"}]
+    service.run_next_permission_preflight(verifier=Verifier(NovaApplyPermissionGapError("gap", missing=gaps)))
+    status = service.permission_preflight_status(ADMIN, ARTIFACT)
+    assert status["status"] == "PERMISSION_GAP" and status["missing_permissions"] == gaps
+
+
+def test_without_a_worker_queue_the_check_runs_before_returning(service, monkeypatch):
+    monkeypatch.delenv("DAVDEPLOY_WORKER_QUEUE_URL", raising=False)
+    monkeypatch.setattr("davdeploy.service.StsAwsDiscovery", lambda: Verifier(None))
+    assert service.queue_generated_plan_permission_preflight(ADMIN, ARTIFACT)["status"] == "PASSED"
+
+
+def test_a_check_lost_with_its_worker_can_be_run_again(service, monkeypatch):
+    monkeypatch.setenv("DAVDEPLOY_WORKER_QUEUE_URL", "https://sqs.example/queue")
+    monkeypatch.setattr(service, "_wake_worker", lambda *_: (_ for _ in ()).throw(RuntimeError("no queue")))
+    # A failed wake-up still leaves the check queued for the next one.
+    assert service.queue_generated_plan_permission_preflight(ADMIN, ARTIFACT)["status"] == "QUEUED"
+    (record,) = _records(service)
+    record.status, record.checked_at = "RUNNING", datetime.now(UTC) - timedelta(minutes=11)
+    service.db.commit()
+    stalled = service.permission_preflight_status(ADMIN, ARTIFACT)
+    assert stalled["status"] == "UNVERIFIABLE" and "did not finish" in stalled["detail"]
+    assert service.queue_generated_plan_permission_preflight(ADMIN, ARTIFACT)["status"] == "QUEUED"
+    assert len(_records(service)) == 2
+
+
+def test_a_scope_that_changed_after_queueing_is_not_checked(service, monkeypatch):
+    monkeypatch.setenv("DAVDEPLOY_WORKER_QUEUE_URL", "https://sqs.example/queue")
+    monkeypatch.setattr(service, "_wake_worker", lambda *_: None)
+    service.queue_generated_plan_permission_preflight(ADMIN, ARTIFACT)
+    (record,) = _records(service)
+    record.session_policy_sha256 = "0" * 64
+    service.db.commit()
+    verifier = Verifier(None)
+    service.run_next_permission_preflight(verifier=verifier)
+    assert verifier.calls == []
+    assert service.db.get(GeneratedPlanPermissionPreflight, record.id).status == "UNVERIFIABLE"
+
+
+def test_the_api_starts_the_check_and_reads_it_back():
+    from davdeploy.main import app
+
+    routes = {(route.path, method) for route in app.routes for method in getattr(route, "methods", ())}
+    path = "/api/v1/generated-plan-artifacts/{artifact_id}/permission-preflight"
+    assert (path, "POST") in routes and (path, "GET") in routes

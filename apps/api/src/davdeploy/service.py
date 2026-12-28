@@ -271,6 +271,9 @@ from davdeploy.workspace_invitations import WorkspaceInvitationService
 
 # A passing preflight is trusted for approval this long; the broker re-verifies at apply.
 NOVA_PERMISSION_PREFLIGHT_TTL = timedelta(hours=24)
+# A queued or running permission check; one older than this was lost with its worker.
+PERMISSION_PREFLIGHT_ACTIVE = frozenset({"QUEUED", "RUNNING"})
+PERMISSION_PREFLIGHT_STALL = timedelta(minutes=10)
 
 CLOUD_EXECUTION_WORKER_LEASE_SECONDS = 900
 CLOUD_EXECUTION_WORKER_HEARTBEAT_SECONDS = 60
@@ -7818,10 +7821,18 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
         if checked_at is not None and checked_at.tzinfo is None:
             checked_at = checked_at.replace(tzinfo=UTC)
         fresh = checked_at is not None and checked_at > datetime.now(UTC) - NOVA_PERMISSION_PREFLIGHT_TTL
+        detail = record.detail if record is not None and fresh else None
         if record is None or not fresh:
             status, blocker = "REQUIRED", "PERMISSION_PREFLIGHT_REQUIRED"
         elif record.status == "PASSED":
             status, blocker = "PASSED", None
+        elif record.status in PERMISSION_PREFLIGHT_ACTIVE:
+            if checked_at <= datetime.now(UTC) - PERMISSION_PREFLIGHT_STALL:
+                # The worker that took it stopped: say so, and let the customer run it again.
+                status, blocker = "UNVERIFIABLE", "PERMISSION_PREFLIGHT_FAILED"
+                detail = "the permission check did not finish; run it again"
+            else:
+                status, blocker = record.status, "PERMISSION_PREFLIGHT_RUNNING"
         else:
             status = record.status
             blocker = "ROLE_UPDATE_REQUIRED" if record.status == "ROLE_UPDATE_REQUIRED" else "PERMISSION_PREFLIGHT_FAILED"
@@ -7833,6 +7844,7 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             "role_profile_version": NOVA_APPLY_ROLE_PROFILE_VERSION,
             "access_policy_version": NOVA_APPLY_ACCESS_POLICY_VERSION,
             "checked_at": checked_at.isoformat() if checked_at and record is not None else None,
+            "detail": detail,
             "missing_permissions": list(record.missing_permissions or []) if record is not None and fresh else [],
             "missing_role_actions": list(record.missing_role_actions or []) if record is not None and fresh else [],
             "role_update": (
@@ -7961,14 +7973,8 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
         connection_id = target.get("connection_id")
         return connection_id if isinstance(connection_id, str) else None
 
-    def run_generated_plan_permission_preflight(
-        self, principal: Principal, artifact_id: str, *, verifier: Any | None = None
-    ) -> dict[str, Any]:
-        """Check the customer apply role against this plan's whole scope, before approval.
-
-        Every missing permission is reported in one pass; an outdated role
-        profile is reported as the single stack update that fixes it.
-        """
+    def _permission_preflight_target(self, principal: Principal, artifact_id: str) -> tuple[Any, ...]:
+        """The plan, its apply scope and its verified connection, or why it cannot be checked."""
         artifact = self.db.scalar(
             select(GeneratedPlanArtifact).where(
                 GeneratedPlanArtifact.id == artifact_id,
@@ -7992,6 +7998,13 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             or not connection.external_id_secret_ref
         ):
             raise ValueError("the plan's verified AWS connection is unavailable")
+        return artifact, session_policy, digest, connection
+
+    def _check_apply_role(
+        self, artifact: GeneratedPlanArtifact, connection: CloudConnection, session_policy: Any,
+        verifier: Any | None = None,
+    ) -> tuple[str, list[str], list[str], str | None]:
+        """Simulate the plan's whole apply scope against the customer's deploy role (read-only)."""
         role_arn = f"arn:aws:iam::{artifact.target_account_id}:role/davdeployNovaApply-{connection.id}"
         status, missing, missing_role_actions, detail = "PASSED", [], [], None
         try:
@@ -8009,6 +8022,29 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             status, detail = "UNVERIFIABLE", str(error)
         except Exception:  # noqa: BLE001 - AWS/STS failures are reported, never raised
             status, detail = "UNVERIFIABLE", "the customer apply role could not be assumed or inspected"
+        return status, missing, missing_role_actions, detail
+
+    def _record_permission_preflight(
+        self, principal: Principal, record: GeneratedPlanPermissionPreflight,
+        result: tuple[str, list[str], list[str], str | None],
+    ) -> None:
+        status, missing, missing_role_actions, detail = result
+        record.status, record.missing_permissions, record.missing_role_actions = status, missing, missing_role_actions
+        record.detail, record.checked_at = detail, datetime.now(UTC)
+        self.audit(
+            principal,
+            "generated_plan_artifact.permission_preflight",
+            "generated_plan_artifact",
+            record.artifact_id,
+            {"status": status, "missing_permissions": len(missing), "missing_role_actions": len(missing_role_actions),
+             "role_profile_version": record.role_profile_version,
+             "access_policy_version": record.access_policy_version},
+        )
+        self.db.commit()
+
+    def _new_permission_preflight(
+        self, principal: Principal, artifact: GeneratedPlanArtifact, digest: str, status: str
+    ) -> GeneratedPlanPermissionPreflight:
         record = GeneratedPlanPermissionPreflight(
             organization_id=artifact.organization_id,
             artifact_id=artifact.id,
@@ -8016,26 +8052,91 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             access_policy_version=NOVA_APPLY_ACCESS_POLICY_VERSION,
             role_profile_version=NOVA_APPLY_ROLE_PROFILE_VERSION,
             status=status,
-            missing_permissions=missing,
-            missing_role_actions=missing_role_actions,
-            detail=detail,
+            missing_permissions=[],
+            missing_role_actions=[],
+            detail=None,
             checked_by_subject=principal.subject,
             checked_at=datetime.now(UTC),
         )
         self.db.add(record)
-        self.audit(
-            principal,
-            "generated_plan_artifact.permission_preflight",
-            "generated_plan_artifact",
-            artifact.id,
-            {"status": status, "missing_permissions": len(missing), "missing_role_actions": len(missing_role_actions),
-             "role_profile_version": NOVA_APPLY_ROLE_PROFILE_VERSION,
-             "access_policy_version": NOVA_APPLY_ACCESS_POLICY_VERSION},
+        return record
+
+    def run_generated_plan_permission_preflight(
+        self, principal: Principal, artifact_id: str, *, verifier: Any | None = None
+    ) -> dict[str, Any]:
+        """Check the customer apply role against this plan's whole scope now, before approval.
+
+        Every missing permission is reported in one pass; an outdated role
+        profile is reported as the single stack update that fixes it. The
+        worker runs it this way; a customer's request queues it instead
+        (``queue_generated_plan_permission_preflight``).
+        """
+        artifact, session_policy, digest, connection = self._permission_preflight_target(principal, artifact_id)
+        record = self._new_permission_preflight(principal, artifact, digest, "RUNNING")
+        self._record_permission_preflight(
+            principal, record, self._check_apply_role(artifact, connection, session_policy, verifier)
         )
-        self.db.commit()
         view = self._permission_preflight_view(artifact)
         assert view is not None
-        return {**view, "detail": detail}
+        return view
+
+    def queue_generated_plan_permission_preflight(
+        self, principal: Principal, artifact_id: str
+    ) -> dict[str, Any]:
+        """Start the check as a worker job and return at once: no request waits on IAM's simulations.
+
+        A check already queued or running for this exact scope is returned as it is.
+        Without a worker queue (local runs), the check runs before this returns.
+        """
+        artifact, _, digest, _ = self._permission_preflight_target(principal, artifact_id)
+        view = self._permission_preflight_view(artifact)
+        if view is not None and view["status"] in PERMISSION_PREFLIGHT_ACTIVE:
+            return view
+        record = self._new_permission_preflight(principal, artifact, digest, "QUEUED")
+        self.db.commit()
+        if os.getenv("DAVDEPLOY_WORKER_QUEUE_URL", "").strip():
+            try:
+                self._wake_worker("permission_preflight", record.id)
+            except RuntimeError:
+                pass  # It stays queued for the next wake-up; after the stall bound it reads as unfinished.
+        else:
+            self.run_next_permission_preflight()
+        view = self._permission_preflight_view(artifact)
+        assert view is not None
+        return view
+
+    def permission_preflight_status(self, principal: Principal, artifact_id: str) -> dict[str, Any]:
+        """The plan's latest permission check: QUEUED, RUNNING, or its result."""
+        artifact, _, _, _ = self._permission_preflight_target(principal, artifact_id)
+        view = self._permission_preflight_view(artifact)
+        assert view is not None
+        return view
+
+    def run_next_permission_preflight(self, *, verifier: Any | None = None) -> bool:
+        """Run one queued permission check; the worker calls this."""
+        record = self.db.scalar(
+            select(GeneratedPlanPermissionPreflight)
+            .where(GeneratedPlanPermissionPreflight.status == "QUEUED")
+            .order_by(GeneratedPlanPermissionPreflight.checked_at)
+            .limit(1)
+            .with_for_update(skip_locked=True)
+        )
+        if record is None:
+            return False
+        record.status, record.checked_at = "RUNNING", datetime.now(UTC)
+        self.db.commit()
+        principal = Principal(record.checked_by_subject, record.organization_id, "operator")
+        try:
+            artifact, session_policy, digest, connection = self._permission_preflight_target(
+                principal, record.artifact_id
+            )
+            if digest != record.session_policy_sha256:
+                raise ValueError("the plan's apply scope changed after the check was requested")
+            result = self._check_apply_role(artifact, connection, session_policy, verifier)
+        except (PermissionError, ValueError) as error:
+            result = ("UNVERIFIABLE", [], [], str(error)[:300])
+        self._record_permission_preflight(principal, record, result)
+        return True
 
     def approve_generated_plan_artifact(
         self, principal: Principal, artifact_id: str, provided_manifest_sha256: str

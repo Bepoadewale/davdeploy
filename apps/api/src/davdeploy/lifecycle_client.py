@@ -134,11 +134,24 @@ def get_artifact(client: ProductApiClient, artifact_id: str) -> Json:
     return client.request("GET", f"/api/v1/generated-plan-artifacts/{_id(artifact_id)}")
 
 
-def preflight(client: ProductApiClient, artifact_id: str) -> Json:
-    """Check the customer's deploy role against this exact plan before it is approved."""
-    # A read-only check of the role against the plan: safe to repeat.
-    return client.request("POST", f"/api/v1/generated-plan-artifacts/{_id(artifact_id)}/permission-preflight",
-                          retry_safe=True)
+PREFLIGHT_RUNNING = ("QUEUED", "RUNNING")
+
+
+def preflight(client: ProductApiClient, artifact_id: str, *, sleep=time.sleep, polls: int = 200) -> Json:
+    """Check the customer's deploy role against this exact plan before it is approved.
+
+    The service runs the check as a job; this starts it and waits for its result
+    (every 3 seconds, up to 10 minutes), as the website does.
+    """
+    path = f"/api/v1/generated-plan-artifacts/{_id(artifact_id)}/permission-preflight"
+    # A read-only check of the role against the plan: safe to repeat, and one already running is reused.
+    status = client.request("POST", path, retry_safe=True)
+    for _ in range(polls):
+        if status.get("status") not in PREFLIGHT_RUNNING:
+            return status
+        sleep(3)
+        status = client.request("GET", path)
+    return status
 
 
 def approve_artifact(client: ProductApiClient, artifact_id: str, manifest_sha256: str) -> Json:
