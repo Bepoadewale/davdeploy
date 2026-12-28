@@ -848,24 +848,16 @@ resource "aws_codebuild_project" "container_image_build" {
   tags = merge(local.common_tags, { Purpose = "isolated-container-image-build" })
 }
 
-# A failed packaging build is explained from its own log: the API reads only the
-# three packaging builds' log groups, and keeps only fixed step markers and
-# Docker's one-line failure (packaging_failures.py).
-resource "aws_iam_role_policy" "api_packaging_logs" {
-  name = "packaging-build-logs"
-  role = aws_iam_role.api.id
-  policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [{
-      Effect = "Allow"
-      Action = ["logs:FilterLogEvents"]
-      Resource = [
-        "${aws_cloudwatch_log_group.container_image_build.arn}:*",
-        "${aws_cloudwatch_log_group.static_site_build.arn}:*",
-        "arn:${data.aws_partition.current.partition}:logs:${var.region}:${data.aws_caller_identity.current.account_id}:log-group:/aws/codebuild/${aws_codebuild_project.customer_executor.name}:*",
-      ]
-    }]
-  })
+# A failed packaging build is explained from its own log (packaging_failures.py).
+# The grant is managed, owned by terraform-operations-bootstrap: davdeploy-api's
+# inline policies are at IAM's 10,240-byte aggregate limit.
+data "aws_iam_policy" "api_packaging_logs" {
+  arn = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:policy/davdeploy-api-packaging-logs"
+}
+
+resource "aws_iam_role_policy_attachment" "api_packaging_logs" {
+  role       = aws_iam_role.api.name
+  policy_arn = data.aws_iam_policy.api_packaging_logs.arn
 }
 
 resource "aws_iam_role_policy" "api_container_image_build" {

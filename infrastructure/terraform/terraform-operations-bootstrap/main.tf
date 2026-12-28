@@ -215,6 +215,25 @@ resource "aws_iam_policy" "api_spend_alerts" {
   })
 }
 
+# Explaining a failed packaging build: the API reads only the three packaging
+# builds' log groups, and keeps only fixed step markers and Docker's one-line
+# failure (packaging_failures.py). Attached by the control-plane apply.
+resource "aws_iam_policy" "api_packaging_logs" {
+  name        = "davdeploy-api-packaging-logs"
+  description = "Let the DavDeploy API read the packaging builds' own logs to explain a failed build"
+  tags        = merge(local.common_tags, { Purpose = "packaging-failure-reasons" })
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect = "Allow"
+      Action = ["logs:FilterLogEvents"]
+      Resource = [for build in ["davdeploy-nova-container-image-build", "davdeploy-nova-static-site-build", "davdeploy-customer-executor"] :
+        "arn:${data.aws_partition.current.partition}:logs:${var.region}:${data.aws_caller_identity.current.account_id}:log-group:/aws/codebuild/${build}:*"
+      ]
+    }]
+  })
+}
+
 resource "aws_iam_policy" "nova_exact_plan_apply_codebuild" {
   name        = "nova-exact-plan-apply-codebuild"
   description = "Allow only the DavDeploy API to start the fixed Nova exact-plan apply project with its durable run ID"
