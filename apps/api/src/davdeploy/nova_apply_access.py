@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 from dataclasses import dataclass
 from typing import Any
@@ -1190,8 +1191,8 @@ class BlueprintApplyScope:
     container_worker: bool = False
     # With ``container``: the cache add-on's serverless Valkey (and, with a worker, its parameter).
     container_cache: bool = False
-    # With ``static_site``: the custom domain's ACM certificate.
-    static_site_domain: bool = False
+    # With ``static_site``, ``vm`` or ``kubernetes``: the custom domain's ACM certificate.
+    domain_certificate: bool = False
     # The virtual machine blueprint's scope: its instance, template, VPC, repository and distribution.
     vm: bool = False
     # The Kubernetes blueprint's scope: its cluster, balancer, VPC, repository and distribution.
@@ -1203,10 +1204,11 @@ class BlueprintApplyScope:
             r"sha256:[a-f0-9]{64}", self.project_tag or ""
         ) or not all(isinstance(flag, bool) for flag in (
             *flags, self.container_database, self.container_worker, self.container_cache,
-            self.static_site_domain)) or (
+            self.domain_certificate)) or (
             sum(flags) > 1
         ) or ((self.container_database or self.container_worker or self.container_cache) and not self.container) or (
-            self.static_site_domain and (self.relational or self.container or self.vm or self.kubernetes)
+            # The runner passes it before the plan's changes name the blueprint.
+            self.domain_certificate and (self.relational or self.container)
         ) or (
             self.container_database and self.container_worker
         ):
@@ -1269,7 +1271,7 @@ ACM_CERTIFICATE_ACTIONS = frozenset({
 ACM_CEILING_PATTERNS = ("acm:*Tags*", "acm:De*", "acm:GetCertificate", "acm:List*", "acm:Request*", "acm:Update*")
 ACM_CERTIFICATE_READ_ACTIONS = frozenset({"acm:DescribeCertificate", "acm:ListTagsForCertificate"})
 # The static website's custom domain: its certificate and Terraform's wait for it.
-STATIC_SITE_DOMAIN_TYPES = frozenset({"aws_acm_certificate", "aws_acm_certificate_validation"})
+DOMAIN_CERTIFICATE_TYPES = frozenset({"aws_acm_certificate", "aws_acm_certificate_validation"})
 STATIC_SITE_BLUEPRINT_TYPES = frozenset(
     {
         "aws_cloudfront_distribution",
@@ -1358,7 +1360,7 @@ def _named_in_scope(resource_type: str, values: dict[str, Any], *, prefix: str) 
 def _blueprint_change_in_scope(
     resource_type: str, values: dict[str, Any], *, prefix: str, bucket: str, project_tag: str = ""
 ) -> bool:
-    if resource_type in STATIC_SITE_DOMAIN_TYPES | {"terraform_data"}:
+    if resource_type in DOMAIN_CERTIFICATE_TYPES | {"terraform_data"}:
         return _internal_or_certificate_in_scope(resource_type, values, project_tag)
     if resource_type.startswith("aws_cloudfront_"):
         return _cloudfront_change_in_scope(resource_type, values, prefix=prefix, project_tag=project_tag)
@@ -1418,9 +1420,9 @@ def _cloudfront_change_in_scope(resource_type: str, values: dict[str, Any], *, p
     )
 
 
-def _static_site_domain_statements(scope: BlueprintApplyScope, certificates: str) -> list[dict[str, Any]]:
+def _domain_certificate_statements(scope: BlueprintApplyScope, certificates: str) -> list[dict[str, Any]]:
     """The custom domain's certificate: requested and changed only with the tenant's tag."""
-    if not scope.static_site_domain:
+    if not scope.domain_certificate:
         return []
     return [
         {
@@ -1445,6 +1447,35 @@ def _static_site_domain_statements(scope: BlueprintApplyScope, certificates: str
         {"Effect": "Allow", "Action": sorted(ACM_CERTIFICATE_READ_ACTIONS | {
             "acm:ListCertificates", "kms:CreateGrant", "kms:DescribeKey"}), "Resource": "*"},
     ]
+
+
+def _domain_star_actions(scope: BlueprintApplyScope) -> list[str]:
+    """What a custom domain's certificate needs outside the scope's own resources: the request
+    and listing (against "*"), and ACM's use of its managed key."""
+    return ["acm:ListCertificates", "acm:RequestCertificate", "kms:*"] if scope.domain_certificate else []
+
+
+def _host_domain(
+    scope: BlueprintApplyScope, certificates: str
+) -> tuple[list[str], list[str], list[dict[str, Any]], list[str]]:
+    """A service's custom-domain certificate, folded into its session to fit the STS limit.
+
+    Returns the reads added to the session's "*" statement (also of a deleted, untagged
+    certificate, so teardown can confirm it is gone; CloudFront has ACM check the
+    certificate as the caller, reading its managed key and granting CloudFront its use,
+    which the role's ceiling allows only through ACM on alias/aws/acm), the request added
+    to its tag-bound creates, the statement for certificates already carrying the
+    tenant tag (an untagged one has no match; the ceiling narrows acm:* to
+    ACM_CERTIFICATE_ACTIONS), and the services its region deny exempts: the certificate
+    and ACM's key are in us-east-1 whatever the service's region, and the allows above
+    already bound them.
+    """
+    if not scope.domain_certificate:
+        return [], [], [], []
+    reads = ["acm:Describe*", "acm:List*", "kms:CreateGrant", "kms:DescribeKey"]
+    owned = {"Effect": "Allow", "Action": "acm:*", "Resource": certificates,
+             "Condition": {"StringEquals": {"aws:ResourceTag/DavDeployProject": scope.project_tag}}}
+    return reads, ["acm:RequestCertificate"], [owned], ["acm:*", "kms:*"]
 
 
 def _static_site_scope_policy(*, account_id: str, region: str, scope: BlueprintApplyScope) -> dict[str, Any]:
@@ -1485,15 +1516,13 @@ def _static_site_scope_policy(*, account_id: str, region: str, scope: BlueprintA
             },
             {"Effect": "Allow", "Action": ["cloudfront:CreateOriginAccessControl", "sts:GetCallerIdentity"],
              "Resource": "*"},
-            *_static_site_domain_statements(scope, certificates),
+            *_domain_certificate_statements(scope, certificates),
             {
                 # Nothing but the tenant bucket, this account's CloudFront and its certificates.
                 "Effect": "Deny",
-                "NotAction": sorted([*star_creates, "sts:GetCallerIdentity",
-                                     *(["acm:ListCertificates", "acm:RequestCertificate", "kms:*"]
-                                       if scope.static_site_domain else [])]),
+                "NotAction": sorted([*star_creates, "sts:GetCallerIdentity", *_domain_star_actions(scope)]),
                 "NotResource": [f"{cloudfront}:*", bucket_and_objects,
-                                *([certificates] if scope.static_site_domain else [])],
+                                *([certificates] if scope.domain_certificate else [])],
             },
             {
                 "Effect": "Deny",
@@ -1607,7 +1636,11 @@ def _vm_scope_policy(*, account_id: str, region: str, scope: BlueprintApplyScope
     parameters = f"arn:{partition}:ssm:{region}::parameter/aws/service/*"
     instance_roles = f"arn:{partition}:iam::{account_id}:role/{EC2_INSTANCE_ROLE_PREFIX}*"
     cloudfront = f"arn:{partition}:cloudfront::{account_id}:*"
+    # CloudFront uses certificates only from us-east-1, whatever the instance's region.
+    certificates = f"arn:{partition}:acm:{CLOUDFRONT_CERTIFICATE_REGION}:{account_id}:certificate/*"
+    reads, requests, owned, exempt = _host_domain(scope, certificates)
     star = ["ec2:Describe*", "logs:DescribeLogGroups", "sts:GetCallerIdentity"]
+    creates = ["cloudfront:CreateDistribution", *requests]
     # The root volume's key, in this account and region; the ceiling binds it to EC2 and aws/ebs.
     keys = ["kms:CreateGrant", "kms:Decrypt", "kms:DescribeKey", "kms:GenerateDataKey*", "kms:ReEncrypt*"]
     return {
@@ -1619,23 +1652,24 @@ def _vm_scope_policy(*, account_id: str, region: str, scope: BlueprintApplyScope
                 "Resource": [f"arn:{partition}:ecr:{region}:{account_id}:repository/{prefix}-*",
                              f"arn:{partition}:logs:{region}:{account_id}:log-group:/davdeploy/vm/{prefix}*"],
             },
-            {"Effect": "Allow", "Action": "ec2:*", "Resource": f"arn:{partition}:ec2:{region}:{account_id}:*",
-             "Condition": {"StringEqualsIfExists": tags}},
-            {"Effect": "Allow", "Action": "cloudfront:*", "Resource": cloudfront,
+            # One tag condition for both services (each action matches only its own ARNs).
+            {"Effect": "Allow", "Action": ["cloudfront:*", "ec2:*"],
+             "Resource": [f"arn:{partition}:ec2:{region}:{account_id}:*", cloudfront],
              "Condition": {"StringEqualsIfExists": tags}},
             # Amazon Linux, resolved from AWS's public parameter; the role's ceiling passes
             # only the stack's instance role, only to EC2.
             {"Effect": "Allow", "Action": ["ec2:RunInstances", "ssm:GetParameter*", "iam:PassRole"],
              "Resource": [images, parameters, instance_roles]},
-            {"Effect": "Allow", "Action": [*star, *keys], "Resource": "*"},
-            # A distribution is created (against "*") only with the tenant tag.
-            {"Effect": "Allow", "Action": "cloudfront:CreateDistribution", "Resource": "*",
+            {"Effect": "Allow", "Action": sorted({*star, *keys, *reads}), "Resource": "*"},
+            # A distribution (and a domain's certificate) is created (against "*") only with the tenant tag.
+            {"Effect": "Allow", "Action": creates[0] if len(creates) == 1 else creates, "Resource": "*",
              "Condition": {"StringEquals": {"aws:RequestTag/DavDeployProject": scope.project_tag}}},
+            *owned,
             {
                 # Nothing outside this account and region but the image, its parameter,
-                # the instance roles and CloudFront.
+                # the instance roles, CloudFront and the custom domain's certificates.
                 "Effect": "Deny",
-                "NotAction": ["cloudfront:CreateDistribution", *star],
+                "NotAction": ["cloudfront:CreateDistribution", *star, *exempt],
                 "NotResource": [f"arn:{partition}:*:{region}:{account_id}:*", images, parameters,
                                 instance_roles, cloudfront],
             },
@@ -1649,38 +1683,46 @@ def _kubernetes_scope_policy(*, account_id: str, region: str, scope: BlueprintAp
     prefix = f"davdeploy-{scope.name_suffix}"
     tags = {"aws:RequestTag/DavDeployProject": scope.project_tag,
             "aws:ResourceTag/DavDeployProject": scope.project_tag}
-    roles = [f"arn:{partition}:iam::{account_id}:role/{EKS_CLUSTER_ROLE_PREFIX}*",
-             f"arn:{partition}:iam::{account_id}:role/{EKS_NODE_ROLE_PREFIX}*",
+    # The stack's cluster and node roles share this prefix; the role's ceiling names each exactly.
+    eks_roles = os.path.commonprefix([EKS_CLUSTER_ROLE_PREFIX, EKS_NODE_ROLE_PREFIX])
+    roles = [f"arn:{partition}:iam::{account_id}:role/{eks_roles}*",
              f"arn:{partition}:iam::{account_id}:role/aws-service-role/*"]
     cloudfront = f"arn:{partition}:cloudfront::{account_id}:*"
+    certificates = f"arn:{partition}:acm:{CLOUDFRONT_CERTIFICATE_REGION}:{account_id}:certificate/*"
+    reads, requests, owned, exempt = _host_domain(scope, certificates)
     star = ["ec2:Describe*", "elasticloadbalancing:Describe*", "sts:GetCallerIdentity"]
+    creates = ["cloudfront:CreateDistribution", "eks:CreateCluster"]
     return {
         "Version": "2012-10-17",
         "Statement": [
-            {"Effect": "Allow", "Action": "ecr:*",
-             "Resource": [f"arn:{partition}:ecr:{region}:{account_id}:repository/{prefix}-*"]},
+            # Each action matches only its own service's ARNs: the repository; the stack's two
+            # roles (the role's ceiling passes them only to EKS, and creates only EKS's and
+            # Elastic Load Balancing's service-linked roles); and the workload's own application
+            # secrets, which the deploy step copies into the cluster.
+            {"Effect": "Allow",
+             "Action": ["ecr:*", "iam:CreateServiceLinkedRole", "iam:PassRole", "secretsmanager:GetSecretValue"],
+             "Resource": [f"arn:{partition}:ecr:{region}:{account_id}:repository/{prefix}-*", *roles,
+                          f"arn:{partition}:secretsmanager:{region}:{account_id}:secret:{prefix}/app/*"]},
             # One tag condition for all four services (each action matches only its own ARNs).
             {"Effect": "Allow", "Action": ["cloudfront:*", "ec2:*", "eks:*", "elasticloadbalancing:*"],
              "Resource": [f"arn:{partition}:ec2:{region}:{account_id}:*",
                           f"arn:{partition}:elasticloadbalancing:{region}:{account_id}:*",
-                          f"arn:{partition}:eks:{region}:{account_id}:cluster/{prefix}",
-                          f"arn:{partition}:eks:{region}:{account_id}:access-entry/{prefix}/*", cloudfront],
+                          # The tenant's cluster and what hangs under it (its access entries).
+                          f"arn:{partition}:eks:{region}:{account_id}:*/{prefix}*", cloudfront],
              "Condition": {"StringEqualsIfExists": tags}},
-            # The role's ceiling passes only the stack's two roles, only to EKS, and creates
-            # only EKS's and Elastic Load Balancing's service-linked roles.
-            {"Effect": "Allow", "Action": ["iam:CreateServiceLinkedRole", "iam:PassRole"], "Resource": roles},
-            {"Effect": "Allow", "Action": star, "Resource": "*"},
-            # The deploy step copies the workload's own application secrets into the cluster.
-            {"Effect": "Allow", "Action": "secretsmanager:GetSecretValue",
-             "Resource": f"arn:{partition}:secretsmanager:{region}:{account_id}:secret:{prefix}/app/*"},
-            # A distribution and a cluster are created (against "*") only with the tenant tag.
-            {"Effect": "Allow", "Action": ["cloudfront:CreateDistribution", "eks:CreateCluster"], "Resource": "*",
+            {"Effect": "Allow", "Action": [*star, *reads], "Resource": "*"},
+            # A distribution, a cluster (and a domain's certificate) are created (against "*")
+            # only with the tenant tag.
+            {"Effect": "Allow", "Action": [*creates, *requests], "Resource": "*",
              "Condition": {"StringEquals": {"aws:RequestTag/DavDeployProject": scope.project_tag}}},
+            *owned,
             {
-                # Nothing outside this account and region but the roles and CloudFront.
+                # Nothing outside this account and region but its roles (the allow above names
+                # them), CloudFront and the custom domain's certificate and key.
                 "Effect": "Deny",
-                "NotAction": ["cloudfront:CreateDistribution", "eks:CreateCluster", *star],
-                "NotResource": [f"arn:{partition}:*:{region}:{account_id}:*", *roles, cloudfront],
+                "NotAction": [*creates, *star, *exempt],
+                "NotResource": [f"arn:{partition}:*:{region}:{account_id}:*",
+                                f"arn:{partition}:iam::{account_id}:role/*", cloudfront],
             },
         ],
     }
@@ -1879,7 +1921,7 @@ def _build_named_blueprint_apply_access_policy(
         item["type"].startswith("aws_cloudfront_") and _MUTATING_ACTIONS.intersection(item["change"]["actions"])
         for item in changes
     )
-    static_site_domain = static_site and (scope.static_site_domain or any(
+    domain_certificate = static_site and (scope.domain_certificate or any(
         item["type"] == "aws_acm_certificate" for item in changes))
     if static_site and (container or relational):
         raise NovaApplyAccessPolicyError("saved plan mixes the static website with another blueprint")
@@ -1887,7 +1929,7 @@ def _build_named_blueprint_apply_access_policy(
         scope = BlueprintApplyScope(name_suffix=scope.name_suffix, project_tag=scope.project_tag,
                                     relational=relational, container=container, static_site=static_site,
                                     container_database=container_database, container_worker=container_worker,
-                                    container_cache=container_cache, static_site_domain=static_site_domain)
+                                    container_cache=container_cache, domain_certificate=domain_certificate)
     supported = (
         CONTAINER_BLUEPRINT_TYPES | {"terraform_data"}
         | (RELATIONAL_BLUEPRINT_TYPES if container_database else frozenset())
@@ -1895,7 +1937,7 @@ def _build_named_blueprint_apply_access_policy(
         | (CONTAINER_CACHE_TYPES if container_cache else frozenset())
     ) if container else (
         (STATIC_SITE_BLUEPRINT_TYPES | {"terraform_data"}
-         | (STATIC_SITE_DOMAIN_TYPES if static_site_domain else frozenset())) if static_site else (
+         | (DOMAIN_CERTIFICATE_TYPES if domain_certificate else frozenset())) if static_site else (
             set(_RESOURCE_PROFILES) | _BLUEPRINT_ONLY_TYPES | {"terraform_data"}
             | (RELATIONAL_BLUEPRINT_TYPES if relational else frozenset())
         )
@@ -1934,7 +1976,11 @@ def _build_single_host_apply_access_policy(
     """The virtual machine or Kubernetes blueprint: only its own types, each inside the tenant's scope."""
     if scope.relational or scope.container or scope.static_site or (scope.vm if kubernetes else scope.kubernetes):
         raise NovaApplyAccessPolicyError("saved plan mixes the virtual machine or cluster with another blueprint")
-    types = KUBERNETES_BLUEPRINT_TYPES if kubernetes else VM_BLUEPRINT_TYPES
+    domain = scope.domain_certificate or any(item["type"] == "aws_acm_certificate" for item in changes)
+    types = (KUBERNETES_BLUEPRINT_TYPES if kubernetes else VM_BLUEPRINT_TYPES) | (
+        DOMAIN_CERTIFICATE_TYPES if domain else frozenset())
+    if not _aliases_are_certified(changes):
+        raise NovaApplyAccessPolicyError("saved plan serves a hostname its own certificate does not cover")
     mutating = 0
     for item in changes:
         resource_type, actions = item["type"], item["change"]["actions"]
@@ -1948,13 +1994,13 @@ def _build_single_host_apply_access_policy(
                 continue
             if not isinstance(values, dict) or not _blueprint_change_in_scope(
                 resource_type, values, prefix=prefix, bucket=bucket, project_tag=scope.project_tag
-            ) or (resource_type == "aws_cloudfront_distribution" and values.get("aliases")):
+            ):
                 raise NovaApplyAccessPolicyError("saved plan changes a resource outside its tenant prefix")
         mutating += 1
     if mutating == 0:
         raise NovaApplyAccessPolicyError("saved plan has no supported resource changes to apply")
     host_scope = BlueprintApplyScope(name_suffix=scope.name_suffix, project_tag=scope.project_tag,
-                                     vm=not kubernetes, kubernetes=kubernetes)
+                                     vm=not kubernetes, kubernetes=kubernetes, domain_certificate=domain)
     return blueprint_apply_access_policy(account_id=account_id, region=region, scope=host_scope)
 
 
@@ -1987,7 +2033,7 @@ def proposal_blueprint_flags(resource_types: set[str] | frozenset[str]) -> dict[
         "container_database": container and database,
         "container_worker": container and "aws_ecs_service" in resource_types,
         "container_cache": container and "aws_elasticache_serverless_cache" in resource_types,
-        "static_site_domain": "aws_acm_certificate" in resource_types
+        "domain_certificate": "aws_acm_certificate" in resource_types
         and "aws_cloudfront_distribution" in resource_types,
     }
 
@@ -2329,13 +2375,26 @@ def container_simulation_targets(
     return targets
 
 
+def _matching_domain(session_policy: object, build: Any, account: str, region: str, **scope: Any) -> bool | None:
+    """Whether the session is exactly the scope's policy with a custom domain, without, or neither (None)."""
+    for domain in (False, True):
+        try:
+            expected = build(account_id=account, region=region,
+                             scope=BlueprintApplyScope(**scope, domain_certificate=domain))
+        except NovaApplyAccessPolicyError:
+            return None
+        if session_policy == expected:
+            return domain
+    return None
+
+
 def vm_simulation_targets(
     session_policy: object, *, role_arn: str
 ) -> list[tuple[str, frozenset[str], dict[str, Any]]] | None:
     """Concrete probes for a virtual machine session, or None if it is not exactly one."""
     match = _APPLY_ROLE_ARN.fullmatch(role_arn) if isinstance(role_arn, str) else None
     statements = session_policy.get("Statement") if isinstance(session_policy, dict) else None
-    if match is None or not isinstance(statements, list) or len(statements) != 7:
+    if match is None or not isinstance(statements, list) or len(statements) < 2:
         return None
     first, ec2 = statements[0], statements[1]
     resources = first.get("Resource") if isinstance(first, dict) else None
@@ -2346,11 +2405,9 @@ def vm_simulation_targets(
     if found is None or found[2] != match.group("account") or not isinstance(tag, str):
         return None
     region, account, suffix = found[1], found[2], found[3]
-    try:
-        scope = BlueprintApplyScope(name_suffix=suffix, project_tag=tag, vm=True)
-    except NovaApplyAccessPolicyError:
-        return None
-    if session_policy != _vm_scope_policy(account_id=account, region=region, scope=scope):
+    domain = _matching_domain(session_policy, _vm_scope_policy, account, region,
+                              name_suffix=suffix, project_tag=tag, vm=True)
+    if domain is None:
         return None
     prefix, connection = f"davdeploy-{suffix}", match.group("connection")
     tags = {"aws:RequestTag/DavDeployProject": tag, "aws:ResourceTag/DavDeployProject": tag}
@@ -2393,6 +2450,7 @@ def vm_simulation_targets(
         ("*", frozenset({"cloudfront:CreateDistribution"}), request),
         ("*", EC2_READ_ACTIONS | EC2_PUBLIC_READ_ACTIONS | VM_EC2_READ_ACTIONS
          | {"logs:DescribeLogGroups", "sts:GetCallerIdentity"}, {}),
+        *(_certificate_probes(account, tag, tags) if domain else []),
     ]
     return targets + _public_network_targets(ec2_arn, tag)
 
@@ -2430,7 +2488,7 @@ def kubernetes_simulation_targets(
     """Concrete probes for a Kubernetes session, or None if it is not exactly one."""
     match = _APPLY_ROLE_ARN.fullmatch(role_arn) if isinstance(role_arn, str) else None
     statements = session_policy.get("Statement") if isinstance(session_policy, dict) else None
-    if match is None or not isinstance(statements, list) or len(statements) != 7:
+    if match is None or not isinstance(statements, list) or len(statements) < 2:
         return None
     first, network = statements[0], statements[1]
     resources = first.get("Resource") if isinstance(first, dict) else None
@@ -2441,11 +2499,9 @@ def kubernetes_simulation_targets(
     if found is None or found[2] != match.group("account") or not isinstance(tag, str):
         return None
     region, account, suffix = found[1], found[2], found[3]
-    try:
-        scope = BlueprintApplyScope(name_suffix=suffix, project_tag=tag, kubernetes=True)
-    except NovaApplyAccessPolicyError:
-        return None
-    if session_policy != _kubernetes_scope_policy(account_id=account, region=region, scope=scope):
+    domain = _matching_domain(session_policy, _kubernetes_scope_policy, account, region,
+                              name_suffix=suffix, project_tag=tag, kubernetes=True)
+    if domain is None:
         return None
     prefix, connection = f"davdeploy-{suffix}", match.group("connection")
     tags = {"aws:RequestTag/DavDeployProject": tag, "aws:ResourceTag/DavDeployProject": tag}
@@ -2487,6 +2543,7 @@ def kubernetes_simulation_targets(
                                                             "elasticloadbalancing:DescribeListeners",
                                                             "elasticloadbalancing:DescribeTags",
                                                             "sts:GetCallerIdentity"}, {}),
+        *(_certificate_probes(account, tag, tags) if domain else []),
     ]
     for role, service in ((EKS_CLUSTER_ROLE_PREFIX, EKS_SERVICE_NAME), (EKS_NODE_ROLE_PREFIX, EKS_SERVICE_NAME),
                           (EKS_NODE_ROLE_PREFIX, EC2_SERVICE_NAME)):
@@ -2527,7 +2584,7 @@ def static_site_simulation_targets(
         return None
     account, suffix = found[1], found[2]
     try:
-        scope = BlueprintApplyScope(name_suffix=suffix, project_tag=tag, static_site=True, static_site_domain=domain)
+        scope = BlueprintApplyScope(name_suffix=suffix, project_tag=tag, static_site=True, domain_certificate=domain)
     except NovaApplyAccessPolicyError:
         return None
     # The policy names no region but the certificates', which is always us-east-1.
@@ -2561,12 +2618,14 @@ def _certificate_probes(
          {"aws:RequestTag/DavDeployProject": tag}),
         # ACM reading its managed key, and granting CloudFront its use, while CloudFront
         # checks the certificate.
-        (f"arn:aws:kms:us-east-1:{account}:key/{_PROBE_KEY}", frozenset({"kms:CreateGrant", "kms:DescribeKey"}),
+        # Its own key ARN: in us-east-1 the volume key's probe has another context.
+        (f"arn:aws:kms:us-east-1:{account}:key/{_PROBE_ACM_KEY}", frozenset({"kms:CreateGrant", "kms:DescribeKey"}),
          {"kms:ViaService": "acm.us-east-1.amazonaws.com", "kms:ResourceAliases": [ACM_MANAGED_KEY_ALIAS]}),
     ]
 
 
 _PROBE_KEY = "00000000-0000-4000-8000-0000000000ac"
+_PROBE_ACM_KEY = "00000000-0000-4000-8000-0000000000ad"
 
 
 _OAC_ACTIONS = frozenset(action for action in CLOUDFRONT_ACTIONS if "OriginAccessControl" in action)

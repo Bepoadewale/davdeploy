@@ -139,10 +139,10 @@ def test_a_public_certificate_and_its_wait_are_free():
 def _scope(document: dict) -> BlueprintApplyScope:
     bucket = change(document, "aws_s3_bucket.site_bucket")["change"]["after"]
     flags = proposal_blueprint_flags({item["type"] for item in document["resource_changes"]})
-    assert flags["static_site_domain"]
+    assert flags["domain_certificate"]
     return BlueprintApplyScope(name_suffix=bucket["bucket"].rsplit("-", 1)[1],
                                project_tag=bucket["tags"]["DavDeployProject"], static_site=True,
-                               static_site_domain=True)
+                               domain_certificate=True)
 
 
 @pytest.mark.parametrize("phase", ["request", "attach"])
@@ -224,9 +224,9 @@ def test_a_teardown_without_the_certificate_keeps_the_domain_scope():
     document = deepcopy(plan("attach"))
     document["resource_changes"] = [item for item in document["resource_changes"]
                                     if item["type"] != "aws_acm_certificate"]
-    assert not proposal_blueprint_flags({item["type"] for item in document["resource_changes"]})["static_site_domain"]
+    assert not proposal_blueprint_flags({item["type"] for item in document["resource_changes"]})["domain_certificate"]
     assert proposal_blueprint_flags({item.resource_type for item in proposal("attach").resources})[
-        "static_site_domain"]
+        "domain_certificate"]
 
 
 CERTIFICATE = f"arn:aws:acm:us-east-1:{ACCOUNT}:certificate/0f6e1f6e-1111-4222-8333-944455556666"

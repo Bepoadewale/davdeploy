@@ -740,3 +740,57 @@ def test_another_resources_missing_context_does_not_fail_this_one():
     verified = profile._simulate_plan_permissions(Iam(), role_arn=ROLE_ARN, account_id=ACCOUNT,
                                                   session_policy=policy)
     assert len({resource for resource, _ in verified if "pilot-table-" in resource}) == 2
+
+
+@pytest.mark.parametrize("domain", [False, True])
+def test_a_resource_probed_under_two_contexts_is_simulated_under_each(domain):
+    """The node role is passed to EKS and to EC2; in us-east-1 a custom domain's ACM key
+    probe used to share the volume key's ARN. Neither context may replace the other."""
+    from davdeploy import nova_apply_role_profile as profile
+    from davdeploy.nova_apply_access import BlueprintApplyScope, _blueprint_scope_policy
+
+    requests = []
+
+    def simulate(**request):
+        requests.append(request)
+        return iam_answer(request)
+
+    class Iam:
+        simulate_principal_policy = staticmethod(simulate)
+
+    policy = _blueprint_scope_policy(account_id=ACCOUNT, region="us-east-1", scope=BlueprintApplyScope(
+        name_suffix="0a1b2c3d4e5f60718293", project_tag="sha256:" + "c" * 64, kubernetes=True,
+        domain_certificate=domain))
+    profile._simulate_plan_permissions(Iam(), role_arn=ROLE_ARN, account_id=ACCOUNT, session_policy=policy)
+    node = f"arn:aws:iam::{ACCOUNT}:role/davdeployEksNode-{CONNECTION}"
+    passed_to = sorted(
+        entry["ContextKeyValues"][0]
+        for request in requests if node in request["ResourceArns"]
+        for entry in request.get("ContextEntries", []) if entry["ContextKeyName"] == "iam:PassedToService")
+    assert passed_to == ["ec2.amazonaws.com", "eks.amazonaws.com"]
+
+
+def test_the_volume_key_and_the_certificate_key_keep_their_own_contexts():
+    from davdeploy import nova_apply_role_profile as profile
+    from davdeploy.nova_apply_access import BlueprintApplyScope, _blueprint_scope_policy
+
+    requests = []
+
+    def simulate(**request):
+        requests.append(request)
+        return iam_answer(request)
+
+    class Iam:
+        simulate_principal_policy = staticmethod(simulate)
+
+    policy = _blueprint_scope_policy(account_id=ACCOUNT, region="us-east-1", scope=BlueprintApplyScope(
+        name_suffix="0a1b2c3d4e5f60718293", project_tag="sha256:" + "c" * 64, vm=True, domain_certificate=True))
+    profile._simulate_plan_permissions(Iam(), role_arn=ROLE_ARN, account_id=ACCOUNT, session_policy=policy)
+    services = {}
+    for request in requests:
+        via = [entry["ContextKeyValues"][0] for entry in request.get("ContextEntries", [])
+               if entry["ContextKeyName"] == "kms:ViaService"]
+        for resource in request["ResourceArns"]:
+            if ":kms:" in resource:
+                services.setdefault(resource, set()).update(via)
+    assert sorted(map(sorted, services.values())) == [["acm.us-east-1.amazonaws.com"], ["ec2.us-east-1.amazonaws.com"]]

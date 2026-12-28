@@ -20,6 +20,7 @@ from typing import Any
 
 from davdeploy.app_settings import app_secrets_owned
 from davdeploy.generated_deployment_contract import GeneratedDeploymentProposal
+from davdeploy.generated_plan_custom_domain_policy import CustomDomainCheck
 from davdeploy.generated_plan_vm_policy import _configured, _one, _references
 from davdeploy.nova_container_image_push import (
     KUBERNETES_CLEANUP,
@@ -43,6 +44,7 @@ from davdeploy.nova_eks_blueprint import (
 )
 
 EDGE_ADDRESS = "aws_cloudfront_distribution.eks_edge"
+CERTIFICATE_ADDRESS = "aws_acm_certificate.edge_certificate"
 BALANCER_ADDRESS = "aws_lb.edge_balancer"
 LISTENER_ADDRESS = "aws_lb_listener.http"
 FIREWALL_ADDRESS = "aws_security_group.lb_firewall"
@@ -82,6 +84,8 @@ class _Checker:
         self.by_address = {item.get("address"): item for item in resources}
         self.configured = _configured(document)
         self.findings: list[Finding] = []
+        self.domain = CustomDomainCheck(document, self.by_address, certificate_address=CERTIFICATE_ADDRESS,
+                                        distribution_address=EDGE_ADDRESS)
 
     def deny(self, code: str, address: str | None, message: str) -> None:
         self.findings.append(("deny", code, address, message))
@@ -103,7 +107,7 @@ class _Checker:
     def inventory(self) -> bool:
         addresses = set(self.by_address)
         data = {address for address in addresses if str(address).startswith("terraform_data.")}
-        if addresses - data != EKS_ADDRESSES or not data <= TRUSTED_STEPS:
+        if addresses - data != EKS_ADDRESSES | self.domain.addresses() or not data <= TRUSTED_STEPS:
             self.deny("eks_inventory_unsupported", CLUSTER_ADDRESS,
                       "The Kubernetes blueprint supports only its exact single-cluster inventory.")
             return False
@@ -235,7 +239,7 @@ class _Checker:
         behavior = _one(values.get("default_cache_behavior"))
         certificate = _one(values.get("viewer_certificate"))
         if (values.get("comment") != f"{name} Kubernetes" or values.get("enabled") is not True
-                or values.get("aliases") not in (None, []) or values.get("web_acl_id") not in (None, "")
+                or not self.domain.aliases_ok(values.get("aliases")) or values.get("web_acl_id") not in (None, "")
                 or values.get("ordered_cache_behavior") not in (None, [])
                 or values.get("logging_config") not in (None, [])
                 or len(values.get("origin") or []) != 1 or origin.get("origin_id") != "cluster"
@@ -248,10 +252,12 @@ class _Checker:
                 or behavior.get("origin_request_policy_id") != ALL_VIEWER_EXCEPT_HOST_POLICY_ID
                 or behavior.get("function_association") not in (None, [])
                 or behavior.get("lambda_function_association") not in (None, [])
-                or certificate.get("cloudfront_default_certificate") is not True):
+                or not self.domain.viewer_certificate_ok(certificate)):
             self.deny("eks_edge_invalid", EDGE_ADDRESS,
                       "CloudFront must send every request, uncached, to this plan's balancer only, over its "
-                      "default HTTPS certificate.")
+                      "default HTTPS certificate or, once attached, the plan's own certificate for the approved "
+                      "hostname.")
+        self.domain.check_certificate(self.deny, "eks", "service")
 
     def run(self) -> bool:
         """Check the whole shape; True when the repository may force-delete its images."""
@@ -291,6 +297,9 @@ def check_eks_blueprint(
     """Return policy findings and the one repository allowed to force-delete its images."""
     checker = _Checker(document, resources, account_id=account_id, region=region)
     repository_ok = checker.run()
+    if not checker.domain.matches(proposal):
+        checker.deny("eks_custom_domain_invalid", CERTIFICATE_ADDRESS,
+                     "The plan's custom domain is exactly the approved hostname, attached only when approved.")
     configured = ((trusted_configuration or {}).get("resource") or {}).get("terraform_data", {})
     push = container_image_push_block(proposal)
     steps = kubernetes_workload_blocks(proposal)

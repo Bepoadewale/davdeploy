@@ -384,10 +384,13 @@ def _seed_container_targets(
     session_policy: dict[str, Any],
     statements: list[Any],
     role_arn: str,
-    actions_by_resource: dict[str, set[str]],
-    context_by_resource: dict[str, dict[str, str]],
+    layers: list[tuple[dict[str, set[str]], dict[str, dict[str, Any]]]],
 ) -> list[Any]:
-    """Probe a container or static website session as a whole; return the statements left to probe."""
+    """Probe a container or static website session as a whole; return the statements left to probe.
+
+    A resource probed under two contexts (a role passed to two services, say) goes into a
+    further layer, simulated on its own, so neither context replaces the other.
+    """
     container = container_simulation_targets(session_policy, role_arn=role_arn)
     if container is None:
         container = static_site_simulation_targets(session_policy, role_arn=role_arn)
@@ -398,9 +401,19 @@ def _seed_container_targets(
     if container is None:
         return statements
     for resource, concrete, context in container:
-        actions_by_resource.setdefault(resource, set()).update(concrete)
-        context_by_resource.setdefault(resource, {}).update(context)
+        layer = next((layer for layer in layers if _fits(layer[1].get(resource), context)), None)
+        if layer is None:
+            layer = ({}, {})
+            layers.append(layer)
+        layer[0].setdefault(resource, set()).update(concrete)
+        layer[1].setdefault(resource, {}).update(context)
     return []
+
+
+def _fits(known: dict[str, Any] | None, context: dict[str, Any]) -> bool:
+    """Whether a probe's context agrees with the one its resource already has (or has none)."""
+    return known is None or all(known.get(key, value) == value for key, value in context.items()) and all(
+        context.get(key, value) == value for key, value in known.items())
 
 
 @dataclass(frozen=True)
@@ -483,10 +496,9 @@ def _simulate_plan_permissions(
     region = _session_region(statements)
 
     actions_by_resource: dict[str, set[str]] = {}
-    context_by_resource: dict[str, dict[str, str]] = {}
-    statements = _seed_container_targets(
-        session_policy, statements, role_arn, actions_by_resource, context_by_resource
-    )
+    context_by_resource: dict[str, dict[str, Any]] = {}
+    layers = [(actions_by_resource, context_by_resource)]
+    statements = _seed_container_targets(session_policy, statements, role_arn, layers)
     for statement in statements:
         if not isinstance(statement, dict):
             raise NovaApplyRoleProfileError("approved apply permission scope is invalid")
@@ -523,13 +535,16 @@ def _simulate_plan_permissions(
         raise NovaApplyRoleProfileError("IAM permission simulation is unavailable")
     boundary = json.dumps(session_policy, sort_keys=True, separators=(",", ":"))
 
-    simulator = _Simulator(simulate, role_arn, boundary, actions_by_resource)
     # Resources with the same context share a simulation (IAM reports each resource's
     # decision separately), and a few simulations run at once: a large plan
     # simulated one resource at a time took most of the API's 29-second limit.
-    batches = _simulation_batches(actions_by_resource, context_by_resource, account_id)
+    work = [
+        (_Simulator(simulate, role_arn, boundary, actions), batch)
+        for actions, contexts in layers
+        for batch in _simulation_batches(actions, contexts, account_id)
+    ]
     with ThreadPoolExecutor(max_workers=_SIMULATION_WORKERS) as pool:
-        outcomes = list(pool.map(simulator.batch, batches))
+        outcomes = list(pool.map(lambda job: job[0].batch(job[1]), work))
     verified = [entry for found, _ in outcomes for entry in found]
     missing = [entry for _, gaps in outcomes for entry in gaps]
     if missing:
