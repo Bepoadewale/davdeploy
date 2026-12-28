@@ -1,8 +1,9 @@
 """The customer lifecycle, as the CLI and the MCP server drive it through the REST API.
 
 Each function is one step the web app also takes, with the same requests:
-project, plan, decision, packaging, the exact Terraform plan, its permission
-preflight, approval, apply and teardown, plus settings and the spend limit.
+connecting an AWS account, project, plan, decision, packaging, the exact Terraform
+plan, its permission preflight, approval, apply and teardown, changing a plan's
+requirements (budget, custom domain, ...), plus settings and the spend limit.
 The API stays the authority for every check. These helpers only shape requests.
 """
 
@@ -60,15 +61,23 @@ def ensure_region_inventory(
     snapshots = client.request("GET", f"{base}/inventory-snapshots") or []
     if any(isinstance(item, dict) and item.get("region") == region for item in snapshots):
         return
+    job = _verification(client, connection_id, region, sleep=sleep, polls=polls)
+    if job.get("state") == "FAILED":
+        raise RuntimeError(f"discovering {region} failed: {job.get('error') or 'check the role in AWS'}")
+    if job.get("state") != "SUCCEEDED":
+        raise RuntimeError(f"discovering {region} is still running; plan again in a minute")
+
+
+def _verification(client: ProductApiClient, connection_id: str, region: str, *, sleep: Any, polls: int) -> Json:
+    """Run the connection's read-only verification and discovery of a region; poll until it finishes."""
+    base = f"/api/v1/cloud-connections/{_id(connection_id)}"
     job = client.request("POST", f"{base}/aws-verify", {"region": region})
     for _ in range(polls):
-        if job.get("state") == "SUCCEEDED":
-            return
-        if job.get("state") == "FAILED":
-            raise RuntimeError(f"discovering {region} failed: {job.get('error') or 'check the role in AWS'}")
+        if job.get("state") in ("SUCCEEDED", "FAILED"):
+            return job
         (sleep or time.sleep)(5)
         job = client.request("GET", f"{base}/aws-verification-jobs/{_id(job['id'])}")
-    raise RuntimeError(f"discovering {region} is still running; plan again in a minute")
+    return job
 
 
 def get_revision(client: ProductApiClient, revision_id: str) -> Json:
@@ -187,18 +196,116 @@ def operations(client: ProductApiClient, project_id: str, hours: int = 24) -> Js
     return client.request("GET", f"/api/v1/projects/{_id(project_id)}/operations?hours={int(hours)}")
 
 
+def _write_private(directory: str, filename: str, text: str) -> str:
+    """Write a file only its owner can read: setup links and scripts hold a connection's ExternalId."""
+    import os
+
+    path = os.path.join(directory, os.path.basename(filename))
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(descriptor, "w") as handle:
+        handle.write(text)
+    return path
+
+
+# Connections: what Connections in the web app does. Nothing here returns an ExternalId:
+# setup links, which hold it, are saved to a file only you can read, never printed.
+_CONNECTION_FIELDS = ("id", "display_name", "provider", "account_id", "mode", "setup_state",
+                      "plan_role_setup_state", "plan_role_policy_status")
+SETUP_ACCESS_MODES = ("connect", "plan-only", "nova-apply")
+
+
+def list_connections(client: ProductApiClient) -> list[Json]:
+    """Your cloud connections: the account, and whether its roles are verified."""
+    return [{name: item.get(name) for name in _CONNECTION_FIELDS}
+            for item in client.request("GET", "/api/v1/cloud-connections") or []]
+
+
+def connect_account(client: ProductApiClient, account_id: str, *, acknowledge_deploy_role: bool,
+                    directory: str = ".") -> Json:
+    """Connect an AWS account with one stack: save its setup link, readable only by you.
+
+    An account keeps one connection: a verified one is returned as it is, and an unfinished
+    one gets a fresh link, rather than a second connection to choose between.
+    """
+    existing = [item for item in list_connections(client) if item["account_id"] == account_id]
+    for item in existing:
+        if item["setup_state"] == "VERIFIED":
+            return {"connection_id": item["id"], "already_connected": True, "connection": item}
+    connection_id = existing[0]["id"] if existing else client.request(
+        "POST", "/api/v1/cloud-connections", {"display_name": f"AWS account {account_id}", "provider": "aws"})["id"]
+    return connection_setup_link(client, connection_id, "connect", acknowledge_deploy_role=acknowledge_deploy_role,
+                                 directory=directory, account_id=account_id)
+
+
+def connection_setup_link(client: ProductApiClient, connection_id: str, access_mode: str = "connect", *,
+                          acknowledge_deploy_role: bool = False, directory: str = ".",
+                          account_id: str | None = None) -> Json:
+    """Save the AWS link that creates (``connect``) or updates (``plan-only``, ``nova-apply``) its stack."""
+    if access_mode not in SETUP_ACCESS_MODES:
+        raise ValueError(f"access mode must be one of {', '.join(SETUP_ACCESS_MODES)}")
+    if access_mode == "connect" and not acknowledge_deploy_role:
+        # As in the web app: connecting also creates the role that deploys plans you approve.
+        raise ValueError("connecting creates a deploy role for plans you approve; acknowledge it to continue")
+    base = f"/api/v1/cloud-connections/{_id(connection_id)}"
+    account_id = account_id or client.request("GET", base)["account_id"]
+    setup = client.request("POST", f"{base}/aws-quick-create", {
+        "account_id": account_id, "access_mode": access_mode, "acknowledge_administrator_access": False,
+        "acknowledge_nova_apply_role_setup": access_mode != "plan-only",
+    })
+    path = _write_private(directory, f"davdeploy-{access_mode}-{connection_id}.url", f"{setup['quick_create_url']}\n")
+    return {"connection_id": connection_id, "access_mode": access_mode, "setup_link_path": path,
+            "next": "Signed in to that AWS account, open the link (macOS: open \"$(cat <file>)\"), create the stack, "
+                    "delete the file, then run `davdeploy verify-connection`."}
+
+
+def verify_connection(client: ProductApiClient, connection_id: str, region: str = "us-east-1", *,
+                      sleep: Any = None, polls: int = 60) -> Json:
+    """Verify the connection's roles and discover the region, read-only, as Verify in the web app does."""
+    job = _verification(client, connection_id, region, sleep=sleep, polls=polls)
+    connection = client.request("GET", f"/api/v1/cloud-connections/{_id(connection_id)}")
+    return {"verification": {"state": job.get("state"), "error": job.get("error")},
+            "connection": {name: connection.get(name) for name in _CONNECTION_FIELDS}}
+
+
+def disconnect_connection(client: ProductApiClient, connection_id: str) -> Json:
+    """Remove the connection from DavDeploy. Its roles stay in AWS until you delete its stack."""
+    client.request("DELETE", f"/api/v1/cloud-connections/{_id(connection_id)}")
+    return {"connection_id": connection_id, "disconnected": True,
+            "next": "Delete this connection's CloudFormation stacks in the account (their names contain "
+                    f"{str(connection_id)[:8]}) to remove its roles."}
+
+
+def revise_requirements(client: ProductApiClient, revision_id: str, *, monthly_budget_usd: int | None = None,
+                        availability_target: str | None = None, data_classification: str | None = None,
+                        public_access: bool | None = None, custom_domain: str | None = None,
+                        model_access: str | None = None) -> Json:
+    """Change a plan's requirements, as Change requirements does: a new draft revision to review.
+
+    ``custom_domain`` is a static website's hostname and ``model_access`` a serverless API's
+    Bedrock model; "" removes either. What is deployed stays until the new revision is deployed.
+    """
+    changes = {"monthly_budget_usd": monthly_budget_usd, "availability_target": availability_target,
+               "data_classification": data_classification, "public_access": public_access,
+               "custom_domain": custom_domain, "model_access": model_access}
+    body = {name: value for name, value in changes.items() if value is not None}
+    if not body:
+        raise ValueError("name at least one requirement to change")
+    revision = get_revision(client, revision_id)
+    return client.request("POST", f"/api/v1/customer-plans/{_id(revision['plan_id'])}/constraint-revisions", body)
+
+
+def custom_domain_status(client: ProductApiClient, revision_id: str) -> Json:
+    """A static website's hostname: its stage and the DNS records to add."""
+    return client.request("GET", f"/api/v1/customer-plan-revisions/{_id(revision_id)}/custom-domain")
+
+
 def write_one_stack_migration(client: ProductApiClient, connection_id: str, directory: str = ".") -> Json:
     """Save the connection's move-to-one-stack script, readable only by you; never print it.
 
     The script holds the connection's ExternalId, as its setup link does.
     """
-    import os
-
     migration = client.request("POST", f"/api/v1/cloud-connections/{_id(connection_id)}/one-stack-migration")
-    path = os.path.join(directory, os.path.basename(str(migration["filename"])))
-    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(descriptor, "w") as handle:
-        handle.write(str(migration["script"]))
+    path = _write_private(directory, str(migration["filename"]), str(migration["script"]))
     return {"connection_id": migration["connection_id"], "stack_name": migration["stack_name"], "script_path": path,
             "next": "Upload it to AWS CloudShell in the connection's account, run `bash <file>`, delete it, then run "
                     "`davdeploy complete-connection-migration`."}
