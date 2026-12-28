@@ -148,6 +148,7 @@ def run_nova_apply_build(
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     health_checker: Callable[..., dict[str, Any]] | None = None,
     teardown: tuple[Callable[..., Any], Callable[..., dict[str, Any]]] | None = None,
+    service_events: Callable[..., tuple[str, ...]] | None = None,
 ) -> dict[str, Any]:
     """Restore the exact approved workspace, apply only its saved plan, then probe health."""
     env = dict(os.environ if environment is None else environment)
@@ -350,7 +351,8 @@ def run_nova_apply_build(
         ) from None
     finished_at = clock().astimezone(UTC)
     if result.returncode != 0:
-        diagnostics = terraform_failure_diagnostics(f"{result.stdout or ''}\n{result.stderr or ''}")
+        diagnostics = _apply_failure_diagnostics(result, request, customer_credentials,
+                                                 service_events or _service_event_diagnostics)
         _record_failure(s3, request, build_arn, diagnostics, bucket=bucket, owner=owner, kms_key=kms_key)
         raise NovaApplyBuildError(
             "saved-plan apply outcome requires reconciliation",
@@ -648,6 +650,69 @@ def _teardown_suffix(request: NovaApplyRequest) -> str:
     if len(found) == 1:
         return found.pop()
     raise NovaApplyBuildError("approved destroy plan has no tenant-scoped apply session")
+
+
+_CONTAINER_SERVICE_FAILURE = re.compile(r"Terraform aws_ecs_(?:express_gateway_)?service\.[a-z0-9_]+ ")
+# ECS's own event text: "(service x) (port 8080) is unhealthy in (target-group ...) due to (reason ...)".
+_UNHEALTHY_EVENT = re.compile(r"\(port (\d{1,5})\) is unhealthy in .*?\(reason ([^)]{0,200})\)")
+_STATUS_CODES = re.compile(r"codes: \[([0-9, ]{1,40})\]")
+
+
+def _apply_failure_diagnostics(
+    result: subprocess.CompletedProcess, request: NovaApplyRequest, credentials: NovaApplyRoleCredentials,
+    service_events: Callable[..., tuple[str, ...]],
+) -> tuple[str, ...]:
+    diagnostics = terraform_failure_diagnostics(f"{result.stdout or ''}\n{result.stderr or ''}")
+    if any(_CONTAINER_SERVICE_FAILURE.match(line) for line in diagnostics):
+        # Why the service never became healthy is in its own ECS events, not in Terraform's error.
+        diagnostics = (*service_events(request, credentials), *diagnostics)[:8]
+    return diagnostics
+
+
+def _health_path(request: NovaApplyRequest) -> str | None:
+    requirements = request.manifest.get("proposal_requirements") or {}
+    for assertion in (requirements.get("health_assertions") or []) if isinstance(requirements, dict) else []:
+        path = assertion.get("path") if isinstance(assertion, dict) else None
+        if isinstance(path, str) and re.fullmatch(r"/[A-Za-z0-9._~/-]{0,127}", path):
+            return path
+    return None
+
+
+def service_event_diagnostics(events: list[dict[str, Any]], health_path: str | None) -> tuple[str, ...]:
+    """Reduce a failed service's ECS events to fixed-vocabulary facts: no names, ARNs or task IDs.
+
+    "ECS service tasks failed health checks path=/healthz port=8080 codes=404", or that tasks
+    failed to start. The path is the plan's own validated health path.
+    """
+    path = health_path or "unknown"
+    for event in events:
+        message = str(event.get("message") or "") if isinstance(event, dict) else ""
+        unhealthy = _UNHEALTHY_EVENT.search(message)
+        if unhealthy:
+            port, reason = unhealthy.groups()
+            codes = _STATUS_CODES.search(reason)
+            result = (f"codes={','.join(code.strip() for code in codes.group(1).split(',') if code.strip())}"
+                      if codes else "timeout" if "timed out" in reason.lower() else "unknown")
+            return (f"ECS service tasks failed health checks path={path} port={port} {result}",)
+    if any("failed container health checks" in str((event or {}).get("message") or "") for event in events):
+        return (f"ECS service tasks failed health checks path={path} port=unknown container",)
+    if any("unable to consistently start tasks successfully" in str((event or {}).get("message") or "")
+           for event in events):
+        return ("ECS service tasks failed to start",)
+    return ()
+
+
+def _service_event_diagnostics(request: NovaApplyRequest, credentials: NovaApplyRoleCredentials) -> tuple[str, ...]:
+    """Best effort: the failed service's recent events, read with the apply session."""
+    try:
+        name = f"davdeploy-{_teardown_suffix(request)}"
+        response = _customer_session(credentials, request.region).client("ecs").describe_services(
+            cluster="default", services=[name])
+        services = response.get("services") or []
+        events = (services[0].get("events") or [])[:50] if services else []
+    except (BotoCoreError, ClientError, NovaApplyBuildError, KeyError, TypeError, ValueError):
+        return ()
+    return service_event_diagnostics(events, _health_path(request))
 
 
 def _customer_session(credentials: NovaApplyRoleCredentials, region: str) -> Any:
