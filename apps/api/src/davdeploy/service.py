@@ -877,9 +877,31 @@ def _safe_plan_result_check(error: Exception) -> str:
     including provider errors that may echo object contents, is ``unclassified``.
     """
     if type(error) not in {ValueError, GeneratedPlanArtifactError, NovaPlanDispatchError}:
-        return "unclassified"
+        return "unclassified" + _unclassified_origin(error)
     message = str(error).strip().rstrip(".")
-    return message if _SAFE_RESULT_CHECK.fullmatch(message) else "unclassified"
+    return message if _SAFE_RESULT_CHECK.fullmatch(message) else "unclassified" + _unclassified_origin(error)
+
+
+_SAFE_TOKEN = re.compile(r"[A-Za-z][A-Za-z0-9_.]{0,80}")
+
+
+def _unclassified_origin(error: Exception) -> str:
+    """Where an unclassified error came from, never what it said: its class, the AWS
+    operation and error code of a client error, and the DavDeploy function and line
+    that raised it. All are fixed identifiers."""
+    import traceback
+
+    parts = [type(error).__name__]
+    if isinstance(error, ClientError):
+        code = str((error.response.get("Error") or {}).get("Code") or "")
+        operation = str(getattr(error, "operation_name", "") or "")
+        parts += [token for token in (operation, code) if _SAFE_TOKEN.fullmatch(token)]
+    package = os.path.dirname(os.path.abspath(__file__))
+    frames = [frame for frame in traceback.extract_tb(error.__traceback__)
+              if os.path.dirname(os.path.abspath(frame.filename)) == package]
+    if frames:
+        parts.append(f"in {frames[-1].name} line {frames[-1].lineno}")
+    return " (" + ", ".join(part for part in parts if _SAFE_TOKEN.fullmatch(part.split(" ")[0])) + ")"
 
 
 def revision_is_current(db: Session, revision: InfrastructurePlanRevision) -> bool:

@@ -369,6 +369,9 @@ class PushDeploys:
         if artifact is None:
             if run is None or run.state == "FAILED" or run.state.startswith("BLOCKED"):
                 raise PushDeployError("planning the new build failed; see the plan page")
+            if run.state == "RECONCILIATION_REQUIRED":
+                # Finished, but its result was refused: it will never become a plan.
+                raise PushDeployError("the new build's plan could not be verified; see the plan page")
             return
         push.artifact_id = artifact.id
         reason = self._needs_a_person(push, run, artifact, record)

@@ -453,3 +453,19 @@ def test_of_two_pushes_in_the_same_second_only_the_later_goes_ahead():
     assert service.push_deploys.advance(earlier)
     assert db.get(PushDeployment, earlier.id).state == "SUPERSEDED"
     assert db.get(PushDeployment, later.id).state == "RECEIVED"
+
+
+def test_a_push_whose_plan_result_was_refused_fails_instead_of_waiting(monkeypatch):
+    """Live push 43aaa84a stayed PLANNING: its plan run was RECONCILIATION_REQUIRED, never a plan."""
+    service, db, _, _ = service_with_dispatcher()
+    project, revision, _, _ = _deployed(service, db)
+    service.push_deploys.configure(workspace_admin(), project.id, auto_apply=True)
+    view = service.request_generated_plan_run(workspace_admin(), revision.id, revision.content_digest, "push-refused-0000000001")
+    run = db.get(GeneratedPlanRun, view["id"])
+    push = _recorded(service, db, project, state="PLANNING", revision_id=revision.id, plan_run_id=run.id)
+    assert not service.push_deploys.advance(push) or db.get(PushDeployment, push.id).state == "PLANNING"
+    run.state, run.error_code = "RECONCILIATION_REQUIRED", "PLAN_RESULT_RECONCILIATION_REQUIRED"
+    db.commit()
+    assert service.push_deploys.advance(push)
+    push = db.get(PushDeployment, push.id)
+    assert push.state == "FAILED" and "could not be verified" in push.detail
