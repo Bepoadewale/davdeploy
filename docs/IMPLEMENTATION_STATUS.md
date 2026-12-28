@@ -1,5 +1,35 @@
 # Implementation Status
 
+## 28 December 2026 (evening) — failures explain themselves, plans are buildable, the permission check is a job
+
+### A failed deploy or packaging run says why and what to change
+
+- **Container deploys (#934, frontend #131):** when the service never becomes healthy, the deploy build reads the service's ECS events with the apply session. It records fixed facts, such as `ECS service tasks failed health checks path=/healthz port=8080 codes=404`. The run's `error_summary`, shown by the website, CLI and MCP, then names the path, port and status, and how to set the health-check path.
+- **Packaging (#935, #936):** the image and site builds print a step marker before each step. After a failure, the API reads only the build's own log: the markers, Docker's one-line failure and the Lambda packager's refusal. The run's `failure_reason` says which step failed and how to fix it. The log read is the managed policy `davdeploy-api-packaging-logs`: the API role's inline policies are at IAM's 10,240-byte limit, and #935's first apply failed on exactly that.
+
+Live, in account `654654474502`, `us-east-1`:
+- `go-app` deployed with the default `/healthz`. The run's summary: "Your app started, but it failed DavDeploy's health check: GET /healthz on port 8080, and the app answered HTTP 404. …". Its teardown reached `DESTROYED_VERIFIED`.
+- The fitness-backend fixture branch `fixture/broken-dockerfile` failed packaging with "Building the Dockerfile failed: process "/bin/sh -c echo "this fixture build fails on purpose" && exit 3" did not complete successfully: exit code: 3. …".
+
+### The planner offers only what a blueprint builds
+
+- **One rule (#937):** `blueprint_capabilities.py` says what each profile's blueprint builds. The blueprint compiler uses it. Where hosted Nova planning runs, the planner rejects a candidate it cannot build before the customer sees it, so a buildable alternative is chosen.
+- **Clear refusals (#939):** if nothing is buildable, planning stops and names only what no blueprint builds yet, such as user sign-in.
+- **Repository drivers:** a database the request names is no longer joined by a different one from a driver in the repository. Redis now maps to a cache, MongoDB to NoSQL, and SQLite to nothing.
+- **Live:** the fitness-backend DynamoDB request on `feat/nova-workload-adapter`, which lists the PostgreSQL driver, now asks for `events`, `file_storage` and `nosql_data`, and planned through Nova to 20 resources. It no longer needs the `fixture/serverless-dynamodb` branch. A request needing user sign-in is refused at planning.
+
+### The permission check is a worker job
+
+- **Job (#938, frontend #132):** `POST …/permission-preflight` records a `QUEUED` check, wakes the SQS worker and returns 202. `GET` on the same path returns the result. The website, CLI and MCP start the check and poll every 3 seconds.
+  - A check already running is reused, and approval waits for it.
+  - One lost with its worker reads as unfinished after 10 minutes, so it can be run again.
+- **Live:** the POST answered in 1.3 seconds, and the worker's `PASSED` followed 18 seconds after the start.
+
+### Open
+
+- Batch IAM simulations that share a context, to lower the number of calls a check makes.
+- AI model access for a serverless API is a plan setting (`model_access`), not the `ai` capability. A request that asks for AI without self-hosting is told no blueprint builds it.
+
 ## 28 December 2026 (later) — the same capabilities in the browser, CLI and MCP
 
 The CLI and MCP now do what the website does for connecting accounts and changing a plan, with the website's own requests (#931, #932):
@@ -56,10 +86,6 @@ All three clients sign in once with an authenticator code for 30 days, the Cogni
 
 The second account's connection (`381491967415`) now runs from its one connect stack. Its owner ran the script, and `davdeploy complete-connection-migration` returned `byoc_one_stack`.
 
-### Open
-
-- A failed service create says only that the deployment needs attention. It should say the tasks failed their health check at the probed path, and point to the health-check path setting.
-
 ## 27 December 2026 (evening) — eu-west-1, the CLI and MCP, and operating a live service
 
 ### Blueprints certified in `eu-west-1`
@@ -104,12 +130,6 @@ The runs found and fixed:
 - Alarms are summed over a service's target groups. ECS Express's standby group never has a healthy task, so a per-group alarm fired for it (#917).
 - **Rollback (#916, #918):** on live `go-app`, a rollback planned one update and deployed task definition 6, with the same image and settings as 4 (`GREETING=hello-from-cli`), replacing 5 (`hello-v2`). `/home` stayed 200. A rollback never reaches past a teardown.
 - **Connection migration (#914):** the owner's three connection stacks were moved into one connect stack without changing the ExternalId. The second account's script is generated; its owner runs it in CloudShell.
-
-### Open
-
-- Permission preflight runs inside one API request. It should become an asynchronous job, batching resources that share a simulation.
-- The planner can choose an architecture whose blueprint later rejects the capabilities: two databases, or `identity`. It should reject such a candidate before the customer approves.
-- A failed packaging run shows only `FAILED`, and a failed service create doesn't say its tasks failed their health checks.
 
 ## 27 December 2026 — every blueprint certified hosted; second customer account; one stack; spend alerts
 
