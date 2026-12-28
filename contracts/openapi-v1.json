@@ -5359,9 +5359,9 @@
       }
     },
     "/api/v1/generated-plan-artifacts/{artifact_id}/permission-preflight": {
-      "post": {
-        "description": "Check the customer apply role against this plan's whole apply scope before approval.\n\nRead-only: it simulates every permission the plan needs and reports all gaps,\nor the one role-stack update that closes them. Nothing is applied.",
-        "operationId": "run_generated_plan_permission_preflight_api_v1_generated_plan_artifacts__artifact_id__permission_preflight_post",
+      "get": {
+        "description": "The plan's latest permission check: QUEUED, RUNNING, or its result.",
+        "operationId": "get_generated_plan_permission_preflight_api_v1_generated_plan_artifacts__artifact_id__permission_preflight_get",
         "parameters": [
           {
             "in": "path",
@@ -5384,6 +5384,51 @@
         ],
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Generated Plan Permission Preflight"
+      },
+      "post": {
+        "description": "Start a check of the customer apply role against this plan's whole apply scope.\n\nRead-only: the worker simulates every permission the plan needs and records all\ngaps, or the one role-stack update that closes them. Nothing is applied. The\nresponse is the check's status (QUEUED or RUNNING until it finishes); read it\nagain with GET on the same path.",
+        "operationId": "run_generated_plan_permission_preflight_api_v1_generated_plan_artifacts__artifact_id__permission_preflight_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": true,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
             "content": {
               "application/json": {
                 "schema": {}
