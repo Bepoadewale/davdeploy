@@ -580,6 +580,10 @@ def test_build_reads_exact_build_input_and_writes_encrypted_versioned_artifacts(
         "sha256": canonical_json_digest(document),
     }
     assert result_document["planning_boundary"] == "INITIAL_PLAN_NO_REMOTE_STATE"
+    # Each change's address, type and actions, and nothing of their values.
+    changes = result_document["resource_changes"]
+    assert isinstance(changes, list)
+    assert all(set(item) == {"address", "resource_type", "actions"} for item in changes)
     assert EXTERNAL_A not in result_bytes.decode()
     assert "fixture-secret-credential" not in result_bytes.decode()
     assert result["saved_plan"].version_id == "output-version-1"

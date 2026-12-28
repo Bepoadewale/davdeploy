@@ -226,6 +226,53 @@ class ProjectAppSettings(Base):
     )
 
 
+class ProjectPushDeploy(Base):
+    """Deploy on push: the project's GitHub webhook and its standing approval.
+
+    The webhook secret lives in the control plane's secret store; ``secret_ref``
+    is only its reference. ``auto_apply`` is a workspace administrator's standing
+    approval: a push whose plan only replaces the image or settings applies under
+    it; every other plan waits for a person.
+    """
+
+    __tablename__ = "project_push_deploys"
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"), primary_key=True)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), index=True)
+    hook_id: Mapped[str] = mapped_column(String(64), unique=True)
+    secret_ref: Mapped[str] = mapped_column(Text)
+    auto_apply: Mapped[bool] = mapped_column(default=False)
+    approver_subject: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated_by_subject: Mapped[str] = mapped_column(String(160))
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class PushDeployment(Base):
+    """One GitHub push, from its commit to a deploy or a plan awaiting approval."""
+
+    __tablename__ = "push_deployments"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), index=True)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"), index=True)
+    delivery_id: Mapped[str] = mapped_column(String(80), unique=True)
+    commit_sha: Mapped[str] = mapped_column(String(40))
+    # RECEIVED, PACKAGING, PLANNING, APPLYING; then APPLIED, AWAITING_APPROVAL,
+    # SUPERSEDED or FAILED.
+    state: Mapped[str] = mapped_column(String(40), index=True)
+    revision_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    packaging_run_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    plan_run_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    artifact_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    apply_run_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    detail: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
 class RepositoryConnection(Base):
     __tablename__ = "repository_connections"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
@@ -749,6 +796,9 @@ class GeneratedPlanArtifact(Base):
     policy_human_approval_required: Mapped[bool] = mapped_column(default=True)
     policy_findings: Mapped[list] = mapped_column(JSON, default=list)
     safe_summary: Mapped[dict] = mapped_column(JSON, default=dict)
+    # Each resource change's address, type and actions, from the verified plan; not part of
+    # the manifest. Deploy on push reads it to tell an image or settings change from others.
+    change_actions: Mapped[list | None] = mapped_column(JSON, nullable=True)
     artifact_bucket: Mapped[str] = mapped_column(String(255))
     artifact_key: Mapped[str] = mapped_column(Text)
     artifact_version_id: Mapped[str] = mapped_column(String(1024))

@@ -336,6 +336,14 @@ LIFECYCLE_TOOLS = [
     _tool("get_operations", "A live service's health history, newest log lines, and hourly requests, "
           "errors and latency.", ["project_id"],
           {"project_id": _S, "hours": {"type": "integer", "minimum": 1, "maximum": 168}}),
+    _tool("get_push_deploy", "Deploy on push: whether it is on, its standing approval and the latest pushes.",
+          ["project_id"], {"project_id": _S}),
+    _tool("set_push_deploy", "Turn deploy on push on (an administrator). auto_apply is your standing approval of "
+          "plans that only replace the image or settings; other plans wait for approval. A new webhook secret is "
+          "saved to a file only you can read, never returned.", ["project_id", "auto_apply"],
+          {"project_id": _S, "auto_apply": {"type": "boolean"}, "rotate_secret": {"type": "boolean"},
+           "directory": _S}),
+    _tool("disable_push_deploy", "Turn deploy on push off.", ["project_id"], {"project_id": _S}),
     _tool("get_spend_limit", "A project's monthly spend limit and this month's spend.", ["project_id"],
           {"project_id": _S}),
     _tool("set_spend_limit", "Set a project's monthly limit; AWS Budgets emails the addresses.",
@@ -591,6 +599,11 @@ def _lifecycle_calls(client: ProductApiClient, a: dict[str, Any]) -> dict[str, A
         "set_health_path": lambda: lifecycle.set_health_path(client, a["project_id"], a.get("health_path")),
         "rollback": lambda: lifecycle.rollback(client, a["project_id"]),
         "get_operations": lambda: lifecycle.operations(client, a["project_id"], a.get("hours", 24)),
+        "get_push_deploy": lambda: lifecycle.push_deploy_status(client, a["project_id"]),
+        "set_push_deploy": lambda: lifecycle.set_push_deploy(
+            client, a["project_id"], auto_apply=bool(a["auto_apply"]), rotate_secret=bool(a.get("rotate_secret")),
+            directory=a.get("directory", ".")),
+        "disable_push_deploy": lambda: lifecycle.disable_push_deploy(client, a["project_id"]),
         "get_spend_limit": lambda: lifecycle.get_spend_limit(client, a["project_id"]),
         **_connection_calls(client, a),
         "set_spend_limit": lambda: lifecycle.set_spend_limit(

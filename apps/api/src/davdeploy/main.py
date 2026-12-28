@@ -61,6 +61,7 @@ from davdeploy.domain import (
     OnboardingRequest,
     PlanCommentRequest,
     ProjectRequest,
+    PushDeployRequest,
     SpendLimitRequest,
     SubscriptionRequest,
     SupportTicketRequest,
@@ -1176,6 +1177,72 @@ def put_project_app_health_path(
     try:
         return service.set_app_health_path(principal, project_id, request.health_path)
     except (PermissionError, ValueError, KeyError) as error:
+        translate(error)
+
+
+@app.get("/api/v1/projects/{project_id}/push-deploy")
+def get_project_push_deploy(
+    project_id: str,
+    principal: Principal = Depends(verify_token),
+    service: ProductService = Depends(product_service),
+):
+    """Deploy on push: whether it is on, its standing approval and the latest pushes."""
+    REQUESTS.labels("projects.push_deploy_get").inc()
+    try:
+        return service.push_deploys.status(principal, project_id)
+    except (PermissionError, ValueError, KeyError) as error:
+        translate(error)
+
+
+@app.put("/api/v1/projects/{project_id}/push-deploy")
+def put_project_push_deploy(
+    project_id: str,
+    request: PushDeployRequest,
+    principal: Principal = Depends(verify_token),
+    service: ProductService = Depends(product_service),
+):
+    """Turn deploy on push on, or change it; the webhook secret is returned only when issued."""
+    REQUESTS.labels("projects.push_deploy_put").inc()
+    try:
+        return service.push_deploys.configure(principal, project_id, auto_apply=request.auto_apply,
+                                              rotate_secret=request.rotate_secret)
+    except (PermissionError, ValueError, KeyError) as error:
+        translate(error)
+
+
+@app.delete("/api/v1/projects/{project_id}/push-deploy")
+def delete_project_push_deploy(
+    project_id: str,
+    principal: Principal = Depends(verify_token),
+    service: ProductService = Depends(product_service),
+):
+    REQUESTS.labels("projects.push_deploy_delete").inc()
+    try:
+        return service.push_deploys.disable(principal, project_id)
+    except (PermissionError, ValueError, KeyError) as error:
+        translate(error)
+
+
+@app.post("/api/v1/push-webhooks/{hook_id}", include_in_schema=False)
+async def receive_push_webhook(
+    hook_id: str,
+    request: Request,
+    service: ProductService = Depends(product_service),
+):
+    """GitHub's push webhook: no sign-in; the project's own secret signs every delivery."""
+    REQUESTS.labels("push_webhooks.receive").inc()
+    body = await request.body()
+    try:
+        return service.push_deploys.receive(
+            hook_id,
+            event=request.headers.get("X-GitHub-Event", ""),
+            delivery_id=request.headers.get("X-GitHub-Delivery", ""),
+            signature=request.headers.get("X-Hub-Signature-256", ""),
+            body=body,
+        )
+    except PermissionError:
+        raise HTTPException(401, "the webhook signature is invalid") from None
+    except (ValueError, KeyError) as error:
         translate(error)
 
 

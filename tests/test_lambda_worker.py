@@ -47,6 +47,9 @@ def test_worker_wakeup_drains_a_bounded_durable_backlog(monkeypatch):
         def run_next_permission_preflight(self):
             return False
 
+        def run_next_push_deployment(self):
+            return False
+
     monkeypatch.setattr(lambda_worker, "SessionLocal", lambda: nullcontext(object()))
     monkeypatch.setattr(lambda_worker, "ProductService", Service)
     monkeypatch.setenv("DAVDEPLOY_WORKER_MAX_JOBS_PER_WAKEUP", "3")
@@ -90,6 +93,9 @@ def test_worker_wakeup_clamps_an_invalid_or_excessive_drain_limit(monkeypatch):
         def run_next_permission_preflight(self):
             return False
 
+        def run_next_push_deployment(self):
+            return False
+
     monkeypatch.setattr(lambda_worker, "SessionLocal", lambda: nullcontext(object()))
     monkeypatch.setattr(lambda_worker, "ProductService", Service)
     monkeypatch.setenv("DAVDEPLOY_WORKER_MAX_JOBS_PER_WAKEUP", "not-a-number")
@@ -128,6 +134,9 @@ def test_worker_ignores_a_malformed_wakeup_without_redriving_the_batch(monkeypat
         def run_next_permission_preflight(self):
             return False
 
+        def run_next_push_deployment(self):
+            return False
+
     monkeypatch.setattr(lambda_worker, "SessionLocal", lambda: nullcontext(object()))
     monkeypatch.setattr(lambda_worker, "ProductService", Service)
 
@@ -164,6 +173,9 @@ def test_worker_wakeup_drains_a_durable_nova_plan_request(monkeypatch):
             return False
 
         def run_next_permission_preflight(self):
+            return False
+
+        def run_next_push_deployment(self):
             return False
 
     monkeypatch.setattr(lambda_worker, "SessionLocal", lambda: nullcontext(object()))
@@ -214,6 +226,9 @@ def test_worker_wakeup_uses_a_durable_cursor_with_a_one_job_cap(monkeypatch):
             return True
 
         def run_next_permission_preflight(self):
+            return False
+
+        def run_next_push_deployment(self):
             return False
 
     monkeypatch.setattr(lambda_worker, "SessionLocal", lambda: Session(engine))

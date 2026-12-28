@@ -42,7 +42,7 @@ The CLI and MCP now do what the website does for connecting accounts and changin
 
 | Capability | Website | CLI | MCP |
 | --- | --- | --- | --- |
-| Deploy lifecycle, settings, spend limit, operations, rollback | yes | yes | yes |
+| Deploy lifecycle, settings, spend limit, operations, rollback, deploy on push | yes | yes | yes |
 | Approve the exact deployment plan | yes | yes | no, by design |
 | Secrets | yes | yes | no, by design |
 | Connect, verify, set up and update roles | yes | yes | yes |

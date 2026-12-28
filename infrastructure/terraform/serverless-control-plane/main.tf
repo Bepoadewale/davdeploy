@@ -1952,6 +1952,8 @@ locals {
   runtime_config = merge(
     {
       DAVDEPLOY_AWS_CONNECTION_TEMPLATE_URL = var.aws_connection_template_url
+      # Where GitHub sends deploy-on-push webhooks: the public edge, which reaches this API.
+      DAVDEPLOY_PUBLIC_API_URL = var.public_api_url
     },
     var.aws_connect_template_url != "" ? { DAVDEPLOY_AWS_CONNECT_TEMPLATE_URL = var.aws_connect_template_url } : {},
     var.enable_nova_exact_plan_apply_runner ? {
@@ -2260,6 +2262,25 @@ resource "aws_apigatewayv2_route" "health" {
   target    = "integrations/${aws_apigatewayv2_integration.api.id}"
 }
 
+# GitHub's deploy-on-push webhook carries no sign-in: each project's own secret signs
+# every delivery, and the API refuses any delivery whose signature does not match.
+locals {
+  push_webhook_route_limits = {
+    "POST /api/v1/push-webhooks/{hook_id}" = {
+      burst = 10
+      rate  = 5
+    }
+  }
+}
+
+resource "aws_apigatewayv2_route" "push_webhook" {
+  for_each = local.push_webhook_route_limits
+
+  api_id    = aws_apigatewayv2_api.control_plane.id
+  route_key = each.key
+  target    = "integrations/${aws_apigatewayv2_integration.api.id}"
+}
+
 # Public editorial reading is intentionally explicit. All writes, team authoring,
 # and comment changes continue through the JWT-protected $default route.
 locals {
@@ -2306,6 +2327,7 @@ resource "aws_apigatewayv2_stage" "default" {
     aws_apigatewayv2_route.nova_exact_plan_apply_credentials,
     aws_apigatewayv2_route.nova_exact_plan_apply_input,
     aws_apigatewayv2_route.terraform_state,
+    aws_apigatewayv2_route.push_webhook,
   ]
 
   default_route_settings {
@@ -2316,7 +2338,7 @@ resource "aws_apigatewayv2_stage" "default" {
   # These routes trigger email delivery, model work, cloud API calls, or credentials.
   # Gateway enforcement is shared across Lambda instances and happens before application work.
   dynamic "route_settings" {
-    for_each = local.sensitive_api_route_limits
+    for_each = merge(local.sensitive_api_route_limits, local.push_webhook_route_limits)
 
     content {
       route_key              = route_settings.key

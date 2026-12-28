@@ -21,6 +21,8 @@ class ConnectionSecretStore(Protocol):
 
     def get_external_id(self, reference: str) -> str: ...
 
+    def put_push_webhook_secret(self, organization_id: str, project_id: str, value: str) -> str: ...
+
 
 class LocalEncryptedConnectionSecretStore:
     """Deterministic local-only substitute for a managed secret store."""
@@ -37,6 +39,9 @@ class LocalEncryptedConnectionSecretStore:
         if not reference.startswith("local-encrypted:"):
             raise ValueError("invalid local encrypted connection-secret reference")
         return self.fernet.decrypt(reference.removeprefix("local-encrypted:").encode()).decode()
+
+    def put_push_webhook_secret(self, organization_id: str, project_id: str, value: str) -> str:
+        return self.put_external_id(organization_id, project_id, value)
 
 
 class AwsSecretsManagerConnectionSecretStore:
@@ -56,6 +61,15 @@ class AwsSecretsManagerConnectionSecretStore:
 
     def get_external_id(self, reference: str) -> str:
         return str(self.client.get_secret_value(SecretId=reference)["SecretString"])
+
+    def put_push_webhook_secret(self, organization_id: str, project_id: str, value: str) -> str:
+        """A project's deploy-on-push webhook secret; read back with ``get_external_id``."""
+        name = f"{self.prefix}/{organization_id}/projects/{project_id}/push-webhook"
+        try:
+            return str(self.client.create_secret(Name=name, SecretString=value)["ARN"])
+        except self.client.exceptions.ResourceExistsException:
+            self.client.put_secret_value(SecretId=name, SecretString=value)
+            return str(self.client.describe_secret(SecretId=name)["ARN"])
 
 
 def configured_connection_secret_store() -> ConnectionSecretStore:

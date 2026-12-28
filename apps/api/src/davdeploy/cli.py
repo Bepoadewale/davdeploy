@@ -272,6 +272,16 @@ def _lifecycle_parsers(subparsers: Any) -> None:
     command = add("operations", help="the live service's health history, logs, requests and errors")
     command.add_argument("--project-id", required=True)
     command.add_argument("--hours", type=int, default=24, help="how far back, 1 to 168 (default 24)")
+    command = add("push-deploy", help="deploy on push: its setting and the latest pushes")
+    command.add_argument("--project-id", required=True)
+    command = add("set-push-deploy", help="turn deploy on push on; saves a new webhook secret (mode 600)")
+    command.add_argument("--project-id", required=True)
+    command.add_argument("--auto-apply", action="store_true",
+                         help="your standing approval: deploy plans that only replace the image or settings")
+    command.add_argument("--rotate-secret", action="store_true", help="issue a new webhook URL and secret")
+    command.add_argument("--directory", default=".", help="where to save the secret (mode 600)")
+    command = add("disable-push-deploy", help="turn deploy on push off")
+    command.add_argument("--project-id", required=True)
     command = add("get-spend-limit", help="a project's spend limit and this month's spend")
     command.add_argument("--project-id", required=True)
     command = add("set-spend-limit", help="set a project's monthly limit and the emails AWS alerts")
@@ -329,6 +339,11 @@ def _run_lifecycle(args: argparse.Namespace, client: ProductApiClient) -> Any:
         **_connection_commands(args, client),
         "migrate-connection": lambda: lifecycle.write_one_stack_migration(client, args.connection_id, args.directory),
         "complete-connection-migration": lambda: lifecycle.complete_one_stack_migration(client, args.connection_id),
+        "push-deploy": lambda: lifecycle.push_deploy_status(client, args.project_id),
+        "set-push-deploy": lambda: lifecycle.set_push_deploy(
+            client, args.project_id, auto_apply=args.auto_apply, rotate_secret=args.rotate_secret,
+            directory=args.directory),
+        "disable-push-deploy": lambda: lifecycle.disable_push_deploy(client, args.project_id),
         "get-spend-limit": lambda: lifecycle.get_spend_limit(client, args.project_id),
         "set-spend-limit": lambda: lifecycle.set_spend_limit(
             client, args.project_id, args.monthly_limit_usd, args.alert_email),
