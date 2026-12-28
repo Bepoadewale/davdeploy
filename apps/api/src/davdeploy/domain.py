@@ -872,6 +872,16 @@ class AppHealthPathRequest(BaseModel):
     health_path: str | None = Field(default=None, max_length=128)
 
 
+class PushDeployRequest(BaseModel):
+    """Deploy on push. ``auto_apply`` is the caller's standing approval of plans that only
+    replace the image or settings; ``rotate_secret`` issues a new webhook URL and secret."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    auto_apply: bool = False
+    rotate_secret: bool = False
+
+
 class AppVariablesRequest(BaseModel):
     """The project's plain environment variables (not secrets: they appear in plans and state)."""
 

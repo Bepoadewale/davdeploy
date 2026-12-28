@@ -20,6 +20,17 @@ SUPPORTED_ACTIONS = {
 }
 
 
+_CATEGORIES = {
+    ("no-op",): "no_op",
+    ("read",): "read",
+    ("create",): "create",
+    ("update",): "update",
+    ("delete",): "delete",
+    ("delete", "create"): "replacement",
+    ("create", "delete"): "replacement",
+}
+
+
 class TerraformPlanInspectionError(ValueError):
     """The supplied Terraform plan cannot be safely summarized."""
 
@@ -131,15 +142,7 @@ def _resource_summary(item: Any) -> ResourceChangeSummary:
     if actions not in SUPPORTED_ACTIONS:
         raise TerraformPlanInspectionError("Terraform resource actions are unsupported")
 
-    category = {
-        ("no-op",): "no_op",
-        ("read",): "read",
-        ("create",): "create",
-        ("update",): "update",
-        ("delete",): "delete",
-        ("delete", "create"): "replacement",
-        ("create", "delete"): "replacement",
-    }[actions]
+    category = _CATEGORIES[actions]
     sensitive = _contains_sensitive(change.get("before_sensitive", False)) or _contains_sensitive(
         change.get("after_sensitive", False)
     )
@@ -172,3 +175,30 @@ def _contains_sensitive(value: Any) -> bool:
         else:
             raise TerraformPlanInspectionError("Terraform sensitivity metadata is malformed")
     return False
+
+
+def change_actions_document(summary: TerraformPlanSummary) -> list[dict[str, Any]]:
+    """Each change's address, type and actions: what deploy on push checks, without values."""
+    return [{"address": item.address, "resource_type": item.resource_type, "actions": list(item.actions)}
+            for item in summary.resource_changes]
+
+
+def verified_change_actions(document: Any, counts: dict[str, Any]) -> list[dict[str, Any]]:
+    """A runner's change list, checked for shape and against the manifest's counts."""
+    if not isinstance(document, list) or len(document) > MAX_RESOURCE_CHANGES:
+        raise TerraformPlanInspectionError("the plan's change list is invalid")
+    tally = {name: 0 for name in set(_CATEGORIES.values())}
+    for item in document:
+        if (
+            not isinstance(item, dict)
+            or set(item) != {"address", "resource_type", "actions"}
+            or not isinstance(item["address"], str) or not 0 < len(item["address"]) <= MAX_ADDRESS_LENGTH
+            or not isinstance(item["resource_type"], str) or not 0 < len(item["resource_type"]) <= 256
+            or not isinstance(item["actions"], list)
+            or tuple(item["actions"]) not in _CATEGORIES
+        ):
+            raise TerraformPlanInspectionError("the plan's change list is invalid")
+        tally[_CATEGORIES[tuple(item["actions"])]] += 1
+    if any(tally[name] != counts.get(f"{name}_count") for name in tally):
+        raise TerraformPlanInspectionError("the plan's change list does not match its counts")
+    return document

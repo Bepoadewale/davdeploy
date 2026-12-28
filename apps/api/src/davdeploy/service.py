@@ -71,7 +71,11 @@ from davdeploy.generated_plan_artifacts import (
     policy_allows_human_review,
     policy_evidence,
 )
-from davdeploy.generated_plan_inspection import TerraformPlanSummary
+from davdeploy.generated_plan_inspection import (
+    TerraformPlanInspectionError,
+    TerraformPlanSummary,
+    verified_change_actions,
+)
 from davdeploy.generated_plan_ownership import (
     UNTAGGABLE_RESOURCE_TYPES_WITH_STATE_OWNERSHIP,
     PlanOwnershipScope,
@@ -244,6 +248,7 @@ from davdeploy.operations_service import OperationsMixin
 from davdeploy.packaging_failures import packaging_failure_reason, read_build_log_lines
 from davdeploy.planner import AwsV1Planner
 from davdeploy.policy import PolicyClient
+from davdeploy.push_deploy import PushDeploys
 from davdeploy.security import IdentityClaims, Principal
 from davdeploy.spend_limit_service import SpendLimitMixin
 from davdeploy.state import require_transition
@@ -766,6 +771,16 @@ _RESULT_SUMMARY_COUNTS = frozenset(
         "drift_count",
     }
 )
+
+
+def _result_change_actions(result: dict[str, Any], summary_doc: Any) -> list[dict[str, Any]] | None:
+    """The runner's change list, checked against its signed counts; None from an older runner."""
+    if "resource_changes" not in result:
+        return None
+    try:
+        return verified_change_actions(result["resource_changes"], summary_doc)
+    except TerraformPlanInspectionError as error:
+        raise ValueError(str(error)) from None
 
 
 def _valid_result_summary(summary_doc: Any) -> bool:
@@ -6827,7 +6842,8 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
         expected_result_fields = required_result_fields | (
             {"remote_state"} if boundary_mode == "TENANT_ISOLATED_HTTP_STATE" else set()
         )
-        if set(result) != expected_result_fields:
+        # A runner from before deploy on push reports no change list.
+        if set(result) - {"resource_changes"} != expected_result_fields:
             raise ValueError("Nova plan result envelope shape is invalid")
         untagged_records_doc = result.get("untagged_resource_ownership")
         if not isinstance(untagged_records_doc, list) or len(untagged_records_doc) > 2_000:
@@ -7084,6 +7100,7 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
         summary_doc = manifest.get("summary")
         if not _valid_result_summary(summary_doc):
             raise ValueError("Nova result safe summary is invalid")
+        change_actions = _result_change_actions(result, summary_doc)
         summary = TerraformPlanSummary(
             format_version="1.0",
             applyable=True,
@@ -7346,6 +7363,7 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             policy_human_approval_required=True,
             policy_findings=policy_doc["findings"],
             safe_summary=summary_doc,
+            change_actions=change_actions,
             artifact_bucket=stored_plan.bucket,
             artifact_key=stored_plan.key,
             artifact_version_id=stored_plan.version_id,
@@ -8121,6 +8139,15 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
         view = self._permission_preflight_view(artifact)
         assert view is not None
         return view
+
+    @property
+    def push_deploys(self) -> PushDeploys:
+        """Deploy on push for this service's session."""
+        return PushDeploys(self)
+
+    def run_next_push_deployment(self) -> bool:
+        """Move one push on by a step; the worker calls this."""
+        return self.push_deploys.advance_next()
 
     def run_next_permission_preflight(self, *, verifier: Any | None = None) -> bool:
         """Run one queued permission check; the worker calls this."""

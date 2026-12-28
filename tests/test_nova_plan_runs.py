@@ -1055,6 +1055,15 @@ def test_retry_after_input_staging_uses_a_new_durable_runner_key(monkeypatch):
         service._persist_verified_nova_plan_result(
             queued, dispatcher, remote_retry_result, "result-version", "e" * 64
         )
+    # A runner's change list (for deploy on push) is part of the envelope; nothing else may be.
+    with pytest.raises(ReachedDurableRevisionValidation):
+        service._persist_verified_nova_plan_result(
+            queued, dispatcher, {**retry_result, "resource_changes": []}, "result-version", "e" * 64
+        )
+    with pytest.raises(ValueError, match="envelope shape"):
+        service._persist_verified_nova_plan_result(
+            queued, dispatcher, {**retry_result, "resource_values": []}, "result-version", "e" * 64
+        )
     with pytest.raises(ReachedDurableRevisionValidation):
         service._persist_verified_nova_plan_result(
             queued, dispatcher, retry_result, "result-version", "e" * 64

@@ -24,6 +24,7 @@ WORKER_QUEUE_METHODS = (
     "run_next_cloud_execution",
     "run_next_job",
     "run_next_permission_preflight",
+    "run_next_push_deployment",
 )
 
 

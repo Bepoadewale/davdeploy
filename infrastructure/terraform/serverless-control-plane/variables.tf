@@ -436,3 +436,14 @@ variable "nova_intent_schema_repair_attempts" {
     error_message = "nova_intent_schema_repair_attempts must be an integer from zero to two."
   }
 }
+
+variable "public_api_url" {
+  description = "The API's public edge URL, shown as the deploy-on-push webhook's address."
+  type        = string
+  default     = "https://api.davdeploy.tech"
+
+  validation {
+    condition     = can(regex("^https://[A-Za-z0-9.-]+$", var.public_api_url))
+    error_message = "public_api_url must be an https origin without a path."
+  }
+}

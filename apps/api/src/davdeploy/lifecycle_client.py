@@ -330,6 +330,30 @@ def complete_one_stack_migration(client: ProductApiClient, connection_id: str) -
     return client.request("POST", f"/api/v1/cloud-connections/{_id(connection_id)}/one-stack-migration/complete")
 
 
+def push_deploy_status(client: ProductApiClient, project_id: str) -> Json:
+    """Deploy on push: whether it is on, its standing approval and the latest pushes."""
+    return client.request("GET", f"/api/v1/projects/{_id(project_id)}/push-deploy")
+
+
+def set_push_deploy(client: ProductApiClient, project_id: str, *, auto_apply: bool, rotate_secret: bool = False,
+                    directory: str = ".") -> Json:
+    """Turn deploy on push on (an administrator); ``auto_apply`` is your standing approval of plans
+    that only replace the image or settings. A new webhook secret is saved to a file only you can read."""
+    result = client.request("PUT", f"/api/v1/projects/{_id(project_id)}/push-deploy",
+                            {"auto_apply": auto_apply, "rotate_secret": rotate_secret})
+    secret = result.pop("secret", None)
+    if secret:
+        result["secret_path"] = _write_private(directory, f"davdeploy-push-secret-{project_id}.txt", f"{secret}\n")
+        result["next"] = (f"In the GitHub repository: Settings, Webhooks, Add webhook. Payload URL "
+                          f"{result['payload_url']}, content type application/json, the secret from the file, "
+                          "and just the push event. Then delete the file.")
+    return result
+
+
+def disable_push_deploy(client: ProductApiClient, project_id: str) -> Json:
+    return client.request("DELETE", f"/api/v1/projects/{_id(project_id)}/push-deploy")
+
+
 def get_spend_limit(client: ProductApiClient, project_id: str) -> Json:
     return client.request("GET", f"/api/v1/projects/{_id(project_id)}/spend-limit")
 

@@ -33,6 +33,7 @@ from davdeploy.generated_plan_artifacts import (
     generated_plan_manifest,
     policy_evidence,
 )
+from davdeploy.generated_plan_inspection import change_actions_document
 from davdeploy.generated_plan_ownership import PlanOwnershipScope
 from davdeploy.generated_plan_pricing import PlanPricingError, TrustedPlanPricingContext
 from davdeploy.generated_plan_static_site_policy import publishes_static_site
@@ -522,6 +523,8 @@ def run_nova_plan_build(
             {"address": item.address, "resource_type": item.resource_type}
             for item in generated_plan.untagged_resource_ownership
         ],
+        # Each change's address, type and actions (no values), for deploy on push.
+        "resource_changes": change_actions_document(generated_plan.summary),
         "manifest": manifest,
         "manifest_sha256": canonical_json_digest(manifest),
         "planning_boundary": (

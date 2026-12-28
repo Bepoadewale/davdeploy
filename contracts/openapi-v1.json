@@ -1497,6 +1497,24 @@
         "title": "ProjectRequest",
         "type": "object"
       },
+      "PushDeployRequest": {
+        "additionalProperties": false,
+        "description": "Deploy on push. ``auto_apply`` is the caller's standing approval of plans that only\nreplace the image or settings; ``rotate_secret`` issues a new webhook URL and secret.",
+        "properties": {
+          "auto_apply": {
+            "default": false,
+            "title": "Auto Apply",
+            "type": "boolean"
+          },
+          "rotate_secret": {
+            "default": false,
+            "title": "Rotate Secret",
+            "type": "boolean"
+          }
+        },
+        "title": "PushDeployRequest",
+        "type": "object"
+      },
       "RdsPricingUsageAssumptions": {
         "additionalProperties": false,
         "description": "Bounded RDS/Aurora usage quantities; prices are never customer supplied.",
@@ -6857,6 +6875,152 @@
           }
         },
         "summary": "Get Project Operations"
+      }
+    },
+    "/api/v1/projects/{project_id}/push-deploy": {
+      "delete": {
+        "operationId": "delete_project_push_deploy_api_v1_projects__project_id__push_deploy_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": true,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Project Push Deploy"
+      },
+      "get": {
+        "description": "Deploy on push: whether it is on, its standing approval and the latest pushes.",
+        "operationId": "get_project_push_deploy_api_v1_projects__project_id__push_deploy_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": true,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Project Push Deploy"
+      },
+      "put": {
+        "description": "Turn deploy on push on, or change it; the webhook secret is returned only when issued.",
+        "operationId": "put_project_push_deploy_api_v1_projects__project_id__push_deploy_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": true,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PushDeployRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Project Push Deploy"
       }
     },
     "/api/v1/projects/{project_id}/repository": {
