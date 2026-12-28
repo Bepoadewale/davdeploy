@@ -46,7 +46,7 @@ Customers give DavDeploy no access keys and no administrator access. When a rele
 | Workspace administrator | Approve or reject plans (including their own), start applies and teardowns, set spend limits | Approve a changed or stale revision, or bypass the deploy role's limits |
 | Nova (the model) | Write Terraform for one blueprint, inside a typed request | Run shell commands, call AWS, widen the plan's scope, or approve anything |
 
-Developers and AI clients use the same governed API through the REST API, the `davdeploy` CLI, or the `davdeploy-mcp` stdio server ([agent client strategy](docs/product/agent-client-strategy.md)). The CLI and MCP clients have been certified across the full deploy lifecycle (see [implementation status](docs/IMPLEMENTATION_STATUS.md)); the browser's run is open.
+Developers and AI clients use the same governed API through the REST API, the `davdeploy` CLI, or the `davdeploy-mcp` stdio server ([agent client strategy](docs/product/agent-client-strategy.md)). The CLI and MCP clients have been certified across the full deploy lifecycle (see [implementation status](docs/IMPLEMENTATION_STATUS.md)); so has the browser's.
 
 ## Local development (optional)
 
