@@ -15,6 +15,9 @@ and apply workflows:
   10,240-byte aggregate limit; put new API grants in managed policies here too.
   Its description is immutable in IAM (changing it replaces the policy), so it
   keeps its original wording.
+- `davdeploy-api-packaging-logs`, also attached to `davdeploy-api`: read-only
+  `logs:FilterLogEvents` on the three packaging builds' log groups, to explain
+  a failed packaging run.
 
 The Nova exact-plan apply policies authorize only the fixed
 `davdeploy-nova-saved-plan-apply` project and a server-generated durable run
