@@ -330,7 +330,7 @@ def test_a_hostname_with_sign_in_or_jobs_is_an_invalid_scope(option):
                             domain_certificate=True, **{option: True})
 
 
-@pytest.mark.parametrize("database,cache", itertools.product([False, True], repeat=2))
+@pytest.mark.parametrize("database,cache", list(itertools.product([False, True], repeat=2)))
 def test_every_offered_combination_fits_in_the_longest_region(database, cache):
     scope = BlueprintApplyScope(name_suffix="0" * 20, project_tag="sha256:" + "a" * 64, container=True,
                                 container_database=database, container_cache=cache, domain_certificate=True)
