@@ -186,7 +186,7 @@ def test_apply_access_adds_only_the_tenants_queue_and_role_within_the_sts_limit(
     policy = _apply_policy(plan())
     encoded = json.dumps(policy.document, sort_keys=True, separators=(",", ":"))
     assert len(encoded) <= 2048
-    assert f"arn:aws:sqs:us-east-1:{ACCOUNT}:{NAME}-*" in encoded
+    assert f"arn:aws:*:us-east-1:{ACCOUNT}:*{NAME}*" in encoded and "sqs:*" in encoded
     assert f"arn:aws:iam::{ACCOUNT}:role/{NAME}-*" in encoded
     assert "rds:" not in encoded and "lambda:" not in encoded
 

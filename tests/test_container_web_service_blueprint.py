@@ -180,7 +180,8 @@ def test_apply_access_is_the_tenants_container_scope_within_the_sts_limit():
 
     encoded = json.dumps(policy.document, sort_keys=True, separators=(",", ":"))
     assert len(encoded) <= 2048
-    assert f"arn:aws:ecs:us-east-1:{ACCOUNT}:service*/default/davdeploy-{SUFFIX}*" in encoded
+    # One pattern for every tenant-named ARN: the service, its repository and log group.
+    assert f"arn:aws:*:us-east-1:{ACCOUNT}:*davdeploy-{SUFFIX}*" in encoded
     assert "lambda:" not in encoded and "rds:" not in encoded
 
 

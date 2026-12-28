@@ -53,6 +53,9 @@ PLAN_VM_METADATA_ACTIONS = (
 )
 # Refreshing the Kubernetes blueprint's load balancer, listener and target group:
 # Elastic Load Balancing authorizes its reads only against "*".
+# What refreshing a user pool and its app client reads (the pool's tags come with it).
+PLAN_COGNITO_READS = ("cognito-idp:DescribeUserPool", "cognito-idp:DescribeUserPoolClient",
+                      "cognito-idp:GetUserPoolMfaConfig")
 PLAN_LOAD_BALANCER_READS = (
     "elasticloadbalancing:DescribeCapacityReservation",
     "elasticloadbalancing:DescribeListenerAttributes",
@@ -102,6 +105,8 @@ PLAN_ROLE_READ_ACTIONS = (
     "eks:DescribeCluster",
     # Refreshing the container cache and the worker's cache-endpoint parameter.
     *("elasticache:DescribeServerlessCaches", "elasticache:ListTagsForResource"),
+    # Refreshing the sign-in add-on's user pool and its app client.
+    *PLAN_COGNITO_READS,
     *PLAN_LOAD_BALANCER_READS,
     "iam:Get*",
     "iam:List*",
@@ -228,6 +233,8 @@ SUPPORTED_PLAN_RESOURCE_TYPES = frozenset(
         "aws_ecs_service",
         "aws_ecs_task_definition",
         "aws_elasticache_serverless_cache",
+        "aws_cognito_user_pool",
+        "aws_cognito_user_pool_client",
         "aws_iam_policy",
         "aws_iam_role",
         "aws_iam_role_policy",
@@ -263,6 +270,7 @@ BLUEPRINT_ONLY_PLAN_RESOURCE_TYPES = frozenset({
     "aws_acm_certificate", "aws_acm_certificate_validation", "aws_cloudfront_distribution", "aws_cloudfront_origin_access_control",
     "aws_ecr_repository", "aws_ecs_express_gateway_service", "aws_ecs_service", "aws_ecs_task_definition",
     "aws_elasticache_serverless_cache", "aws_internet_gateway", "aws_route", "aws_ssm_parameter",
+    "aws_cognito_user_pool", "aws_cognito_user_pool_client",
     "aws_route_table", "aws_route_table_association", "aws_instance", "aws_launch_template",
     *PLAN_KUBERNETES_TYPES,
 })
@@ -456,6 +464,8 @@ def _refresh_metadata_access(
         actions.update({"ecs:DescribeServices", "ecs:ListTagsForResource"})
     if "aws_elasticache_serverless_cache" in kinds:
         actions.update({"elasticache:DescribeServerlessCaches", "elasticache:ListTagsForResource"})
+    if "aws_cognito_user_pool" in kinds:
+        actions.update(PLAN_COGNITO_READS)
     if "aws_ssm_parameter" in kinds:
         actions.update({"ssm:GetParameter", "ssm:GetParameters", "ssm:ListTagsForResource"})
     if "aws_ecr_repository" in kinds:
@@ -522,6 +532,9 @@ def _container_plan_resources(
             "aws_ecr_repository": ("name", "ecr-repository", f"arn:{partition}:ecr:{region}:{account_id}:repository/"),
             "aws_eks_cluster": ("name", "eks-cluster", f"arn:{partition}:eks:{region}:{account_id}:cluster/"),
         }.get(resource.resource_type, (None, None, None))
+        if resource.resource_type == "aws_cognito_user_pool":
+            # A pool's ARN is its generated ID; the session reads only DavDeploy's own pools.
+            found["cognito"] = {f"arn:{partition}:cognito-idp:{region}:{account_id}:userpool/*"}
         if field is None:
             continue
         name = resource.arguments.get(field)
@@ -626,6 +639,15 @@ def _tenant_prefix_patterns(resources: list[str]) -> list[str]:
         key = f"{match.group(1)}*{match.group(2)}-*" if match else arn
         groups.setdefault(key, []).append(arn)
     return sorted(key if len(arns) > 1 else arns[0] for key, arns in groups.items())
+
+
+def _user_pool_read_deny(resources_by_service: dict[str, set[str]]) -> list[dict[str, object]]:
+    """User pool IDs are generated, so a refresh may read a pool only if DavDeploy made it
+    (and DavDeploy's pools have only clients without a secret)."""
+    if not resources_by_service.get("cognito"):
+        return []
+    return [{"Effect": "Deny", "Action": "cognito-idp:*", "Resource": "*", "Condition": {
+        "StringNotEquals": {"aws:ResourceTag/DavDeployManagedBy": "davdeploy"}}}]
 
 
 def _deleted_mapping_get_statements(
@@ -1120,6 +1142,7 @@ def build_nova_plan_access_policy(
     mapping_functions = _deleted_mapping_get_statements(
         statements, resources_by_service, has_scope=bool(scoped_resources)
     )
+    statements.extend(_user_pool_read_deny(resources_by_service))
     # The action deny above prevents writes and out-of-profile APIs. This
     # resource deny also blocks direct resource-policy grants to the assumed
     # role session from escaping the proposal's resource scope.

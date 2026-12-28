@@ -634,6 +634,8 @@ def _teardown_suffix(request: NovaApplyRequest) -> str:
         # The data blueprints' bucket, or the container blueprint's ECS service.
         re.compile(rf"arn:aws:s3:::davdeploy-{account}-([a-f0-9]{{20}})\*"),
         re.compile(rf"arn:aws:ecs:[a-z0-9-]+:{account}:service\*/default/davdeploy-([a-f0-9]{{20}})\*"),
+        # The container blueprint's tenant-named resources, as one pattern (apply scope v25 on).
+        re.compile(rf"arn:aws:\*:[a-z0-9-]+:{account}:\*davdeploy-([a-f0-9]{{20}})\*"),
         # The virtual machine blueprint's image repository.
         re.compile(rf"arn:aws:ecr:[a-z0-9-]+:{account}:repository/davdeploy-([a-f0-9]{{20}})-\*"),
     )
@@ -781,6 +783,7 @@ def _verify_blueprint_teardown(
         acm=session.client("acm"),
         eks=session.client("eks"),
         elbv2=session.client("elbv2"),
+        cognito=session.client("cognito-idp"),
         discard_final_snapshot=request.database_final_snapshot == "DISCARD",
     )
 

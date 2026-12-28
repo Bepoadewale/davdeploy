@@ -23,12 +23,14 @@ from davdeploy.nova_apply_access import (
     EC2_INSTANCE_ROLE_PREFIX,
     EKS_CLUSTER_ROLE_PREFIX,
     EKS_NODE_ROLE_PREFIX,
+    IDENTITY_POLICY_PREFIX,
     KUBERNETES_POLICY_PREFIX,
     SECRETS_POLICY_PREFIX,
     SPEND_POLICY_PREFIX,
     VM_POLICY_PREFIX,
     WORKLOAD_BOUNDARY_POLICY_PREFIX,
     build_nova_apply_container_policy,
+    build_nova_apply_identity_policy,
     build_nova_apply_kubernetes_policy,
     build_nova_apply_role_policy,
     build_nova_apply_secrets_policy,
@@ -284,6 +286,20 @@ def render() -> str:
                     ),
                     "Roles": ["__REF__NovaApplyRole"],
                     "PolicyDocument": _substitute(build_nova_apply_secrets_policy(
+                        f"arn:aws:iam::{ACCOUNT}:role/davdeployNovaApply-{CONNECTION}"
+                    )),
+                },
+            },
+            "NovaApplyIdentityPolicy": {
+                "Type": "AWS::IAM::ManagedPolicy",
+                "Properties": {
+                    "ManagedPolicyName": SUB + IDENTITY_POLICY_PREFIX + "${ConnectionId}",
+                    "Description": (
+                        "User sign-in: Cognito user pools created with, and changed only while they "
+                        "carry, a DavDeploy tenant tag."
+                    ),
+                    "Roles": ["__REF__NovaApplyRole"],
+                    "PolicyDocument": _substitute(build_nova_apply_identity_policy(
                         f"arn:aws:iam::{ACCOUNT}:role/davdeployNovaApply-{CONNECTION}"
                     )),
                 },

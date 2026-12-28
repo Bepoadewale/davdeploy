@@ -341,7 +341,7 @@ def test_apply_access_adds_only_the_tenants_database_within_the_sts_limit():
     policy = _apply_policy(plan())
     encoded = json.dumps(policy.document, sort_keys=True, separators=(",", ":"))
     assert len(encoded) <= 2048
-    assert f"arn:aws:rds:us-east-1:{ACCOUNT}:*:davdeploy-{SUFFIX}-*" in encoded
+    assert f"arn:aws:*:us-east-1:{ACCOUNT}:*davdeploy-{SUFFIX}*" in encoded and "rds:*" in encoded
     assert "lambda:" not in encoded and "dynamodb:" not in encoded
 
 

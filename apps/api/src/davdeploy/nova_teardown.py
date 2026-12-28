@@ -78,6 +78,8 @@ class BlueprintResources:
     kubernetes_clusters: tuple[str, ...] = ()
     load_balancers: tuple[str, ...] = ()
     target_groups: tuple[str, ...] = ()
+    # The sign-in add-on's user pool, recorded by ID; its app client goes with it.
+    user_pools: tuple[str, ...] = ()
 
 
 def blueprint_resources(
@@ -222,6 +224,14 @@ def _container_item(kind: str, values: dict[str, Any], service_name: str, prefix
         ):
             raise NovaTeardownError("applied state holds a resource outside the tenant scope")
         return "services", values["name"]
+    if kind == "aws_cognito_user_pool":
+        identifier = values.get("id")
+        tags = values.get("tags_all") or values.get("tags") or {}
+        if values.get("name") != f"{service_name}-users" or not isinstance(identifier, str) or not re.fullmatch(
+                r"[a-z]{2}(?:-[a-z]+)+-\d_[A-Za-z0-9]{1,40}", identifier) or (
+                not isinstance(tags, dict) or tags.get("DavDeployManagedBy") != "davdeploy"):
+            raise NovaTeardownError("applied state holds a resource outside the tenant scope")
+        return "user_pools", identifier
     cache_kinds = {"aws_elasticache_serverless_cache": ("caches", f"{service_name}-cache"),
                    "aws_ssm_parameter": ("parameters", f"{service_name}-cache-host")}
     if kind in cache_kinds:
@@ -468,6 +478,7 @@ def verify_blueprint_teardown(
     acm: Any = None,
     eks: Any = None,
     elbv2: Any = None,
+    cognito: Any = None,
     discard_final_snapshot: bool = False,
 ) -> dict[str, Any]:
     """Confirm every recorded resource is absent; report the survivors, never raise for them.
@@ -527,6 +538,9 @@ def verify_blueprint_teardown(
            ("LoadBalancerNotFound",)) for arn in resources.load_balancers],
         *[("target_group", arn, lambda a=arn: elbv2.describe_target_groups(TargetGroupArns=[a]),
            ("TargetGroupNotFound",)) for arn in resources.target_groups],
+        # Listed, not described: the session reads a pool only while it carries its tag.
+        *[("user_pool", pool, lambda p=pool: _require_user_pool(cognito, p), (_ABSENT,))
+          for pool in resources.user_pools],
     ]
     survivors: list[dict[str, str]] = []
     for kind, name, probe, absent_codes in checks:
@@ -566,3 +580,15 @@ def verify_blueprint_teardown(
         **({"retained": retained} if retained else {}),
         **({"discarded": discarded} if discarded else {}),
     }
+
+
+def _require_user_pool(cognito: Any, pool_id: str) -> None:
+    """Raise the absent marker unless the account still lists this user pool."""
+    token = None
+    while True:
+        page = cognito.list_user_pools(MaxResults=60, **({"NextToken": token} if token else {}))
+        if any(item.get("Id") == pool_id for item in page.get("UserPools") or ()):
+            return
+        token = page.get("NextToken")
+        if not token:
+            raise ClientError({"Error": {"Code": _ABSENT}}, "ListUserPools")

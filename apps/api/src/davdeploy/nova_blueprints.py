@@ -508,6 +508,7 @@ def _compile_container(
     database = selection.blueprint == CONTAINER_POSTGRES_BLUEPRINT
     worker = selection.blueprint == CONTAINER_WORKER_BLUEPRINT
     cache = "cache" in context.required_capabilities
+    identity = "identity" in context.required_capabilities
     if worker and not context.connection_id:
         raise ValueError("the worker blueprint needs the connection's workload boundary")
     return GeneratedDeploymentProposal.model_validate({
@@ -519,7 +520,7 @@ def _compile_container(
             final_snapshot=f"{name}-final-{_deployment_token(context)}" if database else None,
             worker_boundary=(workload_boundary_arn(context.account_id, context.connection_id)
                              if worker and context.connection_id else None),
-            cache=cache, settings=context.app_settings,
+            cache=cache, identity=identity, settings=context.app_settings,
         ),
         "health_assertions": [
             {"kind": "http_response", "target_resource_id": "service", "path": image.health_path,
@@ -540,6 +541,11 @@ def _compile_container(
             *([("A Valkey cache (Redis-compatible) is reachable only from inside the service's VPC, over TLS, "
                 "at REDIS_HOST and REDIS_PORT (REDIS_TLS is true). It holds at most 1 GB and keeps no backups.")]
               if cache else []),
+            *([("App users sign up and sign in with their email address through a Cognito user pool, free for "
+                "the first 10,000 monthly active users. The app reads COGNITO_USER_POOL_ID, COGNITO_CLIENT_ID "
+                "and COGNITO_REGION; the client has no secret, so the app's own pages can use it. Cognito sends "
+                "the verification emails, at most 50 a day; there is no hosted sign-in page.")]
+              if identity else []),
             *([(f"The model runs on {INFERENCE_CPU // 1024} vCPU and {_container_size(selection, context)['memory_mb'] // 1024}"
                 " GB of memory, with no GPU; it must load within ten minutes of the task starting.")]
               if context.cpu_inference else []),

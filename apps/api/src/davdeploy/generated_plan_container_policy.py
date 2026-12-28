@@ -51,6 +51,32 @@ _CACHE_ADDRESSES = {"aws_subnet.cache_subnet_a", "aws_subnet.cache_subnet_b", "a
 _CACHE_SUBNETS = {"10.206.20.0/24", "10.206.21.0/24"}
 _CACHE_HOST_REFERENCES = {f"{CACHE_ADDRESS}.endpoint[0].address", f"{CACHE_ADDRESS}.endpoint[0]",
                           f"{CACHE_ADDRESS}.endpoint", CACHE_ADDRESS}
+# The sign-in add-on: a Cognito user pool for the app's users and its one public client.
+POOL_ADDRESS = "aws_cognito_user_pool.users"
+CLIENT_ADDRESS = "aws_cognito_user_pool_client.web_client"
+_IDENTITY_ADDRESSES = {POOL_ADDRESS, CLIENT_ADDRESS}
+_POOL_REFERENCES = {f"{POOL_ADDRESS}.id", POOL_ADDRESS}
+_CLIENT_REFERENCES = {f"{CLIENT_ADDRESS}.id", CLIENT_ADDRESS}
+_POOL_SETTINGS = {
+    "username_attributes": ["email"], "auto_verified_attributes": ["email"], "alias_attributes": None,
+    "user_pool_tier": "LITE", "deletion_protection": "INACTIVE", "mfa_configuration": "OFF",
+    "account_recovery_setting": [{"recovery_mechanism": [{"name": "verified_email", "priority": 1}]}],
+    "admin_create_user_config": [{"allow_admin_create_user_only": False, "invite_message_template": []}],
+    "email_configuration": [{"configuration_set": None, "email_sending_account": "COGNITO_DEFAULT",
+                             "from_email_address": None, "reply_to_email_address": None, "source_arn": None}],
+    "lambda_config": [], "schema": [], "device_configuration": [], "user_pool_add_ons": [],
+    "email_mfa_configuration": [], "software_token_mfa_configuration": [], "web_authn_configuration": [],
+}
+_CLIENT_SETTINGS = {
+    "generate_secret": False, "prevent_user_existence_errors": "ENABLED", "enable_token_revocation": True,
+    "explicit_auth_flows": ["ALLOW_REFRESH_TOKEN_AUTH", "ALLOW_USER_PASSWORD_AUTH", "ALLOW_USER_SRP_AUTH"],
+    "access_token_validity": 60, "id_token_validity": 60, "refresh_token_validity": 30,
+    "token_validity_units": [{"access_token": "minutes", "id_token": "minutes", "refresh_token": "days"}],
+    "analytics_configuration": [], "refresh_token_rotation": [],
+}
+# Settings AWS reports back once the pool exists: the values the blueprint's pool has.
+_POOL_DEFAULTS = {"alias_attributes": ([], None), "admin_create_user_config": (
+    [{"allow_admin_create_user_only": False, "invite_message_template": []}],)}
 # The container worker blueprint adds a job queue and a Fargate worker.
 WORKER_ADDRESS = "aws_ecs_service.worker"
 _WORKER_ADDRESSES = {
@@ -121,6 +147,9 @@ def _environment_shape(document: dict[str, Any]) -> list[tuple[str, frozenset[st
     if CACHE_ADDRESS in configured:
         shape += [("REDIS_HOST", frozenset(_CACHE_HOST_REFERENCES)), ("REDIS_PORT", frozenset()),
                   ("REDIS_TLS", frozenset())]
+    if POOL_ADDRESS in configured:
+        shape += [("COGNITO_USER_POOL_ID", frozenset(_POOL_REFERENCES)),
+                  ("COGNITO_CLIENT_ID", frozenset(_CLIENT_REFERENCES)), ("COGNITO_REGION", frozenset())]
     if WORKER_ADDRESS in configured:
         shape.append(("QUEUE_URL", frozenset()))
     return shape
@@ -171,7 +200,7 @@ def proposal_app_settings(proposal: GeneratedDeploymentProposal) -> tuple[list[t
 
 
 def _system_name(name: Any) -> bool:
-    return not isinstance(name, str) or name == "QUEUE_URL" or name.startswith(("DATABASE_", "REDIS_"))
+    return not isinstance(name, str) or name == "QUEUE_URL" or name.startswith(("DATABASE_", "REDIS_", "COGNITO_"))
 
 
 def _known_or_unknown(item: dict[str, Any], field: str, known: Any) -> bool:
@@ -279,6 +308,7 @@ class _Checker:
         self.database = DATABASE_ADDRESS in self.by_address
         self.worker = WORKER_ADDRESS in self.by_address
         self.cache = CACHE_ADDRESS in self.by_address
+        self.identity = POOL_ADDRESS in self.by_address
         # The customer's settings, as DavDeploy compiled them into the trusted proposal.
         self.customer_variables: list[tuple[str, str]] = []
         self.customer_secrets: list[tuple[str, str]] = []
@@ -299,9 +329,10 @@ class _Checker:
         expected = (_EXPECTED_ADDRESSES | (_DATABASE_ADDRESSES if self.database else set())
                     | (_WORKER_ADDRESSES if self.worker else set())
                     | (_CACHE_ADDRESSES if self.cache else set())
-                    | ({CACHE_PARAMETER_ADDRESS} if self.cache and self.worker else set()))
-        if self.database and self.worker:
-            expected = set()  # The worker cannot reach the database yet; not offered together.
+                    | ({CACHE_PARAMETER_ADDRESS} if self.cache and self.worker else set())
+                    | (_IDENTITY_ADDRESSES if self.identity else set()))
+        if self.database and self.worker or self.identity and self.worker:
+            expected = set()  # Not offered together yet.
         if addresses - data != expected or not (
             data == {_GUARD_ADDRESS, IMAGE_PUSH_ADDRESS} if require_push else data <= {_GUARD_ADDRESS, IMAGE_PUSH_ADDRESS}
         ):
@@ -381,6 +412,10 @@ class _Checker:
         if self.cache:
             expected += [("REDIS_HOST", _one(cache.get("endpoint")).get("address"), True),
                          ("REDIS_PORT", "6379", False), ("REDIS_TLS", "true", False)]
+        if self.identity:
+            expected += [("COGNITO_USER_POOL_ID", self.values(POOL_ADDRESS).get("id"), True),
+                         ("COGNITO_CLIENT_ID", self.values(CLIENT_ADDRESS).get("id"), True),
+                         ("COGNITO_REGION", self.region, False)]
         if self.worker:
             expected.append(("QUEUE_URL", self.queue_url(name), False))
         return expected + [(key, value, False) for key, value in self.customer_variables]
@@ -444,6 +479,27 @@ class _Checker:
                     or _references(self.document, CACHE_PARAMETER_ADDRESS, "value") != _CACHE_HOST_REFERENCES):
                 self.deny("container_cache_parameter_invalid", CACHE_PARAMETER_ADDRESS,
                           "The worker's parameter holds only the plan's own cache endpoint.")
+
+    def identity_pool(self, name: str) -> None:
+        """The plan's own user pool, with the blueprint's exact sign-up and sign-in settings, and its
+        one public client: no secret, no OAuth or hosted page, only the three app sign-in flows."""
+        pool, client = self.values(POOL_ADDRESS), self.values(CLIENT_ADDRESS)
+        if pool.get("name") != f"{name}-users" or any(
+                pool.get(key) != value and pool.get(key) not in _POOL_DEFAULTS.get(key, ())
+                for key, value in _POOL_SETTINGS.items()) or pool.get("region") not in (None, self.region) or (
+                _one(pool.get("password_policy")).get("minimum_length") != 8):
+            self.deny("container_identity_pool_invalid", POOL_ADDRESS,
+                      "The user pool signs users up by email with the blueprint's settings: no triggers, "
+                      "custom attributes, custom sender or deletion protection.")
+        if (client.get("name") != f"{name}-web" or any(client.get(key) != value for key, value in _CLIENT_SETTINGS.items())
+                or client.get("allowed_oauth_flows") not in (None, [])
+                or client.get("allowed_oauth_flows_user_pool_client") not in (None, False)
+                or client.get("callback_urls") not in (None, []) or client.get("logout_urls") not in (None, [])
+                or client.get("region") not in (None, self.region)
+                or not _known_or_unknown(client, "user_pool_id", pool.get("id"))
+                or _references(self.document, CLIENT_ADDRESS, "user_pool_id") != _POOL_REFERENCES):
+            self.deny("container_identity_client_invalid", CLIENT_ADDRESS,
+                      "The app client belongs to the plan's own pool and has no secret, OAuth flows or redirects.")
 
     def worker_queue(self, name: str) -> None:
         """The job queue and its dead-letter queue: encrypted, the plan's own, redriving after five receives."""
@@ -688,6 +744,8 @@ def container_blueprint_shape_valid(
         checker.worker_task(name)
     if checker.cache:
         checker.cache_network(name)
+    if checker.identity:
+        checker.identity_pool(name)
     return not any(severity == "deny" for severity, *_rest in checker.findings)
 
 
@@ -754,6 +812,8 @@ def check_container_blueprint(
             checker.worker_task(name)
         if checker.cache:
             checker.cache_network(name)
+        if checker.identity:
+            checker.identity_pool(name)
     checker.network()
     expected_push = container_image_push_block(proposal)
     configured = ((trusted_configuration or {}).get("resource") or {}).get("terraform_data", {})

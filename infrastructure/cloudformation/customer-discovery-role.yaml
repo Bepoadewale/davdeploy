@@ -118,6 +118,9 @@ Resources:
                   - cloudfront:GetDistribution
                   - cloudfront:GetOriginAccessControl
                   - cloudfront:ListTagsForResource
+                  - cognito-idp:DescribeUserPool
+                  - cognito-idp:DescribeUserPoolClient
+                  - cognito-idp:GetUserPoolMfaConfig
                   - dynamodb:Describe*
                   - dynamodb:ListTagsOfResource
                   - ec2:DescribeImages
@@ -209,6 +212,9 @@ Resources:
                   - cloudfront:GetDistribution
                   - cloudfront:GetOriginAccessControl
                   - cloudfront:ListTagsForResource
+                  - cognito-idp:DescribeUserPool
+                  - cognito-idp:DescribeUserPoolClient
+                  - cognito-idp:GetUserPoolMfaConfig
                   - dynamodb:Describe*
                   - dynamodb:ListTagsOfResource
                   - ec2:DescribeImages

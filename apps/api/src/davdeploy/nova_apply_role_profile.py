@@ -17,6 +17,7 @@ from davdeploy.nova_apply_access import (
     DYNAMODB_KEY_ACTIONS,
     DYNAMODB_MANAGED_KEY_ALIAS,
     EC2_READ_ACTIONS,
+    IDENTITY_POLICY_PREFIX,
     KUBERNETES_POLICY_PREFIX,
     LAMBDA_KEY_ACTIONS,
     LAMBDA_MANAGED_KEY_ALIAS,
@@ -33,6 +34,7 @@ from davdeploy.nova_apply_access import (
     NovaApplyAccessPolicyError,
     blueprint_simulation_targets,
     build_nova_apply_container_policy,
+    build_nova_apply_identity_policy,
     build_nova_apply_kubernetes_policy,
     build_nova_apply_role_policy,
     build_nova_apply_secrets_policy,
@@ -40,6 +42,7 @@ from davdeploy.nova_apply_access import (
     build_nova_apply_vm_policy,
     container_policy_arn,
     container_simulation_targets,
+    identity_policy_arn,
     kubernetes_policy_arn,
     kubernetes_simulation_targets,
     secrets_policy_arn,
@@ -558,11 +561,12 @@ def _simulate_plan_permissions(
 def _verify_container_policy(
     iam: Any, role_name: str, role_arn: str, account_id: str, connection_id: str
 ) -> None:
-    """The only attached policies are the stack's container, virtual machine, Kubernetes and spend policies, exactly."""
+    """The only attached policies are the stack's container, virtual machine, Kubernetes, spend, secrets and
+    sign-in policies, exactly."""
     if sorted(_policy_names(iam, "list_attached_role_policies", role_name)) != sorted(
         [CONTAINER_POLICY_PREFIX + connection_id, VM_POLICY_PREFIX + connection_id,
          KUBERNETES_POLICY_PREFIX + connection_id, SPEND_POLICY_PREFIX + connection_id,
-         SECRETS_POLICY_PREFIX + connection_id]
+         SECRETS_POLICY_PREFIX + connection_id, IDENTITY_POLICY_PREFIX + connection_id]
     ):
         raise NovaApplyRoleOutdatedError(
             "dedicated customer apply role managed policies differ from profile",
@@ -574,6 +578,7 @@ def _verify_container_policy(
         (kubernetes_policy_arn(account_id, connection_id), build_nova_apply_kubernetes_policy(role_arn), "Kubernetes"),
         (spend_policy_arn(account_id, connection_id), build_nova_apply_spend_policy(role_arn), "spend alerts"),
         (secrets_policy_arn(account_id, connection_id), build_nova_apply_secrets_policy(role_arn), "application secrets"),
+        (identity_policy_arn(account_id, connection_id), build_nova_apply_identity_policy(role_arn), "user sign-in"),
     ):
         try:
             policy = iam.get_policy(PolicyArn=arn)["Policy"]
