@@ -29,7 +29,7 @@ from davdeploy.nova_blueprints import (
 )
 from davdeploy.terraform_generation import _generation_failure, generation_context_digest
 
-NOVA_BLUEPRINT_SELECTION_PROMPT_VERSION = "nova-blueprint-selection-v10"
+NOVA_BLUEPRINT_SELECTION_PROMPT_VERSION = "nova-blueprint-selection-v11"
 _RATIONALE_MAX = 500
 _NOSQL_BLUEPRINT = "serverless-api-data-async-v1"
 _POSTGRES_BLUEPRINT = "serverless-api-postgres-async-v1"
@@ -66,6 +66,18 @@ _GPU_SELECTION_TASK = (
     "modules to build. Set memory_mb to 512 (the instance size is fixed), and timeout_seconds to "
     "the longest one HTTP request should take, a whole number from 1 to 60. Keep rationale to "
     "one or two sentences, under 300 characters.")
+
+
+def _add_on_note(context: BlueprintContext) -> str:
+    """The container add-ons the trusted capabilities include, which the blueprint also builds."""
+    if context.container_image is None or context.virtual_machine or context.kubernetes:
+        return ""
+    added = [text for capability, text in (
+        ("cache", "a private Valkey (Redis-compatible) cache"),
+        ("identity", "a Cognito user pool for the app's users to sign up and sign in"),
+    ) if capability in context.required_capabilities]
+    return (" The blueprint also provides " + " and ".join(added)
+            + "; these are part of the offer, not reasons to choose unsupported.") if added else ""
 
 
 def _selection_task(expected: str, with_table: bool = False) -> str:
@@ -203,7 +215,7 @@ def select_blueprint(
     expected = required_blueprint(context)
     document = {
         "task": _GPU_SELECTION_TASK if context.gpu else _selection_task(
-            expected, with_table="nosql_data" in context.required_capabilities),
+            expected, with_table="nosql_data" in context.required_capabilities) + _add_on_note(context),
         "offered_blueprint": expected,
         "approved_plan": approved_plan,
     }

@@ -43,6 +43,8 @@ UNTAGGABLE_RESOURCE_TYPES_WITH_STATE_OWNERSHIP = frozenset({
     "aws_cloudfront_origin_access_control",
     # Terraform waiting for ACM to issue a certificate; it creates nothing in AWS.
     "aws_acm_certificate_validation",
+    # An app client lives inside its user pool, which carries the tags.
+    "aws_cognito_user_pool_client",
 })
 
 
@@ -207,6 +209,8 @@ def _untagged_relationship_is_bound(resources: dict[str, Any], kind: str, argume
         # Waits on exactly one of this plan's certificates.
         return (_same_plan_reference(resources, arguments.get("certificate_arn"), "aws_acm_certificate", "arn")
                 and set(arguments) == {"certificate_arn"})
+    if kind == "aws_cognito_user_pool_client":
+        return _same_plan_reference(resources, arguments.get("user_pool_id"), "aws_cognito_user_pool", "id")
     if kind == "aws_lambda_permission":
         return (arguments.get("principal") == "apigateway.amazonaws.com"
                 and arguments.get("action") == "lambda:InvokeFunction"

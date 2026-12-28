@@ -26,7 +26,7 @@ describe the workload + repository → package the approved branch head (isolate
 | `vm-web-service-v1` | A container on one EC2 instance behind CloudFront: self-hosted CPU inference, or GPU inference on one NVIDIA T4 |
 | `eks-web-service-v1` | A container on an EKS Auto Mode cluster behind an Application Load Balancer and CloudFront |
 
-The static website, virtual machine and Kubernetes blueprints can serve a custom domain, validated through public DNS. The container blueprints can add a Redis-compatible cache (ElastiCache). A serverless API can be granted Amazon Bedrock model access (Amazon Nova models only).
+The static website, virtual machine and Kubernetes blueprints can serve a custom domain, validated through public DNS. The container blueprints can add a Redis-compatible cache (ElastiCache), and user sign-in: a Cognito user pool the app's users sign up to with their email, passed to the app as `COGNITO_USER_POOL_ID`, `COGNITO_CLIENT_ID` and `COGNITO_REGION` (not yet with background jobs). A serverless API can be granted Amazon Bedrock model access (Amazon Nova models only).
 
 **Customer AWS access** is one CloudFormation stack, created from a Quick Create link (see [Connect an AWS account](docs/customer-aws-connection.md)). It installs three roles that trust only DavDeploy, each with the connection's ExternalId:
 

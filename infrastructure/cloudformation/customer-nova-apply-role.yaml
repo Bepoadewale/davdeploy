@@ -598,6 +598,48 @@ Resources:
           - iam:GetPolicy
           - iam:GetPolicyVersion
           Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/davdeployNovaApplySecrets-${ConnectionId}"
+  NovaApplyIdentityPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: !Sub "davdeployNovaApplyIdentity-${ConnectionId}"
+      Description: 'User sign-in: Cognito user pools created with, and changed only while they carry, a DavDeploy tenant tag.'
+      Roles:
+      - !Ref NovaApplyRole
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+        - Effect: Allow
+          Action: cognito-idp:CreateUserPool
+          Resource: '*'
+          Condition:
+            'Null':
+              aws:RequestTag/DavDeployProject: 'false'
+        - Effect: Allow
+          Action: cognito-idp:ListUserPools
+          Resource: '*'
+        - Effect: Allow
+          Action:
+          - cognito-idp:CreateUserPoolClient
+          - cognito-idp:DeleteUserPool
+          - cognito-idp:DeleteUserPoolClient
+          - cognito-idp:DescribeUserPool
+          - cognito-idp:DescribeUserPoolClient
+          - cognito-idp:GetUserPoolMfaConfig
+          - cognito-idp:ListTagsForResource
+          - cognito-idp:SetUserPoolMfaConfig
+          - cognito-idp:TagResource
+          - cognito-idp:UntagResource
+          - cognito-idp:UpdateUserPool
+          - cognito-idp:UpdateUserPoolClient
+          Resource: !Sub "arn:${AWS::Partition}:cognito-idp:*:${AWS::AccountId}:userpool/*"
+          Condition:
+            'Null':
+              aws:ResourceTag/DavDeployProject: 'false'
+        - Effect: Allow
+          Action:
+          - iam:GetPolicy
+          - iam:GetPolicyVersion
+          Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/davdeployNovaApplyIdentity-${ConnectionId}"
   EksClusterRole:
     Type: AWS::IAM::Role
     Properties:
@@ -1116,6 +1158,7 @@ Resources:
             - ce:*
             - cloudfront:*
             - cloudwatch:*
+            - cognito-idp:*
             - dynamodb:CreateTable
             - dynamodb:DeleteTable
             - dynamodb:DescribeContinuousBackups

@@ -1,0 +1,463 @@
+{
+ "contract_version": "1.1",
+ "source_revision": "revision-signin",
+ "context_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+ "resources": [
+  {
+   "resource_id": "service-vpc",
+   "resource_type": "aws_vpc",
+   "name": "service_vpc",
+   "arguments": {
+    "cidr_block": "10.206.0.0/16",
+    "enable_dns_support": true,
+    "enable_dns_hostnames": true
+   },
+   "depends_on": [],
+   "outputs": [
+    {
+     "name": "id",
+     "value_type": "resource_name",
+     "sensitive": false
+    }
+   ],
+   "rationale": "Implements the selected container web service."
+  },
+  {
+   "resource_id": "service-gateway",
+   "resource_type": "aws_internet_gateway",
+   "name": "service_gateway",
+   "arguments": {
+    "vpc_id": {
+     "kind": "resource_reference",
+     "resource_id": "service-vpc",
+     "output_name": "id",
+     "value_type": "resource_name"
+    }
+   },
+   "depends_on": [],
+   "outputs": [
+    {
+     "name": "id",
+     "value_type": "resource_name",
+     "sensitive": false
+    }
+   ],
+   "rationale": "Implements the selected container web service."
+  },
+  {
+   "resource_id": "service-subnet-a",
+   "resource_type": "aws_subnet",
+   "name": "service_subnet_a",
+   "arguments": {
+    "vpc_id": {
+     "kind": "resource_reference",
+     "resource_id": "service-vpc",
+     "output_name": "id",
+     "value_type": "resource_name"
+    },
+    "cidr_block": "10.206.0.0/24",
+    "availability_zone": "us-east-1a",
+    "map_public_ip_on_launch": false
+   },
+   "depends_on": [],
+   "outputs": [
+    {
+     "name": "id",
+     "value_type": "resource_name",
+     "sensitive": false
+    }
+   ],
+   "rationale": "Implements the selected container web service."
+  },
+  {
+   "resource_id": "service-subnet-b",
+   "resource_type": "aws_subnet",
+   "name": "service_subnet_b",
+   "arguments": {
+    "vpc_id": {
+     "kind": "resource_reference",
+     "resource_id": "service-vpc",
+     "output_name": "id",
+     "value_type": "resource_name"
+    },
+    "cidr_block": "10.206.1.0/24",
+    "availability_zone": "us-east-1b",
+    "map_public_ip_on_launch": false
+   },
+   "depends_on": [],
+   "outputs": [
+    {
+     "name": "id",
+     "value_type": "resource_name",
+     "sensitive": false
+    }
+   ],
+   "rationale": "Implements the selected container web service."
+  },
+  {
+   "resource_id": "service-routes",
+   "resource_type": "aws_route_table",
+   "name": "service_routes",
+   "arguments": {
+    "vpc_id": {
+     "kind": "resource_reference",
+     "resource_id": "service-vpc",
+     "output_name": "id",
+     "value_type": "resource_name"
+    }
+   },
+   "depends_on": [],
+   "outputs": [
+    {
+     "name": "id",
+     "value_type": "resource_name",
+     "sensitive": false
+    }
+   ],
+   "rationale": "Implements the selected container web service."
+  },
+  {
+   "resource_id": "service-internet-route",
+   "resource_type": "aws_route",
+   "name": "service_internet_route",
+   "arguments": {
+    "route_table_id": {
+     "kind": "resource_reference",
+     "resource_id": "service-routes",
+     "output_name": "id",
+     "value_type": "resource_name"
+    },
+    "destination_cidr_block": "0.0.0.0/0",
+    "gateway_id": {
+     "kind": "resource_reference",
+     "resource_id": "service-gateway",
+     "output_name": "id",
+     "value_type": "resource_name"
+    }
+   },
+   "depends_on": [],
+   "outputs": [],
+   "rationale": "Implements the selected container web service."
+  },
+  {
+   "resource_id": "service-route-a",
+   "resource_type": "aws_route_table_association",
+   "name": "service_route_a",
+   "arguments": {
+    "subnet_id": {
+     "kind": "resource_reference",
+     "resource_id": "service-subnet-a",
+     "output_name": "id",
+     "value_type": "resource_name"
+    },
+    "route_table_id": {
+     "kind": "resource_reference",
+     "resource_id": "service-routes",
+     "output_name": "id",
+     "value_type": "resource_name"
+    }
+   },
+   "depends_on": [],
+   "outputs": [],
+   "rationale": "Implements the selected container web service."
+  },
+  {
+   "resource_id": "service-route-b",
+   "resource_type": "aws_route_table_association",
+   "name": "service_route_b",
+   "arguments": {
+    "subnet_id": {
+     "kind": "resource_reference",
+     "resource_id": "service-subnet-b",
+     "output_name": "id",
+     "value_type": "resource_name"
+    },
+    "route_table_id": {
+     "kind": "resource_reference",
+     "resource_id": "service-routes",
+     "output_name": "id",
+     "value_type": "resource_name"
+    }
+   },
+   "depends_on": [],
+   "outputs": [],
+   "rationale": "Implements the selected container web service."
+  },
+  {
+   "resource_id": "image-repository",
+   "resource_type": "aws_ecr_repository",
+   "name": "image_repository",
+   "arguments": {
+    "name": "davdeploy-dcb19b48e4f499d7989c-app",
+    "image_tag_mutability": "IMMUTABLE",
+    "force_delete": true,
+    "image_scanning_configuration": [
+     {
+      "scan_on_push": true
+     }
+    ],
+    "encryption_configuration": [
+     {
+      "encryption_type": "AES256"
+     }
+    ]
+   },
+   "depends_on": [],
+   "outputs": [
+    {
+     "name": "repository_url",
+     "value_type": "resource_name",
+     "sensitive": false
+    }
+   ],
+   "rationale": "Implements the selected container web service."
+  },
+  {
+   "resource_id": "service-logs",
+   "resource_type": "aws_cloudwatch_log_group",
+   "name": "service_logs",
+   "arguments": {
+    "name": "/aws/ecs/davdeploy-dcb19b48e4f499d7989c",
+    "retention_in_days": 30,
+    "log_group_class": "STANDARD"
+   },
+   "depends_on": [],
+   "outputs": [],
+   "rationale": "Implements the selected container web service."
+  },
+  {
+   "resource_id": "service",
+   "resource_type": "aws_ecs_express_gateway_service",
+   "name": "service",
+   "arguments": {
+    "service_name": "davdeploy-dcb19b48e4f499d7989c",
+    "execution_role_arn": "arn:aws:iam::654654474502:role/davdeployEcsTaskExecution-3964addb-9f00-4c87-b829-2c3cd3b0b48c",
+    "infrastructure_role_arn": "arn:aws:iam::654654474502:role/davdeployEcsInfrastructure-3964addb-9f00-4c87-b829-2c3cd3b0b48c",
+    "cpu": "256",
+    "memory": "512",
+    "health_check_path": "/healthz",
+    "wait_for_steady_state": true,
+    "primary_container": [
+     {
+      "image": "654654474502.dkr.ecr.us-east-1.amazonaws.com/davdeploy-dcb19b48e4f499d7989c-app@sha256:5109d629cc3514d8f76c678344bc5b5c77b18a32cb5be7bb73ed2f15a456a60b",
+      "container_port": 8000,
+      "aws_logs_configuration": [
+       {
+        "log_group": "/aws/ecs/davdeploy-dcb19b48e4f499d7989c",
+        "log_stream_prefix": "app"
+       }
+      ],
+      "environment": [
+       {
+        "name": "COGNITO_USER_POOL_ID",
+        "value": {
+         "kind": "resource_reference",
+         "resource_id": "users",
+         "output_name": "id",
+         "value_type": "resource_name"
+        }
+       },
+       {
+        "name": "COGNITO_CLIENT_ID",
+        "value": {
+         "kind": "resource_reference",
+         "resource_id": "web-client",
+         "output_name": "id",
+         "value_type": "resource_name"
+        }
+       },
+       {
+        "name": "COGNITO_REGION",
+        "value": "us-east-1"
+       }
+      ]
+     }
+    ],
+    "network_configuration": [
+     {
+      "security_groups": null,
+      "subnets": [
+       {
+        "kind": "resource_reference",
+        "resource_id": "service-subnet-a",
+        "output_name": "id",
+        "value_type": "resource_name"
+       },
+       {
+        "kind": "resource_reference",
+        "resource_id": "service-subnet-b",
+        "output_name": "id",
+        "value_type": "resource_name"
+       }
+      ]
+     }
+    ],
+    "scaling_target": [
+     {
+      "auto_scaling_metric": "AVERAGE_CPU",
+      "auto_scaling_target_value": 70,
+      "min_task_count": 1,
+      "max_task_count": 1
+     }
+    ]
+   },
+   "depends_on": [
+    "image-repository",
+    "service-logs",
+    "service-internet-route",
+    "service-route-a",
+    "service-route-b",
+    "users",
+    "web-client"
+   ],
+   "outputs": [
+    {
+     "name": "service_arn",
+     "value_type": "aws_arn",
+     "sensitive": false
+    }
+   ],
+   "rationale": "Implements the selected container web service."
+  },
+  {
+   "resource_id": "users",
+   "resource_type": "aws_cognito_user_pool",
+   "name": "users",
+   "arguments": {
+    "name": "davdeploy-dcb19b48e4f499d7989c-users",
+    "username_attributes": [
+     "email"
+    ],
+    "auto_verified_attributes": [
+     "email"
+    ],
+    "user_pool_tier": "LITE",
+    "deletion_protection": "INACTIVE",
+    "mfa_configuration": "OFF",
+    "admin_create_user_config": [
+     {
+      "allow_admin_create_user_only": false
+     }
+    ],
+    "account_recovery_setting": [
+     {
+      "recovery_mechanism": [
+       {
+        "name": "verified_email",
+        "priority": 1
+       }
+      ]
+     }
+    ],
+    "email_configuration": [
+     {
+      "email_sending_account": "COGNITO_DEFAULT"
+     }
+    ],
+    "password_policy": [
+     {
+      "minimum_length": 8,
+      "require_lowercase": true,
+      "require_numbers": true,
+      "require_symbols": false,
+      "require_uppercase": true,
+      "temporary_password_validity_days": 7
+     }
+    ]
+   },
+   "depends_on": [],
+   "outputs": [
+    {
+     "name": "id",
+     "value_type": "resource_name",
+     "sensitive": false
+    },
+    {
+     "name": "arn",
+     "value_type": "aws_arn",
+     "sensitive": false
+    }
+   ],
+   "rationale": "Implements the selected container web service."
+  },
+  {
+   "resource_id": "web-client",
+   "resource_type": "aws_cognito_user_pool_client",
+   "name": "web_client",
+   "arguments": {
+    "name": "davdeploy-dcb19b48e4f499d7989c-web",
+    "user_pool_id": {
+     "kind": "resource_reference",
+     "resource_id": "users",
+     "output_name": "id",
+     "value_type": "resource_name"
+    },
+    "generate_secret": false,
+    "explicit_auth_flows": [
+     "ALLOW_REFRESH_TOKEN_AUTH",
+     "ALLOW_USER_PASSWORD_AUTH",
+     "ALLOW_USER_SRP_AUTH"
+    ],
+    "prevent_user_existence_errors": "ENABLED",
+    "enable_token_revocation": true,
+    "access_token_validity": 60,
+    "id_token_validity": 60,
+    "refresh_token_validity": 30,
+    "token_validity_units": [
+     {
+      "access_token": "minutes",
+      "id_token": "minutes",
+      "refresh_token": "days"
+     }
+    ]
+   },
+   "depends_on": [
+    "users"
+   ],
+   "outputs": [
+    {
+     "name": "id",
+     "value_type": "resource_name",
+     "sensitive": false
+    }
+   ],
+   "rationale": "Implements the selected container web service."
+  }
+ ],
+ "requirements": {
+  "region": "us-east-1",
+  "monthly_budget_minor": 20000,
+  "currency": "USD",
+  "data_residency": [],
+  "availability": null,
+  "downtime_tolerance": null
+ },
+ "health_assertions": [
+  {
+   "target_resource_id": "service",
+   "description": "The container answers its health path over HTTPS.",
+   "kind": "http_response",
+   "path": "/healthz",
+   "method": "GET",
+   "expected_status_code": 200,
+   "max_response_bytes": 4096,
+   "timeout_seconds": 15
+  }
+ ],
+ "recovery": {
+  "backup_required": false,
+  "recovery_point_objective_minutes": null,
+  "recovery_time_objective_minutes": null,
+  "destructive_change_notes": null
+ },
+ "cost_assumptions": [],
+ "assumptions": [
+  "sign-in",
+  "The image serves HTTP on port 8000 and answers /healthz."
+ ],
+ "limitations": [
+  "This blueprint requires a verified container image and exact-plan review before execution.",
+  "The service runs one task with a public HTTPS endpoint and no AWS permissions of its own.",
+  "App users sign up and sign in with their email address through a Cognito user pool, free for the first 10,000 monthly active users. The app reads COGNITO_USER_POOL_ID, COGNITO_CLIENT_ID and COGNITO_REGION; the client has no secret, so the app's own pages can use it. Cognito sends the verification emails, at most 50 a day; there is no hosted sign-in page."
+ ]
+}

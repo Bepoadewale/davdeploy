@@ -1463,6 +1463,8 @@ ZERO_DIRECT_CHARGE_RESOURCE_TYPES = frozenset(
         "aws_batch_job_definition",
         # A task definition is free; its tasks are priced with the service that runs them.
         "aws_ecs_task_definition",
+        # An app client is part of its user pool, which carries any charge.
+        "aws_cognito_user_pool_client",
     }
 )
 
@@ -1484,6 +1486,15 @@ def _conditional_zero_charge_error(
         exportable = any(isinstance(item, dict) and item.get("export") == "ENABLED" for item in options)
         return None if not values.get("certificate_authority_arn") and not exportable else (
             "certificate_pricing_unavailable", "Only public, non-exportable ACM certificates have a verified price.")
+    if resource_type == "aws_cognito_user_pool":
+        # The Lite tier is free for the first 10,000 monthly active users, without expiry;
+        # Cognito's own email is free. Threat protection and SMS are charged.
+        return None if (values.get("user_pool_tier") == "LITE" and values.get("user_pool_add_ons") in (None, [])
+                        and values.get("sms_configuration") in (None, [])
+                        and all(isinstance(item, dict) and item.get("email_sending_account") == "COGNITO_DEFAULT"
+                                for item in values.get("email_configuration") or [{}])) else (
+            "cognito_pricing_unavailable",
+            "Only a Lite-tier user pool with Cognito's own email, no SMS and no threat protection has a verified price.")
     if resource_type == "aws_ssm_parameter":
         # Standard parameters, read at standard throughput, have no charge.
         return None if values.get("tier") == "Standard" else (
@@ -1527,7 +1538,7 @@ def _references_one_planned_sqs_queue_arn(document: dict[str, Any] | None, addre
 
 _CONDITIONAL_ZERO_CHARGE_RESOURCE_TYPES = frozenset(
     {"aws_s3_bucket_server_side_encryption_configuration", "aws_lambda_event_source_mapping", "aws_ssm_parameter",
-     "aws_acm_certificate"}
+     "aws_acm_certificate", "aws_cognito_user_pool"}
 )
 
 
