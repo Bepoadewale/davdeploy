@@ -1932,20 +1932,36 @@ def approve_generated_plan_artifact(
         translate(error)
 
 
-@app.post("/api/v1/generated-plan-artifacts/{artifact_id}/permission-preflight")
+@app.post("/api/v1/generated-plan-artifacts/{artifact_id}/permission-preflight", status_code=202)
 def run_generated_plan_permission_preflight(
     artifact_id: str,
     principal: Principal = Depends(verify_token),
     service: ProductService = Depends(product_service),
 ):
-    """Check the customer apply role against this plan's whole apply scope before approval.
+    """Start a check of the customer apply role against this plan's whole apply scope.
 
-    Read-only: it simulates every permission the plan needs and reports all gaps,
-    or the one role-stack update that closes them. Nothing is applied.
+    Read-only: the worker simulates every permission the plan needs and records all
+    gaps, or the one role-stack update that closes them. Nothing is applied. The
+    response is the check's status (QUEUED or RUNNING until it finishes); read it
+    again with GET on the same path.
     """
     REQUESTS.labels("generated_plan_artifacts.permission_preflight").inc()
     try:
-        return service.run_generated_plan_permission_preflight(principal, artifact_id)
+        return service.queue_generated_plan_permission_preflight(principal, artifact_id)
+    except (PermissionError, ValueError, KeyError) as error:
+        translate(error)
+
+
+@app.get("/api/v1/generated-plan-artifacts/{artifact_id}/permission-preflight")
+def get_generated_plan_permission_preflight(
+    artifact_id: str,
+    principal: Principal = Depends(verify_token),
+    service: ProductService = Depends(product_service),
+):
+    """The plan's latest permission check: QUEUED, RUNNING, or its result."""
+    REQUESTS.labels("generated_plan_artifacts.permission_preflight_status").inc()
+    try:
+        return service.permission_preflight_status(principal, artifact_id)
     except (PermissionError, ValueError, KeyError) as error:
         translate(error)
 

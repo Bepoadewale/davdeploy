@@ -790,7 +790,8 @@ class GeneratedPlanPermissionPreflight(Base):
     session_policy_sha256: Mapped[str] = mapped_column(String(64))
     access_policy_version: Mapped[str] = mapped_column(String(100))
     role_profile_version: Mapped[str] = mapped_column(String(100))
-    # PASSED, ROLE_UPDATE_REQUIRED, PERMISSION_GAP or UNVERIFIABLE.
+    # QUEUED and RUNNING while the worker checks; then PASSED, ROLE_UPDATE_REQUIRED,
+    # PERMISSION_GAP or UNVERIFIABLE.
     status: Mapped[str] = mapped_column(String(40))
     missing_permissions: Mapped[list] = mapped_column(JSON, default=list)
     missing_role_actions: Mapped[list] = mapped_column(JSON, default=list)

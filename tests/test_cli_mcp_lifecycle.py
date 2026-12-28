@@ -239,3 +239,20 @@ def test_the_mcp_server_uses_the_current_signed_in_token_on_every_call(monkeypat
     monkeypatch.setattr(mcp.sys, "stdout", io.StringIO())
     assert mcp.main() == 0
     assert used == ["first-call", "an-hour-later"]
+
+
+def test_the_permission_check_is_started_then_awaited_like_the_web_app_does():
+    from davdeploy import lifecycle_client
+
+    answers = iter([{"status": "QUEUED"}, {"status": "RUNNING"}, {"status": "PASSED", "blocker": None}])
+    calls = []
+
+    def recorder(request: httpx.Request) -> httpx.Response:
+        calls.append((request.method, request.url.path))
+        return httpx.Response(202 if request.method == "POST" else 200, json=next(answers))
+
+    slept = []
+    result = lifecycle_client.preflight(_client(recorder), "artifact-1", sleep=slept.append)
+    path = "/api/v1/generated-plan-artifacts/artifact-1/permission-preflight"
+    assert calls == [("POST", path), ("GET", path), ("GET", path)]
+    assert result == {"status": "PASSED", "blocker": None} and slept == [3, 3]
