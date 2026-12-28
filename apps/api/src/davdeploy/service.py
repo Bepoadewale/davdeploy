@@ -241,6 +241,7 @@ from davdeploy.nova_static_site_build import ARTIFACT_KIND as STATIC_SITE_ARTIFA
 from davdeploy.nova_static_site_build import SITE_ARCHIVE_NAME, verify_built_site
 from davdeploy.nova_vm_blueprint import is_gpu_revision, is_vm_revision
 from davdeploy.operations_service import OperationsMixin
+from davdeploy.packaging_failures import packaging_failure_reason, read_build_log_lines
 from davdeploy.planner import AwsV1Planner
 from davdeploy.policy import PolicyClient
 from davdeploy.security import IdentityClaims, Principal
@@ -689,6 +690,16 @@ def _execution_result(run: CloudExecutionRun, evidence: dict[str, Any], result_u
     bucket, key = result_uri[5:].split("/", 1)
     payload = boto3.client("s3").get_object(Bucket=bucket, Key=key)["Body"].read()
     return json.loads(payload.decode("utf-8"))
+
+
+def _packaging_failure(run: CloudExecutionRun, build: dict[str, Any], status: str) -> str | None:
+    """Why a packaging build failed, from its own log; None for other runs or when unknown."""
+    if (run.command or {}).get("operation") != "build-artifact":
+        return None
+    environment = (run.evidence or {}).get("execution_environment")
+    kind = (environment.get("DAVDEPLOY_ARTIFACT_KIND") if isinstance(environment, dict) else None) or "lambda"
+    lines = [] if status == "TIMED_OUT" else read_build_log_lines(boto3.client("logs"), build)
+    return packaging_failure_reason(str(kind), status, lines)
 
 
 def _check_serverless_certification_connection(connection: CloudConnection, operation: str) -> None:
@@ -12808,7 +12819,8 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             "destroy_proof": (artifact.get("detail") or {}).get("destroy_proof")
             or (artifact.get("detail") or {}).get("cleanup"),
             "failure_reason": artifact_error
-            or (None if status == "SUCCEEDED" else "Bounded CodeBuild runner failed."),
+            or (None if status == "SUCCEEDED"
+                else _packaging_failure(run, build, status) or "Bounded CodeBuild runner failed."),
         }
         # A missing result object is the one replayable CodeBuild case. Keep
         # the graph node submitted until the exact same completed build can be

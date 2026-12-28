@@ -824,21 +824,48 @@ resource "aws_codebuild_project" "container_image_build" {
               [[ "$DAVDEPLOY_SOURCE_COMMIT" =~ ^[a-f0-9]{40}$ ]]
               [[ "$DAVDEPLOY_IMAGE_UPLOAD_URL" =~ ^https://[a-z0-9.-]+\.s3(\.[a-z0-9-]+)?\.amazonaws\.com/ ]]
               [[ "$DAVDEPLOY_IMAGE_MAX_BYTES" =~ ^[0-9]+$ ]]
+              # Each DAVDEPLOY_STEP line names the step that runs next; the control plane
+              # explains a failure from the last one (packaging_failures.py).
+              echo "DAVDEPLOY_STEP source"
               git init -q /tmp/source
               git -C /tmp/source remote add origin "$DAVDEPLOY_SOURCE_REPOSITORY"
               git -C /tmp/source fetch -q --depth 1 origin "$DAVDEPLOY_SOURCE_COMMIT"
               git -C /tmp/source -c advice.detachedHead=false checkout -q FETCH_HEAD
               test "$(git -C /tmp/source rev-parse HEAD)" = "$DAVDEPLOY_SOURCE_COMMIT"
+              echo "DAVDEPLOY_STEP dockerfile"
               test -f /tmp/source/Dockerfile && test ! -L /tmp/source/Dockerfile
+              echo "DAVDEPLOY_STEP build"
               docker buildx create --name davdeploy --driver docker-container --driver-opt image=public.ecr.aws/vend/moby/buildkit:buildx-stable-1 --use >/dev/null
               docker buildx build --platform linux/amd64 --provenance=false --sbom=false --output type=oci,dest=/tmp/image.tar /tmp/source
+              echo "DAVDEPLOY_STEP size"
               test "$(stat -c %s /tmp/image.tar)" -le "$DAVDEPLOY_IMAGE_MAX_BYTES"
+              echo "DAVDEPLOY_STEP upload"
               curl -fsS --retry 3 -X PUT --upload-file /tmp/image.tar "$DAVDEPLOY_IMAGE_UPLOAD_URL"
               echo "uploaded $(sha256sum /tmp/image.tar | cut -c1-64)"
     EOT
   }
 
   tags = merge(local.common_tags, { Purpose = "isolated-container-image-build" })
+}
+
+# A failed packaging build is explained from its own log: the API reads only the
+# three packaging builds' log groups, and keeps only fixed step markers and
+# Docker's one-line failure (packaging_failures.py).
+resource "aws_iam_role_policy" "api_packaging_logs" {
+  name = "packaging-build-logs"
+  role = aws_iam_role.api.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect = "Allow"
+      Action = ["logs:FilterLogEvents"]
+      Resource = [
+        "${aws_cloudwatch_log_group.container_image_build.arn}:*",
+        "${aws_cloudwatch_log_group.static_site_build.arn}:*",
+        "arn:${data.aws_partition.current.partition}:logs:${var.region}:${data.aws_caller_identity.current.account_id}:log-group:/aws/codebuild/${aws_codebuild_project.customer_executor.name}:*",
+      ]
+    }]
+  })
 }
 
 resource "aws_iam_role_policy" "api_container_image_build" {
@@ -954,6 +981,8 @@ resource "aws_codebuild_project" "static_site_build" {
               [[ "$DAVDEPLOY_SOURCE_COMMIT" =~ ^[a-f0-9]{40}$ ]]
               [[ "$DAVDEPLOY_SITE_UPLOAD_URL" =~ ^https://[a-z0-9.-]+\.s3(\.[a-z0-9-]+)?\.amazonaws\.com/ ]]
               [[ "$DAVDEPLOY_SITE_MAX_BYTES" =~ ^[0-9]+$ ]]
+              # Each DAVDEPLOY_STEP line names the step that runs next (packaging_failures.py).
+              echo "DAVDEPLOY_STEP source"
               git init -q /tmp/source
               git -C /tmp/source remote add origin "$DAVDEPLOY_SOURCE_REPOSITORY"
               git -C /tmp/source fetch -q --depth 1 origin "$DAVDEPLOY_SOURCE_COMMIT"
@@ -962,13 +991,16 @@ resource "aws_codebuild_project" "static_site_build" {
               cd /tmp/source
               SITE=.
               if [ -f package.json ] && node -e 'process.exit(((require("./package.json").scripts) || {}).build ? 0 : 1)'; then
+                echo "DAVDEPLOY_STEP install"
                 if [ -f package-lock.json ]; then npm ci --no-audit --no-fund; else npm install --no-audit --no-fund; fi
+                echo "DAVDEPLOY_STEP build"
                 npm run build
                 SITE=""
                 for candidate in dist build out public _site; do
                   if [ -f "$candidate/index.html" ] && [ ! -L "$candidate" ]; then SITE="$candidate"; break; fi
                 done
               fi
+              echo "DAVDEPLOY_STEP site-root"
               test -n "$SITE" && test -f "$SITE/index.html"
               echo "site root: $SITE"
               cd "$SITE"
@@ -976,9 +1008,12 @@ resource "aws_codebuild_project" "static_site_build" {
               { find . -type f | sed 's|^\./||' | grep -Ev '(^|/)\.' || true
                 find . -type f -path './.well-known/*' | sed 's|^\./||' | grep -Ev '^\.well-known/(.*/)?\.' || true
               } | grep -v '^node_modules/' | LC_ALL=C sort > /tmp/site.files
+              echo "DAVDEPLOY_STEP files"
               test -s /tmp/site.files
               tar --no-recursion --owner=0 --group=0 --numeric-owner --mtime=@0 --format=gnu -cf /tmp/site.tar -T /tmp/site.files
+              echo "DAVDEPLOY_STEP size"
               test "$(stat -c %s /tmp/site.tar)" -le "$DAVDEPLOY_SITE_MAX_BYTES"
+              echo "DAVDEPLOY_STEP upload"
               curl -fsS --retry 3 -X PUT --upload-file /tmp/site.tar "$DAVDEPLOY_SITE_UPLOAD_URL"
               echo "uploaded $(wc -l < /tmp/site.files) files, $(sha256sum /tmp/site.tar | cut -c1-64)"
     EOT
