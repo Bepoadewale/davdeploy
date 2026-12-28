@@ -152,10 +152,7 @@ class AwsV1Planner:
         ]
         viable = [candidate for candidate in candidates if candidate.valid]
         if not viable:
-            reasons = sorted(
-                {reason for candidate in candidates for reason in candidate.rejected_reasons}
-            )
-            raise ValueError(f"no viable architecture: {'; '.join(reasons)}")
+            raise ValueError(self._no_viable_message(candidates, spec))
         cheapest = min(candidate.cost_estimate.monthly_low for candidate in viable)
         band_limit = cheapest * (1 + self.cheapest_viable_band)
         in_band = [
@@ -447,6 +444,14 @@ class AwsV1Planner:
                 "Traffic, reliability, isolation, or runtime requirements exceed this profile."
             ],
         )
+
+    def _no_viable_message(self, candidates: list[ArchitectureCandidate], spec: WorkloadSpec) -> str:
+        """Why nothing can be offered; when no blueprint builds the request, only that."""
+        gaps = [reason for candidate in candidates for reason in self._blueprint_rejections(candidate, spec)]
+        if self.blueprints_only and len(gaps) == len(candidates):
+            return f"no viable architecture: {'; '.join(sorted(set(gaps)))}"
+        reasons = sorted({reason for candidate in candidates for reason in candidate.rejected_reasons})
+        return f"no viable architecture: {'; '.join(reasons)}"
 
     def _blueprint_rejections(self, candidate: ArchitectureCandidate, spec: WorkloadSpec) -> list[str]:
         """Never offer what DavDeploy's blueprint for this profile would refuse to build."""
