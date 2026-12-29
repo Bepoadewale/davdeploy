@@ -7,6 +7,7 @@ root ``index.py`` file and optional regular files under ``vendor/``.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import os
@@ -76,6 +77,7 @@ def validate_environment(environment: dict[str, str]) -> dict[str, str]:
     plan_digest = required(environment, "DAVDEPLOY_CUSTOMER_PLAN_DIGEST").lower()
     run_id = required(environment, "DAVDEPLOY_EXECUTION_RUN_ID")
     region = required(environment, "AWS_REGION")
+    source_provider = required(environment, "DAVDEPLOY_CUSTOMER_SOURCE_PROVIDER")
     artifact_uri = required(environment, "DAVDEPLOY_SERVERLESS_ARTIFACT_S3_URI")
     result_uri = required(environment, "DAVDEPLOY_EXECUTION_RESULT_S3_URI")
 
@@ -84,6 +86,12 @@ def validate_environment(environment: dict[str, str]) -> dict[str, str]:
     if environment.get("DAVDEPLOY_EXECUTION_OPERATION") != "build-artifact":
         raise ValueError("Serverless artifact builder requires the typed build-artifact operation")
     validate_repository_url(repository)
+    if source_provider not in {"github_public", "github_app"}:
+        raise ValueError("Source repository provider is unsupported")
+    if source_provider == "github_app" and not environment.get(
+        "DAVDEPLOY_GITHUB_INSTALLATION_TOKEN"
+    ):
+        raise ValueError("Private GitHub source access is unavailable")
     if not COMMIT_RE.fullmatch(commit):
         raise ValueError("Source commit must be a full immutable Git commit SHA")
     if not CONNECTION_RE.fullmatch(connection_id):
@@ -108,6 +116,7 @@ def validate_environment(environment: dict[str, str]) -> dict[str, str]:
         raise ValueError("Execution result URI is outside its connection, project, and run scope")
     return {
         "repository": repository,
+        "source_provider": source_provider,
         "commit": commit,
         "connection_id": connection_id,
         "project_id": project_id,
@@ -206,8 +215,7 @@ def run(environment: dict[str, str] | None = None) -> dict[str, object]:
             "GIT_CONFIG_GLOBAL": os.devnull,
             "GIT_TERMINAL_PROMPT": "0",
         }
-        subprocess.run(
-            [
+        clone_command = [
                 "git",
                 "-c",
                 "credential.helper=",
@@ -220,12 +228,25 @@ def run(environment: dict[str, str] | None = None) -> dict[str, object]:
                 "--no-checkout",
                 context["repository"],
                 str(checkout),
-            ],
+            ]
+        clone_environment = dict(git_environment)
+        if context["source_provider"] == "github_app":
+            token = env["DAVDEPLOY_GITHUB_INSTALLATION_TOKEN"]
+            clone_environment.update(
+                {
+                    "GIT_CONFIG_COUNT": "1",
+                    "GIT_CONFIG_KEY_0": "http.https://github.com/.extraheader",
+                    "GIT_CONFIG_VALUE_0": "AUTHORIZATION: basic "
+                    + base64.b64encode(f"x-access-token:{token}".encode()).decode("ascii"),
+                }
+            )
+        subprocess.run(
+            clone_command,
             check=True,
             capture_output=True,
             text=True,
             timeout=120,
-            env=git_environment,
+            env=clone_environment,
         )
         subprocess.run(
             [

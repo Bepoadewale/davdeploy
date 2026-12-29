@@ -43,7 +43,14 @@ def image_artifact_key(connection_id: str, project_id: str, plan_digest: str, ru
 
 
 def image_build_overrides(
-    s3: Any, *, bucket: str, key: str, repository: str, commit: str
+    s3: Any,
+    *,
+    bucket: str,
+    key: str,
+    repository: str,
+    commit: str,
+    source_provider: str = "github_public",
+    source_access_token: str | None = None,
 ) -> list[dict[str, str]]:
     """The builder's only inputs: what to build, and one URL to put the result."""
     if not re.fullmatch(r"https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository or "") or not re.fullmatch(
@@ -53,15 +60,31 @@ def image_build_overrides(
     url = s3.generate_presigned_url(
         "put_object", Params={"Bucket": bucket, "Key": key}, ExpiresIn=UPLOAD_URL_SECONDS,
     )
-    return [
+    overrides = [
         {"name": "DAVDEPLOY_SOURCE_REPOSITORY", "value": repository, "type": "PLAINTEXT"},
         {"name": "DAVDEPLOY_SOURCE_COMMIT", "value": commit, "type": "PLAINTEXT"},
+        {"name": "DAVDEPLOY_SOURCE_PROVIDER", "value": source_provider, "type": "PLAINTEXT"},
         {"name": "DAVDEPLOY_IMAGE_UPLOAD_URL", "value": url, "type": "PLAINTEXT"},
         {"name": "DAVDEPLOY_IMAGE_MAX_BYTES", "value": str(MAX_IMAGE_ARCHIVE_BYTES), "type": "PLAINTEXT"},
     ]
+    if source_provider == "github_app":
+        if not source_access_token:
+            raise ContainerImageBuildError("private GitHub source access is unavailable")
+        overrides.append(
+            {"name": "DAVDEPLOY_GITHUB_INSTALLATION_TOKEN", "value": source_access_token, "type": "PLAINTEXT"}
+        )
+    elif source_access_token is not None:
+        raise ContainerImageBuildError("unexpected private source access token")
+    return overrides
 
 
-def start_image_build(codebuild: Any, s3: Any, environment: dict[str, Any]) -> dict[str, Any]:
+def start_image_build(
+    codebuild: Any,
+    s3: Any,
+    environment: dict[str, Any],
+    *,
+    source_access_token: str | None = None,
+) -> dict[str, Any]:
     """Start the isolated builder for one build-artifact run; returns the CodeBuild build."""
     project = os.getenv("DAVDEPLOY_CONTAINER_IMAGE_BUILD_PROJECT", "")
     uri = str(environment.get("DAVDEPLOY_SERVERLESS_ARTIFACT_S3_URI") or "")
@@ -80,6 +103,8 @@ def start_image_build(codebuild: Any, s3: Any, environment: dict[str, Any]) -> d
         s3, bucket=bucket, key=key,
         repository=str(environment.get("DAVDEPLOY_CUSTOMER_SOURCE_REPOSITORY") or ""),
         commit=str(environment.get("DAVDEPLOY_CUSTOMER_SOURCE_COMMIT") or ""),
+        source_provider=str(environment.get("DAVDEPLOY_CUSTOMER_SOURCE_PROVIDER") or "github_public"),
+        source_access_token=source_access_token,
     )
     return codebuild.start_build(projectName=project, environmentVariablesOverride=overrides)["build"]
 

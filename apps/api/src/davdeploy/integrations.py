@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import ClassVar, Protocol
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 import boto3
 import httpx
@@ -31,6 +31,17 @@ from davdeploy.nova_plan_role_profile import (
     build_nova_plan_role_inspection_policy,
     verify_nova_plan_role_profile,
 )
+
+
+def _has_package_build_script(raw: str | None) -> bool:
+    if not isinstance(raw, str) or not raw:
+        return False
+    try:
+        package = json.loads(raw)
+    except (json.JSONDecodeError, TypeError):
+        return False
+    scripts = package.get("scripts") if isinstance(package, dict) else None
+    return isinstance(scripts, dict) and isinstance(scripts.get("build"), str)
 
 
 @dataclass(frozen=True)
@@ -55,6 +66,8 @@ class RepositoryAnalysis:
     deployment_hints: tuple[str, ...]
     confidence: float
     limitations: tuple[str, ...]
+    has_package_build_script: bool = False
+    source_commit: str | None = None
 
 
 @dataclass(frozen=True)
@@ -69,6 +82,7 @@ class GitHubRepository:
     full_name: str
     html_url: str
     default_branch: str
+    repository_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -154,8 +168,10 @@ class PublicGitHubRepositoryReader:
         "requirements.txt",
         "pyproject.toml",
         "package.json",
+        "package-lock.json",
         "pnpm-lock.yaml",
         "yarn.lock",
+        "index.html",
         "go.mod",
         "Cargo.toml",
         "index.py",
@@ -224,7 +240,8 @@ class PublicGitHubRepositoryReader:
     def analyze_repository(self, repository_url: str, ref: str | None = None) -> RepositoryAnalysis:
         metadata = self.inspect_repository(repository_url)
         selected = ref or metadata.default_branch
-        manifests = self._manifest_files(metadata.repository, selected)
+        source_commit = self.resolve_commit(repository_url, selected)
+        manifests = self._manifest_files(metadata.repository, source_commit)
         return RepositoryAnalysis(
             provider=metadata.provider,
             repository=metadata.repository,
@@ -241,7 +258,22 @@ class PublicGitHubRepositoryReader:
                 "Public analysis reads repository metadata and selected manifest files only.",
                 "Source code, secrets, issue data, and repository writes are excluded.",
             ),
+            has_package_build_script=_has_package_build_script(manifests.get("package.json")),
+            source_commit=source_commit,
         )
+
+    def resolve_commit(self, repository_url: str, ref: str) -> str:
+        name = self.repository_name(repository_url)
+        response = httpx.get(
+            f"{self.api_url}/repos/{name}/commits/{quote(ref, safe='')}",
+            headers=self._headers(),
+            timeout=10,
+        )
+        response.raise_for_status()
+        commit = str(response.json().get("sha") or "").lower()
+        if not re.fullmatch(r"[a-f0-9]{40}", commit):
+            raise ValueError("GitHub did not return a full immutable commit SHA")
+        return commit
 
     def _manifest_files(self, repository: str, ref: str) -> dict[str, str]:
         found: dict[str, str] = {}
@@ -256,7 +288,7 @@ class PublicGitHubRepositoryReader:
                 continue
             response.raise_for_status()
             # index.py is source code: only that it exists is kept, never its text.
-            found[path] = "" if path == "index.py" else response.text[:20_000]
+            found[path] = "" if path in {"index.py", "index.html"} else response.text[:20_000]
         return found
 
 
@@ -349,14 +381,14 @@ class FixtureGitHubConnection:
             repository=normalized,
             selected_branch=selected,
             default_branch=metadata.default_branch,
-            manifests=(),
-            runtime_hints=("unknown",),
+            manifests=("Dockerfile",),
+            runtime_hints=("containerized",),
             framework_hints=(),
             database_hints=(),
             secret_hints=(),
-            deployment_hints=(),
-            confidence=0.45,
-            limitations=("No known fixture manifests were available for this repository.",),
+            deployment_hints=("container image",),
+            confidence=0.7,
+            limitations=("Fixture analysis uses a generic supported Dockerfile layout.",),
         )
 
     def publish_desired_state(
@@ -408,6 +440,7 @@ class GitHubAppReadOnlyConnection:
         self.installation_id = installation_id
         self.private_key_path = Path(private_key_path) if private_key_path else None
         self._private_key = private_key
+        self._repository_id_cache: dict[str, int] = {}
 
     def _app_jwt(self) -> str:
         now = datetime.now(UTC)
@@ -422,7 +455,13 @@ class GitHubAppReadOnlyConnection:
             algorithm="RS256",
         )
 
-    def _installation_token(self) -> str:
+    def _installation_token(self, repository: str | None = None) -> str:
+        payload = None
+        if repository is not None:
+            payload = {
+                "repository_ids": [self._repository_id(repository)],
+                "permissions": {"contents": "read"},
+            }
         response = httpx.post(
             f"{self.api_url}/app/installations/{self.installation_id}/access_tokens",
             headers={
@@ -430,6 +469,7 @@ class GitHubAppReadOnlyConnection:
                 "Accept": "application/vnd.github+json",
                 "X-GitHub-Api-Version": "2022-11-28",
             },
+            json=payload or {},
             timeout=10,
         )
         response.raise_for_status()
@@ -452,10 +492,27 @@ class GitHubAppReadOnlyConnection:
             timeout=10,
         )
         response.raise_for_status()
-        return [
-            GitHubRepository(item["full_name"], item["html_url"], item["default_branch"])
-            for item in response.json().get("repositories", [])
-        ]
+        repositories = []
+        for item in response.json().get("repositories", []):
+            full_name = str(item["full_name"])
+            repository_id = int(item["id"])
+            self._repository_id_cache[full_name.lower()] = repository_id
+            repositories.append(
+                GitHubRepository(
+                    full_name, item["html_url"], item["default_branch"], repository_id
+                )
+            )
+        return repositories
+
+    def _repository_id(self, repository: str) -> int:
+        name = self._repository_name(repository).lower()
+        repository_id = self._repository_id_cache.get(name)
+        if repository_id is None:
+            self.repositories(self.installation_id)
+            repository_id = self._repository_id_cache.get(name)
+        if repository_id is None:
+            raise PermissionError("GitHub installation is not authorized for this repository")
+        return repository_id
 
     def branches(self, installation_id: str, repository: str) -> list[str]:
         if installation_id != self.installation_id:
@@ -464,7 +521,7 @@ class GitHubAppReadOnlyConnection:
         response = httpx.get(
             f"{self.api_url}/repos/{name}/branches",
             headers={
-                "Authorization": f"Bearer {self._installation_token()}",
+                "Authorization": f"Bearer {self._installation_token(repository)}",
                 "Accept": "application/vnd.github+json",
                 "X-GitHub-Api-Version": "2022-11-28",
             },
@@ -493,7 +550,7 @@ class GitHubAppReadOnlyConnection:
         response = httpx.get(
             f"{self.api_url}/repos/{name}",
             headers={
-                "Authorization": f"Bearer {self._installation_token()}",
+                "Authorization": f"Bearer {self._installation_token(repository)}",
                 "Accept": "application/vnd.github+json",
                 "X-GitHub-Api-Version": "2022-11-28",
             },
@@ -510,7 +567,8 @@ class GitHubAppReadOnlyConnection:
     ) -> RepositoryAnalysis:
         metadata = self.inspect_repository(installation_id, repository, ref)
         selected = ref or metadata.default_branch
-        manifests = self._manifest_files(metadata.repository, selected)
+        source_commit = self.resolve_commit(installation_id, repository, selected)
+        manifests = self._manifest_files(metadata.repository, source_commit)
         return RepositoryAnalysis(
             provider="github_app",
             repository=metadata.repository,
@@ -527,7 +585,32 @@ class GitHubAppReadOnlyConnection:
                 "Live analysis reads repository metadata and selected manifest files only.",
                 "Source code, secrets, issue data and unauthorized repositories are not read.",
             ),
+            has_package_build_script=_has_package_build_script(manifests.get("package.json")),
+            source_commit=source_commit,
         )
+
+    def resolve_commit(self, installation_id: str, repository: str, ref: str) -> str:
+        if installation_id != self.installation_id:
+            raise PermissionError("GitHub installation is not configured for this connection")
+        name = self._repository_name(repository)
+        response = httpx.get(
+            f"{self.api_url}/repos/{name}/commits/{quote(ref, safe='')}",
+            headers={
+                "Authorization": f"Bearer {self._installation_token(repository)}",
+                "Accept": "application/vnd.github+json",
+                "X-GitHub-Api-Version": "2022-11-28",
+            },
+            timeout=10,
+        )
+        response.raise_for_status()
+        commit = str(response.json().get("sha") or "").lower()
+        if not re.fullmatch(r"[a-f0-9]{40}", commit):
+            raise ValueError("GitHub did not return a full immutable commit SHA")
+        return commit
+
+    def scoped_read_token(self, repository: str) -> str:
+        """Mint one short-lived contents:read token for a single installed repository."""
+        return self._installation_token(repository)
 
     def _manifest_files(self, repository: str, ref: str) -> dict[str, str]:
         candidates = (
@@ -539,8 +622,10 @@ class GitHubAppReadOnlyConnection:
             "requirements.txt",
             "pyproject.toml",
             "package.json",
+            "package-lock.json",
             "pnpm-lock.yaml",
             "yarn.lock",
+            "index.html",
             "go.mod",
             "Cargo.toml",
             "index.py",
@@ -552,7 +637,7 @@ class GitHubAppReadOnlyConnection:
             "terraform",
         )
         headers = {
-            "Authorization": f"Bearer {self._installation_token()}",
+            "Authorization": f"Bearer {self._installation_token(repository)}",
             "Accept": "application/vnd.github.raw+json",
             "X-GitHub-Api-Version": "2022-11-28",
         }
@@ -568,7 +653,7 @@ class GitHubAppReadOnlyConnection:
                 continue
             response.raise_for_status()
             text = response.text if len(response.text) < 20_000 else response.text[:20_000]
-            found[path] = "" if path == "index.py" else text  # index.py: existence only
+            found[path] = "" if path in {"index.py", "index.html"} else text  # entrypoints: existence only
         return found
 
     @staticmethod

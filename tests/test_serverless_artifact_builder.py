@@ -43,6 +43,7 @@ def _environment() -> dict[str, str]:
     return {
         "DAVDEPLOY_CUSTOMER_SOURCE_REPOSITORY": "https://github.com/example/customer-api",
         "DAVDEPLOY_CUSTOMER_SOURCE_COMMIT": "b" * 40,
+        "DAVDEPLOY_CUSTOMER_SOURCE_PROVIDER": "github_public",
         "DAVDEPLOY_CUSTOMER_CONNECTION_ID": connection_id,
         "DAVDEPLOY_CUSTOMER_PROJECT_ID": project_id,
         "DAVDEPLOY_CUSTOMER_PLAN_DIGEST": plan_digest,
@@ -189,8 +190,14 @@ def test_project_scope_separates_artifact_and_result_objects():
     assert first_context["result_uri"] != second_context["result_uri"]
 
 
-def test_run_checks_out_exact_commit_and_uploads_digest_bound_artifact_and_result(monkeypatch):
+@pytest.mark.parametrize("source_provider", ["github_public", "github_app"])
+def test_run_checks_out_exact_commit_and_uploads_digest_bound_artifact_and_result(
+    monkeypatch, source_provider
+):
     env = _environment()
+    env["DAVDEPLOY_CUSTOMER_SOURCE_PROVIDER"] = source_provider
+    if source_provider == "github_app":
+        env["DAVDEPLOY_GITHUB_INSTALLATION_TOKEN"] = "short-lived-token"
     source_content = b"def handler(event, context): return {'statusCode': 200}\n"
     uploaded: dict[str, bytes] = {}
 
@@ -202,8 +209,15 @@ def test_run_checks_out_exact_commit_and_uploads_digest_bound_artifact_and_resul
             (checkout / "build.sh").write_text("exit 100\n")
             assert kwargs["env"]["GIT_TERMINAL_PROMPT"] == "0"
             assert kwargs["env"]["GIT_CONFIG_NOSYSTEM"] == "1"
+            if source_provider == "github_app":
+                assert kwargs["env"]["GIT_CONFIG_COUNT"] == "1"
+                assert "extraheader" in kwargs["env"]["GIT_CONFIG_KEY_0"]
+                assert "short-lived-token" not in kwargs["env"]["GIT_CONFIG_VALUE_0"]
+            else:
+                assert "GIT_CONFIG_COUNT" not in kwargs["env"]
             return subprocess.CompletedProcess(command, 0, "", "")
         if command[0] == "git" and "checkout" in command:
+            assert "GIT_CONFIG_VALUE_0" not in kwargs["env"]
             return subprocess.CompletedProcess(command, 0, "", "")
         if command[0] == "git" and "rev-parse" in command:
             return subprocess.CompletedProcess(command, 0, env["DAVDEPLOY_CUSTOMER_SOURCE_COMMIT"], "")
@@ -229,6 +243,7 @@ def test_run_checks_out_exact_commit_and_uploads_digest_bound_artifact_and_resul
 
     monkeypatch.setattr(artifact_builder.subprocess, "run", fake_run)
     result = artifact_builder.run(env)
+    assert "short-lived-token" not in json.dumps(result)
 
     artifact_uri = env["DAVDEPLOY_SERVERLESS_ARTIFACT_S3_URI"]
     result_uri = env["DAVDEPLOY_EXECUTION_RESULT_S3_URI"]

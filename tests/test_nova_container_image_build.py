@@ -63,9 +63,29 @@ def test_the_builder_gets_only_its_source_and_one_upload_url_for_its_own_key():
 
     names = {item["name"] for item in overrides}
     assert names == {"DAVDEPLOY_SOURCE_REPOSITORY", "DAVDEPLOY_SOURCE_COMMIT", "DAVDEPLOY_IMAGE_UPLOAD_URL",
-                     "DAVDEPLOY_IMAGE_MAX_BYTES"}
+                     "DAVDEPLOY_SOURCE_PROVIDER", "DAVDEPLOY_IMAGE_MAX_BYTES"}
     assert s3.presigned == [{"operation": "put_object", "Bucket": "state-bucket", "Key": KEY, "expires": 7200}]
     assert KEY.endswith(f"/artifacts/{DIGEST}/run-1/image.tar")
+
+
+def test_a_private_build_receives_only_a_scoped_token_and_requires_it():
+    overrides = image_build_overrides(
+        FakeS3(b""),
+        bucket="state-bucket",
+        key=KEY,
+        repository=REPOSITORY,
+        commit=COMMIT,
+        source_provider="github_app",
+        source_access_token="short-lived-token",
+    )
+    token = next(item for item in overrides if item["name"] == "DAVDEPLOY_GITHUB_INSTALLATION_TOKEN")
+    assert token["value"] == "short-lived-token"
+    assert token["type"] == "PLAINTEXT"
+    with pytest.raises(ContainerImageBuildError, match="private GitHub source access"):
+        image_build_overrides(
+            FakeS3(b""), bucket="state-bucket", key=KEY, repository=REPOSITORY,
+            commit=COMMIT, source_provider="github_app",
+        )
 
 
 @pytest.mark.parametrize("repository,commit", [

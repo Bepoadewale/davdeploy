@@ -30,6 +30,7 @@ from davdeploy.audit_log import record_audit
 from davdeploy.blog import BlogService
 from davdeploy.cloud_execution import (
     CloudExecutionAdapter,
+    CloudExecutionResult,
     configured_cloud_execution_adapter,
 )
 from davdeploy.composed_deployment import ModuleLifecycleOutcome
@@ -249,6 +250,7 @@ from davdeploy.packaging_failures import packaging_failure_reason, read_build_lo
 from davdeploy.planner import AwsV1Planner
 from davdeploy.policy import PolicyClient
 from davdeploy.push_deploy import PushDeploys
+from davdeploy.repository_compatibility import assess_repository_compatibility
 from davdeploy.security import IdentityClaims, Principal
 from davdeploy.spend_limit_service import SpendLimitMixin
 from davdeploy.state import require_transition
@@ -9345,6 +9347,7 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             execution=execution,
             analysis=self._repository_analysis_payload(analysis),
         )
+        stored.analysis["compatibility"] = assess_repository_compatibility(stored.analysis)
         self.db.add(stored)
         self.audit(
             principal,
@@ -9363,6 +9366,7 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
         return metadata.__dict__ | {
             "execution": execution,
             "selected_branch": analysis.selected_branch,
+            "compatibility": stored.analysis["compatibility"],
             "analysis": stored.analysis,
         }
 
@@ -10842,22 +10846,32 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             raise ValueError("this serverless lifecycle phase does not accept confirmation text")
 
         if operation == "build-artifact":
-            # Without a pinned commit, package the head of the approved branch,
-            # resolved here to one immutable commit.
+            repository_analysis = application.get("repository_analysis") or {}
+            approved_source_commit = (
+                repository_analysis.get("source_commit")
+                if isinstance(repository_analysis, dict)
+                else None
+            )
+            if approved_source_commit is not None:
+                approved_source_commit = str(approved_source_commit).lower()
+                if not re.fullmatch(r"[a-f0-9]{40}", approved_source_commit):
+                    raise ValueError("approved repository analysis has no immutable source commit")
+                if source_commit is not None and source_commit.lower() != approved_source_commit:
+                    raise ValueError("requested source commit differs from the approved repository analysis")
+                source_commit = approved_source_commit
+            # Older saved reviews without source analysis resolve the selected branch once.
             commit_ref = source_commit or branch
             if source_commit is not None and not re.fullmatch(r"[a-fA-F0-9]{40}", source_commit):
                 raise ValueError("artifact build requires a full immutable source commit")
-            try:
-                verified_commit = self._resolve_public_commit(repository_url, commit_ref)
-            except (HTTPError, ValueError) as error:
-                raise ValueError(
-                    "the pinned source commit is not readable from the connected public repository"
-                ) from error
-            if not re.fullmatch(r"[a-f0-9]{40}", verified_commit) or (
-                source_commit is not None and verified_commit != source_commit.lower()
-            ):
+            if source_commit is None:
+                try:
+                    source_commit = self._resolve_public_commit(repository_url, commit_ref)
+                except (HTTPError, ValueError) as error:
+                    raise ValueError(
+                        "the selected source commit is not readable from the connected repository"
+                    ) from error
+            if not re.fullmatch(r"[a-f0-9]{40}", source_commit.lower()):
                 raise ValueError("GitHub did not verify the requested source commit")
-            source_commit = verified_commit
         else:
             if source_commit is not None:
                 raise ValueError(
@@ -11003,6 +11017,9 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             "DAVDEPLOY_CUSTOMER_PLAN_DIGEST": content_digest,
             "DAVDEPLOY_CUSTOMER_SOURCE_REPOSITORY": repository_url,
             "DAVDEPLOY_CUSTOMER_SOURCE_COMMIT": source_commit.lower(),
+            "DAVDEPLOY_CUSTOMER_SOURCE_PROVIDER": str(
+                ((application.get("repository_analysis") or {}).get("provider") or "unknown")
+            ),
         }
         if container or static_site:
             # The isolated image or site builder runs this, not the customer executor.
@@ -11543,20 +11560,26 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             and repository_connection.selected_branch != branch
         ):
             raise ValueError("selected repository is no longer connected to the approved project")
-        try:
-            repository_name = self.public_github.repository_name(repository_url)
-            response = httpx.get(
-                f"https://api.github.com/repos/{repository_name}/commits/{branch}",
-                headers=self.public_github._headers(),
-                timeout=10,
-            )
-            response.raise_for_status()
-            source_commit = str(response.json().get("sha") or "")
-        except (HTTPError, ValueError) as error:
-            raise ValueError(
-                "the current bounded image builder supports a readable public GitHub repository; "
-                "private GitHub archive delivery must be configured before use"
-            ) from error
+        source_analysis = application.get("repository_analysis") or {}
+        source_commit = (
+            str(source_analysis.get("source_commit") or "")
+            if isinstance(source_analysis, dict)
+            else ""
+        )
+        if not source_commit:
+            try:
+                repository_name = self.public_github.repository_name(repository_url)
+                response = httpx.get(
+                    f"https://api.github.com/repos/{repository_name}/commits/{branch}",
+                    headers=self.public_github._headers(),
+                    timeout=10,
+                )
+                response.raise_for_status()
+                source_commit = str(response.json().get("sha") or "")
+            except (HTTPError, ValueError) as error:
+                raise ValueError(
+                    "the selected source commit is not readable from the connected repository"
+                ) from error
         if len(source_commit) != 40 or any(
             character not in "0123456789abcdef" for character in source_commit.lower()
         ):
@@ -11631,6 +11654,11 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             "DAVDEPLOY_CUSTOMER_PLAN_DIGEST": revision.content_digest,
             "DAVDEPLOY_CUSTOMER_SOURCE_REPOSITORY": repository_url,
             "DAVDEPLOY_CUSTOMER_SOURCE_COMMIT": source_commit,
+            "DAVDEPLOY_CUSTOMER_SOURCE_PROVIDER": str(
+                (source_analysis.get("provider") or "unknown")
+                if isinstance(source_analysis, dict)
+                else "unknown"
+            ),
             "DAVDEPLOY_CUSTOMER_ECR_REPOSITORY_URL": ecr_repository_url,
             "DAVDEPLOY_CUSTOMER_IMAGE_TAG": f"sha-{source_commit}",
         }
@@ -12219,6 +12247,25 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             "dispatch_instance_id": selected_instance_id,
             "resolved_module_inputs": resolved_module_inputs,
         }
+        environment = context["environment"]
+        source_token_error = False
+        if (
+            isinstance(environment, dict)
+            and environment.get("DAVDEPLOY_CUSTOMER_SOURCE_PROVIDER") == "github_app"
+            and environment.get("DAVDEPLOY_EXECUTION_OPERATION")
+            in {"build-artifact", "build-push-image"}
+        ):
+            token_factory = getattr(self.github, "scoped_read_token", None)
+            repository = str(environment.get("DAVDEPLOY_CUSTOMER_SOURCE_REPOSITORY") or "")
+            if not callable(token_factory) or not repository:
+                source_token_error = True
+            else:
+                try:
+                    # The token exists only in this worker's memory and direct build request.
+                    # It is never written to the durable run evidence or result record.
+                    context["source_access_token"] = token_factory(repository)
+                except (HTTPError, PermissionError, ValueError):
+                    source_token_error = True
         heartbeat_stop = threading.Event()
         heartbeat = threading.Thread(
             target=self._renew_cloud_execution_lease,
@@ -12228,7 +12275,15 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
         )
         heartbeat.start()
         try:
-            result = self.cloud_execution.execute(context)
+            if source_token_error:
+                result = CloudExecutionResult(
+                    "FAILED",
+                    (),
+                    {},
+                    "Private GitHub access could not be verified for this build.",
+                )
+            else:
+                result = self.cloud_execution.execute(context)
         except Exception as error:  # noqa: BLE001 - adapter may already have side effects
             self._mark_cloud_execution_reconciliation_required(
                 run.id, lease_token, f"adapter raised {type(error).__name__}"
@@ -13301,6 +13356,30 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
                 raise ValueError("idempotency key conflicts with a different request")
             return existing
         selected_repository = source_repository or project.repository_url
+        repository_analysis = self.latest_repository_analysis(principal, project.id)
+        if (
+            selected_repository
+            and repository_analysis is None
+            and project.repository_url == selected_repository
+            and getattr(self.github, "execution", None) == "SIMULATED"
+        ):
+            # Deterministic fixture mode remains convenient for offline API demos.
+            self.repository_discovery(principal, project.id)
+            repository_analysis = self.latest_repository_analysis(principal, project.id)
+        if selected_repository:
+            if (
+                repository_analysis is None
+                or repository_analysis.repository_url != selected_repository
+            ):
+                raise ValueError(
+                    "Check the selected GitHub repository before creating a deployment plan."
+                )
+            compatibility = assess_repository_compatibility(repository_analysis.analysis)
+            if compatibility["status"] != "SUPPORTED_LAYOUT_FOUND":
+                raise ValueError(
+                    "This repository does not match a supported root application layout. "
+                    "Use a root Dockerfile, index.py, index.html, or package.json with a build script."
+                )
         tenant = TenantScope(
             organization_id=principal.organization_id,
             workspace_id=principal.organization_id,
@@ -13317,7 +13396,6 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
         spec = interpretation.spec
         if spec is None:
             raise ModelGatewayUnavailable("intent provider returned no workload specification")
-        repository_analysis = self.latest_repository_analysis(principal, project.id)
         spec_payload = spec.model_dump(mode="json")
         if repository_analysis:
             repository_runtime = self._runtime_from_repository(repository_analysis.analysis)
