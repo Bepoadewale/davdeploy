@@ -44,6 +44,28 @@ and access evidence without changing cloud state or invoking the model directly:
   valid; confirm API authentication with the supported client before treating
   a transport-level 403 as an account or token failure.
 
+## Paid-readiness plan smoke
+
+After a release is deployed and the read-only hosted environment canary passes,
+prepare one representative customer-plan revision in `SUBMITTED` state. Sign in
+with `davdeploy auth login`, then run `uv run davdeploy-hosted-plan-smoke` with
+that revision ID, a release-candidate idempotency key, and the required
+`PLAN_ONLY_HOSTED_SMOKE` confirmation. The command reuses the signed-in Keychain
+session, requests one Nova plan, and waits for its review-only artifact. It
+never approves, applies, or destroys a plan.
+
+```sh
+uv run davdeploy-hosted-plan-smoke \
+  --revision-id <submitted-revision-uuid> \
+  --idempotency-key <stable-key-for-this-release-candidate> \
+  --confirmation PLAN_ONLY_HOSTED_SMOKE
+```
+
+Reuse the same idempotency key if the request times out or its result is
+uncertain. Inspect the reported run before attempting any further request; do
+not start another plan for the same candidate. Hosted planning can incur model
+and build charges even though it makes no customer infrastructure changes.
+
 ## 3. Use one watcher per long-running run
 
 - Start exactly one watcher for each GitHub Actions, deployment, Terraform, or

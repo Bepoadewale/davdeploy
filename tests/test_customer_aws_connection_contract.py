@@ -181,6 +181,15 @@ def test_public_template_host_publishes_append_only_hash_keyed_objects():
         published_address = f'aws_s3_object.published_customer_templates["{prior_key}"]'
         expected_moves[retained_address] = published_address
 
+    # The current discovery template is also retained before a future revision
+    # changes its source hash. Otherwise the next host apply would drop its
+    # immutable object from the desired set and strand customer setup links.
+    assert (
+        "cloudformation/customer-discovery-role-"
+        "35c078ff9b2d54aed24f1ee218a9efebc4a1af6997d3402df81bb80032f468e7.yaml"
+        in variables
+    )
+
     assert dict(moves) == expected_moves
 
     assert re.search(r"template_hash\s*=\s*filesha256\(local\.template_source\)", configuration)
