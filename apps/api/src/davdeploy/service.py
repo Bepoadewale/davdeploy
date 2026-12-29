@@ -187,7 +187,11 @@ from davdeploy.nova_apply_access import (
     proposal_blueprint_flags,
 )
 from davdeploy.nova_apply_contract import destroy_only_manifest
-from davdeploy.nova_apply_dispatch import NovaApplyDispatchError, NovaExactPlanApplyDispatcher
+from davdeploy.nova_apply_dispatch import (
+    NovaApplyDispatchError,
+    NovaExactPlanApplyDispatcher,
+    customer_teardown_outcome,
+)
 from davdeploy.nova_apply_failures import apply_failure_view
 from davdeploy.nova_apply_role_profile import (
     NovaApplyPermissionGapError,
@@ -1515,6 +1519,8 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
 
     def request_data_lifecycle(self, principal: Principal, request_type: str) -> dict[str, Any]:
         self._require_workspace_admin(principal)
+        if request_type not in {"EXPORT", "DELETE"}:
+            raise ValueError("request type must be EXPORT or DELETE")
         request = DataLifecycleRequest(
             organization_id=principal.organization_id,
             request_type=request_type,
@@ -1530,9 +1536,25 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             {"request_type": request_type},
         )
         self.db.commit()
-        if request_type == "EXPORT":
-            return {"id": request.id, "state": "READY", "export": self.audit_evidence(principal)}
-        return {"id": request.id, "state": request.state}
+        return self._data_lifecycle_request_view(request)
+
+    def data_lifecycle_requests(self, principal: Principal) -> list[dict[str, Any]]:
+        self._require_workspace_admin(principal)
+        requests = self.db.scalars(
+            select(DataLifecycleRequest)
+            .where(DataLifecycleRequest.organization_id == principal.organization_id)
+            .order_by(DataLifecycleRequest.created_at.desc(), DataLifecycleRequest.id.desc())
+        ).all()
+        return [self._data_lifecycle_request_view(request) for request in requests]
+
+    @staticmethod
+    def _data_lifecycle_request_view(request: DataLifecycleRequest) -> dict[str, Any]:
+        return {
+            "id": request.id,
+            "request_type": request.request_type,
+            "state": request.state,
+            "created_at": request.created_at.isoformat() if request.created_at else None,
+        }
 
     def workspace_dashboard(self, principal: Principal) -> dict[str, Any]:
         """Tenant-scoped dashboard data. Developers see their plans; admins see workspace plans."""
@@ -6519,6 +6541,12 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             ),
             "endpoint": ProductService._deployment_endpoint(apply_run),
             "database_snapshots": ProductService._database_snapshots(apply_run),
+            "teardown_outcome": customer_teardown_outcome(
+                apply_run.state,
+                (apply_run.result_metadata or {}).get("teardown")
+                if isinstance(apply_run.result_metadata, dict)
+                else None,
+            ),
             "execution_boundary": (
                 "An apply-run status does not establish application health or successful "
                 "resource cleanup; those require separate observed lifecycle evidence."

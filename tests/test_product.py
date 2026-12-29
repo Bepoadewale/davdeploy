@@ -446,7 +446,18 @@ def test_private_beta_workspace_controls_are_durable_and_tenant_scoped():
     with pytest.raises(PermissionError, match="administrator"):
         service.update_support_ticket_state(founder(), ticket.id, "RESOLVED")
     exported = service.request_data_lifecycle(operator(), "EXPORT")
-    assert exported["state"] == "READY"
+    assert exported["state"] == "REQUESTED"
+    assert exported["request_type"] == "EXPORT"
+    assert "export" not in exported
+    assert service.data_lifecycle_requests(operator()) == [exported]
+    deleted = service.request_data_lifecycle(operator(), "DELETE")
+    assert deleted["state"] == "REQUESTED"
+    assert [item["id"] for item in service.data_lifecycle_requests(operator())] == [
+        deleted["id"],
+        exported["id"],
+    ]
+    foreign_admin = Principal("foreign-admin", "org-foreign", "administrator")
+    assert service.data_lifecycle_requests(foreign_admin) == []
 
 
 def test_customer_outcomes_are_aggregate_only_and_support_context_is_tenant_checked():

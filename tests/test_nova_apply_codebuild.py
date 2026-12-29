@@ -448,7 +448,7 @@ def test_destroy_only_plan_prepares_teardown_before_apply_and_verifies_after():
 
 
 def test_teardown_outcome_must_agree_with_status_and_shape():
-    from davdeploy.nova_apply_dispatch import _valid_teardown_outcome
+    from davdeploy.nova_apply_dispatch import _valid_teardown_outcome, customer_teardown_outcome
 
     done = {"status": "DESTROYED_VERIFIED", "checked": 5, "survivors": []}
     assert _valid_teardown_outcome("DESTROYED_VERIFIED", done)
@@ -459,6 +459,14 @@ def test_teardown_outcome_must_agree_with_status_and_shape():
     assert not _valid_teardown_outcome("DESTROYED_VERIFIED", partial)
     assert not _valid_teardown_outcome("TEARDOWN_INCOMPLETE", {**partial, "survivors": [{**partial["survivors"][0], "name": "x"}]})
     assert not _valid_teardown_outcome("DESTROYED_VERIFIED", {**done, "checked": 0})
+    assert customer_teardown_outcome("TEARDOWN_INCOMPLETE", partial) == {
+        "status": "TEARDOWN_INCOMPLETE",
+        "checked": 5,
+        "survivors": partial["survivors"],
+        "retained": [],
+        "discarded": [],
+    }
+    assert customer_teardown_outcome("TEARDOWN_INCOMPLETE", {**partial, "debug": "secret"}) is None
 
 
 def test_teardown_outcome_accepts_the_relational_record_the_runner_writes():

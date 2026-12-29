@@ -67,6 +67,16 @@ charges.
 4. Record recovery duration, integrity checks, cleanup plan, and actual cost.
 5. Obtain explicit approval before deleting the isolated recovery target.
 
+## Customer data lifecycle requests
+
+Workspace administrators can create an export or deletion request from Settings. The authenticated
+`GET /api/v1/data-lifecycle` endpoint shows only that organization's request records. New requests
+remain `REQUESTED`; that state is not an export artifact or proof of deletion. Follow
+[`customer-data-lifecycle.md`](customer-data-lifecycle.md) and handle the customer through the
+support route. Do not mark a request complete until the requested scope has been processed and
+verified. The hosted service does not yet provide the operator processing queue or automated
+database/object-store deletion path, so Release 4 remains open on this item.
+
 ## Support handoff
 
 - `support@davdeploy.tech`: customer questions, access issues, and incident contact.

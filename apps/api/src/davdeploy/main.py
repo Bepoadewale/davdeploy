@@ -884,6 +884,17 @@ def request_data_lifecycle(
         translate(error)
 
 
+@app.get("/api/v1/data-lifecycle")
+def list_data_lifecycle_requests(
+    principal: Principal = Depends(verify_token),
+    service: ProductService = Depends(product_service),
+):
+    try:
+        return service.data_lifecycle_requests(principal)
+    except PermissionError as error:
+        translate(error)
+
+
 @app.get("/api/v1/dashboard")
 def workspace_dashboard(
     principal: Principal = Depends(verify_token), service: ProductService = Depends(product_service)

@@ -4639,6 +4639,36 @@
       }
     },
     "/api/v1/data-lifecycle": {
+      "get": {
+        "operationId": "list_data_lifecycle_requests_api_v1_data_lifecycle_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": true,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "type": "object"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Data Lifecycle Requests"
+      },
       "post": {
         "operationId": "request_data_lifecycle_api_v1_data_lifecycle_post",
         "parameters": [
