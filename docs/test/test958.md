@@ -53,4 +53,5 @@ No resources were created; no cleanup was needed.
   contract, latest-restorable-time RPO basis and exact temporary resource names. No billable restore
   drill has been run.
 - `customer-data-inventory.md` enumerates tenant-owned database tables, external storage and
-  offboarding dependencies, and the missing export/deletion processor requirements.
+  offboarding dependencies, and the missing export/deletion processor requirements. Backend CI
+  now checks that its table list matches the ORM metadata.

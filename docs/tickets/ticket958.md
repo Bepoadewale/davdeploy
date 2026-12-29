@@ -48,7 +48,7 @@ and F15 in paired PR #139 before calling the release complete.
 |---|---|---|
 | B8 | Interrupted or partial operations recover or report safely without duplicate execution. | Existing code; hosted recovery evidence pending. |
 | B9 | Isolated control-plane restore has integrity checks and measured RTO/RPO. | Aurora Serverless v2 drill script and guards are implemented; live restore and exact-target cleanup remain pending. |
-| B10 | Export and deletion requests have durable, auditable status and truthful completion semantics. | Request/history and tenant data inventory documented; export/delete processor still open. |
+| B10 | Export and deletion requests have durable, auditable status and truthful completion semantics. | Request/history and CI-checked tenant data inventory documented; export/delete processor still open. |
 | B11 | Customer AWS and GitHub access removal has a supported, verifiable offboarding path. | Product/operator procedure in progress; live verification pending. |
 | B12 | Operators can correlate actionable alarms and incidents without exposing customer secrets. | UUID request IDs and redacted failure logs implemented; CI and hosted alarm evidence pending. |
 | BD5/BD6/BD9 | Recovery, data lifecycle and offboarding docs match actual behavior. | Updated for the current Aurora control-plane shape and request/offboarding boundaries; final evidence review pending. |

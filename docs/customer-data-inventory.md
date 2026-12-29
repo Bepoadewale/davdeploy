@@ -67,3 +67,6 @@ The API currently stores tenant-scoped requests with state `REQUESTED`; the Sett
 that state truthfully. There is no operator queue, export allowlist/renderer, expiring delivery,
 deletion processor, object-version inventory, or completion verifier. This inventory makes the
 remaining B10 work explicit; it does not claim export or deletion is complete.
+
+Backend CI compares the documented table list with the SQLAlchemy model metadata. Any change that
+adds an organization-scoped table must update this inventory in the same change.
