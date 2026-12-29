@@ -4,7 +4,7 @@ DavDeploy can read an authorized private GitHub repository through the configure
 
 Repository analysis resolves the selected branch to a full commit SHA and reads a bounded set of root-level manifests. A plan records that SHA. The builder checks out the same SHA and fails if the checkout differs. A later branch update therefore cannot silently change the source attached to an approved plan.
 
-The token is short-lived and exists only for the build request. It is not written to DavDeploy's durable run evidence or customer database. For CodeBuild-backed paths, the token is supplied as a temporary build environment override, used only for the Git fetch, then removed from the build process environment. Access to build metadata is limited to DavDeploy's control-plane roles; operators with CodeBuild build-inspection access may be able to inspect build overrides. Do not grant that access to customers or general-purpose roles.
+The token is short-lived and exists only for the build request. It is not written to DavDeploy's durable run evidence or customer database. Filtered clones need authentication both while cloning and while checking out the pinned commit. The builders clear the token from the process environment immediately after checkout and before packaging or artifact upload. For CodeBuild-backed paths, the token is supplied as a temporary build environment override. Access to build metadata is limited to DavDeploy's control-plane roles; operators with CodeBuild build-inspection access may be able to inspect build overrides. Do not grant that access to customers or general-purpose roles.
 
 Supported build inputs are currently:
 

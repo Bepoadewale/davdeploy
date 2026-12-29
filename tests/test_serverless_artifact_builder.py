@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import os
 import subprocess
 import zipfile
 from io import BytesIO
@@ -198,6 +199,7 @@ def test_run_checks_out_exact_commit_and_uploads_digest_bound_artifact_and_resul
     env["DAVDEPLOY_CUSTOMER_SOURCE_PROVIDER"] = source_provider
     if source_provider == "github_app":
         env["DAVDEPLOY_GITHUB_INSTALLATION_TOKEN"] = "short-lived-token"
+        monkeypatch.setenv("DAVDEPLOY_GITHUB_INSTALLATION_TOKEN", "ambient-token")
     source_content = b"def handler(event, context): return {'statusCode': 200}\n"
     uploaded: dict[str, bytes] = {}
 
@@ -227,6 +229,8 @@ def test_run_checks_out_exact_commit_and_uploads_digest_bound_artifact_and_resul
         if command[0] == "git" and "rev-parse" in command:
             return subprocess.CompletedProcess(command, 0, env["DAVDEPLOY_CUSTOMER_SOURCE_COMMIT"], "")
         if command[:3] == ["aws", "s3", "cp"]:
+            if source_provider == "github_app":
+                assert "DAVDEPLOY_GITHUB_INSTALLATION_TOKEN" not in os.environ
             source = Path(command[3])
             target_uri = command[4]
             uploaded[target_uri] = source.read_bytes()

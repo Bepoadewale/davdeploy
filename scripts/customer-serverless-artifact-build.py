@@ -240,33 +240,38 @@ def run(environment: dict[str, str] | None = None) -> dict[str, object]:
                     + base64.b64encode(f"x-access-token:{token}".encode()).decode("ascii"),
                 }
             )
-        subprocess.run(
-            clone_command,
-            check=True,
-            capture_output=True,
-            text=True,
-            timeout=120,
-            env=clone_environment,
-        )
-        subprocess.run(
-            [
-                "git",
-                "-c",
-                "credential.helper=",
-                "-c",
-                "core.hooksPath=/dev/null",
-                "-C",
-                str(checkout),
-                "checkout",
-                "--detach",
-                context["commit"],
-            ],
-            check=True,
-            capture_output=True,
-            text=True,
-            timeout=60,
-            env=clone_environment,
-        )
+        try:
+            subprocess.run(
+                clone_command,
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=120,
+                env=clone_environment,
+            )
+            subprocess.run(
+                [
+                    "git",
+                    "-c",
+                    "credential.helper=",
+                    "-c",
+                    "core.hooksPath=/dev/null",
+                    "-C",
+                    str(checkout),
+                    "checkout",
+                    "--detach",
+                    context["commit"],
+                ],
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=60,
+                env=clone_environment,
+            )
+        finally:
+            if context["source_provider"] == "github_app":
+                clone_environment.pop("GIT_CONFIG_VALUE_0", None)
+                os.environ.pop("DAVDEPLOY_GITHUB_INSTALLATION_TOKEN", None)
         checked_out_commit = subprocess.run(
             ["git", "-C", str(checkout), "rev-parse", "HEAD"],
             check=True,
