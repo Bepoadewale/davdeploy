@@ -1,4 +1,7 @@
-# Ticket 954 — Coordinate eight paid-customer readiness releases
+# ticket954 — Coordinate eight paid-customer readiness releases
+
+PR: #954
+Branch: codex/paid-customer-readiness
 
 ## Goal
 
