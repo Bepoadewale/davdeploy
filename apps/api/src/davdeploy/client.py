@@ -26,7 +26,7 @@ class ProductApiClient:
 
     def request(
         self, method: str, path: str, payload: dict[str, Any] | None = None, *, idempotent: bool = False,
-        retry_safe: bool = False,
+        retry_safe: bool = False, idempotency_key: str | None = None,
     ) -> Any:
         headers = {
             "Authorization": f"Bearer {self.token() if callable(self.token) else self.token}",
@@ -35,9 +35,11 @@ class ProductApiClient:
         }
         if idempotent:
             # One key per call: a retried request is the same request, never a second plan.
-            headers["Idempotency-Key"] = f"cli-{uuid.uuid4()}"
+            headers["Idempotency-Key"] = idempotency_key or f"cli-{uuid.uuid4()}"
             if isinstance(payload, dict) and "idempotency_key" not in payload and path == "/api/v1/intents":
                 payload = {**payload, "idempotency_key": headers["Idempotency-Key"]}
+        elif idempotency_key is not None:
+            raise ValueError("idempotency_key requires idempotent=True")
         # A read, a read-only check, or a request with its Idempotency-Key is safe to repeat when
         # the gateway answers 502/503/504 (an API instance busy past API Gateway's 29 s limit).
         repeatable = method == "GET" or idempotent or retry_safe
