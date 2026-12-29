@@ -80,6 +80,13 @@ fingerprint() {
     --query 'records[0][0].stringValue' --output text
 }
 
+verify_restore_tags() {
+  local resource_arn="$1"
+  aws rds list-tags-for-resource "${aws_args[@]}" --region "$AWS_REGION" \
+    --resource-name "$resource_arn" --output json | \
+    jq -e '[.TagList[] | select((.Key == "Project" and .Value == "davdeploy") or (.Key == "Scope" and .Value == "control-plane") or (.Key == "Purpose" and .Value == "restore-drill"))] | length == 3' >/dev/null
+}
+
 case "$operation" in
   preflight)
     echo "Aurora restore preflight passed: source available, encrypted, private, Serverless v2 and Data API enabled"
@@ -87,6 +94,11 @@ case "$operation" in
   restore-drill)
     [[ "${CONFIRM_CONTROL_PLANE_RESTORE:-}" == "RESTORE_DAVDEPLOY_CONTROL_PLANE_PITR" ]] || {
       echo "Set CONFIRM_CONTROL_PLANE_RESTORE=RESTORE_DAVDEPLOY_CONTROL_PLANE_PITR after reviewing the cost-bearing target" >&2
+      exit 2
+    }
+    mkdir -p "$(dirname "$report_path")"
+    [[ ! -e "$report_path" && ! -L "$report_path" && -w "$(dirname "$report_path")" ]] || {
+      echo "Evidence path already exists or its directory is not writable" >&2
       exit 2
     }
     existing_cluster="$(aws rds describe-db-clusters "${aws_args[@]}" --region "$AWS_REGION" \
@@ -113,7 +125,8 @@ case "$operation" in
     aws rds wait db-cluster-available "${aws_args[@]}" --region "$AWS_REGION" \
       --db-cluster-identifier "$restore_cluster"
     aws rds modify-db-cluster "${aws_args[@]}" --region "$AWS_REGION" \
-      --db-cluster-identifier "$restore_cluster" --enable-http-endpoint >/dev/null
+      --db-cluster-identifier "$restore_cluster" --enable-http-endpoint \
+      --no-deletion-protection >/dev/null
     aws rds wait db-cluster-available "${aws_args[@]}" --region "$AWS_REGION" \
       --db-cluster-identifier "$restore_cluster"
     aws rds create-db-instance "${aws_args[@]}" --region "$AWS_REGION" \
@@ -123,10 +136,16 @@ case "$operation" in
     aws rds wait db-instance-available "${aws_args[@]}" --region "$AWS_REGION" \
       --db-instance-identifier "$restore_instance"
     restored_json="$(cluster_json "$restore_cluster")"
+    restored_instance_json="$(aws rds describe-db-instances "${aws_args[@]}" --region "$AWS_REGION" \
+      --db-instance-identifier "$restore_instance" --output json)"
     restored_arn="$(jq -r '.DBClusters[0].DBClusterArn' <<<"$restored_json")"
     restored_secret_arn="$(jq -r '.DBClusters[0].MasterUserSecret.SecretArn // empty' <<<"$restored_json")"
-    [[ -n "$restored_secret_arn" && "$(jq -r '.DBClusters[0].HttpEndpointEnabled' <<<"$restored_json")" == "true" ]] || {
-      echo "Restored cluster is not ready for read-only integrity checks; preserve it for investigation" >&2
+    [[ -n "$restored_secret_arn" && \
+       "$(jq -r '.DBClusters[0].Status' <<<"$restored_json")" == "available" && \
+       "$(jq -r '.DBClusters[0].StorageEncrypted' <<<"$restored_json")" == "true" && \
+       "$(jq -r '.DBClusters[0].HttpEndpointEnabled' <<<"$restored_json")" == "true" && \
+       "$(jq -r '.DBInstances[0].PubliclyAccessible' <<<"$restored_instance_json")" == "false" ]] || {
+      echo "Restored cluster is not encrypted, private, and ready for read-only integrity checks; preserve it for investigation" >&2
       exit 1
     }
     restored_fingerprint="$(fingerprint "$restored_arn" "$restored_secret_arn")"
@@ -134,7 +153,6 @@ case "$operation" in
     rto_seconds=$((validation_finished - drill_started))
     integrity="false"
     [[ "$source_fingerprint" == "$restored_fingerprint" ]] && integrity="true"
-    mkdir -p "$(dirname "$report_path")"
     umask 077
     jq -n --arg source_cluster "$source_cluster" --arg restore_cluster "$restore_cluster" \
       --arg restore_instance "$restore_instance" --arg restore_point_time "$latest_restorable_time" \
@@ -154,6 +172,9 @@ case "$operation" in
     }
     if aws rds describe-db-instances "${aws_args[@]}" --region "$AWS_REGION" \
       --db-instance-identifier "$restore_instance" >/dev/null 2>&1; then
+      instance_arn="$(aws rds describe-db-instances "${aws_args[@]}" --region "$AWS_REGION" \
+        --db-instance-identifier "$restore_instance" --query 'DBInstances[0].DBInstanceArn' --output text)"
+      verify_restore_tags "$instance_arn" || { echo "Restore instance tags do not match; refusing cleanup" >&2; exit 3; }
       aws rds delete-db-instance "${aws_args[@]}" --region "$AWS_REGION" \
         --db-instance-identifier "$restore_instance" --skip-final-snapshot --delete-automated-backups >/dev/null
       aws rds wait db-instance-deleted "${aws_args[@]}" --region "$AWS_REGION" \
@@ -161,6 +182,9 @@ case "$operation" in
     fi
     if aws rds describe-db-clusters "${aws_args[@]}" --region "$AWS_REGION" \
       --db-cluster-identifier "$restore_cluster" >/dev/null 2>&1; then
+      cluster_arn="$(aws rds describe-db-clusters "${aws_args[@]}" --region "$AWS_REGION" \
+        --db-cluster-identifier "$restore_cluster" --query 'DBClusters[0].DBClusterArn' --output text)"
+      verify_restore_tags "$cluster_arn" || { echo "Restore cluster tags do not match; refusing cleanup" >&2; exit 3; }
       aws rds delete-db-cluster "${aws_args[@]}" --region "$AWS_REGION" \
         --db-cluster-identifier "$restore_cluster" --skip-final-snapshot >/dev/null
       aws rds wait db-cluster-deleted "${aws_args[@]}" --region "$AWS_REGION" \

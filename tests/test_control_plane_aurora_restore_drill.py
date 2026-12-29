@@ -9,6 +9,7 @@ def test_control_plane_restore_uses_the_deployed_aurora_serverless_shape():
     assert "--use-latest-restorable-time" in SCRIPT
     assert "--db-instance-class db.serverless" in SCRIPT
     assert "--enable-http-endpoint" in SCRIPT
+    assert "--no-deletion-protection" in SCRIPT
     assert "ServerlessV2ScalingConfiguration" in SCRIPT
     assert "--no-publicly-accessible" in SCRIPT
 
@@ -30,6 +31,7 @@ def test_restore_checks_core_data_and_records_measured_recovery_fields():
     assert "rto_seconds" in SCRIPT
     assert "rpo_seconds" in SCRIPT
     assert "integrity_match" in SCRIPT
+    assert "LatestRestorableTime" in SCRIPT
     assert 'chmod 600 "$report_path"' in SCRIPT
 
 
@@ -38,4 +40,6 @@ def test_restore_target_and_cleanup_are_explicitly_guarded():
     assert 'restore_instance="davdeploy-control-plane-restore-drill-1"' in SCRIPT
     assert "RESTORE_DAVDEPLOY_CONTROL_PLANE_PITR" in SCRIPT
     assert '"${restore_cluster},${restore_instance}"' in SCRIPT
+    assert "list-tags-for-resource" in SCRIPT
+    assert "Evidence path already exists" in SCRIPT
     assert "--skip-final-snapshot" in SCRIPT

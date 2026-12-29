@@ -78,8 +78,8 @@ Before a drill, obtain explicit approval because it creates a billable recovery 
 4. A mismatch leaves the restore target in place for investigation and fails the drill. A match is
    evidence for those fingerprints, not a row-by-row application-level or end-to-end API check.
 5. Review the report and actual AWS cost. Obtain explicit approval for the exact two-resource
-   cleanup before running the script's `cleanup` operation. Cleanup waits for both resources to be
-   absent; the report remains local for evidence retention.
+   cleanup before running the script's `cleanup` operation. Cleanup verifies the restore tags,
+   waits for both resources to be absent, and retains the local report for evidence.
 
 Example, with values supplied through the operator's secure environment rather than committed:
 
