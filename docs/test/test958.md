@@ -2,33 +2,38 @@
 
 Date: 2026-12-29
 Execution type: GitHub Actions CI only; no local test suite
-Customer AWS resources: none accessed
-Hosted customer data: none accessed
+Customer repository: none
+Commit: 9f2a7b4a (OpenAPI follow-up pending)
+AWS account: none accessed
+AWS region: none
 
-## Changes under CI
+## Resources created
 
-- Tenant-scoped listing and truthful `REQUESTED` status for workspace data lifecycle requests.
-- Validated teardown survivor evidence exposed in customer-safe apply-run summaries.
-- API integration and operations documentation for data request limits and completion evidence.
+No AWS or customer resources were created by these code and documentation changes.
 
-## Commands and outcomes
+## Commands executed
 
-- Backend CI: pending on PR #958.
-- No local tests were run, following the owner’s CI-first instruction.
-- No restore drill, data export, data deletion, customer-account action, or AWS mutation was run.
+- Backend GitHub Actions run `52623439157` failed in `Check API contract` because the checked-in
+  snapshot did not exactly match the generated OpenAPI response shape for the new GET operation.
+  The contract snapshot is being corrected before rerunning CI.
+- No local tests were run, following the owner's CI-first instruction.
+- No customer account, customer repository, hosted data request, restore target, or deployment was
+  accessed.
 
-## Unverified behavior and open Release 4 work
+## Observed result
 
-- Control-plane database restore timing and integrity remain unverified; the runbook requires an
-  isolated, cost-bearing restore target and an explicit decision on cleanup.
-- The API records and lists export/deletion requests but does not produce a download or perform
-  deletion. An operator queue and verified processing path remain required.
-- Customer cloud/source-control credential revocation and recovery from a live interrupted build
-  still require release evidence.
-- Hosted teardown survivor rendering has not yet been exercised against a hosted customer test
-  workspace.
+- CI failure is isolated to the OpenAPI contract snapshot. No implementation test result is claimed
+  yet.
+- The code changes expose only validated teardown details and replace a false immediate `READY`
+  export response with a durable `REQUESTED` state.
 
-## Boundaries
+## Teardown
 
-This evidence does not certify Release 4 or any customer workload lifecycle. Requests in
-`REQUESTED` state are pending, not completed.
+No resources were created; no cleanup was needed.
+
+## Final boundary
+
+- This CI run does not certify Release 4 or customer workloads.
+- Database restore, real export/deletion processing, remote access revocation, and hosted survivor
+  rendering remain unverified.
+- A request in `REQUESTED` state is not evidence that data was exported or deleted.

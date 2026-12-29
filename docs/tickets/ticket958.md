@@ -1,49 +1,81 @@
-# ticket958: paid-customer readiness release 4 — recovery, monitoring and offboarding
+# ticket958 — Release 4: recovery, monitoring and offboarding
 
-## Goal
+PR: #958
+Branch: codex/paid-readiness-release-4
 
-Deliver backend Release 4 from `docs/PAID_CUSTOMER_READINESS.md` as one coordinated release. The scope is B8–B12 and BD5, BD6, BD9: recover interrupted work safely, prove control-plane backup restoration, process tenant data lifecycle requests, revoke customer connections, route and correlate actionable incidents, and publish accurate operator/customer procedures.
+## Problem / goal
 
-## Current state
+Complete backend Release 4 tasks B8–B12 and BD5, BD6, BD9 from
+[`docs/PAID_CUSTOMER_READINESS.md`](../PAID_CUSTOMER_READINESS.md). Coordinate with frontend F10
+and F15 in paired PR #139 before calling the release complete.
 
-Release 4 is not yet certified. Existing code and operations documentation provide partial foundations; the PR will document which behaviors are implemented and add missing behavior and evidence.
+## Current repo state
 
-## References
+- Apply-run recovery, alarms and incident endpoints exist, but live recovery evidence and customer
+  offboarding are not yet certified.
+- Export requests were incorrectly returned as `READY` with only audit evidence, and customers had
+  no durable request-history endpoint.
+- The worker validates teardown survivors and snapshot outcomes, but customer run summaries did
+  not include the individual validated survivors.
+- The restore runbook requires an isolated, cost-bearing target; no restore drill has been run for
+  this release.
 
-- `docs/PAID_CUSTOMER_READINESS.md` — Release 4 acceptance requirements.
-- `docs/OPERATIONS_READINESS.md` — current operator procedures and restore-drill boundary.
-- Frontend paired Release 4 PR will cover F10 and F15.
+## Research / references used
 
-## Planned work
+- [`docs/PAID_CUSTOMER_READINESS.md`](../PAID_CUSTOMER_READINESS.md) — Release 4 acceptance.
+- [`docs/OPERATIONS_READINESS.md`](../OPERATIONS_READINESS.md) — control-plane recovery boundary.
+- [`docs/architecture/customer-aws-connection.md`](../architecture/customer-aws-connection.md) —
+  customer-owned AWS role stack lifecycle.
+- [`docs/customer-data-lifecycle.md`](../customer-data-lifecycle.md) — request status and limits.
+- [`apps/api/src/davdeploy/nova_apply_dispatch.py`](../../apps/api/src/davdeploy/nova_apply_dispatch.py)
+  — validated teardown outcome shape.
 
-- Audit the existing recovery, lifecycle, offboarding, alarms, and incident paths before changing them.
-- Implement missing backend behavior with tenant isolation, idempotency, audit evidence, and explicit state transitions.
-- Add a repeatable isolated control-plane restore drill and record measured results only after it is run.
-- Update the operations, recovery, data lifecycle, and onboarding/offboarding documentation.
-- Pair this PR with frontend Release 4 for teardown survivor and customer lifecycle request/status surfaces.
+## Work planned for the PR
+
+- Expose only validated teardown survivor/retained/discarded records in customer-safe run history.
+- Replace false `READY` export status with durable `REQUESTED` status and add tenant-scoped request
+  history.
+- Document recovery, data-lifecycle and offboarding boundaries truthfully.
+- Continue the remaining Release 4 items in this candidate and record any external decision needed
+  for cost-bearing recovery evidence.
 
 ## Acceptance criteria
 
-- [ ] Interrupted/partial operations can be resumed or safely reported without duplicate execution or false success.
-- [ ] A control-plane restore drill has integrity checks and recorded observed recovery time; no customer data or production service is exposed.
-- [ ] Tenant export and deletion requests have durable, auditable status and truthful completion semantics.
-- [ ] Customer AWS and source-control access revocation is supported and verified independently of metadata disconnection.
-- [ ] Actionable alarms include enough redacted correlation data for operators to identify impact and next steps.
-- [ ] Customer and operator documentation matches the implemented behavior and limitations.
-- [ ] Backend CI, security, PR ticket, and evidence checks pass; hosted evidence is recorded where required.
+| Task | Acceptance criterion | Status |
+|---|---|---|
+| B8 | Interrupted or partial operations recover or report safely without duplicate execution. | Existing code; hosted recovery evidence pending. |
+| B9 | Isolated control-plane restore has integrity checks and measured RTO/RPO. | Pending isolated restore drill and cleanup authorization. |
+| B10 | Export and deletion requests have durable, auditable status and truthful completion semantics. | Request/history implemented; export/delete processing still open. |
+| B11 | Customer AWS and GitHub access removal has a supported, verifiable offboarding path. | Product/operator procedure in progress; live verification pending. |
+| B12 | Operators can correlate actionable alarms and incidents without exposing customer secrets. | Existing alarm/incident paths; correlation evidence review pending. |
+| BD5/BD6/BD9 | Recovery, data lifecycle and offboarding docs match actual behavior. | Partially updated; final evidence review pending. |
 
-## Validation
+## Acceptance status
 
-- CI-first per repository owner instruction; do not run local test suites.
-- Required GitHub Actions and hosted verification will be linked in `docs/test/test958.md`.
+Partial implementation is under CI. Release 4 is not complete: the restore drill, real export/delete
+processing, full access revocation evidence, and live incident/recovery evidence remain open.
+
+## Tests / validation performed
+
+- No local tests were run, following the owner's CI-first instruction.
+- Backend GitHub Actions run `52623439157` failed on an OpenAPI snapshot mismatch for the new GET
+  operation. The snapshot is being corrected; rerun CI after this fix.
+- No hosted customer data or AWS customer account was accessed.
+
+## Evidence files produced
+
+- [`docs/test/test958.md`](../test/test958.md) — CI and hosted execution boundary.
+- Hosted restore and recovery evidence is not yet available.
 
 ## Boundaries
 
-- This PR does not deploy customer workloads or approve customer plans.
-- Do not claim a restore drill or deletion/offboarding completion until observed evidence exists.
-- Any temporary recovery target must be isolated, cost-bounded, and cleaned up only under explicit authorization for the exact target.
+- No customer workload plan is approved, applied or destroyed by this PR.
+- `REQUESTED` means pending. It does not mean data was exported or deleted.
+- Do not claim a restore drill or customer-role removal until verified in its owning account.
+- Do not create or remove a cost-bearing recovery target without the required exact-target decision.
 
-## Status
+## Follow-up work
 
-- [x] Bootstrap ticket created for draft PR.
-- [ ] Implementation and verification in progress.
+- Complete B8–B12 and BD5/BD6/BD9 within the coordinated Release 4 candidate.
+- Merge paired frontend PR #139 only after backend contract and CI pass.
+- Record hosted acceptance after deployment, then continue the eight-release readiness sequence.
