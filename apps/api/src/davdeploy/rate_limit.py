@@ -14,7 +14,6 @@ from sqlalchemy.orm import Session
 
 from davdeploy.models import OrganizationPlanRateLimit
 
-
 PLAN_GENERATION_PER_MINUTE = 5
 PLAN_GENERATION_BURST = 2
 PLAN_GENERATION_BUCKET_CAPACITY = PLAN_GENERATION_PER_MINUTE + PLAN_GENERATION_BURST

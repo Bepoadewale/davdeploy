@@ -8,14 +8,15 @@ this PR.
 
 ## GitHub Actions validation
 
-The PR is a draft while the paired frontend F14 change is prepared. Draft CI
-does not run the full matrix. The final coordinated candidate must pass the
-backend Python, local end-to-end, cloud-contracts, policy,
-Terraform-security, supply-chain, secrets and documentation checks before
-merge.
+The first ready-for-review CI attempt did not run the normal matrix because
+Ruff found four import-order errors in the Python lint ratchet. Those four
+imports were corrected from the hosted diagnostics. The pushed follow-up
+commit must trigger the full matrix, including Python, local end-to-end,
+cloud-contracts, policy, Terraform security, supply-chain, secrets and
+documentation checks.
 
-**Current result:** pending. Add the final run ID, commit, and terminal result
-here before marking the PR ready for review.
+**Current result:** pending. Record the follow-up commit, run ID, and terminal
+result here before merge.
 
 ## Hosted behavior
 

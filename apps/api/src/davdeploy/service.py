@@ -127,7 +127,6 @@ from davdeploy.model_generation_report import (
     is_generation_prompt,
     summarize_generation_runs,
 )
-from davdeploy.rate_limit import enforce_plan_generation_capacity
 from davdeploy.models import (
     ApiCredential,
     Approval,
@@ -251,6 +250,7 @@ from davdeploy.packaging_failures import packaging_failure_reason, read_build_lo
 from davdeploy.planner import AwsV1Planner
 from davdeploy.policy import PolicyClient
 from davdeploy.push_deploy import PushDeploys
+from davdeploy.rate_limit import enforce_plan_generation_capacity
 from davdeploy.repository_compatibility import assess_repository_compatibility
 from davdeploy.security import IdentityClaims, Principal
 from davdeploy.spend_limit_service import SpendLimitMixin

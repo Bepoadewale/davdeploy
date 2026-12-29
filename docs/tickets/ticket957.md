@@ -10,9 +10,9 @@ with the frontend Release 3 task F14 before calling the release complete.
 
 - Backend PR #956 (Release 2 private source packaging and compatibility) is
   merged at `fbb65660ce0bf1f67e17bed9bf0221902b5e2d3e`.
-- The hosted environment canary passed on that commit. Its protected control
-  plane apply is being monitored separately; this branch does not change the
-  Terraform root.
+- The hosted environment canary and protected Terraform plan passed on that
+  commit. The exact-SHA protected control-plane apply is being monitored
+  separately; this branch does not change the Terraform root.
 - Expensive request protection currently includes a process-local IP guard.
   There was no durable per-organization plan-generation bucket.
 - Product services already scope many project, plan-run and execution queries
@@ -46,8 +46,9 @@ with the frontend Release 3 task F14 before calling the release complete.
 ## Validation
 
 - No local tests were run, following the owner's CI-first instruction.
-- The draft PR does not run the full CI matrix. Required GitHub Actions checks
-  will be run on the final coordinated candidate before merge.
+- The first ready-for-review CI attempt exposed only four Ruff import-order
+  errors. Those imports are corrected in the follow-up commit; the PR update
+  will trigger the full GitHub Actions matrix.
 - Planned CI evidence: Python suite, local end-to-end integration, cloud
   contracts, policy, Terraform security, supply-chain and documentation gates.
 

@@ -2,10 +2,6 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from threading import Barrier
 
-from fastapi import HTTPException
-from sqlalchemy import create_engine
-from sqlalchemy.orm import Session
-
 from davdeploy import main
 from davdeploy.db import run_migrations
 from davdeploy.models import Organization
@@ -13,6 +9,9 @@ from davdeploy.rate_limit import (
     OrganizationRateLimitExceeded,
     consume_plan_generation_capacity,
 )
+from fastapi import HTTPException
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
 
 
 def _database(tmp_path):
