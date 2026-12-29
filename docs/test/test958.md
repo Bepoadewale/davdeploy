@@ -3,7 +3,7 @@
 Date: 2026-12-29
 Execution type: GitHub Actions CI only; no local test suite
 Customer repository: none
-Commit: 2f13db64
+Commit: e24d0ea3
 AWS account: none accessed
 AWS region: none
 
@@ -16,6 +16,10 @@ No AWS or customer resources were created by these code and documentation change
 - Backend GitHub Actions run `52623439157` failed in `Check API contract` because the checked-in
   snapshot did not exactly match the generated OpenAPI response shape for the new GET operation.
 - The snapshot correction is committed in `2f13db64`; a fresh CI run is pending.
+- Draft contract run `52624769420` passed `nova-contracts` after the snapshot correction. The
+  regular CI matrix remained skipped because PR #958 was still a draft.
+- Draft contract run `52626102166` passed `nova-contracts` on `e24d0ea3`. The full Python,
+  policy, cloud-contract and documentation jobs remain skipped while the PR is a draft.
 - No local tests were run, following the owner's CI-first instruction.
 - No customer account, customer repository, hosted data request, restore target, or deployment was
   accessed.
