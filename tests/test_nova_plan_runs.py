@@ -32,6 +32,7 @@ from davdeploy.models import (
     GeneratedPlanRunIdempotencyKey,
     InfrastructurePlan,
     InfrastructurePlanRevision,
+    OrganizationPlanRateLimit,
 )
 from davdeploy.nova_plan_credentials import (
     _validate_credentials_document as _validate_plan_credentials,
@@ -282,6 +283,12 @@ def test_submitted_revision_is_queued_idempotently_then_dispatched_once_by_worke
     service._wake_worker = lambda kind, job_id: wakes.append((kind, job_id))
 
     first = service.request_generated_plan_run(founder(), revision.id, revision.content_digest, key)
+    bucket = db.get(
+        OrganizationPlanRateLimit,
+        {"organization_id": founder().organization_id, "policy_key": "plan_generation"},
+    )
+    assert bucket is not None
+    tokens_after_first_request = bucket.tokens
     second = service.request_generated_plan_run(
         founder(), revision.id, revision.content_digest, key
     )
@@ -291,6 +298,7 @@ def test_submitted_revision_is_queued_idempotently_then_dispatched_once_by_worke
 
     assert first["id"] == second["id"]
     assert first["id"] == duplicate_with_new_key["id"]
+    assert bucket.tokens == tokens_after_first_request
     bindings = db.query(GeneratedPlanRunIdempotencyKey).all()
     assert len(bindings) == 2
     assert {binding.idempotency_key_sha256 for binding in bindings} == {

@@ -127,6 +127,7 @@ from davdeploy.model_generation_report import (
     is_generation_prompt,
     summarize_generation_runs,
 )
+from davdeploy.rate_limit import enforce_plan_generation_capacity
 from davdeploy.models import (
     ApiCredential,
     Approval,
@@ -2956,6 +2957,7 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             return self._existing_plan_request(
                 principal, existing_request, idempotency_key, idempotency_sha256, request_sha256)
 
+        enforce_plan_generation_capacity(self.db, principal.organization_id)
         run_id = str(uuid.uuid4())
         run = GeneratedPlanRun(
             id=run_id,
@@ -3079,6 +3081,7 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             )
         if len(retry_events) >= NOVA_PLAN_MAX_EXPLICIT_RETRIES:
             raise ValueError("Nova plan retry limit reached")
+        enforce_plan_generation_capacity(self.db, principal.organization_id)
         return self._requeue_generated_plan_run(
             principal,
             run,
@@ -3147,6 +3150,7 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             )
         if len(events) >= NOVA_PLAN_MAX_REPLANS:
             raise ValueError("Nova re-plan limit reached for this request")
+        enforce_plan_generation_capacity(self.db, principal.organization_id)
         return self._requeue_generated_plan_run(
             principal,
             run,

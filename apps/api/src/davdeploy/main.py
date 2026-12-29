@@ -80,7 +80,10 @@ from davdeploy.models import (
 )
 from davdeploy.nova_plan_dispatch import NovaPlanDispatchError
 from davdeploy.product_readiness import security_headers
-from davdeploy.rate_limit import SlidingWindowRateLimiter
+from davdeploy.rate_limit import (
+    OrganizationRateLimitExceeded,
+    SlidingWindowRateLimiter,
+)
 from davdeploy.runner_credentials import router as runner_credentials_router
 from davdeploy.runner_credentials import terraform_state_authorization
 from davdeploy.security import (
@@ -489,6 +492,18 @@ async def unlock_terraform_state(
 
 
 def translate(error: Exception) -> None:
+    if isinstance(error, OrganizationRateLimitExceeded):
+        raise HTTPException(
+            status_code=429,
+            detail={
+                "code": "organization_rate_limited",
+                "message": "Plan generation is temporarily limited for this organization.",
+                "retry_after_seconds": error.retry_after_seconds,
+                "limit_per_minute": error.limit_per_minute,
+                "burst_allowance": error.burst_allowance,
+            },
+            headers={"Retry-After": str(error.retry_after_seconds)},
+        ) from error
     if isinstance(error, IntentOutOfScopeError):
         raise HTTPException(422, str(error)) from error
     if isinstance(error, PermissionError):
@@ -1801,6 +1816,7 @@ def request_generated_plan_run(
         )
     except (
         PermissionError,
+        OrganizationRateLimitExceeded,
         ValueError,
         KeyError,
         ModelGatewayUnavailable,
@@ -1926,7 +1942,13 @@ def retry_generated_plan_run(
     REQUESTS.labels("generated_plan_runs.retry").inc()
     try:
         return service.retry_generated_plan_run(principal, run_id, idempotency_key)
-    except (PermissionError, ValueError, KeyError, NovaPlanDispatchError) as error:
+    except (
+        PermissionError,
+        OrganizationRateLimitExceeded,
+        ValueError,
+        KeyError,
+        NovaPlanDispatchError,
+    ) as error:
         translate(error)
 
 
@@ -1941,7 +1963,13 @@ def replan_generated_plan_run(
     REQUESTS.labels("generated_plan_runs.replan").inc()
     try:
         return service.replan_generated_plan_run(principal, run_id, idempotency_key)
-    except (PermissionError, ValueError, KeyError, NovaPlanDispatchError) as error:
+    except (
+        PermissionError,
+        OrganizationRateLimitExceeded,
+        ValueError,
+        KeyError,
+        NovaPlanDispatchError,
+    ) as error:
         translate(error)
 
 

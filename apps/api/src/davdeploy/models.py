@@ -4,11 +4,14 @@ import uuid
 from datetime import datetime
 
 from sqlalchemy import (
-    JSON,
+    Boolean,
+    CheckConstraint,
     DateTime,
+    Float,
     ForeignKey,
     Index,
     Integer,
+    JSON,
     String,
     Text,
     UniqueConstraint,
@@ -130,6 +133,27 @@ class UsageRecord(Base):
     source: Mapped[str] = mapped_column(String(80), default="api")
     detail: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class OrganizationPlanRateLimit(Base):
+    """Durable token bucket state for organization-scoped Nova plan admission."""
+
+    __tablename__ = "organization_plan_rate_limits"
+    organization_id: Mapped[str] = mapped_column(
+        ForeignKey("organizations.id", ondelete="CASCADE"), primary_key=True
+    )
+    policy_key: Mapped[str] = mapped_column(String(80), primary_key=True)
+    tokens: Mapped[float] = mapped_column(Float, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_allowed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    last_retry_after_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    __table_args__ = (
+        CheckConstraint("tokens >= 0", name="ck_org_plan_rate_limit_tokens_nonnegative"),
+        CheckConstraint(
+            "last_retry_after_seconds >= 0",
+            name="ck_org_plan_rate_limit_retry_after_nonnegative",
+        ),
+    )
 
 
 class WorkspaceSubscription(Base):

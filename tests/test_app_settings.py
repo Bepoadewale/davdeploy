@@ -42,6 +42,7 @@ from davdeploy.nova_apply_access import (
 )
 from davdeploy.nova_blueprints import blueprint_name_suffix, compile_blueprint
 from davdeploy.nova_container_image_push import container_image_push_block
+from davdeploy.security import Principal
 from test_container_worker_blueprint import SELECTION, context
 from test_product import founder, make_service, workspace_admin
 
@@ -52,6 +53,25 @@ WORKLOAD = "davdeploy-c17534630b5dfcafebe9"
 ARN = f"arn:aws:secretsmanager:us-east-1:{ACCOUNT}:secret:{WORKLOAD}/app/API_KEY-AbCdEf"
 CONNECTION_ID = "3964addb-9f00-4c87-b829-2c3cd3b0b48c"
 SETTINGS = AppSettingsBinding((("APP_MODE", "live"), ("GREETING", "hello")), (AppSecretReference("API_KEY", ARN),))
+
+
+def test_application_settings_and_secret_operations_are_tenant_scoped():
+    service, db = make_service()
+    project = service.create_project(
+        founder(), "tenant-settings", "https://github.com/example/tenant-settings"
+    )
+    foreign_admin = Principal("foreign-admin", "org-foreign", "administrator")
+
+    with pytest.raises(PermissionError, match="project not found in this organization"):
+        service.app_settings_detail(foreign_admin, project.id)
+    with pytest.raises(PermissionError, match="project not found in this organization"):
+        service.set_app_variables(foreign_admin, project.id, {"APP_MODE": "private"})
+    with pytest.raises(PermissionError, match="project not found in this organization"):
+        service.put_app_secret(foreign_admin, project.id, "API_KEY", "never-persist-this")
+    with pytest.raises(PermissionError, match="project not found in this organization"):
+        service.delete_app_secret(foreign_admin, project.id, "API_KEY")
+
+    db.close()
 
 
 # --- validation -------------------------------------------------------------------
