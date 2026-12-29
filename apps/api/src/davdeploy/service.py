@@ -11018,7 +11018,7 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             "DAVDEPLOY_CUSTOMER_SOURCE_REPOSITORY": repository_url,
             "DAVDEPLOY_CUSTOMER_SOURCE_COMMIT": source_commit.lower(),
             "DAVDEPLOY_CUSTOMER_SOURCE_PROVIDER": str(
-                ((application.get("repository_analysis") or {}).get("provider") or "unknown")
+                (application.get("repository_analysis") or {}).get("provider") or "unknown"
             ),
         }
         if container or static_site:

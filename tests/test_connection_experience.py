@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 
 import pytest
-
 from davdeploy.db import make_engine, run_migrations
 from davdeploy.integrations import RepositoryAnalysis, RepositoryMetadata
 from davdeploy.main import app, list_cloud_connections, product_service, verify_token
