@@ -268,7 +268,8 @@ def test_each_step_is_one_administrators_call_and_a_covered_plan_deploys(monkeyp
     calls = []
 
     def packaging(principal, revision_id, **kwargs):
-        calls.append(("package", principal.subject, kwargs["source_commit"], kwargs["serverless_operation"]))
+        calls.append(("package", principal.subject, kwargs["source_commit"],
+                      kwargs["serverless_operation"], kwargs["_source_commit_from_verified_push"]))
         return {"id": BUILD_NEW}
 
     monkeypatch.setattr(service, "create_cloud_execution_run_for_revision", packaging)
@@ -278,7 +279,7 @@ def test_each_step_is_one_administrators_call_and_a_covered_plan_deploys(monkeyp
     assert service.run_next_push_deployment()
     push = db.get(PushDeployment, push.id)
     assert push.state == "PACKAGING" and push.packaging_run_id == BUILD_NEW and push.revision_id == revision.id
-    assert calls[0] == ("package", workspace_admin().subject, COMMIT, "build-artifact")
+    assert calls[0] == ("package", workspace_admin().subject, COMMIT, "build-artifact", True)
 
     # Packaging still running: nothing moves.
     packaging = {"state": "BUILD_STARTED"}

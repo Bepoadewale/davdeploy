@@ -265,7 +265,7 @@ def run(environment: dict[str, str] | None = None) -> dict[str, object]:
             capture_output=True,
             text=True,
             timeout=60,
-            env=git_environment,
+            env=clone_environment,
         )
         checked_out_commit = subprocess.run(
             ["git", "-C", str(checkout), "rev-parse", "HEAD"],

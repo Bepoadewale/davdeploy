@@ -249,11 +249,12 @@ case "$operation" in
       }
       git_auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$DAVDEPLOY_GITHUB_INSTALLATION_TOKEN" | base64 -w 0)"
       git -c http.extraheader="$git_auth" clone --no-checkout --filter=blob:none "$source_repository" "$source_dir"
+      git -c http.extraheader="$git_auth" -C "$source_dir" checkout --detach "$source_commit"
       unset git_auth DAVDEPLOY_GITHUB_INSTALLATION_TOKEN
     else
       git clone --no-checkout --filter=blob:none "$source_repository" "$source_dir"
+      git -C "$source_dir" checkout --detach "$source_commit"
     fi
-    git -C "$source_dir" checkout --detach "$source_commit"
     checked_out_commit="$(git -C "$source_dir" rev-parse HEAD)"
     [[ "$checked_out_commit" == "$source_commit" ]] || {
       echo "Pinned repository checkout did not match the approved commit" >&2; exit 3;

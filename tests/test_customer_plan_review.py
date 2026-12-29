@@ -25,6 +25,30 @@ from sqlalchemy import select
 from test_product import complete_prompt, founder, make_service, operator
 
 
+def test_verified_repository_commit_keeps_reviewed_pin_except_trusted_push_path():
+    service, _ = make_service()
+    analysis = {"source_commit": "a" * 40}
+
+    with pytest.raises(ValueError, match="differs from the approved repository analysis"):
+        service._verified_repository_commit(
+            analysis,
+            "https://github.com/example/app",
+            "main",
+            "b" * 40,
+        )
+
+    assert (
+        service._verified_repository_commit(
+            analysis,
+            "https://github.com/example/app",
+            "main",
+            "b" * 40,
+            allow_new_commit=True,
+        )
+        == "b" * 40
+    )
+
+
 def test_product_service_allows_five_bounded_nova_semantic_attempts():
     service, _ = make_service()
 

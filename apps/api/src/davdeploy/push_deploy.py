@@ -340,7 +340,8 @@ class PushDeploys:
             principal, revision.id, content_digest=revision.content_digest, terraform_render_id=None,
             preflight_id=None, terraform_plan_review_id=None, expected_account_id=target.get("account_id"),
             expected_region=target.get("region"), mode="AUTHENTICATED_SERVERLESS_CERTIFICATION",
-            confirmation=None, serverless_operation="build-artifact", source_commit=push.commit_sha)
+            confirmation=None, serverless_operation="build-artifact", source_commit=push.commit_sha,
+            _source_commit_from_verified_push=True)
         self.service.queue_cloud_execution_run(principal, run["id"], revision.content_digest,
                                                "RUN_SERVERLESS_CERTIFICATION_PHASE")
         push.revision_id, push.packaging_run_id, push.state = revision.id, run["id"], "PACKAGING"

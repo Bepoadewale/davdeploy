@@ -217,7 +217,12 @@ def test_run_checks_out_exact_commit_and_uploads_digest_bound_artifact_and_resul
                 assert "GIT_CONFIG_COUNT" not in kwargs["env"]
             return subprocess.CompletedProcess(command, 0, "", "")
         if command[0] == "git" and "checkout" in command:
-            assert "GIT_CONFIG_VALUE_0" not in kwargs["env"]
+            if source_provider == "github_app":
+                assert kwargs["env"]["GIT_CONFIG_COUNT"] == "1"
+                assert "extraheader" in kwargs["env"]["GIT_CONFIG_KEY_0"]
+                assert "short-lived-token" not in kwargs["env"]["GIT_CONFIG_VALUE_0"]
+            else:
+                assert "GIT_CONFIG_COUNT" not in kwargs["env"]
             return subprocess.CompletedProcess(command, 0, "", "")
         if command[0] == "git" and "rev-parse" in command:
             return subprocess.CompletedProcess(command, 0, env["DAVDEPLOY_CUSTOMER_SOURCE_COMMIT"], "")

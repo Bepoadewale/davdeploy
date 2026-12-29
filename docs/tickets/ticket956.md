@@ -1,6 +1,6 @@
 # ticket956 — Release 2 private repositories and compatibility
 
-PR: #956 (draft)
+PR: #956
 Branch: codex/paid-readiness-release-2
 
 ## Problem / goal
@@ -26,6 +26,7 @@ Customers need to select private GitHub repositories and know whether DavDeploy 
 - Resolve branch names to a full commit SHA during analysis and use that same SHA in the approved build path.
 - Add deterministic root-layout compatibility results and block unsupported repositories before intent generation or cloud planning.
 - Add focused tests and document private-source handling and supported layouts.
+- Keep GitHub App authentication available through filtered-clone checkout, and accept a new source commit only from the signed, configured-branch deploy-on-push path.
 
 ## Acceptance criteria
 
@@ -33,17 +34,17 @@ Customers need to select private GitHub repositories and know whether DavDeploy 
 - [x] The GitHub App token request is scoped to one repository and contents read permission.
 - [x] Unsupported root layouts are rejected before paid planning.
 - [x] Private-source and compatibility boundaries are documented.
-- [ ] Current-head GitHub CI passes.
+- [ ] Current-head GitHub CI passes after the batched review fixes.
 - [ ] Hosted private repository build confirms the complete source-to-artifact path.
 
 ## Acceptance status
 
-- Implementation and documentation are in draft PR #956; CI and hosted acceptance are pending.
+- Initial current-head CI passed on `8882190f`; batched review fixes need fresh CI. Hosted acceptance remains pending.
 - The PR does not certify that a private repository has been built in the hosted product.
 
 ## Tests / validation performed
 
-- No local test suite was run. Required GitHub Actions checks will validate this candidate.
+- No local test suite was run, following the owner's CI-first instruction for this project. Required GitHub Actions checks validate the candidate.
 - A real hosted private GitHub build remains unverified.
 
 ## Evidence files produced

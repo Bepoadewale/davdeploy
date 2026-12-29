@@ -16,12 +16,14 @@ None. This PR changes source-reading, build and compatibility behavior. No AWS c
 - GitHub Actions run `52581032249` found two Ruff formatting issues; targeted Ruff autofixes corrected them.
 - GitHub Actions run `52581593415` found the missing evidence markers and complexity increases in `_create_intent`, `_create_serverless_certification_run` and `create_customer_image_build_for_revision`.
 - GitHub Actions run `52583021474` passed lint and complexity; the test suite reported 3 failures and 3,647 passes. The failures were: repository discovery absent from the live-publishing setup; the fake GitHub response did not model the commit endpoint; and a compatibility assertion rejected the documented `index.handler` requirement. The fixtures and assertion are corrected in the current branch.
-- Static documentation check `python3 scripts/check_doc_conventions.py` passes on the current worktree. Current-head CI is pending.
-- No local test suite was run under the active hosted-workflow preference.
+- GitHub Actions run `52584801243` passed on head `8882190f768ff28ab454af8946c7855592da8518`, including Python, local-e2e, cloud contracts, policy, Terraform security, supply chain, secrets and docs checks. This run predates the review fixes below.
+- No local test suite was run, following the owner's CI-first instruction for this project.
+- Batched review fixes keep short-lived GitHub App authentication available through filtered-clone checkout in both source builders. Regression coverage checks that credentials are cleared after checkout.
+- Deploy-on-push uses an internal trusted-webhook path for its new immutable commit; regular build requests remain pinned to the approved repository analysis.
 
 ## Observed result
 
-No current-head successful CI result is available yet. The source-commit and compatibility logic has been extracted into focused helpers, and the evidence template and test fixtures have been corrected. Private-source and compatibility tests await a successful GitHub CI run.
+The first Release 2 candidate passed CI. The updated candidate with the review fixes still needs current-head GitHub Actions verification.
 
 ## Teardown
 

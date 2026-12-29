@@ -9409,15 +9409,22 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
         repository_url: str,
         branch: str,
         requested_commit: str | None = None,
+        *,
+        allow_new_commit: bool = False,
     ) -> str:
         approved_commit = analysis.get("source_commit")
         if approved_commit is not None:
             approved_commit = str(approved_commit).lower()
             if not re.fullmatch(r"[a-f0-9]{40}", approved_commit):
                 raise ValueError("approved repository analysis has no immutable source commit")
-            if requested_commit is not None and requested_commit.lower() != approved_commit:
+            if (
+                requested_commit is not None
+                and requested_commit.lower() != approved_commit
+                and not allow_new_commit
+            ):
                 raise ValueError("requested source commit differs from the approved repository analysis")
-            requested_commit = approved_commit
+            if requested_commit is None:
+                requested_commit = approved_commit
         if requested_commit is not None:
             candidate = requested_commit.lower()
         else:
@@ -10733,6 +10740,7 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
         operation: str | None,
         prior_run_id: str | None,
         source_commit: str | None,
+        source_commit_from_verified_push: bool,
         expected_account_id: str | None,
         expected_region: str | None,
         confirmation: str | None,
@@ -10899,14 +10907,20 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             raise ValueError("this serverless lifecycle phase does not accept confirmation text")
 
         if operation == "build-artifact":
+            if source_commit_from_verified_push and not source_commit:
+                raise ValueError("a verified push build requires its immutable commit")
             repository_analysis = application.get("repository_analysis") or {}
             if not isinstance(repository_analysis, dict):
                 repository_analysis = {}
             source_commit = self._verified_repository_commit(
-                repository_analysis, repository_url, branch, source_commit
+                repository_analysis,
+                repository_url,
+                branch,
+                source_commit,
+                allow_new_commit=source_commit_from_verified_push,
             )
         else:
-            if source_commit is not None:
+            if source_commit is not None or source_commit_from_verified_push:
                 raise ValueError(
                     "follow-on phases inherit the commit from their prior artifact run"
                 )
@@ -11118,6 +11132,7 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
         serverless_operation: str | None = None,
         prior_run_id: str | None = None,
         source_commit: str | None = None,
+        _source_commit_from_verified_push: bool = False,
     ) -> dict[str, Any]:
         """Record a guarded App Runner execution run request.
 
@@ -11134,11 +11149,12 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
                 operation=serverless_operation,
                 prior_run_id=prior_run_id,
                 source_commit=source_commit,
+                source_commit_from_verified_push=_source_commit_from_verified_push,
                 expected_account_id=expected_account_id,
                 expected_region=expected_region,
                 confirmation=confirmation,
             )
-        if serverless_operation or prior_run_id or source_commit:
+        if serverless_operation or prior_run_id or source_commit or _source_commit_from_verified_push:
             raise ValueError("serverless lifecycle fields require certification mode")
         if mode == "AUTHENTICATED_APP_RUNNER_IMAGE_BUILD":
             raise ValueError("use the governed customer-image-build endpoint for image delivery")
