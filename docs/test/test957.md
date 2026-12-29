@@ -3,7 +3,7 @@
 Date: 2026-12-29
 Execution type: GitHub Actions CI; no local tests
 Customer repository: none; CI validates DavDeploy only
-Commit: 3012a054
+Commit: 4e41c2fe
 AWS account: none accessed
 AWS region: none
 
@@ -19,18 +19,23 @@ this PR.
 
 ## Commands executed
 
-- Backend GitHub Actions run `52613474063` ran the full matrix. Policy,
-  Terraform security, cloud contracts and supply chain passed; Python and
+- Backend GitHub Actions run `52613474063` ran the full matrix. It passed
+  policy, Terraform security, cloud contracts and supply chain; Python and
   local end-to-end found the ticket heading convention failure described
-  below. Docs conventions also failed on the same marker.
+  below.
+- Backend GitHub Actions run `52615298516` passed Python, local end-to-end,
+  cloud contracts, policy, Terraform security, supply chain and secrets. Its
+  documentation job failed because that run's pull-request event still had
+  the earlier description, without the required `Relevant logs` subsection.
+  The current PR description has been corrected; a fresh full run is pending.
 - No local tests were run, following the owner's CI-first instruction.
 
 ## Observed result
 
-The initial four Ruff import-order errors are fixed. The first full matrix on
-commit `3012a054` found that the numbered ticket heading omitted the exact
-`# ticket957` marker. This and the required evidence headings are fixed in the
-next commit; final CI result is pending.
+The initial four Ruff import-order errors and numbered-ticket marker are
+fixed. On commit `4e41c2fe`, all code and infrastructure checks passed, while
+the documentation check used a stale pull-request-description snapshot. The
+description now has the required report sections; one fresh full run remains.
 
 ## Teardown
 
