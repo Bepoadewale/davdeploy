@@ -20,6 +20,22 @@ from davdeploy.client import ProductApiClient
 
 TERMINAL_FAILURES = {"FAILED", "RECONCILIATION_REQUIRED", "PLAN_RESULT_RECONCILIATION_REQUIRED"}
 READY_STATE = "PLAN_READY_REVIEW_ONLY"
+HOSTED_API_HOST = "api.davdeploy.tech"
+
+
+def validate_hosted_api_url(api_url: str) -> None:
+    parsed = urlsplit(api_url)
+    if (
+        parsed.scheme != "https"
+        or parsed.hostname != HOSTED_API_HOST
+        or parsed.username
+        or parsed.password
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise ValueError(
+            f"hosted plan smoke only accepts https://{HOSTED_API_HOST}; no request was made"
+        )
 
 
 def run_smoke(
@@ -94,7 +110,9 @@ def _parser() -> argparse.ArgumentParser:
         description="Request one authenticated hosted Nova plan for a submitted review; never apply."
     )
     parser.add_argument("--revision-id", required=True)
-    parser.add_argument("--idempotency-key", required=True, help="Reuse this key for this release candidate.")
+    parser.add_argument(
+        "--idempotency-key", required=True, help="Reuse this key for this release candidate."
+    )
     parser.add_argument("--confirmation", required=True, help="Type PLAN_ONLY_HOSTED_SMOKE.")
     parser.add_argument("--timeout-seconds", type=int, default=1200)
     parser.add_argument("--poll-seconds", type=int, default=15)
@@ -110,18 +128,10 @@ def main() -> None:
     api_url = os.environ.get("DAVDEPLOY_API_URL") or (session.api_url if session else None)
     if not api_url:
         raise SystemExit("Sign in with `davdeploy auth login` before running the hosted smoke.")
-    parsed_api_url = urlsplit(api_url)
-    is_loopback = parsed_api_url.hostname in {"localhost", "127.0.0.1", "::1"}
-    has_url_credentials = bool(parsed_api_url.username or parsed_api_url.password)
-    if (
-        parsed_api_url.scheme != "https"
-        or not parsed_api_url.netloc
-        or is_loopback
-        or has_url_credentials
-        or parsed_api_url.query
-        or parsed_api_url.fragment
-    ):
-        raise SystemExit("Hosted plan smoke requires an HTTPS DavDeploy API URL; no request was made.")
+    try:
+        validate_hosted_api_url(api_url)
+    except ValueError as error:
+        raise SystemExit(str(error)) from error
     try:
         token = resolve_token(explicit_token, api_url=api_url)
     except RuntimeError as error:

@@ -14,8 +14,14 @@ API_CONTRACT_VERSION = "v1"
 
 RETRY_DELAYS_SECONDS = (2, 5, 10)
 
+
 class ProductApiClient:
-    def __init__(self, base_url: str, token: str | Callable[[], str | None], client: httpx.Client | None = None):
+    def __init__(
+        self,
+        base_url: str,
+        token: str | Callable[[], str | None],
+        client: httpx.Client | None = None,
+    ):
         self.base_url = base_url.rstrip("/")
         # A callable gives the current token on every request: a long-lived client (the MCP
         # server) outlives one signed-in session token, which the provider refreshes.
@@ -25,8 +31,14 @@ class ProductApiClient:
         self.client = client or httpx.Client(timeout=180)
 
     def request(
-        self, method: str, path: str, payload: dict[str, Any] | None = None, *, idempotent: bool = False,
-        retry_safe: bool = False, idempotency_key: str | None = None,
+        self,
+        method: str,
+        path: str,
+        payload: dict[str, Any] | None = None,
+        *,
+        idempotent: bool = False,
+        retry_safe: bool = False,
+        idempotency_key: str | None = None,
     ) -> Any:
         headers = {
             "Authorization": f"Bearer {self.token() if callable(self.token) else self.token}",
@@ -36,7 +48,11 @@ class ProductApiClient:
         if idempotent:
             # One key per call: a retried request is the same request, never a second plan.
             headers["Idempotency-Key"] = idempotency_key or f"cli-{uuid.uuid4()}"
-            if isinstance(payload, dict) and "idempotency_key" not in payload and path == "/api/v1/intents":
+            if (
+                isinstance(payload, dict)
+                and "idempotency_key" not in payload
+                and path == "/api/v1/intents"
+            ):
                 payload = {**payload, "idempotency_key": headers["Idempotency-Key"]}
         elif idempotency_key is not None:
             raise ValueError("idempotency_key requires idempotent=True")
@@ -44,7 +60,9 @@ class ProductApiClient:
         # the gateway answers 502/503/504 (an API instance busy past API Gateway's 29 s limit).
         repeatable = method == "GET" or idempotent or retry_safe
         for delay in (*RETRY_DELAYS_SECONDS, None):
-            response = self.client.request(method, f"{self.base_url}{path}", headers=headers, json=payload)
+            response = self.client.request(
+                method, f"{self.base_url}{path}", headers=headers, json=payload
+            )
             if not (repeatable and delay is not None and response.status_code in {502, 503, 504}):
                 break
             self.sleep(delay)

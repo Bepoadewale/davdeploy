@@ -5,7 +5,7 @@ import json
 import httpx
 import pytest
 from davdeploy.client import ProductApiClient
-from davdeploy.hosted_plan_smoke import run_smoke
+from davdeploy.hosted_plan_smoke import run_smoke, validate_hosted_api_url
 
 REVISION_ID = "94d46479-0000-4000-8000-000000000001"
 IDEMPOTENCY_KEY = "paid-readiness-release-1-smoke"
@@ -40,7 +40,9 @@ def test_smoke_requests_one_review_only_plan_and_never_approves_or_applies():
         "test-token",
         client=httpx.Client(transport=httpx.MockTransport(respond)),
     )
-    result = run_smoke(api, revision_id=REVISION_ID, idempotency_key=IDEMPOTENCY_KEY, sleep=lambda _: None)
+    result = run_smoke(
+        api, revision_id=REVISION_ID, idempotency_key=IDEMPOTENCY_KEY, sleep=lambda _: None
+    )
 
     assert result["state"] == "PLAN_READY_REVIEW_ONLY"
     assert result["artifact_id"] == "artifact-1"
@@ -48,7 +50,9 @@ def test_smoke_requests_one_review_only_plan_and_never_approves_or_applies():
     plan_request = calls[1]
     assert plan_request.headers["Idempotency-Key"] == IDEMPOTENCY_KEY
     assert json.loads(plan_request.content) == {"content_digest": DIGEST, "mode": "apply"}
-    assert not any("/approve" in request.url.path or "/apply" in request.url.path for request in calls)
+    assert not any(
+        "/approve" in request.url.path or "/apply" in request.url.path for request in calls
+    )
 
 
 def test_smoke_rejects_a_revision_that_has_not_been_submitted():
@@ -99,3 +103,9 @@ def test_client_rejects_an_explicit_idempotency_key_on_an_unsafe_request():
     api = ProductApiClient("https://api.example.test", "test-token")
     with pytest.raises(ValueError, match="idempotent=True"):
         api.request("POST", "/api/v1/intents", {}, idempotency_key=IDEMPOTENCY_KEY)
+
+
+def test_hosted_smoke_accepts_only_the_production_api_origin():
+    validate_hosted_api_url("https://api.davdeploy.tech")
+    with pytest.raises(ValueError, match="only accepts https://api.davdeploy.tech"):
+        validate_hosted_api_url("https://attacker.example")

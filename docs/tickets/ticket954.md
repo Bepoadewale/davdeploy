@@ -54,7 +54,7 @@ Keep this ticket current through the eight release sequence. Close only after al
 - The current checked-in discovery template hash is 35c078ff9b2d54aed24f1ee218a9efebc4a1af6997d3402df81bb80032f468e7.
 - The template-host Terraform root publishes the checked-in file automatically, but its append-only retained key set did not yet include this current hash. This PR adds that retention key and a contract assertion.
 - The permission preflight already returns all plan-scoped IAM gaps. The browser only displayed role-profile update actions and hid `PERMISSION_GAP` action/resource/decision details, so F9 is moved into Release 1 to give B5 a complete customer repair path.
-- B3 is being implemented as `davdeploy-hosted-plan-smoke`: it accepts an already submitted revision, uses a caller-supplied idempotency key, confirms the run is review-only, and never approves or applies. The smoke needs one hosted plan-generation run after the release and read-only canary pass.
+- B3 is being implemented as `davdeploy-hosted-plan-smoke`: it accepts only the production API origin and an already submitted revision, uses a caller-supplied idempotency key, confirms the run is review-only, and never approves or applies. The smoke needs one hosted plan-generation run after the release and read-only canary pass.
 - Remaining hosted work after CI: publish the new immutable object through the protected template-host apply, set the Terraform-plan environment URL to the published output, then run the required same-commit plan. This is required because the repository config cannot update external GitHub environment variables or publish an S3 object by itself.
 
 ### Validation update
