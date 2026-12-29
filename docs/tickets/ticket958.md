@@ -52,7 +52,7 @@ and F15 in paired PR #139 before calling the release complete.
 |---|---|---|
 | B8 | Interrupted or partial operations recover or report safely without duplicate execution. | Existing lease recovery and reconciliation code has regression coverage; hosted interrupted-run recovery remains pending. |
 | B9 | Isolated control-plane restore has integrity checks and measured RTO/RPO. | Aurora Serverless v2 point-in-time drill script and guards are implemented; billable live restore and exact-target cleanup remain pending. |
-| B10 | Export and deletion requests have durable, auditable status and truthful completion semantics. | Request/history and model-parity inventory contract added; export/delete processor still open. |
+| B10 | Export and deletion requests have durable, auditable status and truthful completion semantics. | Request/history and a CI contract matching documented workspace tables to ORM metadata are in place; export/delete processor still open. |
 | B11 | Customer AWS and GitHub access removal has a supported, verifiable offboarding path. | Current and legacy stack removal plus IAM verification are documented; live removal verification pending. |
 | B12 | Operators can correlate actionable alarms and incidents without exposing customer secrets. | UUID request IDs and redacted failure logs are included in the draft regression gate; hosted alarm routing evidence pending. |
 | BD5/BD6/BD9 | Recovery, data lifecycle and offboarding docs match actual behavior. | Updated for the current Aurora control-plane shape and request/offboarding boundaries; final evidence review pending. |
@@ -72,8 +72,8 @@ remain open.
   Ruff fixed it before the passing run.
 - `bash -n scripts/control-plane-aurora-restore-drill.sh` and `git diff --check` passed.
 - The read-only AWS preflight passed for the current Aurora Serverless v2 control-plane cluster.
-- A separate Release 4 operational-contract step now runs the data-inventory and Aurora restore
-  drill contract tests on draft PRs; its first result is pending.
+- Draft run `52634312216` passed the Release 4 operational-contract step for inventory/model parity,
+  restore-drill safety guards and redacted request-ID behavior on commit `a3c9488b`.
 - No local test suite was run, following the owner's CI-first instruction.
 - Full regular CI and hosted recovery/data-lifecycle checks remain pending.
 - No hosted customer data, customer AWS account, or customer deployment was accessed.

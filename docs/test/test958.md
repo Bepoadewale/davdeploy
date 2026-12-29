@@ -31,15 +31,18 @@ No AWS or customer resources were created by these code and documentation change
   configuration and an available latest-restorable time. It did not execute SQL, create a snapshot,
   create a restore target, or write data.
 - No local tests were run, following the owner's CI-first instruction.
-- The Release 4 operational-contract step now covers the inventory/model parity, Aurora restore
-  script guards, and redacted request-ID regression test. Its latest workflow run is pending.
+- Run `52633528572` exposed two inventory-contract boundary mistakes: prose was parsed as a table
+  name, then the organization root row was omitted. Both are fixed in the current test.
+- Draft contract run `52634312216` passed on `a3c9488b`, including the 1,432 Nova/artifact tests,
+  lint, blueprint validation, OpenAPI, and the Release 4 inventory, restore-script and operational
+  surface contracts.
 - No customer-managed AWS account, customer repository, hosted data request, restore target, or
   deployment was accessed. The owner's AWS account was used only for read-only preflight.
 
 ## Observed result
 
-- The earlier OpenAPI contract mismatch was corrected and the targeted Nova draft-contract gate is
-  green. The new Release 4 contract tests await their new CI step.
+- The earlier OpenAPI mismatch is corrected and the latest targeted Nova draft-contract gate is
+  green. This is not the full CI matrix; regular CI remains skipped while the PR is a draft.
 - The code changes expose only validated teardown details and replace a false immediate `READY`
   export response with a durable `REQUESTED` state.
 
