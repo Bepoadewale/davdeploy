@@ -18,9 +18,9 @@ No AWS or customer resources were created by these code and documentation change
 - The snapshot correction is committed in `2f13db64`; a fresh CI run is pending.
 - Draft contract run `52624769420` passed `nova-contracts` after the snapshot correction. The
   regular CI matrix remained skipped because PR #958 was still a draft.
-- Draft contract run `52629545870` passed on `98ce2ae8`, including the Python test suite, lint,
-  representative blueprint validation and OpenAPI contract check. Regular CI matrix jobs remain
-  skipped while the PR is a draft.
+- Draft contract run `52631937114` passed on `dfa70f67`, including 1,432 targeted Nova and artifact
+  contract tests, lint, representative blueprint validation and OpenAPI contract check. It did not
+  run the full Python suite; regular CI matrix jobs remain skipped while the PR is a draft.
 - Preceding run `52628950399` found one import-order lint issue in the new contract test; it was
   fixed before the passing run.
 - `bash -n scripts/control-plane-aurora-restore-drill.sh` and `git diff --check` passed.
@@ -29,13 +29,15 @@ No AWS or customer resources were created by these code and documentation change
   configuration and an available latest-restorable time. It did not execute SQL, create a snapshot,
   create a restore target, or write data.
 - No local tests were run, following the owner's CI-first instruction.
-- No customer account, customer repository, hosted data request, restore target, or deployment was
-  accessed.
+- A separate Release 4 operational-contract step was added for the data-inventory and Aurora
+  restore-drill tests; its first CI result is pending.
+- No customer-managed AWS account, customer repository, hosted data request, restore target, or
+  deployment was accessed. The owner's AWS account was used only for read-only preflight.
 
 ## Observed result
 
-- The earlier OpenAPI contract mismatch was corrected and the current Nova draft-contract gate is
-  green. The new Aurora drill contract is covered by that CI run.
+- The earlier OpenAPI contract mismatch was corrected and the targeted Nova draft-contract gate is
+  green. The new Release 4 contract tests await their new CI step.
 - The code changes expose only validated teardown details and replace a false immediate `READY`
   export response with a durable `REQUESTED` state.
 

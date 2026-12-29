@@ -28,10 +28,14 @@ and F15 in paired PR #139 before calling the release complete.
   lag at drill start rather than the age of a daily snapshot.
 - [`docs/architecture/customer-aws-connection.md`](../architecture/customer-aws-connection.md) —
   customer-owned AWS role stack lifecycle.
+- [`docs/customer-aws-connection.md`](../customer-aws-connection.md) — current and legacy customer
+  disconnection and access-removal steps.
 - [`docs/customer-data-lifecycle.md`](../customer-data-lifecycle.md) — request status and limits.
 - [`docs/customer-data-inventory.md`](../customer-data-inventory.md) — tenant data and processing scope.
 - [`apps/api/src/davdeploy/nova_apply_dispatch.py`](../../apps/api/src/davdeploy/nova_apply_dispatch.py)
   — validated teardown outcome shape.
+- `tests/test_nova_plan_runs.py` and `tests/test_cloud_execution.py` cover expired preparation and
+  execution leases, including reconciliation without replay.
 
 ## Work planned for the PR
 
@@ -46,10 +50,10 @@ and F15 in paired PR #139 before calling the release complete.
 
 | Task | Acceptance criterion | Status |
 |---|---|---|
-| B8 | Interrupted or partial operations recover or report safely without duplicate execution. | Existing code; hosted recovery evidence pending. |
-| B9 | Isolated control-plane restore has integrity checks and measured RTO/RPO. | Aurora Serverless v2 drill script and guards are implemented; live restore and exact-target cleanup remain pending. |
-| B10 | Export and deletion requests have durable, auditable status and truthful completion semantics. | Request/history and CI-checked tenant data inventory documented; export/delete processor still open. |
-| B11 | Customer AWS and GitHub access removal has a supported, verifiable offboarding path. | Product/operator procedure in progress; live verification pending. |
+| B8 | Interrupted or partial operations recover or report safely without duplicate execution. | Existing lease recovery and reconciliation code has regression coverage; hosted interrupted-run recovery remains pending. |
+| B9 | Isolated control-plane restore has integrity checks and measured RTO/RPO. | Aurora Serverless v2 point-in-time drill script and guards are implemented; billable live restore and exact-target cleanup remain pending. |
+| B10 | Export and deletion requests have durable, auditable status and truthful completion semantics. | Request/history and model-parity inventory contract added; export/delete processor still open. |
+| B11 | Customer AWS and GitHub access removal has a supported, verifiable offboarding path. | Current and legacy stack removal plus IAM verification are documented; live removal verification pending. |
 | B12 | Operators can correlate actionable alarms and incidents without exposing customer secrets. | UUID request IDs and redacted failure logs implemented; CI and hosted alarm evidence pending. |
 | BD5/BD6/BD9 | Recovery, data lifecycle and offboarding docs match actual behavior. | Updated for the current Aurora control-plane shape and request/offboarding boundaries; final evidence review pending. |
 
@@ -61,12 +65,15 @@ remain open.
 
 ## Tests / validation performed
 
-- Backend draft-contract run `52629545870` passed on `98ce2ae8`, including the checked Python suite,
-  lint/complexity gate, representative Terraform blueprint validation and OpenAPI contract check.
+- Backend draft-contract run `52631937114` passed on `dfa70f67`, including 1,432 targeted Nova and
+  artifact contract tests, lint/complexity gate, representative Terraform blueprint validation
+  and OpenAPI contract check. It did not run the full Python suite.
 - A preceding run `52628950399` found an import-order issue in the new restore-drill contract test;
   Ruff fixed it before the passing run.
 - `bash -n scripts/control-plane-aurora-restore-drill.sh` and `git diff --check` passed.
 - The read-only AWS preflight passed for the current Aurora Serverless v2 control-plane cluster.
+- A separate Release 4 operational-contract step now runs the data-inventory and Aurora restore
+  drill contract tests on draft PRs; its first result is pending.
 - No local test suite was run, following the owner's CI-first instruction.
 - Full regular CI and hosted recovery/data-lifecycle checks remain pending.
 - No hosted customer data, customer AWS account, or customer deployment was accessed.
