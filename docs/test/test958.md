@@ -3,7 +3,7 @@
 Date: 2026-12-29
 Execution type: GitHub Actions CI plus read-only AWS preflight; no local test suite
 Customer repository: none
-Commit: pending Release 4 update
+Commit: 98ce2ae8
 AWS account: read-only profile used; identifier omitted
 AWS region: us-east-1
 
@@ -18,8 +18,11 @@ No AWS or customer resources were created by these code and documentation change
 - The snapshot correction is committed in `2f13db64`; a fresh CI run is pending.
 - Draft contract run `52624769420` passed `nova-contracts` after the snapshot correction. The
   regular CI matrix remained skipped because PR #958 was still a draft.
-- Draft contract run `52626102166` passed `nova-contracts` on `e24d0ea3`. The full Python,
-  policy, cloud-contract and documentation jobs remain skipped while the PR is a draft.
+- Draft contract run `52629545870` passed on `98ce2ae8`, including the Python test suite, lint,
+  representative blueprint validation and OpenAPI contract check. Regular CI matrix jobs remain
+  skipped while the PR is a draft.
+- Preceding run `52628950399` found one import-order lint issue in the new contract test; it was
+  fixed before the passing run.
 - `bash -n scripts/control-plane-aurora-restore-drill.sh` and `git diff --check` passed.
 - The script's read-only AWS preflight passed for the active Aurora Serverless v2 control-plane
   cluster. It confirmed encryption, private database instances, Data API and managed secret
@@ -30,8 +33,8 @@ No AWS or customer resources were created by these code and documentation change
 
 ## Observed result
 
-- CI failure is isolated to the OpenAPI contract snapshot. No implementation test result is claimed
-  yet.
+- The earlier OpenAPI contract mismatch was corrected and the current Nova draft-contract gate is
+  green. The new Aurora drill contract is covered by that CI run.
 - The code changes expose only validated teardown details and replace a false immediate `READY`
   export response with a durable `REQUESTED` state.
 

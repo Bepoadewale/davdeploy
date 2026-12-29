@@ -58,10 +58,15 @@ remain open.
 
 ## Tests / validation performed
 
-- No local tests were run, following the owner's CI-first instruction.
-- Backend GitHub Actions run `52623439157` failed on an OpenAPI snapshot mismatch for the new GET
-  operation. The snapshot is being corrected; rerun CI after this fix.
-- No hosted customer data or AWS customer account was accessed.
+- Backend draft-contract run `52629545870` passed on `98ce2ae8`, including the checked Python suite,
+  lint/complexity gate, representative Terraform blueprint validation and OpenAPI contract check.
+- A preceding run `52628950399` found an import-order issue in the new restore-drill contract test;
+  Ruff fixed it before the passing run.
+- `bash -n scripts/control-plane-aurora-restore-drill.sh` and `git diff --check` passed.
+- The read-only AWS preflight passed for the current Aurora Serverless v2 control-plane cluster.
+- No local test suite was run, following the owner's CI-first instruction.
+- Full regular CI and hosted recovery/data-lifecycle checks remain pending.
+- No hosted customer data, customer AWS account, or customer deployment was accessed.
 
 ## Evidence files produced
 
