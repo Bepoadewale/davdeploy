@@ -26,7 +26,8 @@ No AWS or customer resources were created by these code and documentation change
 - `bash -n scripts/control-plane-aurora-restore-drill.sh` and `git diff --check` passed.
 - The script's read-only AWS preflight passed for the active Aurora Serverless v2 control-plane
   cluster. It confirmed encryption, private database instances, Data API and managed secret
-  configuration. It did not execute SQL, create a snapshot, create a restore target, or write data.
+  configuration and an available latest-restorable time. It did not execute SQL, create a snapshot,
+  create a restore target, or write data.
 - No local tests were run, following the owner's CI-first instruction.
 - No customer account, customer repository, hosted data request, restore target, or deployment was
   accessed.
@@ -49,6 +50,7 @@ No resources were created; no cleanup was needed.
   rendering remain unverified.
 - A request in `REQUESTED` state is not evidence that data was exported or deleted.
 - The Aurora-specific restore runbook now records the active cluster shape, measured-evidence
-  contract and exact temporary resource names. No billable restore drill has been run.
+  contract, latest-restorable-time RPO basis and exact temporary resource names. No billable restore
+  drill has been run.
 - `customer-data-inventory.md` enumerates tenant-owned database tables, external storage and
   offboarding dependencies, and the missing export/deletion processor requirements.

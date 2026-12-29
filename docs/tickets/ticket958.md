@@ -24,6 +24,8 @@ and F15 in paired PR #139 before calling the release complete.
 
 - [`docs/PAID_CUSTOMER_READINESS.md`](../PAID_CUSTOMER_READINESS.md) — Release 4 acceptance.
 - [`docs/OPERATIONS_READINESS.md`](../OPERATIONS_READINESS.md) — control-plane recovery boundary.
+- The restore procedure uses Aurora's latest restorable point in time so RPO records the actual
+  lag at drill start rather than the age of a daily snapshot.
 - [`docs/architecture/customer-aws-connection.md`](../architecture/customer-aws-connection.md) —
   customer-owned AWS role stack lifecycle.
 - [`docs/customer-data-lifecycle.md`](../customer-data-lifecycle.md) — request status and limits.

@@ -65,16 +65,16 @@ named `davdeploy`, with the Data API enabled. Use
 this cluster; the separate App Runner runtime script describes a different runtime foundation.
 Before a drill, obtain explicit approval because it creates a billable recovery cluster and writer.
 
-1. Run `preflight` with the expected account and region set. Select an available, encrypted
-   snapshot belonging to `davdeploy` and record its creation time.
+1. Run `preflight` with the expected account and region set. It verifies that Aurora point-in-time
+   recovery is enabled and records the latest restorable time for the run.
 2. Review the fixed target names in the script. `restore-drill` creates
    `davdeploy-control-plane-restore-drill` and
    `davdeploy-control-plane-restore-drill-1`; it never replaces the live cluster.
-3. The script uses the Data API for read-only fingerprints of schema version and core organization,
-   user, project, plan, run, audit, support-ticket and lifecycle-request IDs. It records a match,
-   restore time objective (RTO), and snapshot-age recovery point objective (RPO) in a mode-0600
-   report. The RPO is the selected snapshot's age at restore start; it is not a promise about
-   point-in-time recovery between automated snapshots.
+3. The script restores to Aurora's latest restorable point in time, then uses the Data API for
+   read-only fingerprints of schema version and core organization, user, project, plan, run, audit,
+   support-ticket and lifecycle-request IDs. It records a match, restore time objective (RTO), and
+   recovery point objective (RPO) based on the latest-restorable-time lag at drill start in a
+   mode-0600 report.
 4. A mismatch leaves the restore target in place for investigation and fails the drill. A match is
    evidence for those fingerprints, not a row-by-row application-level or end-to-end API check.
 5. Review the report and actual AWS cost. Obtain explicit approval for the exact two-resource
@@ -85,13 +85,15 @@ Example, with values supplied through the operator's secure environment rather t
 
 ```bash
 ./scripts/control-plane-aurora-restore-drill.sh preflight
-export DAVDEPLOY_CONTROL_PLANE_SNAPSHOT_ID='rds:davdeploy-<snapshot-suffix>'
-export CONFIRM_CONTROL_PLANE_RESTORE=RESTORE_DAVDEPLOY_CONTROL_PLANE_SNAPSHOT
+export CONFIRM_CONTROL_PLANE_RESTORE=RESTORE_DAVDEPLOY_CONTROL_PLANE_PITR
 ./scripts/control-plane-aurora-restore-drill.sh restore-drill
 ```
 
 After reviewing the exact restore IDs and report, cleanup requires
 `CONFIRM_CONTROL_PLANE_RESTORE_DELETE=davdeploy-control-plane-restore-drill,davdeploy-control-plane-restore-drill-1`.
+
+References: [AWS CLI restore to point in time](https://docs.aws.amazon.com/cli/latest/reference/rds/restore-db-cluster-to-point-in-time.html)
+and [Aurora point-in-time recovery](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-pitr.html).
 
 ## Customer data lifecycle requests
 
