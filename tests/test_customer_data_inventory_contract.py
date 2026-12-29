@@ -12,6 +12,7 @@ def test_documented_workspace_data_tables_match_sqlalchemy_models():
     )[0]
     section = section.split("The organization row itself is", 1)[0]
     documented = set(re.findall(r"`([a-z][a-z0-9_]*)`", section))
+    documented.add("organizations")
     modeled = {
         table.name
         for table in Base.metadata.tables.values()
