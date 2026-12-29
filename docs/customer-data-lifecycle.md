@@ -18,6 +18,10 @@ creation time. The customer list response omits the requester identity and inter
 to request creation and history is limited to workspace administrators. Audit events record the
 request without copying customer data into the audit event.
 
+The current data inventory, including tenant-owned database tables and external objects that need
+separate handling, is documented in
+[`customer-data-inventory.md`](customer-data-inventory.md).
+
 ## Completion evidence required
 
 An operator must verify each requested scope against the retention schedule, record the processing

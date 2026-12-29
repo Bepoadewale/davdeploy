@@ -50,3 +50,5 @@ No resources were created; no cleanup was needed.
 - A request in `REQUESTED` state is not evidence that data was exported or deleted.
 - The Aurora-specific restore runbook now records the active cluster shape, measured-evidence
   contract and exact temporary resource names. No billable restore drill has been run.
+- `customer-data-inventory.md` enumerates tenant-owned database tables, external storage and
+  offboarding dependencies, and the missing export/deletion processor requirements.
