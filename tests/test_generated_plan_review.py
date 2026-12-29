@@ -300,6 +300,10 @@ def test_submitted_generated_plan_persists_and_waits_for_cost_evidence(tmp_path)
         founder(), revision.id, RUN_ID, proposal, generated
     )
     detail = service.generated_plan_artifact_detail(founder(), artifact.id)
+    with pytest.raises(PermissionError, match="not found in this organization"):
+        service.generated_plan_artifact_detail(
+            Principal("foreign-tenant", "org-foreign", "administrator"), artifact.id
+        )
 
     assert detail["state"] == "BLOCKED_NO_REMOTE_STATE"
     assert detail["pricing"]["status"] == "INCOMPLETE"
