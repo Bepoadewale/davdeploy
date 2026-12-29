@@ -1,11 +1,11 @@
 # test958 — backend Release 4
 
 Date: 2026-12-29
-Execution type: GitHub Actions CI only; no local test suite
+Execution type: GitHub Actions CI plus read-only AWS preflight; no local test suite
 Customer repository: none
-Commit: e24d0ea3
-AWS account: none accessed
-AWS region: none
+Commit: pending Release 4 update
+AWS account: read-only profile used; identifier omitted
+AWS region: us-east-1
 
 ## Resources created
 
@@ -20,6 +20,10 @@ No AWS or customer resources were created by these code and documentation change
   regular CI matrix remained skipped because PR #958 was still a draft.
 - Draft contract run `52626102166` passed `nova-contracts` on `e24d0ea3`. The full Python,
   policy, cloud-contract and documentation jobs remain skipped while the PR is a draft.
+- `bash -n scripts/control-plane-aurora-restore-drill.sh` and `git diff --check` passed.
+- The script's read-only AWS preflight passed for the active Aurora Serverless v2 control-plane
+  cluster. It confirmed encryption, private database instances, Data API and managed secret
+  configuration. It did not execute SQL, create a snapshot, create a restore target, or write data.
 - No local tests were run, following the owner's CI-first instruction.
 - No customer account, customer repository, hosted data request, restore target, or deployment was
   accessed.
@@ -41,3 +45,5 @@ No resources were created; no cleanup was needed.
 - Database restore, real export/deletion processing, remote access revocation, and hosted survivor
   rendering remain unverified.
 - A request in `REQUESTED` state is not evidence that data was exported or deleted.
+- The Aurora-specific restore runbook now records the active cluster shape, measured-evidence
+  contract and exact temporary resource names. No billable restore drill has been run.

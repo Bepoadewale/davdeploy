@@ -1,0 +1,41 @@
+from pathlib import Path
+
+
+SCRIPT = Path("scripts/control-plane-aurora-restore-drill.sh").read_text(encoding="utf-8")
+
+
+def test_control_plane_restore_uses_the_deployed_aurora_serverless_shape():
+    assert 'source_cluster="${DAVDEPLOY_CONTROL_PLANE_CLUSTER_ID:-davdeploy}"' in SCRIPT
+    assert "restore-db-cluster-from-snapshot" in SCRIPT
+    assert "--db-instance-class db.serverless" in SCRIPT
+    assert "--enable-http-endpoint" in SCRIPT
+    assert "ServerlessV2ScalingConfiguration" in SCRIPT
+    assert "--no-publicly-accessible" in SCRIPT
+
+
+def test_restore_checks_core_data_and_records_measured_recovery_fields():
+    assert "rds-data execute-statement" in SCRIPT
+    for table in (
+        "schema_migrations",
+        "organizations",
+        "users",
+        "projects",
+        "infrastructure_plans",
+        "generated_plan_runs",
+        "audit_events",
+        "support_tickets",
+        "data_lifecycle_requests",
+    ):
+        assert table in SCRIPT
+    assert "rto_seconds" in SCRIPT
+    assert "rpo_seconds" in SCRIPT
+    assert "integrity_match" in SCRIPT
+    assert 'chmod 600 "$report_path"' in SCRIPT
+
+
+def test_restore_target_and_cleanup_are_explicitly_guarded():
+    assert 'restore_cluster="davdeploy-control-plane-restore-drill"' in SCRIPT
+    assert 'restore_instance="davdeploy-control-plane-restore-drill-1"' in SCRIPT
+    assert "RESTORE_DAVDEPLOY_CONTROL_PLANE_SNAPSHOT" in SCRIPT
+    assert '"${restore_cluster},${restore_instance}"' in SCRIPT
+    assert "--skip-final-snapshot" in SCRIPT

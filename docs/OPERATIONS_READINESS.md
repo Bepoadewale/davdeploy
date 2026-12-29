@@ -59,15 +59,39 @@ customer from raw authentication data or request their one-time code.
 ## Backup and recovery drill procedure
 
 Aurora backups and deletion protection are enabled, but restore evidence is not yet recorded.
-Before a drill, obtain explicit approval because it creates recovery resources and may incur AWS
-charges.
+The live control-plane database is an encrypted, private Aurora PostgreSQL Serverless v2 cluster
+named `davdeploy`, with the Data API enabled. Use
+[`control-plane-aurora-restore-drill.sh`](../scripts/control-plane-aurora-restore-drill.sh) for
+this cluster; the separate App Runner runtime script describes a different runtime foundation.
+Before a drill, obtain explicit approval because it creates a billable recovery cluster and writer.
 
-1. Define a non-production recovery target, expected recovery point, time objective, and owner.
-2. Restore only into an isolated target. Do not replace the live cluster.
-3. Run authenticated read-only API smoke checks against the recovered data with synthetic or
-   approved test identities.
-4. Record recovery duration, integrity checks, cleanup plan, and actual cost.
-5. Obtain explicit approval before deleting the isolated recovery target.
+1. Run `preflight` with the expected account and region set. Select an available, encrypted
+   snapshot belonging to `davdeploy` and record its creation time.
+2. Review the fixed target names in the script. `restore-drill` creates
+   `davdeploy-control-plane-restore-drill` and
+   `davdeploy-control-plane-restore-drill-1`; it never replaces the live cluster.
+3. The script uses the Data API for read-only fingerprints of schema version and core organization,
+   user, project, plan, run, audit, support-ticket and lifecycle-request IDs. It records a match,
+   restore time objective (RTO), and snapshot-age recovery point objective (RPO) in a mode-0600
+   report. The RPO is the selected snapshot's age at restore start; it is not a promise about
+   point-in-time recovery between automated snapshots.
+4. A mismatch leaves the restore target in place for investigation and fails the drill. A match is
+   evidence for those fingerprints, not a row-by-row application-level or end-to-end API check.
+5. Review the report and actual AWS cost. Obtain explicit approval for the exact two-resource
+   cleanup before running the script's `cleanup` operation. Cleanup waits for both resources to be
+   absent; the report remains local for evidence retention.
+
+Example, with values supplied through the operator's secure environment rather than committed:
+
+```bash
+./scripts/control-plane-aurora-restore-drill.sh preflight
+export DAVDEPLOY_CONTROL_PLANE_SNAPSHOT_ID='rds:davdeploy-<snapshot-suffix>'
+export CONFIRM_CONTROL_PLANE_RESTORE=RESTORE_DAVDEPLOY_CONTROL_PLANE_SNAPSHOT
+./scripts/control-plane-aurora-restore-drill.sh restore-drill
+```
+
+After reviewing the exact restore IDs and report, cleanup requires
+`CONFIRM_CONTROL_PLANE_RESTORE_DELETE=davdeploy-control-plane-restore-drill,davdeploy-control-plane-restore-drill-1`.
 
 ## Customer data lifecycle requests
 
