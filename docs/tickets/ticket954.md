@@ -3,6 +3,10 @@
 PR: #954
 Branch: codex/paid-customer-readiness
 
+## Problem / goal
+
+The paid-customer readiness work was spread across 58 frontend, backend and documentation tasks. Deliver them in eight coordinated releases with shared outcomes and evidence, rather than creating a series of small disconnected PRs.
+
 ## Goal
 
 Consolidate the previously identified 58 backend, frontend and documentation tasks into eight coordinated releases, then implement each release as a coherent customer outcome.
