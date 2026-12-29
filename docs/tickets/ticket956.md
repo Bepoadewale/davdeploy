@@ -41,12 +41,12 @@ Customers need to select private GitHub repositories and know whether DavDeploy 
 - [x] The GitHub App token request is scoped to one repository and contents read permission.
 - [x] Unsupported root layouts are rejected before paid planning.
 - [x] Private-source and compatibility boundaries are documented.
-- [ ] Current-head GitHub CI passes after the final token-clearance refinement.
+- [x] Current-head GitHub CI passed after the final token-clearance refinement (run `52589886086`, head `3dc8c338`).
 - [ ] Hosted private repository build confirms the complete source-to-artifact path.
 
 ## Acceptance status
 
-- Review-fix CI passed on `fb83cdf0`; the final token-clearance refinement needs fresh CI. Hosted acceptance remains pending.
+- Current code CI passed on `3dc8c338`; hosted private-source acceptance remains pending.
 - The PR does not certify that a private repository has been built in the hosted product.
 
 ## Tests / validation performed
