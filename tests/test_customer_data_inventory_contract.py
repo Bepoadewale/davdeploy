@@ -10,6 +10,7 @@ def test_documented_workspace_data_tables_match_sqlalchemy_models():
     section = INVENTORY.split("## Directly tenant-scoped database records", 1)[1].split(
         "## Data outside the primary rows", 1
     )[0]
+    section = section.split("The organization row itself is", 1)[0]
     documented = set(re.findall(r"`([a-z][a-z0-9_]*)`", section))
     modeled = {
         table.name
