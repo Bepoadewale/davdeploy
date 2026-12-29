@@ -6,11 +6,12 @@ DavDeploy will group paid-customer readiness work into eight coordinated release
 
 ## Release 1 — Hosted reliability and release verification
 
-**Backend:** B1, B3, B5, BD1, BD11.
+**Backend:** B1, B3, B5, BD1, BD11. **Frontend:** F9.
 
 - B1 — Resolve the hosted release failure and verify a current hosted plan can be created.
 - B3 — Add a post-release hosted smoke gate for an authenticated, representative plan request. Keep workload mutation out of this gate.
 - B5 — Reduce customer permission retries through complete, plan-scoped permission preflight and clear role-update instructions.
+- F9 — Show every plan-scoped permission gap and a safe, accurate repair path before approval.
 - BD1 — Maintain this eight-release roadmap with dependencies and evidence.
 - BD11 — Reconcile README, beta, implementation-status and readiness claims with current hosted evidence.
 
@@ -54,10 +55,10 @@ DavDeploy will group paid-customer readiness work into eight coordinated release
 
 ## Release 5 — Onboarding and deployment experience
 
-**Backend:** none. **Frontend:** F2, F5, F7, F8, F9, F17, FD1, FD2, FD9, FD10.
+**Backend:** none. **Frontend:** F2, F5, F7, F8, F17, FD1, FD2, FD9, FD10.
 
 - F2 — Guide a first-time customer through account, repository and AWS setup.
-- F5, F7, F8, F9 — Clarify plan approval, progress, failures and permission remediation.
+- F5, F7, F8 — Clarify plan approval, progress and failures.
 - F17 — Validate core journeys for keyboard access, assistive technology, mobile layouts and supported browsers.
 - FD1, FD2, FD9, FD10 — Publish setup, AWS connection, deployment, update and troubleshooting guides.
 
@@ -135,7 +136,7 @@ DavDeploy will group paid-customer readiness work into eight coordinated release
 | F6 | Frontend | 6 | Cost evidence and assumptions display |
 | F7 | Frontend | 5 | Deployment progress and next steps |
 | F8 | Frontend | 5 | Actionable failure and recovery messages |
-| F9 | Frontend | 5 | AWS permission update guidance |
+| F9 | Frontend | 1 | Plan-scoped permission failure and repair guidance |
 | F10 | Frontend | 4 | Teardown survivor and retained-resource reporting |
 | F11 | Frontend | 7 | Security and trust pages |
 | F12 | Frontend | 7 | Pricing and pilot signup |
