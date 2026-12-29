@@ -13,7 +13,7 @@ Consolidate the previously identified 58 backend, frontend and documentation tas
 - The hosted-environment canary passed on the prior commit, while the Terraform plan workflow failed because the configured customer-discovery template URL did not serve the current checked-in template.
 - Current task register is in docs/PAID_CUSTOMER_READINESS.md and mirrors the frontend register by task ID.
 
-## Research and references
+## Research / references used
 
 - README.md
 - docs/IMPLEMENTATION_STATUS.md
@@ -22,7 +22,7 @@ Consolidate the previously identified 58 backend, frontend and documentation tas
 - .github/workflows/terraform-plan.yml
 - https://github.com/Bepoadewale/davdeploy/actions/runs/52374718884
 
-## Planned work
+## Work planned for the PR
 
 - Map all 58 listed tasks exactly once to eight releases.
 - Verify each item against current code and evidence, then update status instead of assuming every prior recommendation remains unbuilt.
@@ -39,7 +39,13 @@ Consolidate the previously identified 58 backend, frontend and documentation tas
 - [ ] Documentation claims match latest released code and hosted evidence.
 - [ ] Remaining releases are completed and their task status verified.
 
-## Validation
+## Acceptance status
+
+- [x] The 58 tasks are mapped once into the eight coordinated releases.
+- [ ] Release 1 is implemented and hosted-certified.
+- [ ] Releases 2–8 and their customer evidence are complete.
+
+## Tests / validation performed
 
 Use required GitHub CI for the current runnable changes. Per `docs/DEVELOPMENT_WORKFLOW.md`, do not run local test suites for the hosted Nova goal. Record the hosted release, read-only canary, protected Terraform plan and one review-only plan smoke in the PR evidence before closing Release 1.
 
@@ -47,7 +53,14 @@ Use required GitHub CI for the current runnable changes. Per `docs/DEVELOPMENT_W
 
 This roadmap excludes the four capabilities previously identified as merged and awaiting live certification. They remain governed by existing evidence records. It does not authorize customer AWS mutation or change customer infrastructure.
 
-## Follow-up
+## Evidence files produced
+
+- `docs/PAID_CUSTOMER_READINESS.md`
+- `docs/test/test954.md`
+- `scripts/hosted_plan_smoke.py`
+- `tests/test_hosted_plan_smoke.py`
+
+## Follow-up work
 
 Keep this ticket current through the eight release sequence. Close only after all task rows are verified complete.
 
