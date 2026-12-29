@@ -238,10 +238,23 @@ case "$operation" in
     [[ "$source_commit" =~ ^[0-9a-f]{40}$ ]] || {
       echo "DAVDEPLOY_CUSTOMER_SOURCE_COMMIT must be a full immutable SHA-1 commit" >&2; exit 2;
     }
+    [[ "${DAVDEPLOY_CUSTOMER_SOURCE_PROVIDER:-github_public}" == "github_public" || "${DAVDEPLOY_CUSTOMER_SOURCE_PROVIDER:-github_public}" == "github_app" ]] || {
+      echo "DAVDEPLOY_CUSTOMER_SOURCE_PROVIDER is unsupported" >&2; exit 2;
+    }
     tag="${DAVDEPLOY_CUSTOMER_IMAGE_TAG:-sha-${source_commit}}"
     source_dir="$(mktemp -d /tmp/davdeploy-source-${DAVDEPLOY_EXECUTION_RUN_ID}-XXXXXX)"
-    git clone --no-checkout --filter=blob:none "$source_repository" "$source_dir"
-    git -C "$source_dir" checkout --detach "$source_commit"
+    if [[ "${DAVDEPLOY_CUSTOMER_SOURCE_PROVIDER:-github_public}" == "github_app" ]]; then
+      [[ -n "${DAVDEPLOY_GITHUB_INSTALLATION_TOKEN:-}" ]] || {
+        echo "Private GitHub source access is unavailable" >&2; exit 2;
+      }
+      git_auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$DAVDEPLOY_GITHUB_INSTALLATION_TOKEN" | base64 -w 0)"
+      git -c http.extraheader="$git_auth" clone --no-checkout --filter=blob:none "$source_repository" "$source_dir"
+      git -c http.extraheader="$git_auth" -C "$source_dir" checkout --detach "$source_commit"
+      unset git_auth DAVDEPLOY_GITHUB_INSTALLATION_TOKEN
+    else
+      git clone --no-checkout --filter=blob:none "$source_repository" "$source_dir"
+      git -C "$source_dir" checkout --detach "$source_commit"
+    fi
     checked_out_commit="$(git -C "$source_dir" rev-parse HEAD)"
     [[ "$checked_out_commit" == "$source_commit" ]] || {
       echo "Pinned repository checkout did not match the approved commit" >&2; exit 3;

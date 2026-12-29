@@ -151,6 +151,9 @@ class AppRunnerCloudExecutionAdapter:
             if not isinstance(key, str) or not isinstance(value, str):
                 continue
             environment[key] = value
+        source_access_token = context.get("source_access_token")
+        if isinstance(source_access_token, str) and source_access_token:
+            environment["DAVDEPLOY_GITHUB_INSTALLATION_TOKEN"] = source_access_token
         results: list[dict[str, object]] = []
         for operation in self.operations:
             try:
@@ -187,6 +190,8 @@ class AppRunnerCloudExecutionAdapter:
                     outputs={},
                     failure_reason=f"App Runner operation {operation} failed.",
                 )
+            if operation == "build-push-image":
+                environment.pop("DAVDEPLOY_GITHUB_INSTALLATION_TOKEN", None)
         return CloudExecutionResult(
             state="READY",
             operations=tuple(results),
@@ -283,8 +288,19 @@ class CodeBuildCloudExecutionAdapter:
                 failure_reason="Cloud execution environment is incomplete.",
             )
         overrides = _build_overrides(environment, selected, resolved_inputs, context)
+        source_access_token = context.get("source_access_token")
+        if source_access_token is not None:
+            if not isinstance(source_access_token, str) or not source_access_token:
+                return CloudExecutionResult("FAILED", (), {}, "Private source access is invalid.")
+            overrides.append(
+                {
+                    "name": "DAVDEPLOY_GITHUB_INSTALLATION_TOKEN",
+                    "value": source_access_token,
+                    "type": "PLAINTEXT",
+                }
+            )
         try:
-            build = self._start(environment, overrides)
+            build = self._start(environment, overrides, source_access_token)
         except ValueError as error:
             return CloudExecutionResult("FAILED", (), {}, str(error))
         build_id = str(build["id"])
@@ -302,18 +318,27 @@ class CodeBuildCloudExecutionAdapter:
         )
 
 
-    def _start(self, environment: dict[str, Any], overrides: list[dict[str, str]]) -> dict[str, Any]:
+    def _start(
+        self,
+        environment: dict[str, Any],
+        overrides: list[dict[str, str]],
+        source_access_token: str | None = None,
+    ) -> dict[str, Any]:
         if environment.get("DAVDEPLOY_ARTIFACT_KIND") == CONTAINER_IMAGE_ARTIFACT_KIND:
             # A customer Dockerfile builds only in the isolated image builder,
             # which receives the source and one upload URL and nothing else.
             if environment.get("DAVDEPLOY_EXECUTION_OPERATION") != "build-artifact":
                 raise ValueError("only packaging runs in the container image builder")
-            return start_image_build(self.client, boto3.client("s3"), environment)
+            return start_image_build(
+                self.client, boto3.client("s3"), environment, source_access_token=source_access_token
+            )
         if environment.get("DAVDEPLOY_ARTIFACT_KIND") == STATIC_SITE_ARTIFACT_KIND:
             # The customer's npm scripts run only in the isolated site builder.
             if environment.get("DAVDEPLOY_EXECUTION_OPERATION") != "build-artifact":
                 raise ValueError("only packaging runs in the static site builder")
-            return start_site_build(self.client, boto3.client("s3"), environment)
+            return start_site_build(
+                self.client, boto3.client("s3"), environment, source_access_token=source_access_token
+            )
         return self.client.start_build(
             projectName=self.project_name, environmentVariablesOverride=overrides,
         )["build"]

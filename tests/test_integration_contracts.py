@@ -44,6 +44,37 @@ def test_live_github_adapter_parses_repository_and_refuses_writes():
         raise AssertionError("read-only GitHub App adapter allowed a write")
 
 
+def test_private_repository_access_token_is_scoped_to_one_repository_and_read_only(monkeypatch):
+    connection = GitHubAppReadOnlyConnection(
+        "123", "456", "/private/key.pem", private_key="fixture-key"
+    )
+    monkeypatch.setattr(connection, "_app_jwt", lambda: "app-jwt")
+    connection._repository_id_cache["acme/private-app"] = 42
+    captured = {}
+
+    class Response:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"token": "short-lived-installation-token"}
+
+    def fake_post(url, **kwargs):
+        captured["url"] = url
+        captured["json"] = kwargs["json"]
+        return Response()
+
+    monkeypatch.setattr("davdeploy.integrations.httpx.post", fake_post)
+
+    assert connection._installation_token("https://github.com/acme/private-app") == (
+        "short-lived-installation-token"
+    )
+    assert captured["json"] == {
+        "repository_ids": [42],
+        "permissions": {"contents": "read"},
+    }
+
+
 def test_configured_github_connection_reads_private_key_from_secret(monkeypatch):
     class SecretsManager:
         def get_secret_value(self, *, SecretId):
@@ -176,7 +207,7 @@ def test_live_github_adapter_publishes_reviewed_pr_when_explicitly_enabled(monke
 
     connection = GitHubAppReadOnlyConnection("123", "456", "/private/key.pem")
     monkeypatch.setenv("DAVDEPLOY_GITHUB_APP_WRITES_ENABLED", "true")
-    monkeypatch.setattr(connection, "_installation_token", lambda: "installation-token")
+    monkeypatch.setattr(connection, "_installation_token", lambda repository=None: "installation-token")
     monkeypatch.setattr("davdeploy.integrations.httpx.get", fake_get)
     monkeypatch.setattr("davdeploy.integrations.httpx.post", fake_post)
     monkeypatch.setattr("davdeploy.integrations.httpx.put", fake_put)
@@ -240,6 +271,10 @@ def test_discovery_notes_a_missing_index_py_and_never_keeps_its_source(monkeypat
                 return None
 
         def fake_get(url, **kwargs):
+            if "/commits/" in url:
+                response = Response("__repo__")
+                response.json = lambda: {"sha": "a" * 40}
+                return response
             path = url.split("/contents/", 1)[1] if "/contents/" in url else "__repo__"
             response = Response(path)
             if path == "__repo__":

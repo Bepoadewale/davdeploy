@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 
+import pytest
 from davdeploy.db import make_engine, run_migrations
 from davdeploy.integrations import RepositoryAnalysis, RepositoryMetadata
 from davdeploy.main import app, list_cloud_connections, product_service, verify_token
@@ -17,6 +18,50 @@ from test_product import LocalExecutor, founder, make_service
 def other_tenant() -> Principal:
     subject, organization_id, role = LOCAL_USERS["other-tenant"]
     return Principal(subject, organization_id, role)
+
+
+def test_unsupported_repository_is_blocked_before_intent_generation():
+    class UnsupportedPublicRepository:
+        execution = "EXECUTED_PUBLIC_READ_ONLY"
+
+        def inspect_repository(self, repository_url):
+            return RepositoryMetadata(
+                "github_public", "public-read-only", "acme/unsupported", "main"
+            )
+
+        def analyze_repository(self, repository_url, ref=None):
+            return RepositoryAnalysis(
+                provider="github_public",
+                repository="acme/unsupported",
+                selected_branch=ref or "main",
+                default_branch="main",
+                manifests=("go.mod", "k8s"),
+                runtime_hints=("go",),
+                framework_hints=(),
+                database_hints=(),
+                secret_hints=(),
+                deployment_hints=("kubernetes manifests",),
+                confidence=0.9,
+                limitations=(),
+            )
+
+    service, _ = make_service()
+    service.public_github = UnsupportedPublicRepository()
+    project = service.create_project(
+        founder(), "unsupported-repository", "https://github.com/acme/unsupported", "main"
+    )
+
+    result = service.repository_discovery(founder(), project.id)
+    assert result["compatibility"]["status"] == "UNSUPPORTED_LAYOUT"
+    with pytest.raises(ValueError, match="does not match a supported root application layout"):
+        service.create_intent(
+            founder(),
+            project.id,
+            "Deploy this Go API in AWS with monitoring and a monthly cost limit.",
+            project.repository_url,
+            None,
+            "unsupported-repository-intent",
+        )
 
 
 def test_administrator_pilot_quick_create_requires_explicit_acknowledgement():

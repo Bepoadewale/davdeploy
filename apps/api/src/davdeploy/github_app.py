@@ -246,7 +246,7 @@ class GitHubAppService:
 
     def repositories(
         self, principal: Principal, installation_id: str
-    ) -> list[dict[str, str]]:
+    ) -> list[dict[str, Any]]:
         del (
             principal
         )  # The configured adapter independently scopes access to installation repositories.

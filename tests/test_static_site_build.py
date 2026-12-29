@@ -197,12 +197,33 @@ def test_the_site_builder_gets_only_its_source_and_one_upload_url():
     overrides = site_build_overrides(s3, bucket="state-bucket", key=KEY, repository=REPOSITORY, commit=COMMIT)
 
     assert {item["name"] for item in overrides} == {
-        "DAVDEPLOY_SOURCE_REPOSITORY", "DAVDEPLOY_SOURCE_COMMIT", "DAVDEPLOY_SITE_UPLOAD_URL", "DAVDEPLOY_SITE_MAX_BYTES",
+        "DAVDEPLOY_SOURCE_REPOSITORY", "DAVDEPLOY_SOURCE_COMMIT", "DAVDEPLOY_SOURCE_PROVIDER",
+        "DAVDEPLOY_SITE_UPLOAD_URL", "DAVDEPLOY_SITE_MAX_BYTES",
     }
     assert s3.presigned == [{"operation": "put_object", "Bucket": "state-bucket", "Key": KEY, "expires": 7200}]
     assert KEY.endswith(f"/artifacts/{DIGEST}/run-1/site.tar")
     with pytest.raises(StaticSiteBuildError):
         site_build_overrides(s3, bucket="b", key=KEY, repository="https://gitlab.com/x/y", commit=COMMIT)
+
+
+def test_a_private_site_build_requires_and_scopes_its_short_lived_token():
+    overrides = site_build_overrides(
+        FakeS3(b""),
+        bucket="state-bucket",
+        key=KEY,
+        repository=REPOSITORY,
+        commit=COMMIT,
+        source_provider="github_app",
+        source_access_token="short-lived-token",
+    )
+    token = next(item for item in overrides if item["name"] == "DAVDEPLOY_GITHUB_INSTALLATION_TOKEN")
+    assert token["value"] == "short-lived-token"
+    assert token["type"] == "PLAINTEXT"
+    with pytest.raises(StaticSiteBuildError, match="private GitHub source access"):
+        site_build_overrides(
+            FakeS3(b""), bucket="state-bucket", key=KEY, repository=REPOSITORY,
+            commit=COMMIT, source_provider="github_app",
+        )
 
 
 def test_the_executor_sends_a_site_packaging_run_to_the_site_builder(monkeypatch):

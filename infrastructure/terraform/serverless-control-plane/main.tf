@@ -822,6 +822,8 @@ resource "aws_codebuild_project" "container_image_build" {
               set -euo pipefail
               [[ "$DAVDEPLOY_SOURCE_REPOSITORY" =~ ^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]
               [[ "$DAVDEPLOY_SOURCE_COMMIT" =~ ^[a-f0-9]{40}$ ]]
+              [[ "$DAVDEPLOY_SOURCE_PROVIDER" == "github_public" || "$DAVDEPLOY_SOURCE_PROVIDER" == "github_app" ]]
+              if [[ "$DAVDEPLOY_SOURCE_PROVIDER" == "github_app" ]]; then test -n "$DAVDEPLOY_GITHUB_INSTALLATION_TOKEN"; fi
               [[ "$DAVDEPLOY_IMAGE_UPLOAD_URL" =~ ^https://[a-z0-9.-]+\.s3(\.[a-z0-9-]+)?\.amazonaws\.com/ ]]
               [[ "$DAVDEPLOY_IMAGE_MAX_BYTES" =~ ^[0-9]+$ ]]
               # Each DAVDEPLOY_STEP line names the step that runs next; the control plane
@@ -829,7 +831,13 @@ resource "aws_codebuild_project" "container_image_build" {
               echo "DAVDEPLOY_STEP source"
               git init -q /tmp/source
               git -C /tmp/source remote add origin "$DAVDEPLOY_SOURCE_REPOSITORY"
-              git -C /tmp/source fetch -q --depth 1 origin "$DAVDEPLOY_SOURCE_COMMIT"
+              if [[ "$DAVDEPLOY_SOURCE_PROVIDER" == "github_app" ]]; then
+                git_auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$DAVDEPLOY_GITHUB_INSTALLATION_TOKEN" | base64 -w 0)"
+                GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0="$git_auth" git -C /tmp/source fetch -q --depth 1 origin "$DAVDEPLOY_SOURCE_COMMIT"
+                unset git_auth DAVDEPLOY_GITHUB_INSTALLATION_TOKEN
+              else
+                git -C /tmp/source fetch -q --depth 1 origin "$DAVDEPLOY_SOURCE_COMMIT"
+              fi
               git -C /tmp/source -c advice.detachedHead=false checkout -q FETCH_HEAD
               test "$(git -C /tmp/source rev-parse HEAD)" = "$DAVDEPLOY_SOURCE_COMMIT"
               echo "DAVDEPLOY_STEP dockerfile"
@@ -971,13 +979,21 @@ resource "aws_codebuild_project" "static_site_build" {
               set -euo pipefail
               [[ "$DAVDEPLOY_SOURCE_REPOSITORY" =~ ^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]
               [[ "$DAVDEPLOY_SOURCE_COMMIT" =~ ^[a-f0-9]{40}$ ]]
+              [[ "$DAVDEPLOY_SOURCE_PROVIDER" == "github_public" || "$DAVDEPLOY_SOURCE_PROVIDER" == "github_app" ]]
+              if [[ "$DAVDEPLOY_SOURCE_PROVIDER" == "github_app" ]]; then test -n "$DAVDEPLOY_GITHUB_INSTALLATION_TOKEN"; fi
               [[ "$DAVDEPLOY_SITE_UPLOAD_URL" =~ ^https://[a-z0-9.-]+\.s3(\.[a-z0-9-]+)?\.amazonaws\.com/ ]]
               [[ "$DAVDEPLOY_SITE_MAX_BYTES" =~ ^[0-9]+$ ]]
               # Each DAVDEPLOY_STEP line names the step that runs next (packaging_failures.py).
               echo "DAVDEPLOY_STEP source"
               git init -q /tmp/source
               git -C /tmp/source remote add origin "$DAVDEPLOY_SOURCE_REPOSITORY"
-              git -C /tmp/source fetch -q --depth 1 origin "$DAVDEPLOY_SOURCE_COMMIT"
+              if [[ "$DAVDEPLOY_SOURCE_PROVIDER" == "github_app" ]]; then
+                git_auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$DAVDEPLOY_GITHUB_INSTALLATION_TOKEN" | base64 -w 0)"
+                GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0="$git_auth" git -C /tmp/source fetch -q --depth 1 origin "$DAVDEPLOY_SOURCE_COMMIT"
+                unset git_auth DAVDEPLOY_GITHUB_INSTALLATION_TOKEN
+              else
+                git -C /tmp/source fetch -q --depth 1 origin "$DAVDEPLOY_SOURCE_COMMIT"
+              fi
               git -C /tmp/source -c advice.detachedHead=false checkout -q FETCH_HEAD
               test "$(git -C /tmp/source rev-parse HEAD)" = "$DAVDEPLOY_SOURCE_COMMIT"
               cd /tmp/source
