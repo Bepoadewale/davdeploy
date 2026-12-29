@@ -1,6 +1,5 @@
 from pathlib import Path
 
-
 SCRIPT = Path("scripts/control-plane-aurora-restore-drill.sh").read_text(encoding="utf-8")
 
 
