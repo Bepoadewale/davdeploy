@@ -57,12 +57,10 @@ behavior. The paired browser renders the throttle as a safe retry condition.
 
 ## Acceptance status
 
-Implementation is complete. On head `4e41c2fe`, Python, local end-to-end,
-cloud contracts, policy, Terraform security, supply chain and secrets all
-passed. The documentation job used the earlier pull-request description and
-failed because it lacked a `Relevant logs` subsection; the current description
-has that subsection. A fresh full run is required. Hosted deployment and
-customer certification remain pending.
+Implementation is complete. GitHub Actions run `52616609957` passed the full
+matrix on head `e0861380`, including Python, local end-to-end, cloud contracts,
+policy, Terraform security, supply chain, secrets and documentation checks.
+Hosted deployment and customer certification remain pending.
 
 ## Tests / validation performed
 
@@ -72,13 +70,11 @@ customer certification remain pending.
 - GitHub Actions run `52613474063` passed policy, Terraform security, cloud
   contracts and supply chain; Python and local end-to-end hit the missing
   numbered-ticket marker. Ticket and evidence conventions are corrected.
-- GitHub Actions run `52615298516` passed Python, local end-to-end, cloud
-  contracts, policy, Terraform security, supply chain and secrets. Its
-  documentation gate used the pre-edit PR description and failed on the
-  missing `Relevant logs` subsection; the current PR description has been
-  corrected.
-- A fresh full CI run is required on the corrected PR description before
-  merge.
+- GitHub Actions run `52615298516` passed the code checks; its documentation
+  report check used the pre-edit PR description and failed on the missing
+  `Relevant logs` subsection.
+- GitHub Actions run `52616609957` passed all required checks on head
+  `e0861380`, including the corrected PR verification report.
 
 ## Evidence files produced
 
