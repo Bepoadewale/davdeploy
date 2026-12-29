@@ -3,7 +3,7 @@
 Date: 2026-12-29
 Execution type: GitHub Actions CI only; no local test suite
 Customer repository: none
-Commit: 9f2a7b4a (OpenAPI follow-up pending)
+Commit: 2f13db64
 AWS account: none accessed
 AWS region: none
 
@@ -15,7 +15,7 @@ No AWS or customer resources were created by these code and documentation change
 
 - Backend GitHub Actions run `52623439157` failed in `Check API contract` because the checked-in
   snapshot did not exactly match the generated OpenAPI response shape for the new GET operation.
-  The contract snapshot is being corrected before rerunning CI.
+- The snapshot correction is committed in `2f13db64`; a fresh CI run is pending.
 - No local tests were run, following the owner's CI-first instruction.
 - No customer account, customer repository, hosted data request, restore target, or deployment was
   accessed.
