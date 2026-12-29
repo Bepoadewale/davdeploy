@@ -30,7 +30,8 @@ Consolidate the previously identified 58 backend, frontend and documentation tas
 
 - [x] Eight releases have customer outcomes, task IDs, owners and exit evidence.
 - [x] All 58 task IDs appear once in the register.
-- [ ] Release 1 blocker is resolved or recorded with its exact external dependency.
+- [ ] Release 1 hosted plan smoke passes after the template URL is published and updated.
+- [ ] Customer role repair flow is verified.
 - [ ] Release 1 hosted safety gate and permission handling have verifiable acceptance evidence.
 - [ ] Documentation claims match latest released code and hosted evidence.
 - [ ] Remaining releases are completed and their task status verified.
@@ -46,3 +47,16 @@ This roadmap excludes the four capabilities previously identified as merged and 
 ## Follow-up
 
 Keep this ticket current through the eight release sequence. Close only after all task rows are verified complete.
+
+### Release 1 investigation
+
+- The 2026-12-28 Terraform plan run failed its preflight because AWS_CONNECTION_TEMPLATE_URL did not point to the current customer-discovery-role content hash.
+- The current checked-in discovery template hash is 35c078ff9b2d54aed24f1ee218a9efebc4a1af6997d3402df81bb80032f468e7.
+- The template-host Terraform root publishes the checked-in file automatically, but its append-only retained key set did not yet include this current hash. This PR adds that retention key and a contract assertion.
+- Remaining hosted work after CI: publish the new immutable object through the protected template-host apply, set the Terraform-plan environment URL to the published output, then run the required same-commit plan. This is required because the repository config cannot update external GitHub environment variables or publish an S3 object by itself.
+
+### Validation update
+
+- uv run --frozen --extra dev python -m pytest -q tests/test_customer_aws_connection_contract.py — 11 passed.
+- The test verifies append-only template publication configuration and now asserts the current discovery template is retained for the next revision.
+- Hosted Terraform plan/apply and customer-workload behavior remain unverified.

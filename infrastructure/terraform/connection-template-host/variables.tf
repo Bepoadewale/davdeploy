@@ -57,6 +57,8 @@ variable "retained_template_keys" {
     "cloudformation/customer-discovery-role-1d0205038872b5d7eedd3f933e36fcb766a0622fb7ca4dd8d04285eeaec88069.yaml",
     "cloudformation/customer-nova-apply-role-90131534b44133ff54b50a069eba61f5f28b736d6a50ddb3acd622891c47f5f1.yaml",
     "cloudformation/customer-discovery-role-22e45759ca9ffed4ad38a0d6cf2b6bfd38ff455c525ece4126ea315ba91b67e1.yaml",
+    # Profile v13 (verified role scope). Retain the currently checked-in template when a later revision replaces it.
+    "cloudformation/customer-discovery-role-35c078ff9b2d54aed24f1ee218a9efebc4a1af6997d3402df81bb80032f468e7.yaml",
     "cloudformation/customer-nova-apply-role-1b6445d39a9851acbf7d9a5422be3364c33542574553ff8615a644e7a046c886.yaml",
     "cloudformation/customer-connect-b835605aa647929f3d9555567707508543177fc71b14fa461ddccd0972575e5d.yaml",
     "cloudformation/customer-connect-7a7290fc36f36a0c7dd88e6e86d293c634967f3c65688a433478098f0fbcdb64.yaml",
