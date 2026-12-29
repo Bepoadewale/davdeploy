@@ -39,6 +39,7 @@ from davdeploy.connection_secrets import (
     ConnectionSecretStore,
     configured_connection_secret_store,
 )
+from davdeploy.contracts import EvidenceRef, TenantScope
 from davdeploy.customer_data_exports import (
     EXPORT_CLAIM_MINUTES,
     MAX_EXPORT_ATTEMPTS,
@@ -47,7 +48,6 @@ from davdeploy.customer_data_exports import (
     export_object_key,
     upload_organization_export,
 )
-from davdeploy.contracts import EvidenceRef, TenantScope
 from davdeploy.day2 import FixtureDay2Advisor
 from davdeploy.domain import (
     ArchitectureModule,
@@ -1713,7 +1713,7 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
                 version_id=version_id,
                 expected_bucket_owner=bucket_owner,
             )
-        except Exception as error:  # noqa: BLE001 - don't expose object-store details to customers
+        except Exception as error:
             raise ValueError("workspace export is unavailable; contact support") from error
         self.audit(
             principal,

@@ -6,6 +6,7 @@ import json
 from datetime import UTC, datetime
 
 import pytest
+from sqlalchemy.orm import sessionmaker
 
 from davdeploy.customer_data_exports import (
     DOWNLOAD_URL_SECONDS,
@@ -16,8 +17,16 @@ from davdeploy.customer_data_exports import (
     upload_organization_export,
 )
 from davdeploy.db import make_engine, run_migrations
-from davdeploy.models import ApiCredential, Organization, Project, ProjectAppSettings
-from sqlalchemy.orm import sessionmaker
+from davdeploy.models import (
+    ApiCredential,
+    Environment,
+    EnvironmentOutput,
+    Organization,
+    Project,
+    ProjectAppSettings,
+)
+
+REQUEST_ID = "00000000-0000-4000-8000-000000000001"
 
 
 class FakeS3:
@@ -81,6 +90,24 @@ def test_workspace_export_is_tenant_scoped_and_redacts_secrets():
                 secrets=[{"name": "DATABASE_URL", "secret_arn": "arn:example"}],
                 updated_by_subject="admin-one",
             ),
+            Environment(
+                id="environment-one",
+                organization_id="org-one",
+                project_id="project-one",
+                name="production",
+                environment_type="production",
+                state="ACTIVE",
+                desired_state={"database_password": "must-not-leak"},
+            ),
+            EnvironmentOutput(
+                id="output-one",
+                organization_id="org-one",
+                environment_id="environment-one",
+                name="DATABASE_URL",
+                output_type="secret_reference",
+                value="postgres://private-example",
+                sensitive="true",
+            ),
         ]
     )
     db.commit()
@@ -88,7 +115,7 @@ def test_workspace_export_is_tenant_scoped_and_redacts_secrets():
     encoded = build_organization_export(
         db,
         organization_id="org-one",
-        request_id="request-one",
+        request_id=REQUEST_ID,
         created_at=datetime(2026, 12, 30, tzinfo=UTC),
     )
     document = json.loads(encoded)
@@ -107,8 +134,13 @@ def test_workspace_export_is_tenant_scoped_and_redacts_secrets():
     settings = document["records"]["project_app_settings"][0]
     assert settings["variables"] == {"PUBLIC_REGION": "us-east-1"}
     assert settings["secrets"] == "[REDACTED]"
+    environment = document["records"]["environments"][0]
+    assert environment["desired_state"] == {"database_password": "[REDACTED]"}
+    assert document["records"]["environment_outputs"][0]["value"] == "[REDACTED]"
     assert "digest-must-not-leak" not in encoded.decode()
     assert "arn:example" not in encoded.decode()
+    assert "must-not-leak" not in encoded.decode()
+    assert "postgres://private-example" not in encoded.decode()
     assert "project-two" not in encoded.decode()
     db.close()
 
@@ -124,7 +156,7 @@ def test_export_upload_verifies_encryption_checksum_and_version(monkeypatch):
     result = upload_organization_export(
         db,
         organization_id="org-one",
-        request_id="request-one",
+        request_id=REQUEST_ID,
         s3_client=client,
         now=datetime(2026, 12, 30, tzinfo=UTC),
     )
@@ -138,9 +170,9 @@ def test_export_upload_verifies_encryption_checksum_and_version(monkeypatch):
 
 
 def test_export_object_key_hides_organization_identifier_and_download_is_short_lived():
-    key = export_object_key("customer-email@example.test", "request-one")
+    key = export_object_key("customer-email@example.test", REQUEST_ID)
     assert "customer-email" not in key
-    assert key.endswith("/request-one/workspace-export-v1.json")
+    assert key.endswith(f"/{REQUEST_ID}/workspace-export-v1.json")
     client = FakeS3()
     empty_sha = hashlib.sha256(b"").hexdigest()
     client.params = {
@@ -173,7 +205,7 @@ def test_export_stops_before_materializing_more_than_the_row_limit(monkeypatch):
     monkeypatch.setattr(exports, "MAX_EXPORT_ROWS", 1)
 
     with pytest.raises(ExportLimitExceeded):
-        build_organization_export(db, organization_id="org-one", request_id="request-one")
+        build_organization_export(db, organization_id="org-one", request_id=REQUEST_ID)
     db.close()
 
 

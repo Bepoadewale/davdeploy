@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import re
+import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -84,6 +85,7 @@ _SENSITIVE_FIELD_PARTS = (
     "credential",
     "private_key",
     "access_key",
+    "external_id",
 )
 _SENSITIVE_VALUE = re.compile(
     r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|"
@@ -116,7 +118,7 @@ def _redact(value: Any) -> Any:
 
 def _is_sensitive_name(name: str) -> bool:
     lowered = name.lower()
-    return any(part in lowered for part in _SENSITIVE_FIELD_PARTS) or lowered == "external_id"
+    return any(part in lowered for part in _SENSITIVE_FIELD_PARTS)
 
 
 def _row_dict(table, row: dict[str, Any]) -> dict[str, Any]:
@@ -259,6 +261,12 @@ def build_organization_export(
 
 
 def export_object_key(organization_id: str, request_id: str) -> str:
+    try:
+        parsed_request_id = uuid.UUID(request_id)
+    except (AttributeError, ValueError):
+        parsed_request_id = None
+    if parsed_request_id is None or str(parsed_request_id) != request_id.lower():
+        raise ValueError("workspace export request identifier is invalid")
     tenant_digest = hashlib.sha256(organization_id.encode("utf-8")).hexdigest()
     return f"workspace-exports/{tenant_digest}/{request_id}/workspace-export-v{EXPORT_FORMAT_VERSION}.json"
 
