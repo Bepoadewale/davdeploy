@@ -88,6 +88,7 @@ jobs:
           .venv/bin/python -m pytest -q
           tests/test_customer_data_inventory_contract.py
           tests/test_control_plane_aurora_restore_drill.py
+          tests/test_operational_surfaces.py
       - name: Validate representative blueprint fixtures with Terraform
         if: ${{ !cancelled() }}
         run: .venv/bin/python scripts/validate_nova_blueprints.py

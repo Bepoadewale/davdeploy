@@ -3,7 +3,6 @@ from pathlib import Path
 
 from davdeploy.models import Base
 
-
 INVENTORY = Path("docs/customer-data-inventory.md").read_text(encoding="utf-8")
 
 

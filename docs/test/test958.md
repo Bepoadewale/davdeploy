@@ -21,6 +21,8 @@ No AWS or customer resources were created by these code and documentation change
 - Draft contract run `52631937114` passed on `dfa70f67`, including 1,432 targeted Nova and artifact
   contract tests, lint, representative blueprint validation and OpenAPI contract check. It did not
   run the full Python suite; regular CI matrix jobs remain skipped while the PR is a draft.
+- Run `52632228614` caught Ruff import ordering in the new inventory contract test. The import was
+  corrected before the next candidate.
 - Preceding run `52628950399` found one import-order lint issue in the new contract test; it was
   fixed before the passing run.
 - `bash -n scripts/control-plane-aurora-restore-drill.sh` and `git diff --check` passed.
@@ -29,8 +31,8 @@ No AWS or customer resources were created by these code and documentation change
   configuration and an available latest-restorable time. It did not execute SQL, create a snapshot,
   create a restore target, or write data.
 - No local tests were run, following the owner's CI-first instruction.
-- A separate Release 4 operational-contract step was added for the data-inventory and Aurora
-  restore-drill tests; its first CI result is pending.
+- The Release 4 operational-contract step now covers the inventory/model parity, Aurora restore
+  script guards, and redacted request-ID regression test. Its latest workflow run is pending.
 - No customer-managed AWS account, customer repository, hosted data request, restore target, or
   deployment was accessed. The owner's AWS account was used only for read-only preflight.
 
