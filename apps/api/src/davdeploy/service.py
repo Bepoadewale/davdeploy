@@ -9378,6 +9378,59 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
                 payload[key] = list(value)
         return payload
 
+    def _require_supported_repository(
+        self, principal: Principal, project: Project, repository_url: str | None
+    ) -> StoredRepositoryAnalysis | None:
+        analysis = self.latest_repository_analysis(principal, project.id)
+        if (
+            repository_url
+            and analysis is None
+            and project.repository_url == repository_url
+            and getattr(self.github, "execution", None) == "SIMULATED"
+        ):
+            # Deterministic fixture mode remains convenient for offline API demos.
+            self.repository_discovery(principal, project.id)
+            analysis = self.latest_repository_analysis(principal, project.id)
+        if not repository_url:
+            return analysis
+        if analysis is None or analysis.repository_url != repository_url:
+            raise ValueError("Check the selected GitHub repository before creating a deployment plan.")
+        compatibility = assess_repository_compatibility(analysis.analysis)
+        if compatibility["status"] != "SUPPORTED_LAYOUT_FOUND":
+            raise ValueError(
+                "This repository does not match a supported root application layout. "
+                "Use a root Dockerfile, index.py, index.html, or package.json with a build script."
+            )
+        return analysis
+
+    def _verified_repository_commit(
+        self,
+        analysis: dict[str, Any],
+        repository_url: str,
+        branch: str,
+        requested_commit: str | None = None,
+    ) -> str:
+        approved_commit = analysis.get("source_commit")
+        if approved_commit is not None:
+            approved_commit = str(approved_commit).lower()
+            if not re.fullmatch(r"[a-f0-9]{40}", approved_commit):
+                raise ValueError("approved repository analysis has no immutable source commit")
+            if requested_commit is not None and requested_commit.lower() != approved_commit:
+                raise ValueError("requested source commit differs from the approved repository analysis")
+            requested_commit = approved_commit
+        if requested_commit is not None:
+            candidate = requested_commit.lower()
+        else:
+            try:
+                candidate = self._resolve_public_commit(repository_url, branch)
+            except (HTTPError, ValueError) as error:
+                raise ValueError(
+                    "the selected source commit is not readable from the connected repository"
+                ) from error
+        if not re.fullmatch(r"[a-f0-9]{40}", candidate):
+            raise ValueError("GitHub did not verify the requested source commit")
+        return candidate
+
     def latest_repository_analysis(
         self, principal: Principal, project_id: str
     ) -> StoredRepositoryAnalysis | None:
@@ -10847,31 +10900,11 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
 
         if operation == "build-artifact":
             repository_analysis = application.get("repository_analysis") or {}
-            approved_source_commit = (
-                repository_analysis.get("source_commit")
-                if isinstance(repository_analysis, dict)
-                else None
+            if not isinstance(repository_analysis, dict):
+                repository_analysis = {}
+            source_commit = self._verified_repository_commit(
+                repository_analysis, repository_url, branch, source_commit
             )
-            if approved_source_commit is not None:
-                approved_source_commit = str(approved_source_commit).lower()
-                if not re.fullmatch(r"[a-f0-9]{40}", approved_source_commit):
-                    raise ValueError("approved repository analysis has no immutable source commit")
-                if source_commit is not None and source_commit.lower() != approved_source_commit:
-                    raise ValueError("requested source commit differs from the approved repository analysis")
-                source_commit = approved_source_commit
-            # Older saved reviews without source analysis resolve the selected branch once.
-            commit_ref = source_commit or branch
-            if source_commit is not None and not re.fullmatch(r"[a-fA-F0-9]{40}", source_commit):
-                raise ValueError("artifact build requires a full immutable source commit")
-            if source_commit is None:
-                try:
-                    source_commit = self._resolve_public_commit(repository_url, commit_ref)
-                except (HTTPError, ValueError) as error:
-                    raise ValueError(
-                        "the selected source commit is not readable from the connected repository"
-                    ) from error
-            if not re.fullmatch(r"[a-f0-9]{40}", source_commit.lower()):
-                raise ValueError("GitHub did not verify the requested source commit")
         else:
             if source_commit is not None:
                 raise ValueError(
@@ -11561,29 +11594,11 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
         ):
             raise ValueError("selected repository is no longer connected to the approved project")
         source_analysis = application.get("repository_analysis") or {}
-        source_commit = (
-            str(source_analysis.get("source_commit") or "")
-            if isinstance(source_analysis, dict)
-            else ""
+        if not isinstance(source_analysis, dict):
+            source_analysis = {}
+        source_commit = self._verified_repository_commit(
+            source_analysis, repository_url, branch
         )
-        if not source_commit:
-            try:
-                repository_name = self.public_github.repository_name(repository_url)
-                response = httpx.get(
-                    f"https://api.github.com/repos/{repository_name}/commits/{branch}",
-                    headers=self.public_github._headers(),
-                    timeout=10,
-                )
-                response.raise_for_status()
-                source_commit = str(response.json().get("sha") or "")
-            except (HTTPError, ValueError) as error:
-                raise ValueError(
-                    "the selected source commit is not readable from the connected repository"
-                ) from error
-        if len(source_commit) != 40 or any(
-            character not in "0123456789abcdef" for character in source_commit.lower()
-        ):
-            raise ValueError("GitHub did not return a valid immutable source commit")
 
         foundation = self.db.scalar(
             select(CloudExecutionRun)
@@ -13356,30 +13371,9 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
                 raise ValueError("idempotency key conflicts with a different request")
             return existing
         selected_repository = source_repository or project.repository_url
-        repository_analysis = self.latest_repository_analysis(principal, project.id)
-        if (
-            selected_repository
-            and repository_analysis is None
-            and project.repository_url == selected_repository
-            and getattr(self.github, "execution", None) == "SIMULATED"
-        ):
-            # Deterministic fixture mode remains convenient for offline API demos.
-            self.repository_discovery(principal, project.id)
-            repository_analysis = self.latest_repository_analysis(principal, project.id)
-        if selected_repository:
-            if (
-                repository_analysis is None
-                or repository_analysis.repository_url != selected_repository
-            ):
-                raise ValueError(
-                    "Check the selected GitHub repository before creating a deployment plan."
-                )
-            compatibility = assess_repository_compatibility(repository_analysis.analysis)
-            if compatibility["status"] != "SUPPORTED_LAYOUT_FOUND":
-                raise ValueError(
-                    "This repository does not match a supported root application layout. "
-                    "Use a root Dockerfile, index.py, index.html, or package.json with a build script."
-                )
+        repository_analysis = self._require_supported_repository(
+            principal, project, selected_repository
+        )
         tenant = TenantScope(
             organization_id=principal.organization_id,
             workspace_id=principal.organization_id,
