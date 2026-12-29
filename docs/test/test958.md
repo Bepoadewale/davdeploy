@@ -36,6 +36,9 @@ No AWS or customer resources were created by these code and documentation change
 - Draft contract run `52634312216` passed on `a3c9488b`, including the 1,432 Nova/artifact tests,
   lint, blueprint validation, OpenAPI, and the Release 4 inventory, restore-script and operational
   surface contracts.
+- Export implementation run `52639957106` found Ruff import ordering and an obsolete noqa comment;
+  both were corrected. Run `52640430776` then found one remaining Ruff import-order issue in the
+  focused export test, corrected on the current branch. The current candidate requires a fresh run.
 - No customer-managed AWS account, customer repository, hosted data request, restore target, or
   deployment was accessed. The owner's AWS account was used only for read-only preflight.
 

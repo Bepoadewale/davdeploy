@@ -6,8 +6,6 @@ import json
 from datetime import UTC, datetime
 
 import pytest
-from sqlalchemy.orm import sessionmaker
-
 from davdeploy.customer_data_exports import (
     DOWNLOAD_URL_SECONDS,
     ExportLimitExceeded,
@@ -25,6 +23,7 @@ from davdeploy.models import (
     Project,
     ProjectAppSettings,
 )
+from sqlalchemy.orm import sessionmaker
 
 REQUEST_ID = "00000000-0000-4000-8000-000000000001"
 
