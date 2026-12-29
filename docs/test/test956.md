@@ -1,21 +1,32 @@
 # test956
 
+Date: 2026-12-29
+Execution type: GitHub CI only; no customer workload execution
+Customer repository: none
+Commit: Release 2 PR #956 candidate; exact CI head will be recorded below
+AWS account: none
+AWS region: none
+
+## Resources created
+
+None. This PR changes source-reading, build and compatibility behavior. No AWS customer resources or customer data were created.
+
 ## Commands executed
 
-- Remote GitHub Actions checks: pending for draft PR #956.
+- GitHub Actions run `52581032249` found two Ruff formatting issues; targeted Ruff autofixes corrected them.
+- GitHub Actions run `52581593415` found the missing evidence markers and complexity increases in `_create_intent`, `_create_serverless_certification_run` and `create_customer_image_build_for_revision`.
+- GitHub Actions run `52583021474` passed lint and complexity; the test suite reported 3 failures and 3,647 passes. The failures were: repository discovery absent from the live-publishing setup; the fake GitHub response did not model the commit endpoint; and a compatibility assertion rejected the documented `index.handler` requirement. The fixtures and assertion are corrected in the current branch.
+- Static documentation check `python3 scripts/check_doc_conventions.py` passes on the current worktree. Current-head CI is pending.
 - No local test suite was run under the active hosted-workflow preference.
-- Initial GitHub CI run `52581032249` found two Ruff formatting issues in the changed Python files. They were fixed with targeted Ruff autofixes; a fresh current-head run is required.
-- CI run `52581593415` then found a missing required `# test956` marker and a complexity increase in three existing service methods. The evidence heading is corrected and the compatibility/source-commit logic has been extracted into small helpers; a new current-head run is required.
 
-## Result
+## Observed result
 
-Earlier CI runs stopped at lint and documentation conventions before tests. The identified issues are fixed in the current branch; the new compatibility and private-source tests still await a successful current-head CI run.
+No current-head successful CI result is available yet. The source-commit and compatibility logic has been extracted into focused helpers, and the evidence template and test fixtures have been corrected. Private-source and compatibility tests await a successful GitHub CI run.
 
-## Execution boundary
+## Teardown
 
-No AWS plan, apply, customer deployment or hosted private-repository build was performed. No customer resources were created.
+No customer workload or AWS resource was created, so no teardown was required.
 
-## Known limitations
+## Final boundary
 
-- The private-source build path is not hosted-certified.
-- The PR must pass current-head CI before it can be marked ready for review.
+The private-source build path is not hosted-certified. A real private GitHub repository must be built through the controlled hosted path before Release 2 can be marked complete.

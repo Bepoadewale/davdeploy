@@ -20,7 +20,7 @@ def test_lambda_and_static_entrypoints_are_reported_as_distinct_supported_paths(
 
     assert result["status"] == "SUPPORTED_LAYOUT_FOUND"
     assert result["supported_paths"] == ["python-lambda", "static-site"]
-    assert all("handler" not in item.lower() for item in result["evidence"])
+    assert any("index.handler" in item for item in result["evidence"])
 
 
 def test_unsupported_or_nested_only_layout_is_blocked_with_remediation() -> None:

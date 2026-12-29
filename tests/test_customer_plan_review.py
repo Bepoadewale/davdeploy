@@ -423,8 +423,8 @@ def test_approved_customer_review_publishes_fixture_desired_state_pr_contract():
 
 def test_approved_customer_review_can_publish_live_github_pr_record():
     service, _ = make_service()
-    service.github = LivePublishingGitHubFixture()
     approved = approved_customer_review(service)
+    service.github = LivePublishingGitHubFixture()
 
     publication = service.create_desired_state_publication_for_revision(
         founder(), approved.id, approved.content_digest

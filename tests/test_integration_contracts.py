@@ -272,7 +272,9 @@ def test_discovery_notes_a_missing_index_py_and_never_keeps_its_source(monkeypat
 
         def fake_get(url, **kwargs):
             if "/commits/" in url:
-                return Response({"sha": "a" * 40})
+                response = Response("__repo__")
+                response.json = lambda: {"sha": "a" * 40}
+                return response
             path = url.split("/contents/", 1)[1] if "/contents/" in url else "__repo__"
             response = Response(path)
             if path == "__repo__":
