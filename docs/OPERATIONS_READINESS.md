@@ -33,7 +33,9 @@ delete, or otherwise mutate an SQS message.
 ## Incident response
 
 1. Acknowledge the alarm and establish customer impact from the tenant-scoped audit trail.
-2. Preserve evidence: alarm state, relevant request IDs, deployment commit, and redacted logs.
+2. Preserve evidence: alarm state, `X-Request-ID` from the response, deployment commit, and
+   redacted logs. The API logs the request ID with the method, route template and status on failed
+   responses; it does not log the request body, query string or customer secrets.
 3. Stop at the product boundary: do not use customer credentials, execute Terraform, or mutate a
    customer account while diagnosing the control plane.
 4. Publish a plain-English status update through the support route. State what is affected, what

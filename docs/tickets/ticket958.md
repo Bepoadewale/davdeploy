@@ -47,7 +47,7 @@ and F15 in paired PR #139 before calling the release complete.
 | B9 | Isolated control-plane restore has integrity checks and measured RTO/RPO. | Pending isolated restore drill and cleanup authorization. |
 | B10 | Export and deletion requests have durable, auditable status and truthful completion semantics. | Request/history implemented; export/delete processing still open. |
 | B11 | Customer AWS and GitHub access removal has a supported, verifiable offboarding path. | Product/operator procedure in progress; live verification pending. |
-| B12 | Operators can correlate actionable alarms and incidents without exposing customer secrets. | Existing alarm/incident paths; correlation evidence review pending. |
+| B12 | Operators can correlate actionable alarms and incidents without exposing customer secrets. | UUID request IDs and redacted failure logs implemented; CI and hosted alarm evidence pending. |
 | BD5/BD6/BD9 | Recovery, data lifecycle and offboarding docs match actual behavior. | Partially updated; final evidence review pending. |
 
 ## Acceptance status
