@@ -41,7 +41,8 @@ and F15 in paired PR #139 before calling the release complete.
 
 - Expose only validated teardown survivor/retained/discarded records in customer-safe run history.
 - Replace false `READY` export status with durable `REQUESTED` status and add tenant-scoped request
-  history.
+  history, then prepare a versioned tenant export in a private bucket with integrity checks and a
+  short-lived administrator download link.
 - Document recovery, data-lifecycle and offboarding boundaries truthfully.
 - Continue the remaining Release 4 items in this candidate and record any external decision needed
   for cost-bearing recovery evidence.
@@ -52,16 +53,16 @@ and F15 in paired PR #139 before calling the release complete.
 |---|---|---|
 | B8 | Interrupted or partial operations recover or report safely without duplicate execution. | Existing lease recovery and reconciliation code has regression coverage; hosted interrupted-run recovery remains pending. |
 | B9 | Isolated control-plane restore has integrity checks and measured RTO/RPO. | Aurora Serverless v2 point-in-time drill script and guards are implemented; billable live restore and exact-target cleanup remain pending. |
-| B10 | Export and deletion requests have durable, auditable status and truthful completion semantics. | Request/history and a CI contract matching documented workspace tables to ORM metadata are in place; export/delete processor still open. |
+| B10 | Export and deletion requests have durable, auditable status and truthful completion semantics. | Export worker, scoped/redacted JSON generation, S3 version/checksum/size/encryption checks, and short-lived authenticated download are implemented; CI and hosted rollout remain pending. Deletion processing, exact object cleanup, retention policy, and completion verification remain open. |
 | B11 | Customer AWS and GitHub access removal has a supported, verifiable offboarding path. | Current and legacy stack removal plus IAM verification are documented; live removal verification pending. |
 | B12 | Operators can correlate actionable alarms and incidents without exposing customer secrets. | UUID request IDs and redacted failure logs are included in the draft regression gate; hosted alarm routing evidence pending. |
 | BD5/BD6/BD9 | Recovery, data lifecycle and offboarding docs match actual behavior. | Updated for the current Aurora control-plane shape and request/offboarding boundaries; final evidence review pending. |
 
 ## Acceptance status
 
-Partial implementation is under CI. Release 4 is not complete: the billable restore drill, real
-export/delete processing, full access revocation evidence, and live incident/recovery evidence
-remain open.
+Partial implementation is under CI. Release 4 is not complete: the billable restore drill, live
+export verification, deletion processing, full access revocation evidence, and live
+incident/recovery evidence remain open.
 
 ## Tests / validation performed
 
@@ -76,6 +77,8 @@ remain open.
   restore-drill safety guards and redacted request-ID behavior on commit `a3c9488b`.
 - No local test suite was run, following the owner's CI-first instruction.
 - Full regular CI and hosted recovery/data-lifecycle checks remain pending.
+- New workspace export storage, worker, service, API, redaction/size limits, and browser download
+  controls are being added in this draft; the current GitHub run is pending.
 - No hosted customer data, customer AWS account, or customer deployment was accessed.
 
 ## Evidence files produced

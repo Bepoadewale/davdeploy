@@ -6,7 +6,9 @@ that every related record or external object has been included in an export or r
 
 ## Directly tenant-scoped database records
 
-The current SQLAlchemy models attach these tables directly to an organization:
+The current SQLAlchemy models attach these tables directly to an organization. The export worker
+uses the matching explicit table allowlist in `customer_data_exports.py`; CI requires the list to
+match this inventory and the ORM metadata:
 
 - Identity and workspace: `users`, `workspace_invitations`, `api_credentials`,
   `workspace_subscriptions`, `organization_plan_rate_limits`.
@@ -27,15 +29,16 @@ The current SQLAlchemy models attach these tables directly to an organization:
   `deployment_plans`, `generated_plan_apply_runs`.
 - Comments: `plan_comments`.
 
-The organization row itself is in `organizations`. Several child tables are linked through project,
-plan, run, or connection identifiers rather than directly through `organization_id`; a processor
-must follow those foreign-key relationships too.
+The organization row itself is in `organizations`. The export worker follows foreign keys from
+these owned rows to child tables without `organization_id`, including deployment approvals,
+execution jobs, and Terraform state lock/write/credential records. It does not follow references
+back to a parent row or traverse from shared records into other organizations.
 
 ## Data outside the primary rows
 
 - S3 objects referenced by generated plan artifacts, Terraform remote state, builds, or execution
-  results may remain after a database row is removed. Deletion must use verified object keys and
-  versions, not broad bucket-prefix deletion.
+  results are not copied into a workspace export. Their database references may appear. Deletion
+  must use verified object keys and versions, not broad bucket-prefix deletion.
 - GitHub App installation and AWS CloudFormation role stacks belong to the customer. Disconnecting
   the metadata does not uninstall or delete them; follow
   [`customer-aws-connection.md`](architecture/customer-aws-connection.md).
@@ -47,26 +50,36 @@ must follow those foreign-key relationships too.
 
 ## Processor requirements
 
-Before the product reports completion, its processor must:
+For an export, the processor must:
 
-1. Resolve the requesting organization from the durable request record and verify the requester was
-   an organization administrator at request time.
-2. Export an explicit, versioned allowlist of workspace data. Exclude token/credential digests,
-   internal secrets, and unrelated tenants; include data reachable through owned child records.
-3. Deliver the export through an authenticated, expiring link and record its checksum, scope,
-   expiry, and delivery result without copying the export contents into audit logs.
-4. For deletion, show the customer the exact scope and retained exceptions, require an explicit
-   confirmation, revoke the workspace's product credentials, remove database rows and verified
-   object data idempotently, then verify the scoped inventory is empty.
-5. Keep a minimal non-identifying completion tombstone and preserve only the documented records
-   whose retention period has not expired.
+1. Resolve the organization from the durable request and accept requests only from workspace
+   administrators.
+2. Export the versioned table allowlist above, follow owned child rows, and redact credential,
+   secret, token, password and sensitive environment-output fields.
+3. Upload the JSON file to the private, versioned export bucket with server-side encryption; verify
+   its S3 version, checksum and size before reporting `READY`.
+4. Return a 15-minute signed download link only to an authenticated workspace administrator. The
+   S3 lifecycle makes current files eligible for expiration after seven days and noncurrent
+   versions after one day; expiration is asynchronous. Record hash, size, expiry and link issuance,
+   never the URL or file contents, in audit events.
+5. Reject exports larger than 25 MiB or 50,000 rows with a truthful failed state; do not publish a
+   partial file.
+
+For deletion, the processor still must show the customer the exact scope and retained exceptions,
+require explicit confirmation, revoke workspace product credentials, remove database rows and
+verified object data idempotently, verify the scoped inventory is empty, and keep only a minimal
+non-identifying tombstone plus records whose documented retention period has not expired.
 
 ## Current status
 
-The API currently stores tenant-scoped requests with state `REQUESTED`; the Settings page shows
-that state truthfully. There is no operator queue, export allowlist/renderer, expiring delivery,
-deletion processor, object-version inventory, or completion verifier. This inventory makes the
-remaining B10 work explicit; it does not claim export or deletion is complete.
+Export requests are claimed by the durable worker and move through `REQUESTED`, `PROCESSING`, and
+`READY` or `FAILED`. The worker builds the versioned database export, verifies its private S3
+object, and offers a short-lived link to a workspace administrator. S3 object contents and
+customer-owned AWS/GitHub resources are outside the export. A 25 MiB and 50,000-row maximum
+applies. Current S3 objects become eligible for lifecycle expiration after seven days and
+noncurrent versions after one day; S3 expiration is asynchronous. Deletion requests remain
+`REQUESTED`; no deletion processor, object-version deletion inventory or completion verifier exists
+yet. This is partial B10 evidence, not a claim that deletion is complete.
 
 Backend CI compares the documented table list with the SQLAlchemy model metadata. Any change that
 adds an organization-scoped table must update this inventory in the same change.

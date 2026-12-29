@@ -460,6 +460,7 @@ def test_private_beta_workspace_controls_are_durable_and_tenant_scoped():
     assert service.data_lifecycle_requests(foreign_admin) == []
 
 
+<<<<<<< HEAD
 def test_customer_outcomes_are_aggregate_only_and_support_context_is_tenant_checked():
     service, _ = make_service()
     organization_id = founder().organization_id
@@ -587,6 +588,48 @@ def test_customer_outcomes_are_aggregate_only_and_support_context_is_tenant_chec
     }
     assert "organization_id" not in outcomes
     assert "repository_url" not in outcomes
+def test_workspace_export_worker_publishes_audited_short_lived_download(monkeypatch):
+    from davdeploy.customer_data_exports import export_object_key
+
+    service, _ = make_service()
+    monkeypatch.setenv("DAVDEPLOY_CUSTOMER_DATA_EXPORT_BUCKET", "davdeploy-exports")
+    monkeypatch.setattr(
+        "davdeploy.service.upload_organization_export",
+        lambda db, **kwargs: {
+            "bucket": "davdeploy-exports",
+            "key": export_object_key(kwargs["organization_id"], kwargs["request_id"]),
+            "sha256": "a" * 64,
+            "byte_count": 42,
+            "version_id": "version-1",
+            "expires_at": "2027-01-06T00:00:00+00:00",
+            "format_version": 1,
+        },
+    )
+    requested = service.request_data_lifecycle(operator(), "EXPORT")
+    assert requested["state"] == "REQUESTED"
+
+    assert service.run_next_data_lifecycle_export() is True
+    ready = service.data_lifecycle_requests(operator())[0]
+    assert ready["id"] == requested["id"]
+    assert ready["state"] == "READY"
+    assert ready["export"]["sha256"] == "a" * 64
+    assert "bucket" not in ready["export"]
+    assert "key" not in ready["export"]
+
+    monkeypatch.setattr(
+        "davdeploy.service.create_download_url",
+        lambda **kwargs: {
+            "url": "https://exports.example.test/signed",
+            "expires_at": "2026-12-30T00:15:00+00:00",
+        },
+    )
+    link = service.data_lifecycle_export_download(operator(), requested["id"])
+    assert link["url"] == "https://exports.example.test/signed"
+    assert link["request_id"] == requested["id"]
+
+    foreign_admin = Principal("foreign-admin", "org-foreign", "administrator")
+    with pytest.raises(KeyError, match="not found"):
+        service.data_lifecycle_export_download(foreign_admin, requested["id"])
 
 
 def test_workspace_administrators_cannot_grant_themselves_a_subscription(monkeypatch):

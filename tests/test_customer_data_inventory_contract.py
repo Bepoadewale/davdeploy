@@ -1,6 +1,7 @@
 import re
 from pathlib import Path
 
+from davdeploy.customer_data_exports import DIRECT_TENANT_TABLES
 from davdeploy.models import Base
 
 INVENTORY = Path("docs/customer-data-inventory.md").read_text(encoding="utf-8")
@@ -21,3 +22,4 @@ def test_documented_workspace_data_tables_match_sqlalchemy_models():
     modeled.add("organizations")
 
     assert documented == modeled
+    assert DIRECT_TENANT_TABLES == modeled - {"organizations"}

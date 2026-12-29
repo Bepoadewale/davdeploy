@@ -259,6 +259,11 @@ resource "aws_iam_role_policy" "api" {
         Action   = ["s3:GetObject"]
         Resource = ["arn:aws:s3:::${var.customer_execution_state_bucket}/davdeploy/customer/*"]
       },
+      {
+        Effect   = "Allow"
+        Action   = ["s3:GetObject", "s3:PutObject"]
+        Resource = ["${aws_s3_bucket.customer_data_exports.arn}/workspace-exports/*"]
+      },
       ],
       # Keep this gated list as a separate concat argument. Nesting it in the
       # base list produces a nested Statement array rather than a statement.
@@ -1939,6 +1944,8 @@ locals {
       DAVDEPLOY_NOVA_PLAN_KMS_KEY_ARN                      = var.nova_plan_kms_key_arn
       DAVDEPLOY_NOVA_PLAN_BUCKET_OWNER                     = data.aws_caller_identity.current.account_id
       DAVDEPLOY_WORKER_QUEUE_URL                           = aws_sqs_queue.worker.id
+      DAVDEPLOY_CUSTOMER_DATA_EXPORT_BUCKET                = aws_s3_bucket.customer_data_exports.bucket
+      DAVDEPLOY_CUSTOMER_DATA_EXPORT_BUCKET_OWNER          = data.aws_caller_identity.current.account_id
       DAVDEPLOY_GITHUB_APP_READ_ONLY                       = tostring(var.enable_github_app_read_only)
       DAVDEPLOY_GITHUB_APP_ID                              = var.github_app_id
       DAVDEPLOY_GITHUB_APP_INSTALLATION_ID                 = var.github_app_installation_id

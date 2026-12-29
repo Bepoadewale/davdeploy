@@ -4720,6 +4720,52 @@
         "summary": "Request Data Lifecycle"
       }
     },
+    "/api/v1/data-lifecycle/{request_id}/download": {
+      "get": {
+        "operationId": "download_data_lifecycle_export_api_v1_data_lifecycle__request_id__download_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": true,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Download Data Lifecycle Export"
+      }
+    },
     "/api/v1/deployment-plans/{plan_id}": {
       "get": {
         "operationId": "get_plan_api_v1_deployment_plans__plan_id__get",

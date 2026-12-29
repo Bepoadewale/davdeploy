@@ -23,9 +23,9 @@ The validator rejects SQLite and the local fixture-signing key in hosted mode.
 ## Incident and privacy operations
 
 - Use the audit-evidence API to collect tenant-scoped review evidence.
-- Create export/deletion requests through the data-lifecycle API; execution is
-  intentionally an operator-approved workflow until a retention provider is
-  configured.
+- Workspace exports are prepared by the API worker and offered through a
+  short-lived authenticated download link. Deletion requests remain pending
+  support review; no database or object-store deletion worker is available yet.
 - Support tickets and API-credential revocations are tenant-scoped and audited.
 
 ## Security posture

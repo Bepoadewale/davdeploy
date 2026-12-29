@@ -921,6 +921,18 @@ def list_data_lifecycle_requests(
         translate(error)
 
 
+@app.get("/api/v1/data-lifecycle/{request_id}/download")
+def download_data_lifecycle_export(
+    request_id: str,
+    principal: Principal = Depends(verify_token),
+    service: ProductService = Depends(product_service),
+):
+    try:
+        return service.data_lifecycle_export_download(principal, request_id)
+    except (PermissionError, KeyError, ValueError) as error:
+        translate(error)
+
+
 @app.get("/api/v1/dashboard")
 def workspace_dashboard(
     principal: Principal = Depends(verify_token), service: ProductService = Depends(product_service)

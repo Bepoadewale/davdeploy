@@ -98,12 +98,14 @@ and [Aurora point-in-time recovery](https://docs.aws.amazon.com/AmazonRDS/latest
 ## Customer data lifecycle requests
 
 Workspace administrators can create an export or deletion request from Settings. The authenticated
-`GET /api/v1/data-lifecycle` endpoint shows only that organization's request records. New requests
-remain `REQUESTED`; that state is not an export artifact or proof of deletion. Follow
-[`customer-data-lifecycle.md`](customer-data-lifecycle.md) and handle the customer through the
-support route. Do not mark a request complete until the requested scope has been processed and
-verified. The hosted service does not yet provide the operator processing queue or automated
-database/object-store deletion path, so Release 4 remains open on this item.
+`GET /api/v1/data-lifecycle` endpoint shows only that organization's request records. Export
+requests are processed by the durable worker and become `READY` only after the private S3 object,
+version, encryption and checksum are verified; the workspace administrator gets a 15-minute
+download link. Current export objects become eligible for lifecycle expiration after seven days and
+noncurrent versions after one day; S3 expiration is asynchronous. Deletion requests remain
+`REQUESTED`: the hosted service does not yet provide deletion processing, external object cleanup
+or a completion verifier. Follow [`customer-data-lifecycle.md`](customer-data-lifecycle.md); never
+interpret a pending deletion request as deletion evidence. Release 4 remains open on this item.
 
 ## Support handoff
 
