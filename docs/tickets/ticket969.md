@@ -1,6 +1,6 @@
 # ticket969 — refresh CLI sessions without AWS credentials
 
-PR: pending
+PR: https://github.com/Bepoadewale/davdeploy/pull/969
 Branch: `fix/cognito-refresh-without-aws-credentials`
 
 ## Problem / goal
@@ -44,9 +44,9 @@ credential-provider configuration.
 
 | Criterion | Status |
 |---|---|
-| A valid 30-day refresh token renews the CLI identity token without resolving AWS credentials. | Pending implementation and CI. |
-| The refresh request remains bound to the stored Cognito region and client ID. | Pending CI. |
-| The saved refresh token is retained and new identity token is saved only after successful refresh. | Pending CI. |
+| A valid 30-day refresh token renews the CLI identity token without resolving AWS credentials. | Implemented; CI pending. |
+| The refresh request remains bound to the stored Cognito region and client ID. | Implemented; CI pending. |
+| The saved refresh token is retained and new identity token is saved only after successful refresh. | Implemented; CI pending. |
 | Required hosted CI passes on the final PR head. | Pending. |
 
 ## Validation performed

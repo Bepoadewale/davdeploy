@@ -228,12 +228,20 @@ def test_cli_refreshes_expired_identity_token_before_api_use(monkeypatch):
         }
     )
     monkeypatch.setattr(cli_auth, "load_session", lambda: old)
-    monkeypatch.setattr(cli_auth.boto3, "client", lambda *args, **kwargs: cognito)
+    client_options = {}
+
+    def fake_client(*args, **kwargs):
+        client_options.update(kwargs)
+        return cognito
+
+    monkeypatch.setattr(cli_auth.boto3, "client", fake_client)
     stored = []
     monkeypatch.setattr(cli_auth, "_save_session", stored.append)
 
     assert cli_auth.resolve_token(None, api_url="https://api.example.test") == "new-identity-token"
     assert stored[0].identity_token == "new-identity-token"
+    assert client_options["region_name"] == "us-east-1"
+    assert client_options["config"].signature_version == cli_auth.UNSIGNED
 
 
 def test_saved_session_is_not_sent_to_a_different_api(monkeypatch):
