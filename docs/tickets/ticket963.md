@@ -59,7 +59,8 @@ pending.
   `aws-lambda-api`, and has no root Lambda entrypoint in its stored manifest evidence.
 - Hosted CodeBuild source-artifact run failed with the expected missing-entrypoint error; no
   customer infrastructure was created.
-- No local test suite was run. Required pull-request CI remains pending.
+- No local test suite was run. The first GitHub run was for the draft and skipped the full matrix;
+  `nova-contracts` passed. The full matrix is pending a ready-branch synchronize run.
 
 ## Evidence files produced
 
