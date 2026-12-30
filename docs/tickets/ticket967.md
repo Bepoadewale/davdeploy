@@ -32,28 +32,29 @@ Run the repository's required CI against the completed Nova container release-ca
 | Criterion | Status |
 |---|---|
 | The final candidate receives non-skipped hosted CI checks. | Met: run `52769796385` ran on head `4ed91b766d8e395e2d6d292481fd1e23cb75a39c`. |
-| CI passes, including Python, documentation, local-e2e, cloud contracts, policy, security and supply-chain checks. | Met: run `52772526840` passed all eight required CI jobs on head `cb06a42a72bfedbbc38d2cacbd9d0af6cb5fc2b2`. |
+| CI passes, including Python, documentation, local-e2e, cloud contracts, policy, security and supply-chain checks. | Implementation passed all eight jobs in `52772526840` on `cb06a42a72bfedbbc38d2cacbd9d0af6cb5fc2b2`; the final evidence-documentation commit is awaiting CI. |
 | No local test suite or AWS mutation is performed. | Met. |
 
 ## Hosted CI evidence
 
 - Run `52769796385` scheduled after resolving the merge conflict with current `main`.
 - The first hosted run found `validate_arguments_and_outputs` grew from complexity 31 to 32. Both the Python job and the local-e2e verification target stopped on that same ratchet failure.
-- The tag policy was extracted into `_validate_generated_resource_tags`, keeping the existing reserved-tag boundary while reducing complexity in the validated-resource method. The updated commit is awaiting hosted CI.
+- The tag policy was extracted into `_validate_generated_resource_tags`, keeping the existing reserved-tag boundary while reducing complexity in the validated-resource method. This change passed the hosted Python and full local-e2e suites in run `52772526840`.
 - Run `52771121615` passed documentation, cloud contracts, policy, Terraform security, secrets and supply-chain. Python and local-e2e reached the test suite and each reported 3,671 passing tests plus two stale assertions that expected a previous generated resource suffix (`c17534630b5dfcafebe9`).
 - Updated the assertions to compare the generated task-role and queue policy against the resources produced by the same compilation. No permission or blueprint behavior was relaxed.
 - Run `52772526840` passed all eight required checks: Python, docs conventions, local end-to-end, cloud contracts, policy, Terraform security, secrets and supply-chain.
+- The subsequent documentation-only head initially failed docs conventions because the evidence file lacked the required `Commit:` field; the hosted run was cancelled after that specific finding. The evidence now includes the exact tested implementation commit.
 - No check was bypassed and no customer AWS plan or resource was created.
 
 ## Acceptance status
 
-Hosted CI passed on the exact candidate head. No self-review or external approval is pending; merge with the required checks intact.
+Implementation CI passed on its exact head. The final documentation-only commit must pass hosted CI before merge. No self-review or external approval is pending.
 
 ## Tests / validation performed
 
 - `git diff --check` passed on the carried-forward implementation before the complexity refactor.
 - No local test suite was run.
-- Hosted CI runs `52769796385` and `52771121615` exposed the regressions documented above; final run `52772526840` passed on the exact current head.
+- Hosted CI runs `52769796385` and `52771121615` exposed the implementation regressions documented above; `52772526840` passed on the exact implementation head. The docs-only follow-up is being rechecked.
 
 ## Evidence files produced
 
