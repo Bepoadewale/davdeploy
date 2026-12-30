@@ -121,6 +121,7 @@ PLAN_ROLE_READ_ACTIONS = (
     "rds:DescribeDBSubnetGroups",
     "rds:DescribeGlobalClusters",
     "rds:ListTagsForResource",
+    "s3:GetAccelerateConfiguration",
     "s3:GetBucket*",
     "s3:Get*Configuration",
     "s3:ListBucket",
@@ -1131,6 +1132,10 @@ def build_nova_plan_access_policy(
         or (action.startswith("sqs:") and "sqs" in proposal_families)
         or (action.startswith("eks:") and "eks-cluster" in proposal_families)
     }
+    # The broader read-only pattern already includes this exact S3 action. Keep
+    # the exact action in the fixed role profile, but avoid serializing it twice
+    # in a customer session policy.
+    proposal_scoped_actions.discard("s3:GetAccelerateConfiguration")
     proposal_scoped_actions -= set(PLAN_RDS_UNSCOPED_READS)
     unscoped_reads = _unscoped_reads(proposal_families, {item.resource_type for item in proposal.resources})
     if not scoped_resources:

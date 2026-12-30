@@ -61,12 +61,21 @@ customer's planned resources.
 ## Acceptance status
 
 The size-triggered compaction and composed-workload regression are implemented.
-Hosted CI and the post-release hosted plan request are pending.
+The first full hosted CI run passed the new composed-policy size regression but
+flagged an accidental removal from the fixed role profile. That removal has
+been reverted; only the equivalent session-policy action is compacted now.
+Hosted CI on the corrected head and the post-release hosted plan request are
+pending.
 
 ## Tests / validation performed
 
 - Reviewed the exact hosted failure evidence and current size-fallback logic.
 - `git diff --check` — passed.
+- Hosted CI run 52828044190: 3,676 tests passed, including the new composed
+  session-policy size and denial regression; two fixed-role profile checks
+  caught an unrelated removal of an action from the immutable role profile.
+  That action has been restored and is omitted only from the session document,
+  where an existing broader read-only pattern already covers it.
 - No local test suite run; hosted CI is the validation path for this workload.
 
 ## Evidence files produced
