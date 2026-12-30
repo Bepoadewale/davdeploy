@@ -46,13 +46,16 @@ No AWS or customer resources were created by these code and documentation change
 - Draft contract run `52641768060` passed the export tests, Terraform validation, complexity ratchet,
   and full targeted contract steps on commit `3bf2d0e0`. The current follow-up adds free-text secret
   redaction cases and strict rejection of the S3 `null` version ID; it needs a fresh CI run.
+- Draft contract run `52642376818` passed on commit `3e61f239`: targeted Nova/artifact and Release 4
+  tests, workspace export service integration, Terraform validation, blueprint validation, Ruff,
+  complexity ratchet, and OpenAPI contract check.
 - No customer-managed AWS account, customer repository, hosted data request, restore target, or
   deployment was accessed. The owner's AWS account was used only for read-only preflight.
 
 ## Observed result
 
-- The earlier OpenAPI mismatch is corrected and the latest targeted Nova draft-contract gate is
-  green. This is not the full CI matrix; regular CI remains skipped while the PR is a draft.
+- The targeted Nova draft-contract gate is green, including customer export path and Terraform
+  validation. This is not the full CI matrix; regular CI remains skipped while the PR is a draft.
 - The code changes expose only validated teardown details and replace a false immediate `READY`
   export response with a durable `REQUESTED` state.
 
