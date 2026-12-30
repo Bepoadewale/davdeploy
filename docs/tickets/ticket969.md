@@ -33,7 +33,7 @@ credential-provider configuration.
 - `apps/api/src/davdeploy/cli_auth.py` implements the CLI refresh path.
 - `tests/test_cli_auth.py` covers refresh-token handling.
 
-## Work to be done
+## Work planned for the PR
 
 - Mark Cognito refresh requests unsigned so Boto3 does not load unrelated AWS
   credentials.
@@ -50,7 +50,12 @@ credential-provider configuration.
 | The saved refresh token is retained and new identity token is saved only after successful refresh. | Implemented; CI pending. |
 | Required hosted CI passes on the final PR head. | Pending. |
 
-## Validation performed
+## Acceptance status
+
+Implementation and live refresh behavior are complete. Hosted CI is pending; the
+final acceptance gate is a green required check suite on the final PR head.
+
+## Tests / validation performed
 
 - Reproduced the failure with the default Boto3 credential chain; it raised
   `MissingDependencyException` because the AWS SSO provider needs CRT before
@@ -62,7 +67,7 @@ credential-provider configuration.
   refresh; no new password or authenticator code was needed.
 - Local test suites were not run.
 
-## Evidence files
+## Evidence files produced
 
 - `docs/tickets/ticket969.md` — this change record.
 - `tests/test_cli_auth.py` — regression coverage to be added.
