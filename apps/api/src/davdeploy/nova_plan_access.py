@@ -17,7 +17,7 @@ from davdeploy.generated_deployment_contract import GeneratedDeploymentProposal,
 from davdeploy.generated_plan_static_site_policy import publishes_static_site
 from davdeploy.regions import CLOUDFRONT_CERTIFICATE_REGION
 
-PLAN_ROLE_ACCESS_POLICY_VERSION = "nova-plan-read-v1.14"
+PLAN_ROLE_ACCESS_POLICY_VERSION = "nova-plan-read-v1.15"
 # Refreshing an Aurora cluster lists global clusters with no resource ARN.
 PLAN_RDS_UNSCOPED_READS = ("rds:DescribeGlobalClusters",)
 _MAPPING_GET = "lambda:GetEventSourceMapping"
@@ -629,6 +629,13 @@ def _fit_session_policy(
         for item in statements:
             if item.get("NotResource") == scoped_resources:
                 item["NotResource"] = grouped
+    if _policy_bytes(statements) > 2048 and scoped_resources:
+        # A composed container proposal can have several independent read
+        # families and still exceed STS's 2,048-byte session-policy limit. In
+        # this oversized case, compact only read-only API families. The
+        # independent NotResource deny below continues to confine resource-
+        # scoped APIs; its explicit unscoped exceptions remain unchanged.
+        _compact_session_read_actions(statements)
     return statements
 
 
@@ -642,6 +649,32 @@ def _tenant_prefix_patterns(resources: list[str]) -> list[str]:
         key = f"{match.group(1)}*{match.group(2)}-*" if match else arn
         groups.setdefault(key, []).append(arn)
     return sorted(key if len(arns) > 1 else arns[0] for key, arns in groups.items())
+
+
+def _compact_session_read_actions(statements: list[dict[str, object]]) -> None:
+    """Use shorter read-only API families inside the large-policy fallback."""
+    families = (
+        ({"ecs:DescribeExpressGatewayService", "ecs:DescribeServices", "ecs:DescribeTaskDefinition"},
+         ("ecs:Describe*",)),
+        ({"ecr:DescribeRepositories"}, ("ecr:Describe*",)),
+        ({"elasticache:DescribeServerlessCaches"}, ("elasticache:Describe*",)),
+        ({"rds:DescribeDBClusters", "rds:DescribeDBInstances", "rds:DescribeDBSubnetGroups"},
+         ("rds:DescribeDB*",)),
+        ({"cognito-idp:DescribeUserPool", "cognito-idp:DescribeUserPoolClient"},
+         ("cognito-idp:DescribeUserPool*",)),
+        ({"sqs:GetQueueAttributes", "sqs:ListQueueTags"}, ("sqs:Get*", "sqs:List*")),
+    )
+    for statement in statements:
+        actions = statement.get("NotAction")
+        if statement.get("Effect") != "Deny" or statement.get("Resource") != "*" \
+                or not isinstance(actions, list):
+            continue
+        compacted = set(actions)
+        for exact, patterns in families:
+            if exact <= compacted:
+                compacted.difference_update(exact)
+                compacted.update(patterns)
+        statement["NotAction"] = sorted(compacted)
 
 
 def _user_pool_read_deny(resources_by_service: dict[str, set[str]]) -> list[dict[str, object]]:
@@ -1099,6 +1132,10 @@ def build_nova_plan_access_policy(
         or (action.startswith("sqs:") and "sqs" in proposal_families)
         or (action.startswith("eks:") and "eks-cluster" in proposal_families)
     }
+    # The broader read-only pattern already includes this exact S3 action. Keep
+    # the exact action in the fixed role profile, but avoid serializing it twice
+    # in a customer session policy.
+    proposal_scoped_actions.discard("s3:GetAccelerateConfiguration")
     proposal_scoped_actions -= set(PLAN_RDS_UNSCOPED_READS)
     unscoped_reads = _unscoped_reads(proposal_families, {item.resource_type for item in proposal.resources})
     if not scoped_resources:

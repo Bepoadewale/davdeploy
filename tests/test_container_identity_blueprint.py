@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 from copy import deepcopy
 from dataclasses import replace
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 import pytest
@@ -16,6 +17,7 @@ from botocore.exceptions import ClientError
 from davdeploy.blueprint_capabilities import profile_capability_gap
 from davdeploy.generated_deployment_contract import (
     GeneratedDeploymentProposal,
+    GeneratedResource,
     WorkloadRequirements,
 )
 from davdeploy.generated_plan_container_policy import (
@@ -161,6 +163,66 @@ def test_sign_in_with_a_worker_is_supported_with_database_and_cache():
         worker_enabled=True, cache=True, identity=True,
     )
     assert {item["resource_id"] for item in resources} >= {"worker", "users", "cache", "records"}
+
+
+def test_composed_customer_container_plan_session_policy_fits_sts_limit():
+    image = ContainerImageBinding(
+        DIGEST,
+        8000,
+        "/healthz",
+        worker_command=("python", "worker.py"),
+        runtime_capabilities=("polly-synthesize-speech",),
+    )
+    resources = container_resources(
+        account_id=ACCOUNT,
+        region="us-east-1",
+        connection_id="3964addb-9f00-4c87-b829-2c3cd3b0b48c",
+        name="davdeploy-" + "a" * 20,
+        image=image,
+        cpu=256,
+        memory_mb=512,
+        final_snapshot="davdeploy-final",
+        worker_boundary=f"arn:aws:iam::{ACCOUNT}:policy/davdeployWorkerBoundary",
+        worker_enabled=True,
+        cache=True,
+        identity=True,
+        file_storage=True,
+    )
+    candidate = GeneratedDeploymentProposal(
+        contract_version="1.1",
+        source_revision="revision-1",
+        context_digest="a" * 64,
+        resources=tuple(GeneratedResource.model_validate(item) for item in resources),
+        requirements=WorkloadRequirements(region="us-east-1"),
+    )
+
+    policy = build_nova_plan_access_policy(
+        candidate, account_id=ACCOUNT, region="us-east-1"
+    ).document
+    encoded = json.dumps(policy, sort_keys=True, separators=(",", ":"))
+
+    assert len(encoded.encode()) <= 2048
+    action_deny = next(
+        item for item in policy["Statement"]
+        if item["Effect"] == "Deny" and item.get("Resource") == "*" and "NotAction" in item
+    )
+    assert not any(
+        fnmatchcase(action, pattern)
+        for action in (
+            "ecs:UpdateService",
+            "rds:ModifyDBCluster",
+            "sqs:ReceiveMessage",
+            "s3:GetObject",
+            "secretsmanager:GetSecretValue",
+            "lambda:InvokeFunction",
+        )
+        for pattern in action_deny["NotAction"]
+    )
+    scope_deny = next(
+        item for item in policy["Statement"] if item["Effect"] == "Deny" and "NotResource" in item
+    )
+    assert "ecs:DescribeTaskDefinition" in scope_deny["NotAction"]
+    assert "ecs:DescribeTasks" not in scope_deny["NotAction"]
 
 
 def test_the_planner_is_told_the_add_ons_are_part_of_the_offer():
