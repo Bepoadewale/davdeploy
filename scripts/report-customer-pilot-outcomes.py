@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Print aggregate pilot milestones; never emits workspace or user identifiers."""
 
 from __future__ import annotations

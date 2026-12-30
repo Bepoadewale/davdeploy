@@ -1752,6 +1752,30 @@
         "title": "SubscriptionRequest",
         "type": "object"
       },
+      "SupportDeploymentReference": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "pattern": "^[0-9a-fA-F-]{36}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "cloud_execution_run",
+              "generated_plan_apply_run"
+            ],
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "id"
+        ],
+        "title": "SupportDeploymentReference",
+        "type": "object"
+      },
       "SupportTicketRequest": {
         "properties": {
           "body": {
@@ -1759,6 +1783,16 @@
             "minLength": 1,
             "title": "Body",
             "type": "string"
+          },
+          "deployment_reference": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SupportDeploymentReference"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "subject": {
             "maxLength": 160,
