@@ -9,6 +9,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import boto3
+from botocore.exceptions import ClientError
 from sqlalchemy import func, select, tuple_
 from sqlalchemy.orm import Session
 
@@ -451,6 +452,87 @@ def delete_verified_organization_objects(
     return removed
 
 
+def organization_secret_references(
+    collector: _DeletionCollector, *, organization_id: str
+) -> tuple[str, ...]:
+    """Validate and return only this workspace's managed secret references."""
+    prefix = os.getenv(
+        "DAVDEPLOY_CONNECTION_SECRET_PREFIX", "davdeploy/customer-connections"
+    ).strip("/")
+    if not prefix or ".." in prefix.split("/"):
+        raise DeletionInventoryIncomplete("workspace secret storage prefix is invalid")
+    references: set[str] = set()
+    expected_names: list[tuple[str, str]] = []
+    for row in collector.rows_by_table.get("cloud_connections", {}).values():
+        reference = row.get("external_id_secret_ref")
+        if reference:
+            expected_names.append(
+                (reference, f"{prefix}/{organization_id}/{row.get('id')}/external-id")
+            )
+    for row in collector.rows_by_table.get("project_push_deploys", {}).values():
+        reference = row.get("secret_ref")
+        if reference:
+            expected_names.append(
+                (
+                    reference,
+                    f"{prefix}/{organization_id}/projects/{row.get('project_id')}/push-webhook",
+                )
+            )
+
+    for reference, expected_name in expected_names:
+        if not isinstance(reference, str) or not expected_name or "None" in expected_name:
+            raise DeletionInventoryIncomplete("workspace secret reference is incomplete")
+        if reference.startswith("local-encrypted:"):
+            continue
+        arn_parts = reference.split(":", 5)
+        if len(arn_parts) != 6 or arn_parts[2] != "secretsmanager":
+            raise DeletionInventoryIncomplete("workspace secret reference is invalid")
+        secret_resource = arn_parts[5]
+        expected_resource = f"secret:{expected_name}-"
+        suffix = secret_resource.removeprefix(expected_resource)
+        if (
+            not secret_resource.startswith(expected_resource)
+            or len(suffix) != 6
+            or not suffix.isalnum()
+        ):
+            raise DeletionInventoryIncomplete("workspace secret is outside its tenant scope")
+        references.add(reference)
+    return tuple(sorted(references))
+
+
+def delete_organization_secret_references(
+    references: tuple[str, ...], *, secrets_client=None
+) -> int:
+    if not references:
+        return 0
+    client = secrets_client or boto3.client("secretsmanager")
+    deleted = 0
+    for reference in references:
+        try:
+            current = client.describe_secret(SecretId=reference)
+        except ClientError as error:
+            if error.response.get("Error", {}).get("Code") == "ResourceNotFoundException":
+                deleted += 1
+                continue
+            raise
+        if current.get("DeletedDate"):
+            deleted += 1
+            continue
+        try:
+            client.delete_secret(SecretId=reference, ForceDeleteWithoutRecovery=True)
+        except ClientError as error:
+            if error.response.get("Error", {}).get("Code") == "ResourceNotFoundException":
+                deleted += 1
+                continue
+            if error.response.get("Error", {}).get("Code") != "InvalidRequestException":
+                raise
+            current = client.describe_secret(SecretId=reference)
+            if not current.get("DeletedDate"):
+                raise
+        deleted += 1
+    return deleted
+
+
 def delete_organization_rows(
     db: Session,
     *,
@@ -470,11 +552,20 @@ def delete_organization_rows(
     if organization is None:
         raise DeletionInventoryIncomplete("workspace deletion tombstone is missing")
     tables, collector = collect_organization_rows(db, organization_id)
+    secret_references = organization_secret_references(
+        collector, organization_id=organization_id
+    )
+    organization_object_scopes(
+        collector,
+        organization_id=organization_id,
+        include_lifecycle_request_id=lifecycle_request_id,
+    )
     deleted_object_versions = delete_verified_organization_objects(
         collector,
         organization_id=organization_id,
         include_lifecycle_request_id=lifecycle_request_id,
     )
+    deleted_secrets = delete_organization_secret_references(secret_references)
     request_row = db.scalar(
         select(DataLifecycleRequest)
         .where(
@@ -528,6 +619,7 @@ def delete_organization_rows(
         "completed_at": datetime.now(UTC).isoformat(),
         "rows_deleted": count,
         "object_versions_deleted": deleted_object_versions,
+        "secrets_deleted": deleted_secrets,
         "retained_exceptions": [
             "Customer-owned AWS resources and GitHub App installations remain under customer control.",
             "CloudWatch logs and database backups follow their configured retention periods.",

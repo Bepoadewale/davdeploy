@@ -1902,6 +1902,7 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
                     "completed_at": detail.get("completed_at"),
                     "rows_deleted": detail.get("rows_deleted"),
                     "object_versions_deleted": detail.get("object_versions_deleted"),
+                    "secrets_deleted": detail.get("secrets_deleted"),
                     "retained_exceptions": detail.get("retained_exceptions", []),
                 }
                 if request.request_type == "DELETE" and detail.get("completed") is True

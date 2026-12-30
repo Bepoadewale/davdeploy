@@ -24,12 +24,13 @@ and customer-owned AWS resources are not included.
 
 Deletion moves through `AWAITING_CONFIRMATION`, `CONFIRMED`, `PROCESSING`, then `COMPLETED` or
 `FAILED`. The worker ignores legacy `REQUESTED` deletion rows, and it never starts from the initial
-button click alone. It removes the inventoried tenant database rows and exact versioned S3 objects
-under validated tenant/run prefixes. It lists and verifies all versions and delete markers for
-each exact key; an incomplete or conflicting inventory fails closed and requires support review.
-After successful verification, only an anonymised organization row and a minimal completion record
-remain. The record lists retention exceptions and counts, but no requester identity, workspace name,
-object key, or customer data. CloudWatch logs and database backups follow their configured
+button click alone. It removes the inventoried tenant database rows, exact versioned S3 objects under
+validated tenant/run prefixes, and DavDeploy-managed Secrets Manager values with tenant-validated
+references. It lists and verifies all versions and delete markers for each exact key; an incomplete
+or conflicting inventory fails closed and requires support review. After successful verification,
+only an anonymised organization row and a minimal completion record remain. The record lists
+database-row, S3-version and managed-secret counts plus retention exceptions, but no requester
+identity, workspace name, object key, or customer data. CloudWatch logs and database backups follow their configured
 retention periods. Customer AWS resources and GitHub App installations remain under customer
 control and are not removed by this operation.
 
@@ -49,7 +50,7 @@ separate handling, is documented in
 ## Completion evidence required
 
 For export, `READY` means the object version, checksum, encryption and size were verified; the
-workspace administrator must still use the signed link before it expires. For deletion, an operator
-must verify requested scope, retention exceptions, data removal and external object cleanup before
-confirming completion. Automated deletion verification and a deletion completion transition remain
-open Release 4 work.
+workspace administrator must still use the signed link before it expires. For deletion, the worker
+verifies requested scope, retention exceptions, database removal, external object cleanup and
+managed-secret deletion before recording completion. Live verification remains a separate Release 4
+acceptance gate.

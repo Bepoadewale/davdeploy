@@ -47,6 +47,9 @@ back to a parent row or traverse from shared records into other organizations.
   controls; the deletion completion record states that they remain until their configured expiry.
 - API credentials and invitation tokens are stored as digests. These digests are never included in
   an export; credential revocation and invitation cancellation are required on deletion.
+- DavDeploy-managed customer connection ExternalId secrets and deploy-on-push webhook secrets are
+  deleted from Secrets Manager using references validated against the workspace and connection or
+  project identity. Local encrypted references disappear with their database rows.
 
 ## Processor requirements
 
@@ -67,8 +70,9 @@ For an export, the processor must:
 
 For deletion, the Settings page shows the workspace-data scope and retained exceptions and requires
 the exact workspace-specific confirmation phrase. The durable worker processes only confirmed
-requests. It removes workspace credentials, database rows and all versions/delete markers for
-validated tenant-owned object keys, then verifies the scoped inventory is empty. It keeps only an
+requests. It removes workspace credentials, database rows, DavDeploy-managed Secrets Manager values,
+and all versions/delete markers for validated tenant-owned object keys, then verifies the scoped
+inventory is empty. It keeps only an
 anonymised organization row and a minimal non-identifying completion record. Customer AWS resources,
 GitHub App installations, CloudWatch logs and database backups are retained under their stated
 ownership and retention boundaries.

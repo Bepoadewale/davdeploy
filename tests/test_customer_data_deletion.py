@@ -5,7 +5,9 @@ from datetime import UTC, datetime, timedelta
 from davdeploy.customer_data_deletion import (
     _DeletionCollector,
     delete_organization_rows,
+    delete_organization_secret_references,
     delete_verified_organization_objects,
+    organization_secret_references,
 )
 from davdeploy.db import make_engine, run_migrations
 from davdeploy.generated_plan_artifacts import S3GeneratedPlanArtifactStore
@@ -49,6 +51,15 @@ class FakeVersionedS3:
         ]
         self.deleted.append((Bucket, Key, VersionId))
         return {}
+
+
+class FakeSecretsManager:
+    def __init__(self):
+        self.deleted: list[str] = []
+
+    def delete_secret(self, *, SecretId, ForceDeleteWithoutRecovery):
+        assert ForceDeleteWithoutRecovery is True
+        self.deleted.append(SecretId)
 
 
 def test_delete_workspace_removes_rows_and_keeps_only_anonymized_tombstone(monkeypatch):
@@ -123,7 +134,11 @@ def test_delete_workspace_removes_rows_and_keeps_only_anonymized_tombstone(monke
         claim_token="worker-claim",
     )
 
-    assert deleted == {"rows_deleted": 4, "object_versions_deleted": 0}
+    assert deleted == {
+        "rows_deleted": 4,
+        "object_versions_deleted": 0,
+        "secrets_deleted": 0,
+    }
     assert db.get(Organization, "org-delete").name == "deleted-org-delete"
     assert db.get(ProductUser, "user-delete") is None
     assert db.get(Project, "project-delete") is None
@@ -188,3 +203,22 @@ def test_versioned_object_cleanup_removes_all_versions_for_validated_tenant_key(
         ("plan-artifacts", artifact_key, "old-version"),
         ("plan-artifacts", artifact_key, "old-marker"),
     ]
+
+
+def test_secret_cleanup_is_limited_to_references_owned_by_the_workspace():
+    collector = _DeletionCollector.for_tables(tuple(Base.metadata.sorted_tables))
+    reference = (
+        "arn:aws:secretsmanager:us-east-1:123456789012:secret:"
+        "davdeploy/customer-connections/org-one/connection-one/external-id-a1B2c3"
+    )
+    collector.rows_by_table["cloud_connections"][("connection-one",)] = {
+        "id": "connection-one",
+        "external_id_secret_ref": reference,
+    }
+
+    references = organization_secret_references(collector, organization_id="org-one")
+    secrets = FakeSecretsManager()
+
+    assert references == (reference,)
+    assert delete_organization_secret_references(references, secrets_client=secrets) == 1
+    assert secrets.deleted == [reference]
