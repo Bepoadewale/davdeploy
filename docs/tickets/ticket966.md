@@ -48,7 +48,7 @@ In progress. The changes are being validated by hosted PR CI; no local test suit
 
 ## Tests / validation performed
 
-- `git diff --check` will be recorded after implementation.
+- `git diff --check` passed after implementation.
 - No local test suite is run, per the active Nova customer-workload workflow.
 - Required hosted PR checks are pending.
 

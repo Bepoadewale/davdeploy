@@ -59,4 +59,4 @@ Allow a supported container workload to request a narrowly allowlisted AWS runti
 
 ## Follow-up work
 
-- Add the label to the coordinated fitness image only after its billable Polly route has authentication and a bounded usage policy; then verify the hosted build and review-only plan before any apply.
+- The coordinated fitness-backend PR #1 now includes Cognito authentication and bounded Polly usage (5 calls per user per minute, 100 calls app-wide per day). Its CI packaging check passed; a hosted image build and review-only plan are still required before any apply.
