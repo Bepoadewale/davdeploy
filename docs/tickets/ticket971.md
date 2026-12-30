@@ -16,14 +16,14 @@ A hosted plan request failed while validating its generated Terraform proposal. 
 - The existing regression expects the entire plan to fail for such a key.
 - No customer infrastructure was approved or applied.
 
-## Research / references
+## Research / references used
 
 - `apps/api/src/davdeploy/generated_plan_ownership.py`, `inject_trusted_ownership_tags`.
 - `tests/test_generated_plan_ownership.py`, reserved ownership-tag regression.
 - Hosted run `94f1f995-0250-45d7-be0b-8570e567a874` and CodeBuild failure detail.
 - Ownership tags are derived from `PlanOwnershipScope.tags()` and are required for tenant-scoped resource ownership and cleanup.
 
-## Work planned
+## Work planned for the PR
 
 - Remove proposal-supplied keys beginning with `davdeploy`, case-insensitively, from supported resource tag maps.
 - Overlay the server-derived ownership tags after filtering, so only trusted values can occupy reserved keys.
@@ -71,6 +71,6 @@ The ownership-tag sanitization and regression are implemented. The first full CI
 - Do not approve or apply the customer plan as part of this repair.
 - Do not create customer AWS resources.
 
-## Follow-up
+## Follow-up work
 
 After release, verify permission preflight and the hosted plan's provider schema, ownership manifest, policy findings, price evidence and exact Terraform actions before considering customer approval.
