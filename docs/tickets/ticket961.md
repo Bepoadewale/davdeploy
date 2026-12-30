@@ -37,13 +37,14 @@ requests easy to correlate with a verified deployment run.
 
 | Task | Acceptance criterion | Status |
 |---|---|---|
-| B14 | The reporting command measures onboarding, first healthy deployment, repeat use and support load without emitting customer identifiers or content. | Implemented; hosted checks pending. |
-| B16 | Support requests can include only a verified run reference from the authenticated workspace. | Implemented; hosted checks pending. |
+| B14 | The reporting command measures onboarding, first healthy deployment, repeat use and support load without emitting customer identifiers or content. | Reporting code passed hosted checks; actual pilot measurements await customer activity. |
+| B16 | Support requests can include only a verified run reference from the authenticated workspace. | Hosted checks passed. |
 
 ## Acceptance status
 
-Aggregate reporting and tenant-checked support references are in the candidate. Hosted CI is
-pending. A real end-to-end customer walkthrough remains a paired frontend/live-evidence gate.
+Aggregate reporting and tenant-checked support references passed hosted CI in run
+[52660470328](https://github.com/Bepoadewale/davdeploy/actions/runs/52660470328). Real pilot
+measurements and an end-to-end customer walkthrough remain live-evidence gates.
 
 ## Tests / validation performed
 
