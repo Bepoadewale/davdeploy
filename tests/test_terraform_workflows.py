@@ -36,6 +36,21 @@ def test_protected_plan_requires_executed_same_commit_canary() -> None:
     assert 'aws lambda get-function-configuration' in canary
 
 
+def test_hosted_canary_preflights_customer_template_hashes() -> None:
+    canary = workflow("hosted-environment-canary.yml")
+
+    assert "AWS_CONNECTION_TEMPLATE_URL: ${{ vars.AWS_CONNECTION_TEMPLATE_URL }}" in canary
+    assert "AWS_CONNECT_TEMPLATE_URL: ${{ vars.AWS_CONNECT_TEMPLATE_URL || '' }}" in canary
+    assert "NOVA_APPLY_ROLE_TEMPLATE_URL: ${{ vars.NOVA_APPLY_ROLE_TEMPLATE_URL || '' }}" in canary
+    assert 'sha256sum "${file}"' in canary
+    assert 'check_template customer_discovery_template' in canary
+    assert 'check_template customer_connect_template' in canary
+    assert 'check_template customer_apply_template' in canary
+    assert 'status "$label" fail; failed=1' in canary
+    assert 'Customer template preflight failed. Do not run a protected plan.' in canary
+    assert canary.index("Customer template preflight failed") < canary.index('actual_account=')
+
+
 def test_serverless_workflows_use_one_production_state() -> None:
     plan = workflow("terraform-plan.yml")
     apply = workflow("terraform-apply.yml")

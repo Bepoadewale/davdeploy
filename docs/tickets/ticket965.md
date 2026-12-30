@@ -13,9 +13,10 @@ Move customer role-template consistency checks into the read-only hosted environ
 
 ## Implementation in this candidate
 
-- Add the three customer-template URLs to the read-only environment canary.
-- Verify each URL ends in the content-hash key for its current checked-in template before any AWS canary calls.
+- Add the discovery, connection and apply-role template URLs to the read-only environment canary.
+- Verify each configured URL ends in the content-hash key for its current checked-in template, and stop before AWS service checks when any check fails.
 - Keep the protected plan's duplicate validation as a final fail-closed check.
+- Add a workflow contract test for the early template checks.
 
 ## Acceptance criteria
 
@@ -27,7 +28,7 @@ Move customer role-template consistency checks into the read-only hosted environ
 ## Validation
 
 - Hosted PR CI only; no local test suite.
-- Record the exact final commit and check result in `docs/test/test965.md`.
+- Exact failure and candidate evidence are in `docs/test/test965.md`.
 
 ## Boundaries
 
