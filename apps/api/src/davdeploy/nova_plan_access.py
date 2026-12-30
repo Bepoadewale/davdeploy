@@ -17,7 +17,7 @@ from davdeploy.generated_deployment_contract import GeneratedDeploymentProposal,
 from davdeploy.generated_plan_static_site_policy import publishes_static_site
 from davdeploy.regions import CLOUDFRONT_CERTIFICATE_REGION
 
-PLAN_ROLE_ACCESS_POLICY_VERSION = "nova-plan-read-v1.14"
+PLAN_ROLE_ACCESS_POLICY_VERSION = "nova-plan-read-v1.15"
 # Refreshing an Aurora cluster lists global clusters with no resource ARN.
 PLAN_RDS_UNSCOPED_READS = ("rds:DescribeGlobalClusters",)
 _MAPPING_GET = "lambda:GetEventSourceMapping"

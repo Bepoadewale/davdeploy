@@ -40,6 +40,8 @@ customer's planned resources.
   account and region boundaries, planned-resource scope, and all explicit
   write and workload-data-read denials. Size-triggered API-family patterns
   remain guarded by the independent resource-scope deny.
+- Advance the versioned Nova plan session policy so hosted runs record the
+  changed permission-document behavior.
 - Add a regression for the composed workload shape and assert the serialized
   session policy stays within 2,048 bytes and continues to deny writes and
   workload data reads.
