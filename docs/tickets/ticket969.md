@@ -66,6 +66,11 @@ final acceptance gate is a green required check suite on the final PR head.
 - Verified authenticated access to the existing cloud connections after
   refresh; no new password or authenticator code was needed.
 - Local test suites were not run.
+- Hosted run 52825894221 passed Python, local end-to-end, Terraform, policy,
+  secret, supply-chain, and cloud-contract checks. Its documentation check used
+  the earlier PR description, which did not yet contain the required
+  verification report. The PR description now has that report; a new full run
+  is required to certify the final head.
 
 ## Evidence files produced
 
