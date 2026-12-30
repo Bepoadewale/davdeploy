@@ -31,6 +31,21 @@ submitted immutable revision so the owner can review the generated plan before a
   completed successfully on the planned commit; the workflow verified database migrations and the
   hosted `/healthz` endpoint returned `status=ok`.
 
+## Research / references used
+
+- Local service implementation: `_create_serverless_certification_run`,
+  `_verified_nova_source_artifact`, and `_source_artifact_build` in
+  `apps/api/src/davdeploy/service.py`.
+- Hosted evidence: GitHub Actions runs linked above and failed hosted smoke request recorded in
+  `docs/test/test962.md`.
+- Product acceptance sequence: `docs/PAID_CUSTOMER_READINESS.md`.
+
+## Work planned for the PR
+
+- Permit a source-only artifact build for a submitted immutable revision.
+- Keep all customer infrastructure lifecycle phases approval-gated.
+- Record exact hosted evidence and remaining Release 1 gates.
+
 ## Acceptance criteria
 
 | Task | Acceptance criterion | Status |
@@ -65,3 +80,29 @@ submitted immutable revision so the owner can review the generated plan before a
   build its pinned source artifact, and run one review-only hosted plan smoke.
 - Verify the plan-scoped role-repair path, reconcile customer-facing documentation, and rerun the
   required hosted CI on the completed release candidate.
+
+## Acceptance status
+
+- B1: Partially met; current control plane is healthy, but hosted Nova plan generation is blocked
+  until this fix passes CI and ships.
+- B3: Partially met; post-release canary passed, hosted plan smoke is pending.
+- B5/F9: Implementation is merged; live role-repair evidence is pending.
+- BD1: Met for the current eight-release status.
+- BD11: Not met; reconcile customer-facing claims after hosted evidence is complete.
+
+## Tests / validation performed
+
+- `git diff --check` passed before the first push.
+- Hosted canary, protected plan and apply passed as linked above.
+- No local test suite was run. Pull-request CI and hosted verification remain required.
+
+## Evidence files produced
+
+- `docs/tickets/ticket962.md`
+- `docs/test/test962.md`
+
+## Boundaries
+
+- Packaging the pinned source repository creates no customer infrastructure.
+- Approval remains mandatory before planning or mutating customer infrastructure through the
+  lifecycle endpoints.
