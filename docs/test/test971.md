@@ -21,7 +21,7 @@ The baseline plan-generation run was initiated through DavDeploy. Its exact orig
 - Failure: `TERRAFORM_PLAN_REJECTED`; detail `proposal failed pinned AWS provider schema validation or ownership validation [PlanOwnershipError]`.
 - CodeBuild build: `davdeploy-nova-plan-only:37bfa99c-13e5-4c09-a439-23161f055dd1`.
 - Root cause: proposal supplied `davdeployworkspace=spoofed`; trusted ownership validation rejected all reserved-key proposals.
-- The code now filters proposal-supplied reserved ownership keys case-insensitively and overlays trusted values. A regression covers lowercase and mixed-case forged keys while preserving a customer tag. Final hosted CI is pending.
+- The code now filters proposal-supplied reserved ownership keys case-insensitively and overlays trusted values. A regression covers lowercase and mixed-case forged keys while preserving a customer tag. The first complete CI run reported 3,698 passed and 1 failed because the PR ticket lacked a required heading; docs and local end-to-end checks stopped on the same root cause. That heading is corrected. The Nova draft-contract workflow also failed before starting jobs because two pytest step commands were malformed; they are corrected in this PR. Final hosted CI is pending.
 
 ## Teardown
 

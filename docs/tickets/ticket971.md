@@ -29,6 +29,7 @@ A hosted plan request failed while validating its generated Terraform proposal. 
 - Overlay the server-derived ownership tags after filtering, so only trusted values can occupy reserved keys.
 - Preserve ordinary customer tags.
 - Replace the regression that expects rejection with checks that spoofed lowercase/mixed-case reserved keys are discarded, trusted values are present, and ordinary tags survive.
+- Repair the malformed command steps in the Nova draft-contract workflow that prevented it from validating relevant code changes.
 - Run the hosted CI workflow and record its final run.
 - Release only after required checks pass, then perform the next read-only canary and one hosted plan smoke. Keep that plan unapproved until its full contents are reviewed.
 
@@ -39,18 +40,19 @@ A hosted plan request failed while validating its generated Terraform proposal. 
 | Proposal-supplied reserved keys cannot override or remove trusted ownership tags. | Implemented; final CI pending |
 | Non-reserved customer tags remain intact. | Implemented; final CI pending |
 | A regression covers case-insensitive reserved-key filtering. | Implemented; final CI pending |
-| Hosted CI passes on the final PR head. | Pending |
+| Hosted CI passes on the final PR head, including the Nova draft-contract workflow. | Pending |
 | Protected release and hosted plan smoke reach a safe saved-plan state. | Pending |
 | No customer plan is approved or applied by this change. | In scope; verify during execution |
 
 ## Acceptance status
 
-The ownership-tag sanitization and regression are implemented. The first full CI attempt exposed documentation-convention gaps, now being corrected. Final hosted CI and protected-release/hosted-plan evidence remain pending.
+The ownership-tag sanitization and regression are implemented. The first CI attempt exposed required ticket headings and the next attempt exposed the same missing heading in a parallel contract test, both now corrected. The Nova draft-contract workflow also had malformed pytest step commands; those are being repaired so this path can validate relevant changes. Final hosted CI and protected-release/hosted-plan evidence remain pending.
 
 ## Tests / validation performed
 
 - `git diff --check` — passed.
-- Hosted CI run `52842563665` — documentation conventions failed because the PR ticket/evidence did not yet include the repository-required fields; implementation checks are pending in that run.
+- Hosted CI run `52842563665` — 3,698 passed, 1 failed because the ticket lacked a required heading; docs conventions and local end-to-end stopped on that same root cause. The heading is now present.
+- Nova draft-contract workflow run `52842915419` — failed before starting jobs; its checked workflow contained malformed pytest command steps. The commands are being corrected in this PR.
 - No local test suite run; validation uses hosted CI.
 
 ## Evidence files produced
