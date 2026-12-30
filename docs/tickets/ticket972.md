@@ -46,7 +46,7 @@ The protected control-plane plan for merged Release 1 code failed while evaluati
 
 ## Acceptance status
 
-The capacity finding is supported by live configuration and current Terraform source. The two non-secret settings now live in the existing runtime config map; a static regression verifies they are absent from the Lambda environment and present in runtime config. Hosted CI remains pending. No local test suite will be run.
+The capacity finding is supported by live configuration and current Terraform source. The two non-secret settings now live in the existing runtime config map; a static regression verifies they are absent from the Lambda environment and present in runtime config. The implementation and regression are complete; PR #972 is ready for review and final hosted CI is pending. No local test suite will be run.
 
 ## Tests / validation performed
 
