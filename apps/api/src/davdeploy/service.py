@@ -1769,7 +1769,7 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
                 lifecycle_request_id=request_id,
                 claim_token=claim_token,
             )
-        except Exception as error:  # noqa: BLE001 - keep provider details out of customer records
+        except Exception as error:
             self.db.rollback()
             current = self.db.get(DataLifecycleRequest, request_id)
             if current is None:

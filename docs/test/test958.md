@@ -57,7 +57,9 @@ No AWS or customer resources were created by these code and documentation change
 - The targeted Nova draft-contract gate is green, including customer export path and Terraform
   validation. This is not the full CI matrix; regular CI remains skipped while the PR is a draft.
 - The code changes expose only validated teardown details and replace a false immediate `READY`
-  export response with a durable `REQUESTED` state.
+  export response with a durable `REQUESTED` state. The current candidate also adds a confirmed
+  deletion worker for database rows, tenant-validated S3 versions and managed Secrets Manager
+  references; its hosted candidate gate is pending.
 
 ## Teardown
 
@@ -73,5 +75,5 @@ No resources were created; no cleanup was needed.
   contract, latest-restorable-time RPO basis and exact temporary resource names. No billable restore
   drill has been run.
 - `customer-data-inventory.md` enumerates tenant-owned database tables, external storage and
-  offboarding dependencies, and the missing export/deletion processor requirements. Backend CI
-  now checks that its table list matches the ORM metadata.
+  offboarding dependencies. Backend CI checks that its table list matches the ORM metadata; live
+  verification of export and deletion processing remains open.
