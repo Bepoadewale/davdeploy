@@ -837,8 +837,18 @@ def create_support_ticket(
     principal: Principal = Depends(verify_token),
     service: ProductService = Depends(product_service),
 ):
-    ticket = service.create_support_ticket(principal, request.subject, request.body)
-    return service._support_ticket_response(ticket)
+    try:
+        ticket = service.create_support_ticket(
+            principal,
+            request.subject,
+            request.body,
+            request.deployment_reference.model_dump()
+            if request.deployment_reference
+            else None,
+        )
+        return service._support_ticket_response(ticket)
+    except (PermissionError, ValueError) as error:
+        translate(error)
 
 
 @app.get("/api/v1/support/tickets")
