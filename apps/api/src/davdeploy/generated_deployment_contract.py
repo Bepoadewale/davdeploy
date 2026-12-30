@@ -50,6 +50,28 @@ def _is_typed_ecs_secret_list(resource_type: str, normalized: str, parent_key: s
             return False
     return True
 
+
+def _validate_generated_resource_tags(
+    resource_type: str,
+    arguments: dict[str, Any],
+    *,
+    untrusted_model_output: bool,
+) -> None:
+    """Permit only the compiler-owned Polly capability tag on trusted resources."""
+    proposed_tags = arguments.get("tags")
+    if not isinstance(proposed_tags, dict) or not any(
+        isinstance(key, str) and key.casefold().startswith("davdeploy")
+        for key in proposed_tags
+    ):
+        return
+    allowed_runtime_tag = (
+        resource_type == "aws_iam_role"
+        and proposed_tags == {"DavDeployRuntimeCapability": "polly-synthesize-speech"}
+        and not untrusted_model_output
+    )
+    if not allowed_runtime_tag:
+        raise ValueError("generated arguments cannot set reserved DavDeploy ownership tags")
+
 class StrictContract(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -273,18 +295,11 @@ class GeneratedResource(StrictContract):
                 for child in value:
                     visit(child, parent_key=parent_key)
         visit(self.arguments)
-        proposed_tags = self.arguments.get("tags")
-        if isinstance(proposed_tags, dict) and any(
-            isinstance(key, str) and key.casefold().startswith("davdeploy")
-            for key in proposed_tags
-        ):
-            verified_runtime_tag = (
-                self.resource_type == "aws_iam_role"
-                and proposed_tags == {"DavDeployRuntimeCapability": "polly-synthesize-speech"}
-                and not (info.context or {}).get("untrusted_model_output")
-            )
-            if not verified_runtime_tag:
-                raise ValueError("generated arguments cannot set reserved DavDeploy ownership tags")
+        _validate_generated_resource_tags(
+            self.resource_type,
+            self.arguments,
+            untrusted_model_output=bool((info.context or {}).get("untrusted_model_output")),
+        )
         return self
 
 
