@@ -16,4 +16,4 @@
 
 ## Change evidence
 
-Pending hosted CI and protected-release evidence. This PR does not approve or apply a customer plan.
+The code now removes proposal-supplied reserved ownership keys case-insensitively and overlays trusted values. A regression covers lowercase and mixed-case forged keys while preserving a customer tag. Hosted CI and protected-release evidence are pending. This PR does not approve or apply a customer plan.

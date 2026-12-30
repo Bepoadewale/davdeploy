@@ -36,9 +36,9 @@ A hosted plan request failed while validating its generated Terraform proposal. 
 
 | Criterion | Status |
 |---|---|
-| Proposal-supplied reserved keys cannot override or remove trusted ownership tags. | Pending |
-| Non-reserved customer tags remain intact. | Pending |
-| A regression covers case-insensitive reserved-key filtering. | Pending |
+| Proposal-supplied reserved keys cannot override or remove trusted ownership tags. | Implemented; final CI pending |
+| Non-reserved customer tags remain intact. | Implemented; final CI pending |
+| A regression covers case-insensitive reserved-key filtering. | Implemented; final CI pending |
 | Hosted CI passes on the final PR head. | Pending |
 | Protected release and hosted plan smoke reach a safe saved-plan state. | Pending |
 | No customer plan is approved or applied by this change. | In scope; verify during execution |
@@ -46,7 +46,7 @@ A hosted plan request failed while validating its generated Terraform proposal. 
 ## Validation and evidence
 
 - Baseline hosted failure: run `94f1f995-0250-45d7-be0b-8570e567a874`.
-- Validation will use hosted CI only; no local test suite.
+- `git diff --check` — passed. Validation will use hosted CI only; no local test suite.
 - Final CI run and any hosted smoke will be added here before the PR is marked ready.
 
 ## Boundaries
