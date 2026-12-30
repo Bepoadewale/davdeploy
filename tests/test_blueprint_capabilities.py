@@ -42,9 +42,7 @@ def _previous_rule(kind: str, required: set[str]) -> bool:
             return False
         if "identity" in rest and "cache" not in required:
             return False
-        if "file_storage" in rest and "identity" not in rest:
-            return False
-        return True
+        return not ("file_storage" in rest and "identity" not in rest)
     return not ("file_storage" not in required or not required.intersection({"jobs", "events"})
                 or not required.intersection({"nosql_data", "relational_data"})
                 or not required <= {"backup_recovery", "file_storage", "nosql_data", "relational_data", "jobs",
