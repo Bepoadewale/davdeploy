@@ -10765,6 +10765,22 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             "boundary": "Terraform apply/destroy is unavailable. This record does not create AWS resources.",
         }
 
+    def _serverless_certification_revision(
+        self, principal: Principal, revision_id: str, operation: str
+    ) -> tuple[InfrastructurePlanRevision, InfrastructurePlan, DeploymentPlan | None]:
+        if operation != "build-artifact":
+            revision, plan, source = self._approved_customer_revision(principal, revision_id)
+            return revision, plan, source
+
+        revision = self._infrastructure_revision(principal, revision_id)
+        plan = self._infrastructure_plan(principal, revision.infrastructure_plan_id)
+        if revision.state not in {
+            InfrastructurePlanState.SUBMITTED,
+            InfrastructurePlanState.APPROVED,
+        }:
+            raise ValueError("source-artifact build requires a submitted customer revision")
+        return revision, plan, None
+
     def _create_serverless_certification_run(
         self,
         principal: Principal,
@@ -10812,23 +10828,11 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             "verify-cleanup",
         }:
             raise ValueError("a supported serverless certification phase is required")
-        if operation == "build-artifact":
-            # Package the immutable repository before plan approval. Nova needs
-            # this exact artifact to produce the plan that the owner will review;
-            # packaging is isolated and creates no customer infrastructure.
-            revision = self._infrastructure_revision(principal, revision_id)
-            infrastructure_plan = self._infrastructure_plan(
-                principal, revision.infrastructure_plan_id
-            )
-            if revision.state not in {
-                InfrastructurePlanState.SUBMITTED,
-                InfrastructurePlanState.APPROVED,
-            }:
-                raise ValueError("source-artifact build requires a submitted customer revision")
-        else:
-            revision, infrastructure_plan, _ = self._approved_customer_revision(
-                principal, revision_id
-            )
+        # Build the pinned source before plan approval; keep lifecycle changes
+        # behind the normal durable customer-plan approval gate.
+        revision, infrastructure_plan, _ = self._serverless_certification_revision(
+            principal, revision_id, operation
+        )
         if (
             revision.content_digest != content_digest
             or plan_hash(revision.content) != content_digest
