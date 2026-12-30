@@ -444,6 +444,33 @@ def test_contract_accepts_typed_secret_reference_without_secret_material() -> No
     assert len(result.resources) == 2
 
 
+def test_contract_allows_the_rds_secret_arn_only_in_the_worker_parameter():
+    secret_reference = {
+        "kind": "resource_reference", "resource_id": "database",
+        "output_name": "master_user_secret[0].secret_arn", "value_type": "secret_reference",
+    }
+    result = GeneratedDeploymentProposal.model_validate(proposal([
+        resource("database", "database", resource_type="aws_rds_cluster",
+                 arguments={"manage_master_user_password": True}, outputs=(
+                     {"name": "master_user_secret[0].secret_arn", "value_type": "secret_reference",
+                      "sensitive": True},)),
+        resource("database-secret-arn", "database-secret-arn", resource_type="aws_ssm_parameter",
+                 arguments={"name": "davdeploy-" + "a" * 20 + "-database-secret-arn", "type": "String",
+                            "value": secret_reference}),
+    ]))
+    assert len(result.resources) == 2
+
+    with pytest.raises(ValidationError):
+        GeneratedDeploymentProposal.model_validate(proposal([
+            resource("database", "database", resource_type="aws_rds_cluster",
+                     arguments={"manage_master_user_password": True}, outputs=(
+                         {"name": "master_user_secret[0].secret_arn", "value_type": "secret_reference",
+                          "sensitive": True},)),
+            resource("other", "other", resource_type="aws_ssm_parameter",
+                     arguments={"name": "other-parameter", "type": "String", "value": secret_reference}),
+        ]))
+
+
 def rds_secret_grant_proposal(*, extra_lambda: bool = False, kms_key: str | None = None):
     cluster_arguments = {
         "cluster_identifier": "app-database",

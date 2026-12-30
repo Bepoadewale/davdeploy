@@ -28,13 +28,14 @@ gates.
   command. Its separate Lambda adapter is not the selected path.
 - Product project `fitness-backend-hosted-container` exists, but no hosted Nova
   customer plan, apply, or workload resource has been created.
-- `apps/api/src/davdeploy/nova_container_blueprint.py` currently rejects a
-  worker together with identity. `blueprint_capabilities.py` and
-  `generated_plan_container_policy.py` reject or exclude this composition.
-  There is no private S3 file-storage resource/binding in the container graph.
-- The customer CLI session expired. A new login has accepted the current
-  account password and is waiting for fresh authenticator MFA; no authenticated
-  workspace inspection has yet occurred.
+- The composition work is in progress on this branch: container capabilities
+  and compilation now express the intended combined shape; the compiler adds
+  the private upload bucket, database-to-worker parameters and scoped task
+  grants; plan validation and broker simulation are being extended to match.
+- The customer execution-role template now includes a narrowly named SSM read
+  grant for the worker's database endpoint and secret ARN parameters. Its role
+  profile version is `nova-apply-role-profile.v39`; the customer connection
+  stack must receive the matching template before the new profile is usable.
 
 ## Research / references
 
@@ -62,10 +63,12 @@ gates.
 
 - Add a private S3 uploads bucket and required deterministic bindings to the
   selected container stack; expose only its name to the app and grant the ECS
-  task role only the required object operations on that bucket.
+  task role only the required object operations on that bucket. (Implementation
+  is in progress; hosted verification is pending.)
 - Support a web task with Cognito identity, the existing database/cache
   add-ons, an SQS queue and worker. Keep the worker private and bound to the
-  same verified image digest; do not expose it publicly.
+  same verified image digest; do not expose it publicly. (Implementation is in
+  progress; hosted verification is pending.)
 - Extend capability inference, blueprint selection, exact expected inventory,
   actual-plan policy, ownership manifest, cost evidence, IAM broker and
   customer-role template as one contract. Preserve resource and service
@@ -82,11 +85,11 @@ gates.
 
 | Criterion | Status |
 |---|---|
-| The selected fixed composition supports identity, private uploads, database and jobs together. | Not started. |
-| S3 and task-role permissions are private and resource-scoped; worker has no public listener. | Not started. |
-| Actual-plan validation rejects missing controls, extra addresses, public storage, cross-project bindings and unsupported service combinations. | Not started. |
-| Cost evidence covers every material new resource; incomplete pricing remains unapprovable. | Not started. |
-| Exact-apply role template, broker/session policy, profile version and teardown inventory cover the new resources. | Not started. |
+| The selected fixed composition supports identity, private uploads, database and jobs together. | Code changed; CI pending. |
+| S3 and task-role permissions are private and resource-scoped; worker has no public listener. | Code changed; CI pending. |
+| Actual-plan validation rejects missing controls, extra addresses, public storage, cross-project bindings and unsupported service combinations. | Code changed; CI pending. |
+| Cost evidence covers every material new resource; incomplete pricing remains unapprovable. | Existing S3/SQS pricing gates apply; hosted plan evidence pending. |
+| Exact-apply role template, broker/session policy, profile version and teardown inventory cover the new resources. | Template and profile changed; CI and hosted verification pending. |
 | Required hosted CI passes on the final PR head. | Not started. |
 | One hosted workload reaches approved apply, authenticated write/read, private object operation, async processing, update, controlled failure/recovery, destroy and independent absence verification. | Not started; requires a later authenticated hosted run. |
 

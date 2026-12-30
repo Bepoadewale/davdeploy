@@ -250,6 +250,16 @@ def test_the_deploy_role_stack_lets_davdeploy_manage_only_application_secrets():
     assert policy["Roles"] == ["NovaApplyRole"]
     resource = "arn:${AWS::Partition}:secretsmanager:*:${AWS::AccountId}:secret:davdeploy-*/app/*"
     assert policy["PolicyDocument"]["Statement"][0]["Resource"] == resource
+    worker_parameters = [
+        item for item in resources["EcsTaskExecutionRole"]["Properties"]["Policies"]
+        if item["PolicyName"] == "davdeployWorkerDatabaseParametersRead"
+    ]
+    assert worker_parameters[0]["PolicyDocument"]["Statement"] == [{
+        "Effect": "Allow", "Action": "ssm:GetParameters", "Resource": [
+            "arn:${AWS::Partition}:ssm:*:${AWS::AccountId}:parameter/davdeploy-*-database-host",
+            "arn:${AWS::Partition}:ssm:*:${AWS::AccountId}:parameter/davdeploy-*-database-secret-arn",
+        ],
+    }]
     for role in ("EcsTaskExecutionRole", "Ec2InstanceRole"):
         reads = [item for item in resources[role]["Properties"]["Policies"] if item["PolicyName"] == "davdeployAppSecretRead"]
         assert reads[0]["PolicyDocument"]["Statement"] == [

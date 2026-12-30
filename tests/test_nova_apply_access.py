@@ -334,6 +334,40 @@ def test_blueprint_plan_is_scoped_to_its_trusted_tenant_prefix_under_the_sts_lim
     assert "arn:aws:*:us-east-1:123456789012:*" in deny["NotResource"]
 
 
+def test_full_container_composition_stays_under_sts_limit_with_resource_scoped_grants():
+    from davdeploy.nova_apply_access import BlueprintApplyScope, _container_scope_policy
+
+    account, region, suffix = "123456789012", "ap-southeast-2", "a" * 20
+    scope = BlueprintApplyScope(
+        name_suffix=suffix, project_tag="sha256:" + "b" * 64, container=True,
+        container_database=True, container_worker=True, container_cache=True,
+        container_identity=True, container_file_storage=True,
+    )
+    policy = _container_scope_policy(account_id=account, region=region, scope=scope)
+    encoded = json.dumps(policy, sort_keys=True, separators=(",", ":"))
+    assert len(encoded) <= 2048
+    assert not any(statement.get("Effect") == "Deny" for statement in policy["Statement"])
+
+    wildcard_allows = [statement for statement in policy["Statement"]
+                       if statement.get("Effect") == "Allow" and statement.get("Resource") == "*"]
+    assert len(wildcard_allows) == 1
+    assert set(wildcard_allows[0]["Action"]) == {
+        "ec2:Describe*", "logs:DescribeLogGroups", "rds:Describe*", "cognito-idp:ListUserPools",
+    }
+
+    scoped_resources = [resource for statement in policy["Statement"]
+                        for resource in (statement.get("Resource") if isinstance(statement.get("Resource"), list)
+                                         else [statement.get("Resource")])]
+    assert f"arn:aws:kms:{region}:{account}:key/*" in scoped_resources
+    assert f"arn:aws:secretsmanager:{region}:{account}:secret:rds!cluster-*" in scoped_resources
+    s3_resources = next(
+        statement["Resource"] for statement in policy["Statement"]
+        if isinstance(statement.get("Action"), list) and "s3:*" in statement["Action"]
+    )
+    assert {f"arn:aws:s3:::davdeploy-{account}-{suffix}",
+            f"arn:aws:s3:::davdeploy-{account}-{suffix}/*"} <= set(s3_resources)
+
+
 @pytest.mark.parametrize(
     "mutate",
     [

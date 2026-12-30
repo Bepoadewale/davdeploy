@@ -233,12 +233,20 @@ def _container_item(kind: str, values: dict[str, Any], service_name: str, prefix
                 not isinstance(tags, dict) or tags.get("DavDeployManagedBy") != "davdeploy"):
             raise NovaTeardownError("applied state holds a resource outside the tenant scope")
         return "user_pools", identifier
-    cache_kinds = {"aws_elasticache_serverless_cache": ("caches", f"{service_name}-cache"),
-                   "aws_ssm_parameter": ("parameters", f"{service_name}-cache-host")}
-    if kind in cache_kinds:
-        if values.get("name") != cache_kinds[kind][1]:
+    if kind == "aws_elasticache_serverless_cache":
+        if values.get("name") != f"{service_name}-cache":
             raise NovaTeardownError("applied state holds a resource outside the tenant scope")
-        return cache_kinds[kind]
+        return "caches", values["name"]
+    if kind == "aws_ssm_parameter":
+        name = values.get("name")
+        parameters = {
+            f"{service_name}-cache-host",
+            f"{service_name}-database-host",
+            f"{service_name}-database-secret-arn",
+        }
+        if not isinstance(name, str) or name not in parameters:
+            raise NovaTeardownError("applied state holds a resource outside the tenant scope")
+        return "parameters", name
     if kind == "aws_cloudwatch_log_group" and values.get("name") in {
         f"/aws/ecs/{service_name}", f"/davdeploy/vm/{service_name}"
     }:

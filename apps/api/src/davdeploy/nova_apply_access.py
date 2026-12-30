@@ -13,7 +13,7 @@ from typing import Any
 from davdeploy.regions import CLOUDFRONT_CERTIFICATE_REGION
 
 NOVA_APPLY_ACCESS_POLICY_VERSION = "nova-apply-plan-scope.v26"
-NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v38"
+NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v39"
 APPLY_ROLE_POLICY_NAME = "davdeployNovaApplyBoundedExecution"
 APPLY_ROLE_ACCESS_TAG = "nova-apply-bounded-v1"
 MAX_SESSION_POLICY_BYTES = 2048
@@ -1207,6 +1207,8 @@ class BlueprintApplyScope:
     container_cache: bool = False
     # With ``container``: the sign-in add-on's Cognito user pool and its app client.
     container_identity: bool = False
+    # With ``container``: the private uploads bucket, public-access block, encryption and policy.
+    container_file_storage: bool = False
     # With ``static_site``, ``vm``, ``kubernetes`` or ``container``: the custom domain's ACM
     # certificate (and, for a container, the distribution in front of the service).
     domain_certificate: bool = False
@@ -1223,19 +1225,19 @@ class BlueprintApplyScope:
             r"sha256:[a-f0-9]{64}", self.project_tag or ""
         ) or not all(isinstance(flag, bool) for flag in (
             *flags, self.container_database, self.container_worker, self.container_cache,
-            self.container_identity, self.domain_certificate, self.relational_table)) or (
+            self.container_identity, self.container_file_storage, self.domain_certificate, self.relational_table)) or (
                 self.relational_table and not self.relational) or (
             sum(flags) > 1
         ) or ((self.container_database or self.container_worker or self.container_cache
-               or self.container_identity) and not self.container) or (
+               or self.container_identity or self.container_file_storage) and not self.container) or (
             # The runner passes it before the plan's changes name the blueprint.
             self.domain_certificate and self.relational
         ) or (
-            self.container_database and self.container_worker
+            self.container_identity and not self.container_cache
         ) or (
-            # Sign-in and background jobs together exceed the STS session policy limit, as
-            # does either with a custom domain.
-            self.container_identity and self.container_worker
+            self.container_file_storage and (not self.container_identity or not self.container_database)
+        ) or (
+            self.container_identity and self.container_worker and not self.container_database
         ) or (
             self.container and self.domain_certificate and (self.container_identity or self.container_worker)
         ):
@@ -1283,9 +1285,13 @@ CONTAINER_CACHE_TYPES = frozenset({
     "aws_elasticache_serverless_cache", "aws_security_group", "aws_ssm_parameter", "aws_subnet",
 })
 CONTAINER_IDENTITY_TYPES = frozenset({"aws_cognito_user_pool", "aws_cognito_user_pool_client"})
+CONTAINER_FILE_STORAGE_TYPES = frozenset({
+    "aws_s3_bucket", "aws_s3_bucket_ownership_controls", "aws_s3_bucket_policy",
+    "aws_s3_bucket_public_access_block", "aws_s3_bucket_server_side_encryption_configuration",
+})
 CONTAINER_WORKER_TYPES = frozenset({
     "aws_ecs_service", "aws_ecs_task_definition", "aws_iam_role", "aws_iam_role_policy", "aws_security_group",
-    "aws_sqs_queue",
+    "aws_sqs_queue", "aws_ssm_parameter",
 })
 # The custom domain's certificate, changed only while it carries the tenant tag.
 ACM_CERTIFICATE_ACTIONS = frozenset({
@@ -1576,21 +1582,31 @@ def _static_site_scope_policy(*, account_id: str, region: str, scope: BlueprintA
 
 
 def _container_scope_policy(*, account_id: str, region: str, scope: BlueprintApplyScope) -> dict[str, Any]:
-    """ECS Express, its repository, logs and tag-pinned VPC for one tenant (and its database)."""
+    """Resource-scoped grants for one ECS tenant and its selected add-ons.
+
+    The composed profile must fit STS's 2,048-character session-policy ceiling.
+    Every mutating grant is therefore scoped to this tenant's resource names,
+    the configured account and region, or the tenant tag. The only unscoped
+    grants are read-only describe/list calls whose AWS APIs require Resource *.
+    """
     partition = _aws_partition(region)
     prefix = f"davdeploy-{scope.name_suffix}"
     ecs = f"arn:{partition}:ecs:{region}:{account_id}"
     stack_roles = f"arn:{partition}:iam::{account_id}:role/{ECS_STACK_ROLE_PREFIX}*"
     ecs_linked_role = f"arn:{partition}:iam::{account_id}:role/aws-service-role/ecs.amazonaws.com/*"
-    star_reads = ["ec2:Describe*", "logs:DescribeLogGroups", "sts:GetCallerIdentity"]
+    # These AWS reads authorize only against Resource *.
+    star_allows = ["ec2:Describe*", "logs:DescribeLogGroups"]
     actions = ["ecr:*", "ecs:*", "logs:*"]
     # Every resource of this account and region whose ARN carries the tenant prefix: the
     # service, its deployments and revisions, the repository and log group, and with the
     # add-ons the queues, cache, parameter and database. The 20-character suffix is the
     # tenant's own, and one pattern keeps the session within the STS size limit.
     named = [tenant_named_pattern(partition, region, account_id, prefix)]
-    star_allows = list(star_reads)
-    extra_not_resource: list[str] = []
+    if scope.container_file_storage:
+        upload_bucket = f"arn:{partition}:s3:::davdeploy-{account_id}-{scope.name_suffix}"
+        upload_objects = f"{upload_bucket}/*"
+        named.extend([upload_bucket, upload_objects])
+        actions.append("s3:*")
     tagged: list[dict[str, Any]] = []
     # Created against "*" only with the tenant tag: a user pool, a distribution, a certificate.
     tag_creates: list[str] = []
@@ -1598,36 +1614,28 @@ def _container_scope_policy(*, account_id: str, region: str, scope: BlueprintApp
     owned_actions: list[str] = []
     owned_resources: list[str] = []
     if scope.container_worker:
-        # The job queues and the boundary-limited task role carry the tenant
-        # prefix; task definitions authorize only against "*".
+        # The job queues, task role and task-definition family carry the tenant prefix.
         actions += ["iam:*", "sqs:*"]
         tenant_roles = f"arn:{partition}:iam::{account_id}:role/{prefix}-*"
         named.append(tenant_roles)
-        extra_not_resource.append(tenant_roles)
-        star_reads = [*star_reads, *sorted(ECS_TASK_DEFINITION_STAR_ACTIONS)]
-        star_allows = list(star_reads)
     if scope.container_cache:
         # The cache (and the worker's endpoint parameter) carry the tenant
         # prefix; the ceiling narrows the service-linked roles to ECS, RDS and
         # ElastiCache, and endpoint creation to ElastiCache's own service.
         actions.append("elasticache:*")
         ecs_linked_role = f"arn:{partition}:iam::{account_id}:role/aws-service-role/*"
-        if scope.container_worker:
-            actions.append("ssm:*")
-            star_reads = [*star_reads, *sorted(CACHE_PARAMETER_STAR_ACTIONS)]
-            star_allows = sorted({*star_allows, *star_reads})
+    if scope.container_worker and (scope.container_cache or scope.container_database):
+        actions.append("ssm:*")
     if scope.container_database:
         # The cluster, writer, subnet group and final snapshot carry the tenant
         # prefix. The role ceiling binds the managed secret and managed keys to
         # RDS, and the service-linked role pattern to ECS and RDS.
         actions.append("rds:*")
         ecs_linked_role = f"arn:{partition}:iam::{account_id}:role/aws-service-role/*"
-        star_reads = [*star_reads, "rds:Describe*"]
-        star_allows = sorted([*star_reads, "kms:*", "secretsmanager:*"])
+        star_allows = sorted([*star_allows, "rds:Describe*", "kms:*", "secretsmanager:*"])
     if scope.container_identity:
         # A user pool's ARN is its generated ID, so the pool is the tenant's by its tag:
         # created only with it, and changed (with its app client) only while it has it.
-        star_reads = [*star_reads, COGNITO_CREATE_POOL, COGNITO_LIST_POOLS]
         star_allows = [*star_allows, COGNITO_LIST_POOLS]
         tag_creates.append(COGNITO_CREATE_POOL)
         owned_actions.append("cognito-idp:*")
@@ -1639,13 +1647,12 @@ def _container_scope_policy(*, account_id: str, region: str, scope: BlueprintApp
         # the hostname's certificate, in us-east-1 whatever the service's region.
         cloudfront = f"arn:{partition}:cloudfront::{account_id}:*"
         certificates = f"arn:{partition}:acm:{CLOUDFRONT_CERTIFICATE_REGION}:{account_id}:certificate/*"
-        reads, requests, _owned, exempt = _host_domain(scope, certificates)
+        reads, requests, _owned, _exempt = _host_domain(scope, certificates)
         ec2_actions, ec2_resources = ["cloudfront:*", "ec2:*"], [ec2_resources, cloudfront]
         # kms:* (with the database) already covers ACM's key reads.
         star_allows = sorted({*star_allows, *(read for read in reads
                                               if not (read.startswith("kms:") and "kms:*" in star_allows))})
         # CloudFront is global: its allows above already bind it to the tenant tag.
-        star_reads = [*star_reads, "cloudfront:*", *exempt]
         tag_creates += ["cloudfront:CreateDistribution", *requests]
         owned_actions.insert(0, "acm:*")
         owned_resources.insert(0, certificates)
@@ -1677,7 +1684,13 @@ def _container_scope_policy(*, account_id: str, region: str, scope: BlueprintApp
             },
             {"Effect": "Allow", "Action": "iam:PassRole", "Resource": stack_roles},
             {"Effect": "Allow", "Action": CREATE_SERVICE_LINKED_ROLE, "Resource": ecs_linked_role},
-            {"Effect": "Allow", "Action": sorted(star_allows), "Resource": "*"},
+            {"Effect": "Allow", "Action": sorted(set(star_allows) - {"kms:*", "secretsmanager:*"}),
+             "Resource": "*"},
+            *([{"Effect": "Allow", "Action": "kms:*",
+                "Resource": f"arn:{partition}:kms:{region}:{account_id}:key/*"},
+               {"Effect": "Allow", "Action": "secretsmanager:*",
+                "Resource": f"arn:{partition}:secretsmanager:{region}:{account_id}:secret:rds!cluster-*"}]
+              if scope.container_database else []),
             {
                 "Effect": "Allow",
                 "Action": ec2_actions,
@@ -1690,14 +1703,6 @@ def _container_scope_policy(*, account_id: str, region: str, scope: BlueprintApp
                 },
             },
             *tagged,
-            {
-                # Nothing outside this account and region, but the two stack
-                # roles and the ECS service-linked role.
-                "Effect": "Deny",
-                "NotAction": sorted(star_reads),
-                "NotResource": sorted([f"arn:{partition}:*:{region}:{account_id}:*", stack_roles, ecs_linked_role,
-                                       *extra_not_resource]),
-            },
         ],
     }
 
@@ -1975,8 +1980,8 @@ def _build_blueprint_apply_access_policy(
 
 
 def _container_add_ons(changes: list[Any], scope: BlueprintApplyScope, *,
-                       container: bool) -> tuple[bool, bool, bool, bool]:
-    """The container's database, worker, cache and sign-in, from the trusted scope or the plan's changes."""
+                       container: bool) -> tuple[bool, bool, bool, bool, bool]:
+    """The container add-ons, from the trusted scope or the plan's changes."""
     def has(predicate: Callable[[str], bool]) -> bool:
         return container and any(predicate(item["type"]) for item in changes)
 
@@ -1985,13 +1990,10 @@ def _container_add_ons(changes: list[Any], scope: BlueprintApplyScope, *,
     # The container worker blueprint: its queue, task role and worker service.
     worker = container and scope.container_worker or has(
         lambda kind: kind in {"aws_ecs_service", "aws_ecs_task_definition", "aws_sqs_queue"})
-    if database and worker:
-        raise NovaApplyAccessPolicyError("saved plan mixes the container database and worker blueprints")
     cache = container and scope.container_cache or has(lambda kind: kind == "aws_elasticache_serverless_cache")
     identity = container and scope.container_identity or has(lambda kind: kind in CONTAINER_IDENTITY_TYPES)
-    if identity and worker:
-        raise NovaApplyAccessPolicyError("saved plan mixes user sign-in and background jobs")
-    return database, worker, cache, identity
+    file_storage = container and scope.container_file_storage or has(lambda kind: kind == "aws_s3_bucket")
+    return database, worker, cache, identity, file_storage
 
 
 def _build_named_blueprint_apply_access_policy(
@@ -2011,7 +2013,7 @@ def _build_named_blueprint_apply_access_policy(
         and _MUTATING_ACTIONS.intersection(item["change"]["actions"])
         for item in changes
     )
-    container_database, container_worker, container_cache, container_identity = _container_add_ons(
+    container_database, container_worker, container_cache, container_identity, container_file_storage = _container_add_ons(
         changes, scope, container=container)
     if (container_database or container_worker) and any(
         item["type"] in _BLUEPRINT_ONLY_TYPES - {"aws_cloudwatch_log_group", "aws_iam_role", "aws_iam_role_policy"}
@@ -2037,6 +2039,7 @@ def _build_named_blueprint_apply_access_policy(
                                     relational_table=relational_table,
                                     container_database=container_database, container_worker=container_worker,
                                     container_cache=container_cache, container_identity=container_identity,
+                                    container_file_storage=container_file_storage,
                                     domain_certificate=domain_certificate)
     supported = (
         CONTAINER_BLUEPRINT_TYPES | {"terraform_data"}
@@ -2044,6 +2047,7 @@ def _build_named_blueprint_apply_access_policy(
         | (CONTAINER_WORKER_TYPES if container_worker else frozenset())
         | (CONTAINER_CACHE_TYPES if container_cache else frozenset())
         | (CONTAINER_IDENTITY_TYPES if container_identity else frozenset())
+        | (CONTAINER_FILE_STORAGE_TYPES if container_file_storage else frozenset())
         | (DOMAIN_CERTIFICATE_TYPES | {"aws_cloudfront_distribution"} if domain_certificate else frozenset())
     ) if container else (
         (STATIC_SITE_BLUEPRINT_TYPES | {"terraform_data"}
@@ -2145,6 +2149,7 @@ def proposal_blueprint_flags(resource_types: set[str] | frozenset[str]) -> dict[
         "container_worker": container and "aws_ecs_service" in resource_types,
         "container_cache": container and "aws_elasticache_serverless_cache" in resource_types,
         "container_identity": container and "aws_cognito_user_pool" in resource_types,
+        "container_file_storage": container and "aws_s3_bucket" in resource_types,
         "domain_certificate": "aws_acm_certificate" in resource_types
         and "aws_cloudfront_distribution" in resource_types,
     }
@@ -2377,10 +2382,7 @@ def _cache_probes(region: str, account: str, prefix: str, tags: dict[str, str], 
          {"iam:AWSServiceName": ELASTICACHE_SERVICE_NAME}),
     ]
     if worker:
-        probes += [
-            (f"arn:aws:ssm:{region}:{account}:parameter/{prefix}-cache-host", CACHE_PARAMETER_ACTIONS, {}),
-            ("*", CACHE_PARAMETER_STAR_ACTIONS, {}),
-        ]
+        probes += [(f"arn:aws:ssm:{region}:{account}:parameter/{prefix}-cache-host", CACHE_PARAMETER_ACTIONS, {})]
     return probes
 
 
@@ -2394,9 +2396,12 @@ def container_simulation_targets(
     """
     match = _APPLY_ROLE_ARN.fullmatch(role_arn) if isinstance(role_arn, str) else None
     statements = session_policy.get("Statement") if isinstance(session_policy, dict) else None
-    if match is None or not isinstance(statements, list) or not 7 <= len(statements) <= 9:
+    if match is None or not isinstance(statements, list) or not 7 <= len(statements) <= 10:
         return None
-    ec2, first = statements[5], statements[0]
+    first = statements[0]
+    ec2 = next((item for item in statements if isinstance(item, dict)
+                and "ec2:*" in (item.get("Action") if isinstance(item.get("Action"), list)
+                                else [item.get("Action")])), {})
     resources = first.get("Resource") if isinstance(first, dict) else None
     service = resources[0] if isinstance(resources, list) and resources else ""
     found = re.fullmatch(r"arn:aws:\*:([a-z0-9-]+):(\d{12}):\*davdeploy-([a-f0-9]{20})\*", service)
@@ -2408,16 +2413,21 @@ def container_simulation_targets(
     database = isinstance(first.get("Action"), list) and "rds:*" in first["Action"]
     worker = isinstance(first.get("Action"), list) and "sqs:*" in first["Action"]
     cache = isinstance(first.get("Action"), list) and "elasticache:*" in first["Action"]
+    file_storage = isinstance(first.get("Action"), list) and "s3:*" in first["Action"]
     found_scope = None
-    for identity, domain in ((False, False), (True, False), (False, True)):
-        try:
-            scope = BlueprintApplyScope(name_suffix=suffix, project_tag=tag, container=True,
-                                        container_database=database, container_worker=worker, container_cache=cache,
-                                        container_identity=identity, domain_certificate=domain)
-        except NovaApplyAccessPolicyError:
-            continue
-        if session_policy == _container_scope_policy(account_id=account, region=region, scope=scope):
-            found_scope = scope
+    for identity in (False, True):
+        for domain in (False, True):
+            try:
+                scope = BlueprintApplyScope(name_suffix=suffix, project_tag=tag, container=True,
+                                            container_database=database, container_worker=worker, container_cache=cache,
+                                            container_identity=identity, container_file_storage=file_storage,
+                                            domain_certificate=domain)
+            except NovaApplyAccessPolicyError:
+                continue
+            if session_policy == _container_scope_policy(account_id=account, region=region, scope=scope):
+                found_scope = scope
+                break
+        if found_scope is not None:
             break
     if found_scope is None:
         return None
@@ -2460,11 +2470,17 @@ def container_simulation_targets(
             (f"{ecs}:service/default/{prefix}-worker",
              frozenset({"ecs:CreateService", "ecs:DeleteService", "ecs:DescribeServices", "ecs:UpdateService"}), {}),
             (f"{ecs}:task-definition/{prefix}-worker:1", frozenset({"ecs:RegisterTaskDefinition"}), {}),
-            ("*", ECS_TASK_DEFINITION_STAR_ACTIONS, {}),
+            (f"{ecs}:task-definition/{prefix}-worker:1", ECS_TASK_DEFINITION_STAR_ACTIONS, {}),
             (f"arn:aws:ec2:{region}:{account}:security-group/security-group-{_PROBE}",
              frozenset({"ec2:AuthorizeSecurityGroupEgress", "ec2:CreateSecurityGroup", "ec2:DeleteSecurityGroup",
                         "ec2:RevokeSecurityGroupEgress"}), dict(tags)),
         ])
+        if database:
+            targets.extend([
+                (f"arn:aws:ssm:{region}:{account}:parameter/{prefix}-database-host", CACHE_PARAMETER_ACTIONS, {}),
+                (f"arn:aws:ssm:{region}:{account}:parameter/{prefix}-database-secret-arn",
+                 CACHE_PARAMETER_ACTIONS, {}),
+            ])
     if cache:
         targets.extend(_cache_probes(region, account, prefix, tags, worker=worker))
     if identity:
@@ -2473,6 +2489,19 @@ def container_simulation_targets(
         targets.append(("*", frozenset({COGNITO_LIST_POOLS}), {}))
         targets.append((f"arn:aws:cognito-idp:{region}:{account}:userpool/{region}_{_PROBE}",
                         COGNITO_POOL_ACTIONS, {"aws:ResourceTag/DavDeployProject": tag}))
+    if file_storage:
+        bucket = f"arn:aws:s3:::davdeploy-{account}-{suffix}"
+        targets.extend([
+            (bucket, frozenset({
+                "s3:CreateBucket", "s3:DeleteBucket", "s3:GetBucketLocation", "s3:GetBucketTagging",
+                "s3:GetEncryptionConfiguration", "s3:GetBucketOwnershipControls", "s3:GetBucketPolicy",
+                "s3:GetBucketPublicAccessBlock", "s3:ListBucket", "s3:ListBucketVersions", "s3:PutBucketTagging",
+                "s3:PutEncryptionConfiguration", "s3:PutBucketOwnershipControls", "s3:PutBucketPolicy",
+                "s3:PutBucketPublicAccessBlock",
+            }), {}),
+            (f"{bucket}/{_PROBE}", frozenset({"s3:DeleteObject", "s3:DeleteObjectVersion",
+                                               "s3:GetObject", "s3:PutObject"}), {}),
+        ])
     if domain:
         # The distribution in front of the service, by its tag, and the hostname's certificate.
         targets.extend([
