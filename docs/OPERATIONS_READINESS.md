@@ -33,7 +33,9 @@ delete, or otherwise mutate an SQS message.
 ## Incident response
 
 1. Acknowledge the alarm and establish customer impact from the tenant-scoped audit trail.
-2. Preserve evidence: alarm state, relevant request IDs, deployment commit, and redacted logs.
+2. Preserve evidence: alarm state, `X-Request-ID` from the response, deployment commit, and
+   redacted logs. The API logs the request ID with the method, route template and status on failed
+   responses; it does not log the request body, query string or customer secrets.
 3. Stop at the product boundary: do not use customer credentials, execute Terraform, or mutate a
    customer account while diagnosing the control plane.
 4. Publish a plain-English status update through the support route. State what is affected, what
@@ -57,15 +59,55 @@ customer from raw authentication data or request their one-time code.
 ## Backup and recovery drill procedure
 
 Aurora backups and deletion protection are enabled, but restore evidence is not yet recorded.
-Before a drill, obtain explicit approval because it creates recovery resources and may incur AWS
-charges.
+The live control-plane database is an encrypted, private Aurora PostgreSQL Serverless v2 cluster
+named `davdeploy`, with the Data API enabled. Use
+[`control-plane-aurora-restore-drill.sh`](../scripts/control-plane-aurora-restore-drill.sh) for
+this cluster; the separate App Runner runtime script describes a different runtime foundation.
+Before a drill, obtain explicit approval because it creates a billable recovery cluster and writer.
 
-1. Define a non-production recovery target, expected recovery point, time objective, and owner.
-2. Restore only into an isolated target. Do not replace the live cluster.
-3. Run authenticated read-only API smoke checks against the recovered data with synthetic or
-   approved test identities.
-4. Record recovery duration, integrity checks, cleanup plan, and actual cost.
-5. Obtain explicit approval before deleting the isolated recovery target.
+1. Run `preflight` with the expected account and region set. It verifies that Aurora point-in-time
+   recovery is enabled and records the latest restorable time for the run.
+2. Review the fixed target names in the script. `restore-drill` creates
+   `davdeploy-control-plane-restore-drill` and
+   `davdeploy-control-plane-restore-drill-1`; it never replaces the live cluster.
+3. The script restores to Aurora's latest restorable point in time, then uses the Data API for
+   read-only fingerprints of schema version and core organization, user, project, plan, run, audit,
+   support-ticket and lifecycle-request IDs. It records a match, restore time objective (RTO), and
+   recovery point objective (RPO) based on the latest-restorable-time lag at drill start in a
+   mode-0600 report.
+4. A mismatch leaves the restore target in place for investigation and fails the drill. A match is
+   evidence for those fingerprints, not a row-by-row application-level or end-to-end API check.
+5. Review the report and actual AWS cost. Obtain explicit approval for the exact two-resource
+   cleanup before running the script's `cleanup` operation. Cleanup verifies the restore tags,
+   waits for both resources to be absent, and retains the local report for evidence.
+
+Example, with values supplied through the operator's secure environment rather than committed:
+
+```bash
+./scripts/control-plane-aurora-restore-drill.sh preflight
+export CONFIRM_CONTROL_PLANE_RESTORE=RESTORE_DAVDEPLOY_CONTROL_PLANE_PITR
+./scripts/control-plane-aurora-restore-drill.sh restore-drill
+```
+
+After reviewing the exact restore IDs and report, cleanup requires
+`CONFIRM_CONTROL_PLANE_RESTORE_DELETE=davdeploy-control-plane-restore-drill,davdeploy-control-plane-restore-drill-1`.
+
+References: [AWS CLI restore to point in time](https://docs.aws.amazon.com/cli/latest/reference/rds/restore-db-cluster-to-point-in-time.html)
+and [Aurora point-in-time recovery](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-pitr.html).
+
+## Customer data lifecycle requests
+
+Workspace administrators can create an export or deletion request from Settings. The authenticated
+`GET /api/v1/data-lifecycle` endpoint shows only that organization's request records. Export
+requests are processed by the durable worker and become `READY` only after the private S3 object,
+version, encryption and checksum are verified; the workspace administrator gets a 15-minute
+download link. Current export objects become eligible for lifecycle expiration after seven days and
+noncurrent versions after one day; S3 expiration is asynchronous. Deletion requests remain
+`AWAITING_CONFIRMATION` until an administrator types the workspace-specific phrase. The durable
+worker then removes validated tenant database rows and exact S3 object versions, checks that the
+scoped inventory is empty, and leaves an anonymised tombstone with the stated log/backup retention
+exceptions. A `FAILED` request is not a completion receipt. Live hosted verification remains
+pending. Follow [`customer-data-lifecycle.md`](customer-data-lifecycle.md).
 
 ## Support handoff
 

@@ -28,6 +28,7 @@ from davdeploy.main import app, product_service
 from davdeploy.models import (
     AuditEvent,
     CloudExecutionRun,
+    DataLifecycleRequest,
     Incident,
     InfrastructurePlan,
     InfrastructurePlanRevision,
@@ -446,7 +447,84 @@ def test_private_beta_workspace_controls_are_durable_and_tenant_scoped():
     with pytest.raises(PermissionError, match="administrator"):
         service.update_support_ticket_state(founder(), ticket.id, "RESOLVED")
     exported = service.request_data_lifecycle(operator(), "EXPORT")
-    assert exported["state"] == "READY"
+    assert exported["state"] == "REQUESTED"
+    assert exported["request_type"] == "EXPORT"
+    assert "export" not in exported
+    assert service.data_lifecycle_requests(operator()) == [exported]
+    deleted = service.request_data_lifecycle(operator(), "DELETE")
+    assert deleted["state"] == "AWAITING_CONFIRMATION"
+    assert deleted["confirmation_phrase"]
+    lifecycle_requests = service.data_lifecycle_requests(operator())
+    assert {item["id"] for item in lifecycle_requests} == {deleted["id"], exported["id"]}
+    created_at = [item["created_at"] for item in lifecycle_requests]
+    assert created_at == sorted(created_at, reverse=True)
+    foreign_admin = Principal("foreign-admin", "org-foreign", "administrator")
+    assert service.data_lifecycle_requests(foreign_admin) == []
+
+
+def test_workspace_deletion_requires_tenant_admin_confirmation_and_is_retry_safe():
+    service, _ = make_service()
+    requested = service.request_data_lifecycle(operator(), "DELETE")
+    assert requested["state"] == "AWAITING_CONFIRMATION"
+    assert requested["confirmation_phrase"]
+    with pytest.raises(ValueError, match="did not match"):
+        service.confirm_data_lifecycle_delete(operator(), requested["id"], "DELETE other")
+
+    confirmed = service.confirm_data_lifecycle_delete(
+        operator(), requested["id"], requested["confirmation_phrase"]
+    )
+    assert confirmed["state"] == "CONFIRMED"
+    assert confirmed["confirmation_phrase"] is None
+    assert service.confirm_data_lifecycle_delete(
+        operator(), requested["id"], requested["confirmation_phrase"]
+    )["state"] == "CONFIRMED"
+
+    foreign_admin = Principal("foreign-admin", "org-foreign", "administrator")
+    with pytest.raises(KeyError, match="not found"):
+        service.confirm_data_lifecycle_delete(
+            foreign_admin, requested["id"], requested["confirmation_phrase"]
+        )
+
+
+def test_workspace_deletion_worker_ignores_unconfirmed_requests(monkeypatch):
+    service, _ = make_service()
+    service.request_data_lifecycle(operator(), "DELETE")
+    monkeypatch.setattr(
+        "davdeploy.service.delete_organization_rows",
+        lambda *_args, **_kwargs: pytest.fail("unconfirmed deletion must not run"),
+    )
+    assert service.run_next_data_lifecycle_delete() is False
+    assert service.data_lifecycle_requests(operator())[0]["state"] == "AWAITING_CONFIRMATION"
+
+
+def test_workspace_deletion_worker_claims_only_confirmed_request(monkeypatch):
+    service, _ = make_service()
+    requested = service.request_data_lifecycle(operator(), "DELETE")
+    service.confirm_data_lifecycle_delete(
+        operator(), requested["id"], requested["confirmation_phrase"]
+    )
+
+    def complete_deletion(db, *, organization_id, lifecycle_request_id, claim_token):
+        request = db.get(DataLifecycleRequest, lifecycle_request_id)
+        assert request.organization_id == organization_id
+        assert request.detail["claim_token"] == claim_token
+        request.state = "COMPLETED"
+        request.detail = {
+            "completed": True,
+            "completed_at": datetime.now(UTC).isoformat(),
+            "rows_deleted": 4,
+            "object_versions_deleted": 2,
+            "retained_exceptions": ["Configured logs and backups follow retention."],
+        }
+        db.commit()
+        return {"rows_deleted": 4, "object_versions_deleted": 2}
+
+    monkeypatch.setattr("davdeploy.service.delete_organization_rows", complete_deletion)
+    assert service.run_next_data_lifecycle_delete() is True
+    completed = service.data_lifecycle_requests(operator())[0]
+    assert completed["state"] == "COMPLETED"
+    assert completed["deletion"]["rows_deleted"] == 4
+    assert completed["deletion"]["object_versions_deleted"] == 2
 
 
 def test_customer_outcomes_are_aggregate_only_and_support_context_is_tenant_checked():
@@ -576,6 +654,50 @@ def test_customer_outcomes_are_aggregate_only_and_support_context_is_tenant_chec
     }
     assert "organization_id" not in outcomes
     assert "repository_url" not in outcomes
+
+
+def test_workspace_export_worker_publishes_audited_short_lived_download(monkeypatch):
+    from davdeploy.customer_data_exports import export_object_key
+
+    service, _ = make_service()
+    monkeypatch.setenv("DAVDEPLOY_CUSTOMER_DATA_EXPORT_BUCKET", "davdeploy-exports")
+    monkeypatch.setattr(
+        "davdeploy.service.upload_organization_export",
+        lambda db, **kwargs: {
+            "bucket": "davdeploy-exports",
+            "key": export_object_key(kwargs["organization_id"], kwargs["request_id"]),
+            "sha256": "a" * 64,
+            "byte_count": 42,
+            "version_id": "version-1",
+            "expires_at": "2027-01-06T00:00:00+00:00",
+            "format_version": 1,
+        },
+    )
+    requested = service.request_data_lifecycle(operator(), "EXPORT")
+    assert requested["state"] == "REQUESTED"
+
+    assert service.run_next_data_lifecycle_export() is True
+    ready = service.data_lifecycle_requests(operator())[0]
+    assert ready["id"] == requested["id"]
+    assert ready["state"] == "READY"
+    assert ready["export"]["sha256"] == "a" * 64
+    assert "bucket" not in ready["export"]
+    assert "key" not in ready["export"]
+
+    monkeypatch.setattr(
+        "davdeploy.service.create_download_url",
+        lambda **kwargs: {
+            "url": "https://exports.example.test/signed",
+            "expires_at": "2026-12-30T00:15:00+00:00",
+        },
+    )
+    link = service.data_lifecycle_export_download(operator(), requested["id"])
+    assert link["url"] == "https://exports.example.test/signed"
+    assert link["request_id"] == requested["id"]
+
+    foreign_admin = Principal("foreign-admin", "org-foreign", "administrator")
+    with pytest.raises(KeyError, match="not found"):
+        service.data_lifecycle_export_download(foreign_admin, requested["id"])
 
 
 def test_workspace_administrators_cannot_grant_themselves_a_subscription(monkeypatch):

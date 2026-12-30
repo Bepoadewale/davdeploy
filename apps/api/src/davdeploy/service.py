@@ -40,6 +40,18 @@ from davdeploy.connection_secrets import (
     configured_connection_secret_store,
 )
 from davdeploy.contracts import EvidenceRef, TenantScope
+from davdeploy.customer_data_deletion import (
+    DeletionInventoryIncomplete,
+    delete_organization_rows,
+)
+from davdeploy.customer_data_exports import (
+    EXPORT_CLAIM_MINUTES,
+    MAX_EXPORT_ATTEMPTS,
+    ExportLimitExceeded,
+    create_download_url,
+    export_object_key,
+    upload_organization_export,
+)
 from davdeploy.day2 import FixtureDay2Advisor
 from davdeploy.domain import (
     ArchitectureModule,
@@ -187,7 +199,11 @@ from davdeploy.nova_apply_access import (
     proposal_blueprint_flags,
 )
 from davdeploy.nova_apply_contract import destroy_only_manifest
-from davdeploy.nova_apply_dispatch import NovaApplyDispatchError, NovaExactPlanApplyDispatcher
+from davdeploy.nova_apply_dispatch import (
+    NovaApplyDispatchError,
+    NovaExactPlanApplyDispatcher,
+    customer_teardown_outcome,
+)
 from davdeploy.nova_apply_failures import apply_failure_view
 from davdeploy.nova_apply_role_profile import (
     NovaApplyPermissionGapError,
@@ -1517,10 +1533,18 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
 
     def request_data_lifecycle(self, principal: Principal, request_type: str) -> dict[str, Any]:
         self._require_workspace_admin(principal)
+        if request_type not in {"EXPORT", "DELETE"}:
+            raise ValueError("request type must be EXPORT or DELETE")
         request = DataLifecycleRequest(
             organization_id=principal.organization_id,
             request_type=request_type,
             requested_by_subject=principal.subject,
+            state="AWAITING_CONFIRMATION" if request_type == "DELETE" else "REQUESTED",
+            detail=(
+                {"confirmation_phrase": f"DELETE {self._organization_name(principal)}"}
+                if request_type == "DELETE"
+                else {}
+            ),
         )
         self.db.add(request)
         self.db.flush()
@@ -1533,8 +1557,372 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
         )
         self.db.commit()
         if request_type == "EXPORT":
-            return {"id": request.id, "state": "READY", "export": self.audit_evidence(principal)}
-        return {"id": request.id, "state": request.state}
+            self._wake_worker("customer_data_export", request.id)
+        return self._data_lifecycle_request_view(request)
+
+    def _organization_name(self, principal: Principal) -> str:
+        organization = self.db.get(Organization, principal.organization_id)
+        if organization is None:
+            raise KeyError("workspace not found")
+        return organization.name
+
+    def confirm_data_lifecycle_delete(
+        self, principal: Principal, request_id: str, confirmation_phrase: str
+    ) -> dict[str, Any]:
+        self._require_workspace_admin(principal)
+        request = self.db.scalar(
+            select(DataLifecycleRequest).where(
+                DataLifecycleRequest.id == request_id,
+                DataLifecycleRequest.organization_id == principal.organization_id,
+                DataLifecycleRequest.request_type == "DELETE",
+            )
+        )
+        if request is None:
+            raise KeyError("workspace deletion request not found")
+        detail = request.detail if isinstance(request.detail, dict) else {}
+        if request.state in {"CONFIRMED", "PROCESSING"}:
+            self._wake_worker("customer_data_delete", request.id)
+            return self._data_lifecycle_request_view(request)
+        if request.state == "COMPLETED":
+            return self._data_lifecycle_request_view(request)
+        expected_phrase = detail.get("confirmation_phrase")
+        if not isinstance(expected_phrase, str) or not secrets.compare_digest(
+            confirmation_phrase.encode("utf-8"), expected_phrase.encode("utf-8")
+        ):
+            raise ValueError("workspace deletion confirmation did not match")
+        if request.state != "AWAITING_CONFIRMATION":
+            raise ValueError("workspace deletion request is no longer awaiting confirmation")
+        request.state = "CONFIRMED"
+        request.detail = {
+            **detail,
+            "confirmation_phrase": None,
+            "confirmed_at": datetime.now(UTC).isoformat(),
+            "confirmed_by_subject": principal.subject,
+        }
+        self.audit(
+            principal,
+            "data_lifecycle.delete_confirmed",
+            "data_lifecycle_request",
+            request.id,
+            {"scope_version": 1},
+        )
+        self.db.commit()
+        self._wake_worker("customer_data_delete", request.id)
+        return self._data_lifecycle_request_view(request)
+
+    def run_next_data_lifecycle_export(self) -> bool:
+        """Build one bounded export and publish it to the private, expiring export bucket."""
+        now = datetime.now(UTC)
+        candidates = self.db.scalars(
+            select(DataLifecycleRequest)
+            .where(
+                DataLifecycleRequest.request_type == "EXPORT",
+                DataLifecycleRequest.state.in_(("REQUESTED", "PROCESSING")),
+            )
+            .order_by(DataLifecycleRequest.created_at, DataLifecycleRequest.id)
+            .limit(25)
+            .with_for_update(skip_locked=True)
+        ).all()
+        request = None
+        for candidate in candidates:
+            detail = candidate.detail if isinstance(candidate.detail, dict) else {}
+            expiry_text = detail.get("claim_expires_at")
+            try:
+                expired = not expiry_text or datetime.fromisoformat(expiry_text) <= now
+            except (TypeError, ValueError):
+                expired = True
+            if candidate.state == "REQUESTED" or expired:
+                request = candidate
+                break
+        if request is None:
+            self.db.rollback()
+            return False
+
+        claim_token = secrets.token_hex(24)
+        request.state = "PROCESSING"
+        request.detail = {
+            **(request.detail if isinstance(request.detail, dict) else {}),
+            "attempt": int((request.detail or {}).get("attempt", 0)) + 1
+            if isinstance(request.detail, dict)
+            else 1,
+            "claim_token": claim_token,
+            "claim_expires_at": (now + timedelta(minutes=EXPORT_CLAIM_MINUTES)).isoformat(),
+        }
+        request_id = request.id
+        organization_id = request.organization_id
+        self.db.commit()
+
+        try:
+            export = upload_organization_export(
+                self.db,
+                organization_id=organization_id,
+                request_id=request_id,
+            )
+        except Exception as error:  # noqa: BLE001 - persist a redacted result for any provider error
+            self.db.rollback()
+            current = self.db.get(DataLifecycleRequest, request_id)
+            if current is None:
+                return True
+            current_detail = current.detail if isinstance(current.detail, dict) else {}
+            if current_detail.get("claim_token") == claim_token:
+                failure_code = self._data_export_failure_code(error)
+                attempt = int(current_detail.get("attempt", 1))
+                permanent = failure_code in {
+                    "EXPORT_SIZE_LIMIT_EXCEEDED",
+                    "EXPORT_STORAGE_NOT_CONFIGURED",
+                }
+                should_retry = not permanent and attempt < MAX_EXPORT_ATTEMPTS
+                current.state = "REQUESTED" if should_retry else "FAILED"
+                current.detail = {
+                    **current_detail,
+                    "claim_token": None,
+                    "claim_expires_at": None,
+                    "failure_code": failure_code,
+                }
+                self.audit(
+                    Principal("davdeploy-data-export-worker", organization_id, "operator"),
+                    "data_lifecycle.export_retry_scheduled"
+                    if should_retry
+                    else "data_lifecycle.export_failed",
+                    "data_lifecycle_request",
+                    request_id,
+                    {"failure_code": failure_code, "attempt": attempt},
+                )
+                self.db.commit()
+                if should_retry:
+                    raise RuntimeError(
+                        f"customer data export {request_id} needs a retry"
+                    ) from None
+            return True
+
+        current = self.db.get(DataLifecycleRequest, request_id)
+        if current is None:
+            return True
+        current_detail = current.detail if isinstance(current.detail, dict) else {}
+        if current_detail.get("claim_token") != claim_token:
+            self.db.rollback()
+            return True
+        current.state = "READY"
+        current.detail = {
+            **current_detail,
+            "claim_token": None,
+            "claim_expires_at": None,
+            "export": export,
+        }
+        self.audit(
+            Principal("davdeploy-data-export-worker", organization_id, "operator"),
+            "data_lifecycle.export_ready",
+            "data_lifecycle_request",
+            request_id,
+            {"sha256": export["sha256"], "byte_count": export["byte_count"]},
+        )
+        self.db.commit()
+        return True
+
+    def run_next_data_lifecycle_delete(self) -> bool:
+        """Delete one explicitly confirmed workspace using the recorded exact object inventory."""
+        now = datetime.now(UTC)
+        candidates = self.db.scalars(
+            select(DataLifecycleRequest)
+            .where(
+                DataLifecycleRequest.request_type == "DELETE",
+                DataLifecycleRequest.state.in_(("CONFIRMED", "PROCESSING")),
+            )
+            .order_by(DataLifecycleRequest.created_at, DataLifecycleRequest.id)
+            .limit(25)
+            .with_for_update(skip_locked=True)
+        ).all()
+        request = None
+        for candidate in candidates:
+            detail = candidate.detail if isinstance(candidate.detail, dict) else {}
+            claim_expiry = detail.get("claim_expires_at")
+            try:
+                lease_expired = not claim_expiry or datetime.fromisoformat(claim_expiry) <= now
+            except (TypeError, ValueError):
+                lease_expired = True
+            if candidate.state == "CONFIRMED" or (
+                candidate.state == "PROCESSING" and lease_expired
+            ):
+                request = candidate
+                break
+        if request is None:
+            self.db.rollback()
+            return False
+
+        now = datetime.now(UTC)
+        claim_token = secrets.token_hex(24)
+        detail = request.detail if isinstance(request.detail, dict) else {}
+        attempt = int(detail.get("attempt", 0)) + 1
+        request.state = "PROCESSING"
+        request.detail = {
+            **detail,
+            "attempt": attempt,
+            "claim_token": claim_token,
+            "claim_expires_at": (now + timedelta(minutes=5)).isoformat(),
+        }
+        request_id = request.id
+        organization_id = request.organization_id
+        self.db.commit()
+
+        try:
+            delete_organization_rows(
+                self.db,
+                organization_id=organization_id,
+                lifecycle_request_id=request_id,
+                claim_token=claim_token,
+            )
+        except Exception as error:
+            self.db.rollback()
+            current = self.db.get(DataLifecycleRequest, request_id)
+            if current is None:
+                return True
+            current_detail = current.detail if isinstance(current.detail, dict) else {}
+            if current_detail.get("claim_token") != claim_token:
+                self.db.rollback()
+                return True
+            permanent = isinstance(error, DeletionInventoryIncomplete)
+            should_retry = not permanent and attempt < 3
+            current.state = "CONFIRMED" if should_retry else "FAILED"
+            current.detail = {
+                **current_detail,
+                "claim_token": None,
+                "claim_expires_at": None,
+                "failure_code": "DELETE_INVENTORY_INCOMPLETE"
+                if permanent
+                else "DELETE_PROCESSING_FAILED",
+            }
+            failure_code = (
+                "DELETE_INVENTORY_INCOMPLETE"
+                if permanent
+                else "DELETE_PROCESSING_FAILED"
+            )
+            self.audit(
+                Principal("davdeploy-data-delete-worker", organization_id, "operator"),
+                "data_lifecycle.delete_retry_scheduled"
+                if should_retry
+                else "data_lifecycle.delete_failed",
+                "data_lifecycle_request",
+                request_id,
+                {"attempt": attempt, "failure_code": failure_code},
+            )
+            self.db.commit()
+            if should_retry:
+                raise RuntimeError(f"workspace deletion {request_id} will be retried") from error
+            return True
+        return True
+
+    @staticmethod
+    def _data_export_failure_code(error: Exception) -> str:
+        if isinstance(error, ExportLimitExceeded):
+            return "EXPORT_SIZE_LIMIT_EXCEEDED"
+        if isinstance(error, RuntimeError) and "not configured" in str(error):
+            return "EXPORT_STORAGE_NOT_CONFIGURED"
+        return "EXPORT_STORAGE_ERROR"
+
+    def data_lifecycle_export_download(
+        self, principal: Principal, request_id: str
+    ) -> dict[str, Any]:
+        self._require_workspace_admin(principal)
+        request = self.db.scalar(
+            select(DataLifecycleRequest).where(
+                DataLifecycleRequest.id == request_id,
+                DataLifecycleRequest.organization_id == principal.organization_id,
+                DataLifecycleRequest.request_type == "EXPORT",
+            )
+        )
+        if request is None:
+            raise KeyError("data export request not found")
+        detail = request.detail if isinstance(request.detail, dict) else {}
+        export = detail.get("export") if isinstance(detail.get("export"), dict) else {}
+        if request.state != "READY" or not export:
+            raise ValueError("workspace export is not ready")
+        try:
+            expires_at = datetime.fromisoformat(export["expires_at"])
+        except (KeyError, TypeError, ValueError) as error:
+            raise ValueError("workspace export has expired; submit a new request") from error
+        if expires_at <= datetime.now(UTC):
+            raise ValueError("workspace export has expired; submit a new request")
+        bucket = os.getenv("DAVDEPLOY_CUSTOMER_DATA_EXPORT_BUCKET", "").strip()
+        bucket_owner = os.getenv("DAVDEPLOY_CUSTOMER_DATA_EXPORT_BUCKET_OWNER", "").strip()
+        expected_key = export_object_key(principal.organization_id, request.id)
+        if not bucket or export.get("bucket") != bucket or export.get("key") != expected_key:
+            raise ValueError("workspace export is unavailable; contact support")
+        version_id = export.get("version_id")
+        sha256 = export.get("sha256")
+        byte_count = export.get("byte_count")
+        if (
+            not isinstance(version_id, str)
+            or not version_id
+            or not isinstance(sha256, str)
+            or not isinstance(byte_count, int)
+            or byte_count < 0
+        ):
+            raise ValueError("workspace export is unavailable; contact support")
+        try:
+            download = create_download_url(
+                bucket=bucket,
+                key=expected_key,
+                sha256=sha256,
+                byte_count=byte_count,
+                version_id=version_id,
+                expected_bucket_owner=bucket_owner,
+            )
+        except Exception as error:
+            raise ValueError("workspace export is unavailable; contact support") from error
+        self.audit(
+            principal,
+            "data_lifecycle.export_download_link_created",
+            "data_lifecycle_request",
+            request.id,
+            {"expires_at": download["expires_at"]},
+        )
+        self.db.commit()
+        return {"request_id": request.id, **download}
+
+    def data_lifecycle_requests(self, principal: Principal) -> list[dict[str, Any]]:
+        self._require_workspace_admin(principal)
+        requests = self.db.scalars(
+            select(DataLifecycleRequest)
+            .where(DataLifecycleRequest.organization_id == principal.organization_id)
+            .order_by(DataLifecycleRequest.created_at.desc(), DataLifecycleRequest.id.desc())
+        ).all()
+        return [self._data_lifecycle_request_view(request) for request in requests]
+
+    @staticmethod
+    def _data_lifecycle_request_view(request: DataLifecycleRequest) -> dict[str, Any]:
+        detail = request.detail if isinstance(request.detail, dict) else {}
+        export = detail.get("export") if isinstance(detail.get("export"), dict) else {}
+        return {
+            "id": request.id,
+            "request_type": request.request_type,
+            "state": request.state,
+            "created_at": request.created_at.isoformat() if request.created_at else None,
+            "failure_code": detail.get("failure_code"),
+            "confirmation_phrase": detail.get("confirmation_phrase"),
+            "deletion": (
+                {
+                    "completed_at": detail.get("completed_at"),
+                    "rows_deleted": detail.get("rows_deleted"),
+                    "object_versions_deleted": detail.get("object_versions_deleted"),
+                    "secrets_deleted": detail.get("secrets_deleted"),
+                    "retained_exceptions": detail.get("retained_exceptions", []),
+                }
+                if request.request_type == "DELETE" and detail.get("completed") is True
+                else None
+            ),
+            **(
+                {
+                    "export": {
+                        "sha256": export.get("sha256"),
+                        "byte_count": export.get("byte_count"),
+                        "expires_at": export.get("expires_at"),
+                        "format_version": export.get("format_version"),
+                    }
+                }
+                if export
+                else {}
+            ),
+        }
 
     def workspace_dashboard(self, principal: Principal) -> dict[str, Any]:
         """Tenant-scoped dashboard data. Developers see their plans; admins see workspace plans."""
@@ -6521,6 +6909,12 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             ),
             "endpoint": ProductService._deployment_endpoint(apply_run),
             "database_snapshots": ProductService._database_snapshots(apply_run),
+            "teardown_outcome": customer_teardown_outcome(
+                apply_run.state,
+                (apply_run.result_metadata or {}).get("teardown")
+                if isinstance(apply_run.result_metadata, dict)
+                else None,
+            ),
             "execution_boundary": (
                 "An apply-run status does not establish application health or successful "
                 "resource cleanup; those require separate observed lifecycle evidence."

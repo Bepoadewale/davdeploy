@@ -7,6 +7,7 @@ import re
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 import boto3
 from botocore.exceptions import BotoCoreError, ClientError
@@ -44,6 +45,7 @@ from davdeploy.domain import (
     CloudExecutionRunRequest,
     CloudInventorySnapshotRequest,
     CloudReadinessPreflightRequest,
+    DataLifecycleDeleteConfirmationBody,
     DataLifecycleRequestBody,
     DesiredStatePublicationRequest,
     DesiredStatePublicationStateRequest,
@@ -212,6 +214,18 @@ def _is_terraform_state_backend_request(request: Request) -> bool:
 
 
 _NOVA_APPLY_RUNNER_PATHS = frozenset({"/api/v1/nova-apply/input", "/api/v1/nova-apply/credentials"})
+_API_REQUEST_LOG = logging.getLogger("davdeploy.api.request")
+
+
+def _log_request_failure(request: Request, request_id: str, status_code: int, route: str) -> None:
+    _API_REQUEST_LOG.warning(
+        "request_failed request_id=%s method=%s route=%s status=%d",
+        request_id,
+        request.method,
+        route,
+        status_code,
+    )
+
 
 @app.exception_handler(RequestValidationError)
 async def validation_error_without_input(_request: Request, error: RequestValidationError) -> JSONResponse:
@@ -224,6 +238,7 @@ async def validation_error_without_input(_request: Request, error: RequestValida
 @app.middleware("http")
 async def apply_api_guardrails(request: Request, call_next):
     """Apply bounded abuse protection, contract metadata and security headers."""
+    request_id = str(uuid4())
     bootstrap_principal = request.headers.get("x-davdeploy-bootstrap-principal")
     plan_role = os.getenv("DAVDEPLOY_NOVA_PLAN_ONLY_ROLE_ARN")
     trusted_plan_role = trusted_codebuild_role_matches(bootstrap_principal, plan_role)
@@ -264,9 +279,11 @@ async def apply_api_guardrails(request: Request, call_next):
         or is_nova_apply_runner_request
         or _is_terraform_state_backend_request(request)
     ) and not edge_origin_is_authorized(request.headers.get("x-davdeploy-edge")):
+        _log_request_failure(request, request_id, 403, request.url.path)
         return JSONResponse(
             status_code=403,
             content={"detail": "This API is available through the DavDeploy edge endpoint."},
+            headers={"X-Request-ID": request_id},
         )
     client = request.client.host if request.client else "unknown"
     if (
@@ -274,11 +291,12 @@ async def apply_api_guardrails(request: Request, call_next):
         and not request.url.path.startswith("/healthz")
         and not RATE_LIMIT.allow(client)
     ):
+        _log_request_failure(request, request_id, 429, request.url.path)
         return Response(
             status_code=429,
             content='{"detail":"rate limit exceeded"}',
             media_type="application/json",
-            headers={"Retry-After": "60"},
+            headers={"Retry-After": "60", "X-Request-ID": request_id},
         )
     public_paths = {"/", "/healthz", "/status", "/metrics", "/openapi.json"}
     if request.method != "OPTIONS" and request.url.path not in public_paths:
@@ -295,8 +313,17 @@ async def apply_api_guardrails(request: Request, call_next):
     else:
         response = await call_next(request)
     response.headers["X-davdeploy-API-Version"] = API_CONTRACT_VERSION
+    response.headers["X-Request-ID"] = request_id
     for name, value in security_headers().items():
         response.headers[name] = value
+    if response.status_code >= 500 or response.status_code in {401, 403, 429}:
+        route = request.scope.get("route")
+        _log_request_failure(
+            request,
+            request_id,
+            response.status_code,
+            getattr(route, "path", request.url.path),
+        )
     return response
 
 
@@ -881,6 +908,44 @@ def request_data_lifecycle(
     try:
         return service.request_data_lifecycle(principal, request.request_type)
     except (PermissionError, ValueError) as error:
+        translate(error)
+
+
+@app.post("/api/v1/data-lifecycle/{request_id}/confirm-delete", status_code=202)
+def confirm_data_lifecycle_delete(
+    request_id: str,
+    request: DataLifecycleDeleteConfirmationBody,
+    principal: Principal = Depends(verify_token),
+    service: ProductService = Depends(product_service),
+):
+    try:
+        return service.confirm_data_lifecycle_delete(
+            principal, request_id, request.confirmation_phrase
+        )
+    except (PermissionError, KeyError, ValueError) as error:
+        translate(error)
+
+
+@app.get("/api/v1/data-lifecycle")
+def list_data_lifecycle_requests(
+    principal: Principal = Depends(verify_token),
+    service: ProductService = Depends(product_service),
+):
+    try:
+        return service.data_lifecycle_requests(principal)
+    except PermissionError as error:
+        translate(error)
+
+
+@app.get("/api/v1/data-lifecycle/{request_id}/download")
+def download_data_lifecycle_export(
+    request_id: str,
+    principal: Principal = Depends(verify_token),
+    service: ProductService = Depends(product_service),
+):
+    try:
+        return service.data_lifecycle_export_download(principal, request_id)
+    except (PermissionError, KeyError, ValueError) as error:
         translate(error)
 
 

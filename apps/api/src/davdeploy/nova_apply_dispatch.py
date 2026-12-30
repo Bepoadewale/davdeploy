@@ -608,3 +608,16 @@ def _valid_teardown_outcome(status: object, teardown: object) -> bool:
         return False
     expected = "DESTROYED_VERIFIED" if not survivors else "TEARDOWN_INCOMPLETE"
     return teardown.get("status") == expected == status
+
+
+def customer_teardown_outcome(status: object, teardown: object) -> dict[str, Any] | None:
+    """Expose only validated, non-secret teardown evidence to the workspace owner."""
+    if not _valid_teardown_outcome(status, teardown) or not isinstance(teardown, dict):
+        return None
+    return {
+        "status": status,
+        "checked": teardown["checked"],
+        "survivors": [dict(item) for item in teardown.get("survivors", [])],
+        "retained": [dict(item) for item in teardown.get("retained", [])],
+        "discarded": [dict(item) for item in teardown.get("discarded", [])],
+    }

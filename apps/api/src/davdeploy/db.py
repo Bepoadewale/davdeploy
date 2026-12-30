@@ -166,23 +166,37 @@ def _add_columns_if_missing(connection, table_name: str, additions: dict[str, st
 
 
 def _install_generated_plan_immutability(connection) -> None:
-    """Reject direct SQL edits to signed generated-plan evidence records."""
+    """Reject edits except deletes inside an active, tenant-scoped deletion request."""
     if connection.dialect.name == "sqlite":
         for table in ("generated_plan_artifacts", "generated_plan_approvals"):
-            for operation in ("UPDATE", "DELETE"):
-                trigger = f"trg_{table}_{operation.lower()}_immutable"
-                connection.execute(
-                    text(
-                        f"CREATE TRIGGER IF NOT EXISTS {trigger} BEFORE {operation} ON {table} "
-                        "BEGIN SELECT RAISE(ABORT, 'generated plan evidence is immutable'); END"
-                    )
+            update_trigger = f"trg_{table}_update_immutable"
+            delete_trigger = f"trg_{table}_delete_immutable"
+            connection.execute(text(f"DROP TRIGGER IF EXISTS {update_trigger}"))
+            connection.execute(text(f"DROP TRIGGER IF EXISTS {delete_trigger}"))
+            connection.execute(
+                text(
+                    f"CREATE TRIGGER {update_trigger} BEFORE UPDATE ON {table} "
+                    "BEGIN SELECT RAISE(ABORT, 'generated plan evidence is immutable'); END"
                 )
+            )
+            connection.execute(
+                text(
+                    f"CREATE TRIGGER {delete_trigger} BEFORE DELETE ON {table} "
+                    "WHEN NOT EXISTS (SELECT 1 FROM data_lifecycle_requests "
+                    "WHERE organization_id = OLD.organization_id "
+                    "AND request_type = 'DELETE' AND state = 'PROCESSING') "
+                    "BEGIN SELECT RAISE(ABORT, 'generated plan evidence is immutable'); END"
+                )
+            )
         return
     if connection.dialect.name == "postgresql":
         connection.execute(
             text(
                 "CREATE OR REPLACE FUNCTION davdeploy_reject_generated_plan_mutation() "
                 "RETURNS trigger AS $$ BEGIN "
+                "IF TG_OP = 'DELETE' AND EXISTS (SELECT 1 FROM data_lifecycle_requests "
+                "WHERE organization_id = OLD.organization_id "
+                "AND request_type = 'DELETE' AND state = 'PROCESSING') THEN RETURN OLD; END IF; "
                 "RAISE EXCEPTION 'generated plan evidence is immutable'; END; $$ LANGUAGE plpgsql"
             )
         )

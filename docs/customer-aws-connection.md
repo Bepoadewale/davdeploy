@@ -49,7 +49,28 @@ Spend limits use the deploy role's spend policy, so you don't create anything ex
 
 ## Disconnect
 
-Tear down your deployments in DavDeploy first. Then delete the `davdeploy-Connect-<connection>` stack in CloudFormation; that removes every DavDeploy role. If you delete the stack while deployments still run, DavDeploy can no longer manage or remove them.
+Tear down every deployment in DavDeploy first and wait for `DESTROYED_VERIFIED`. Resolve any
+survivor listed in the teardown result before removing access. Then:
+
+1. In **Connections**, disconnect the AWS account. This removes the stored connection metadata so
+   DavDeploy stops using its role ARNs.
+2. In the customer's AWS account, delete the CloudFormation stack
+   `davdeploy-Connect-<connection>`. For older connections, delete all three stacks:
+   `davdeploy-Discovery-<connection>`, `davdeploy-Plan-<connection>` and
+   `davdeploy-NovaApply-<connection>`.
+3. Verify CloudFormation reports `DELETE_COMPLETE` for each requested stack and the corresponding
+   DavDeploy roles are absent from IAM. For a nested one-stack connection, deleting the parent
+   removes its nested role stacks. If deletion fails or a role remains, keep the stack and contact
+   support with the response request ID if available; do not manually remove pieces while a
+   deployment needs them.
+4. In the customer's GitHub organization, uninstall DavDeploy from **Settings → GitHub Apps →
+   Installed GitHub Apps** if the app is no longer used by another workspace.
+5. To export or delete DavDeploy workspace data, submit the request in **Settings → Workspace
+   data** and contact support. The current product records the request but does not process it
+   automatically; see [`customer-data-lifecycle.md`](customer-data-lifecycle.md).
+
+Removing the connection record is not proof that CloudFormation roles or the GitHub App were
+removed. Verify them in the accounts that own them.
 
 ## For DavDeploy operators
 

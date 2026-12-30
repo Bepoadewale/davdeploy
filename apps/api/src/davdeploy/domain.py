@@ -1165,6 +1165,10 @@ class DataLifecycleRequestBody(BaseModel):
     request_type: str = Field(pattern=r"^(EXPORT|DELETE)$")
 
 
+class DataLifecycleDeleteConfirmationBody(BaseModel):
+    confirmation_phrase: str = Field(min_length=1, max_length=220)
+
+
 class MembershipRoleRequest(BaseModel):
     role: str = Field(pattern=r"^(developer|operator|administrator)$")
 

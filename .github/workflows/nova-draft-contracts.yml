@@ -19,6 +19,9 @@ on:
       - 'apps/api/src/davdeploy/nova_apply_contract.py'
       - 'apps/api/src/davdeploy/nova_apply_workspace.py'
       - 'apps/api/src/davdeploy/service.py'
+      - 'apps/api/src/davdeploy/customer_data_exports.py'
+      - 'apps/api/src/davdeploy/lambda_worker.py'
+      - 'apps/api/src/davdeploy/main.py'
       - 'apps/api/src/davdeploy/nova_plan_access.py'
       - 'apps/api/src/davdeploy/terraform_generation.py'
       - 'apps/api/src/davdeploy/terraform-provider.lock.hcl'
@@ -40,6 +43,13 @@ on:
       - 'tests/test_nova_apply_contract.py'
       - 'tests/test_nova_apply_workspace.py'
       - 'tests/test_nova_plan_only_infra.py'
+      - 'tests/test_customer_data_inventory_contract.py'
+      - 'tests/test_control_plane_aurora_restore_drill.py'
+      - 'tests/test_operational_surfaces.py'
+      - 'tests/test_customer_data_exports.py'
+      - 'infrastructure/terraform/serverless-control-plane/customer_data_exports.tf'
+      - 'infrastructure/terraform/serverless-control-plane/main.tf'
+      - 'infrastructure/terraform/serverless-control-plane/variables.tf'
       - 'scripts/validate_nova_blueprints.py'
       - 'scripts/customer-serverless-artifact-build.py'
       - '.github/workflows/nova-draft-contracts.yml'
@@ -61,6 +71,8 @@ jobs:
         with: { version: '0.9.15', enable-cache: false }
       - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         with: { terraform_version: '1.14.7', terraform_wrapper: false }
+      - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with: { tofu_version: '1.13.11', tofu_wrapper: false }
       - run: make install
       - name: Check Nova and artifact contracts
         run: >-
@@ -83,6 +95,22 @@ jobs:
           tests/test_nova_apply_contract.py
           tests/test_nova_apply_workspace.py
           tests/test_nova_plan_only_infra.py
+      - name: Check Release 4 operational contracts
+        run: >-
+          .venv/bin/python -m pytest -q
+          tests/test_customer_data_inventory_contract.py
+          tests/test_control_plane_aurora_restore_drill.py
+          tests/test_operational_surfaces.py
+          tests/test_customer_data_exports.py
+      - name: Check workspace export service integration
+        run: >-
+          .venv/bin/python -m pytest -q
+          tests/test_product.py
+          -k workspace_export_worker_publishes_audited_short_lived_download
+      - name: Validate customer export storage infrastructure
+        run: |
+          tofu -chdir=infrastructure/terraform/serverless-control-plane init -backend=false -input=false -no-color
+          tofu -chdir=infrastructure/terraform/serverless-control-plane validate -no-color
       - name: Validate representative blueprint fixtures with Terraform
         if: ${{ !cancelled() }}
         run: .venv/bin/python scripts/validate_nova_blueprints.py

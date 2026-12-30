@@ -23,9 +23,13 @@ The validator rejects SQLite and the local fixture-signing key in hosted mode.
 ## Incident and privacy operations
 
 - Use the audit-evidence API to collect tenant-scoped review evidence.
-- Create export/deletion requests through the data-lifecycle API; execution is
-  intentionally an operator-approved workflow until a retention provider is
-  configured.
+- Workspace exports are prepared by the API worker and offered through a
+  short-lived authenticated download link. Workspace deletion needs a separate
+  typed confirmation. The worker removes only validated tenant database rows
+  and exact S3 object versions, then verifies the inventory before marking the
+  request complete. It leaves an anonymised tombstone; customer AWS resources,
+  GitHub App installations, logs and database backups follow their ownership
+  and retention boundaries. A failed request needs support review.
 - Support tickets and API-credential revocations are tenant-scoped and audited.
 
 ## Security posture
