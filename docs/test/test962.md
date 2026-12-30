@@ -36,8 +36,10 @@ AWS region: Hosted control-plane region; not present in the safe run summary
 The control plane is healthy on the deployed commit. Code inspection found a prerequisite cycle:
 Nova requires an artifact for the exact submitted revision, while the artifact-build endpoint
 previously required approval. The local change permits only the isolated `build-artifact` phase for
-submitted revisions; plan, apply, health and destroy remain approval-gated. This change has not
-passed CI or been deployed, and no hosted smoke was retried against it.
+submitted revisions; plan, apply, health and destroy remain approval-gated. All required pull-
+request CI checks passed in run
+[52697040580](https://github.com/Bepoadewale/davdeploy/actions/runs/52697040580). This change has
+not been deployed, and no hosted smoke was retried against it.
 
 ## Teardown
 
@@ -48,5 +50,5 @@ was required. Saved plan and release artifacts remain under their normal retenti
 ## Final boundary
 
 No customer plan was approved, applied or destroyed. The control plane was updated and health
-checked. The source-build gate change remains unverified until pull-request CI and a post-release
-review-only hosted plan request succeed.
+checked. Pull-request CI passed. The source-build gate change remains unverified in the hosted
+environment until the release is deployed and a review-only hosted plan request succeeds.

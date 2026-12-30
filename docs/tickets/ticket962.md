@@ -50,8 +50,8 @@ submitted immutable revision so the owner can review the generated plan before a
 
 | Task | Acceptance criterion | Status |
 |---|---|---|
-| B1 | The current hosted release is active and a representative hosted plan request reaches a safe review-only result. | Release applied and health-checked; hosted plan smoke exposed an artifact prerequisite cycle; code fix pending CI and release. |
-| B3 | A post-release read-only canary and idempotent hosted plan smoke verify the released service without approval or apply. | Canary passed; hosted plan smoke pending after the artifact prerequisite fix ships. |
+| B1 | The current hosted release is active and a representative hosted plan request reaches a safe review-only result. | Control plane applied and health-checked; artifact prerequisite fix passes CI in this PR; deployment and hosted plan smoke remain pending. |
+| B3 | A post-release read-only canary and idempotent hosted plan smoke verify the released service without approval or apply. | Canary passed; hosted plan smoke pending deployment of the artifact prerequisite fix. |
 | B5 | Plan-scoped permission gaps identify the missing action, affected resource and supported role-update path. | Backend preflight and frontend F9 are implemented; live role-repair evidence pending. |
 | F9 | The browser displays every plan-scoped permission gap and a safe repair path before approval. | Delivered in frontend PR #136; hosted role-repair evidence pending. |
 | BD1 | Keep the eight-release roadmap and dependencies current. | This release status is being recorded here and in the evidence log. |
@@ -76,25 +76,26 @@ submitted immutable revision so the owner can review the generated plan before a
 
 ## Follow-up work
 
-- Complete CI and release the artifact-build gate change. Then select a fresh submitted revision,
-  build its pinned source artifact, and run one review-only hosted plan smoke.
+- Merge and release the artifact-build gate change. Then select a fresh submitted revision, build
+  its pinned source artifact, and run one review-only hosted plan smoke.
 - Verify the plan-scoped role-repair path, reconcile customer-facing documentation, and rerun the
   required hosted CI on the completed release candidate.
 
 ## Acceptance status
 
-- B1: Partially met; current control plane is healthy, but hosted Nova plan generation is blocked
-  until this fix passes CI and ships.
-- B3: Partially met; post-release canary passed, hosted plan smoke is pending.
+- B1: Partially met; current control plane is healthy and this fix passes CI, but hosted Nova plan
+  generation remains blocked until it ships.
+- B3: Partially met; post-release canary passed, hosted plan smoke is pending deployment of the fix.
 - B5/F9: Implementation is merged; live role-repair evidence is pending.
 - BD1: Met for the current eight-release status.
 - BD11: Not met; reconcile customer-facing claims after hosted evidence is complete.
 
 ## Tests / validation performed
 
-- `git diff --check` passed before the first push.
+- `git diff --check` passed before push. All required CI checks passed in run
+  [52697040580](https://github.com/Bepoadewale/davdeploy/actions/runs/52697040580).
 - Hosted canary, protected plan and apply passed as linked above.
-- No local test suite was run. Pull-request CI and hosted verification remain required.
+- No local test suite was run. Hosted verification remains required.
 
 ## Evidence files produced
 
