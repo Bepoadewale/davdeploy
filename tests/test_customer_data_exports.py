@@ -22,6 +22,7 @@ from davdeploy.models import (
     Organization,
     Project,
     ProjectAppSettings,
+    SubscriptionOperationAdmission,
     SupportTicket,
 )
 from sqlalchemy.orm import sessionmaker
@@ -115,6 +116,13 @@ def test_workspace_export_is_tenant_scoped_and_redacts_secrets():
                 body="Please use api_key=must-not-leak to reproduce.",
                 created_by_subject="admin-one",
             ),
+            SubscriptionOperationAdmission(
+                id="admission-one",
+                organization_id="org-one",
+                metric="plan_generation",
+                idempotency_key="customer-supplied-idempotency-value",
+                quantity=1,
+            ),
         ]
     )
     db.commit()
@@ -144,11 +152,14 @@ def test_workspace_export_is_tenant_scoped_and_redacts_secrets():
     environment = document["records"]["environments"][0]
     assert environment["desired_state"] == {"database_password": "[REDACTED]"}
     assert document["records"]["environment_outputs"][0]["value"] == "[REDACTED]"
+    admission = document["records"]["subscription_operation_admissions"][0]
+    assert admission["idempotency_key"] == "[REDACTED]"
     assert "digest-must-not-leak" not in encoded.decode()
     assert "arn:example" not in encoded.decode()
     assert "must-not-leak" not in encoded.decode()
     assert "postgres://private-example" not in encoded.decode()
     assert "api_key=must-not-leak" not in encoded.decode()
+    assert "customer-supplied-idempotency-value" not in encoded.decode()
     assert "project-two" not in encoded.decode()
     db.close()
 

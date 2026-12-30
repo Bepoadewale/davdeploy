@@ -11,7 +11,8 @@ uses the matching explicit table allowlist in `customer_data_exports.py`; CI req
 match this inventory and the ORM metadata:
 
 - Identity and workspace: `users`, `workspace_invitations`, `api_credentials`,
-  `workspace_subscriptions`, `organization_plan_rate_limits`.
+  `workspace_subscriptions`, `organization_plan_rate_limits`,
+  `subscription_operation_admissions`.
 - Product usage and support: `usage_records`, `support_tickets`, `data_lifecycle_requests`,
   `audit_events`.
 - Projects and source connections: `projects`, `repository_connections`, `repository_analyses`,
@@ -47,6 +48,7 @@ back to a parent row or traverse from shared records into other organizations.
   controls; the deletion completion record states that they remain until their configured expiry.
 - API credentials and invitation tokens are stored as digests. These digests are never included in
   an export; credential revocation and invitation cancellation are required on deletion.
+- Idempotency keys are redacted from exports; their admission records are removed with the workspace.
 - DavDeploy-managed customer connection ExternalId secrets and deploy-on-push webhook secrets are
   deleted from Secrets Manager using references validated against the workspace and connection or
   project identity. Local encrypted references disappear with their database rows.

@@ -214,7 +214,13 @@ class SpendLimitMixin:
             return None
         try:
             budgets, _ = self._spend_clients(connection, limit.account_id)
-            return read_spend(budgets, account_id=limit.account_id, project_id=limit.project_id)
+            spend = read_spend(budgets, account_id=limit.account_id, project_id=limit.project_id)
+            return {
+                **spend,
+                "source": "AWS Budgets calculated spend",
+                "period": "current_month",
+                "retrieved_at": datetime.now(UTC).isoformat(),
+            }
         except (BotoCoreError, ClientError, ValueError, KeyError, TypeError):
             return None
 
