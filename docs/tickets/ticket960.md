@@ -44,7 +44,9 @@ language without overstating security controls, privacy guarantees or current av
 
 ## Acceptance status
 
-The source and build boundary guide and trust overview are updated. Hosted PR checks are pending.
+The source and build boundary guide and trust overview are updated. Hosted CI passed on run
+[52660083521](https://github.com/Bepoadewale/davdeploy/actions/runs/52660083521). The live customer
+workload and paid-pilot behavior are outside this documentation task.
 
 ## Tests / validation performed
 
