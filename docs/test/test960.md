@@ -1,25 +1,29 @@
 # test960 — backend Release 7
 
 Date: 2026-12-30
-Execution type: Documentation-only; hosted PR checks pending
+Execution type: Hosted documentation and repository checks
 Customer repository: none
-AWS account: none accessed
+Commit: 164ab826 (documentation convention fix; hosted checks still pending)
+AWS account: none
+AWS region: none
 
-## Commands / validation
+## Resources created
 
+- None.
+
+## Commands executed
+
+- Hosted GitHub Actions checks for PR #960; result pending at this revision.
 - No local test suite was run.
-- `git diff --check` passed before push.
-- Hosted document conventions and PR evidence checks are the required acceptance evidence.
 
-## Result
+## Observed result
 
-BD2 source, data-processing and build boundaries are documented. Hosted validation is pending.
+The source and build boundaries and hosted pilot limitations are documented. Hosted acceptance remains pending.
 
-## Execution boundary
+## Teardown
 
-No AWS resources, customer data, credentials or provider settings were accessed or changed.
+- Not applicable; no resources were created.
 
-## Known limitations
+## Final boundary
 
-- These implementation notes do not replace a customer-specific privacy notice, data-processing agreement or signed pilot terms.
-- Update this file with the hosted checks before PR #960 is marked ready for review.
+No AWS resources, customer data, credentials or provider settings were accessed or changed. These implementation notes do not replace customer-specific privacy notices, data-processing terms or signed pilot terms.
