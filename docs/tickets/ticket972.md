@@ -1,0 +1,74 @@
+# ticket972 — move export settings out of the Lambda environment
+
+PR: https://github.com/Bepoadewale/davdeploy/pull/972
+Branch: `codex/paid-readiness-runtime-config`
+
+## Problem / goal
+
+The protected control-plane plan for merged Release 1 code failed while evaluating an `aws_lambda_function`. The safe Terraform diagnostic identified the resource type but suppressed the underlying message. Read-only size measurements identified a likely direct cause: Release 4 added two customer-export settings to the API/worker Lambda environment, pushing the desired JSON environment beyond its Terraform precondition and AWS's 4 KiB limit. Store those non-secret values in the existing SSM runtime configuration, loaded before application modules read settings.
+
+## Current repo state
+
+- Main is `218e594127eeec45c5df5101e7fd186194f05443` (Release 1 PR #971).
+- Protected plan run `52846585908` passed its same-commit canary requirement, uploaded immutable release packages, then failed before publishing a saved Terraform plan. Its safe diagnostic was `terraform_plan_unknown_failure` with resource type `aws_lambda_function`.
+- The live API Lambda environment measured 3,944 compact JSON bytes and lacked both customer-export settings. Adding the two settings from current Terraform configuration is estimated at 4,107 Terraform-encoded bytes, over the 4,000-byte safety precondition.
+- The live SSM runtime config measured 1,337 bytes. Adding the two non-secret settings is estimated at 1,490 bytes, below the 4,096-byte Standard parameter limit.
+- The runtime config loader runs before the API and worker import application modules. No customer plan was approved or applied.
+
+## Research / references used
+
+- Protected Terraform plan `52846585908` and its safe job log.
+- Read-only Lambda configuration, GitHub Actions variables, CloudTrail and IAM simulation checks.
+- `infrastructure/terraform/serverless-control-plane/main.tf`: `runtime_environment`, `runtime_config`, and Lambda size preconditions.
+- `infrastructure/terraform/serverless-control-plane/customer_data_exports.tf`: export bucket name and owner source.
+- `apps/api/src/davdeploy/runtime_config.py`: fail-closed SSM settings loader.
+- `apps/api/src/davdeploy/lambda_api.py` and `lambda_worker.py`: runtime config loads before application imports.
+
+## Work planned for the PR
+
+- Remove `DAVDEPLOY_CUSTOMER_DATA_EXPORT_BUCKET` and `DAVDEPLOY_CUSTOMER_DATA_EXPORT_BUCKET_OWNER` from the API/worker Lambda environment map.
+- Add both values to the existing non-secret SSM runtime config document.
+- Preserve environment-variable precedence and runtime behavior.
+- Add CI regression coverage that verifies the export settings are sourced from runtime config and not counted in the Lambda environment.
+- Run hosted CI; after merge, run the same-commit read-only canary and one protected Terraform plan, then inspect its complete safe plan summary before any apply.
+
+## Acceptance criteria
+
+| Criterion | Status |
+|---|---|
+| Export bucket settings are loaded from SSM runtime config before API/worker code reads them. | Pending |
+| The Lambda environment no longer includes the two export settings and remains below 4,000 bytes. | Pending |
+| The runtime config remains below the SSM Standard 4,096-byte limit. | Pending |
+| Regression coverage verifies the setting placement. | Pending |
+| Hosted CI passes on the final PR head. | Pending |
+| A same-commit canary and protected plan produce an inspectable result. | Pending |
+| No customer plan is approved or applied by this change. | In scope; verify during execution |
+
+## Acceptance status
+
+The capacity finding is supported by live configuration and current Terraform source. The fix and regression coverage are not yet implemented. No local test suite will be run; hosted CI is the validation path.
+
+## Tests / validation performed
+
+- Read-only live API Lambda environment measurement: 3,944 compact JSON bytes; both export settings absent.
+- Read-only live SSM runtime config measurement: 1,337 bytes.
+- Estimated `jsonencode` size with the export settings in the Lambda environment: 4,107 bytes; configured limit: 4,000.
+- Estimated `jsonencode` size with the settings in runtime config: 1,490 bytes; SSM Standard limit: 4,096.
+- Hosted CI on final code is pending. No local test suite run.
+
+## Evidence files produced
+
+- `docs/tickets/ticket972.md`
+- `docs/test/test972.md`
+- `docs/status/paid-readiness-lambda-env-cap.md`
+
+## Boundaries
+
+- These are non-secret settings; do not move credentials or secret values into plaintext SSM configuration.
+- Do not raise or remove the Lambda environment-size precondition.
+- Do not approve or apply a customer plan.
+- Do not delete versioned release artifacts from the failed protected plan.
+
+## Follow-up work
+
+After hosted CI and merge, run one read-only canary and one protected plan for the exact merged commit. If the plan saves successfully, review its exact changes before considering the protected apply; then run the single hosted review-only plan smoke.
