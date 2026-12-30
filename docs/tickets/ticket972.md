@@ -36,17 +36,17 @@ The protected control-plane plan for merged Release 1 code failed while evaluati
 
 | Criterion | Status |
 |---|---|
-| Export bucket settings are loaded from SSM runtime config before API/worker code reads them. | Implemented; hosted CI pending |
-| The Lambda environment no longer includes the two export settings and remains below 4,000 bytes. | Implemented; hosted CI pending |
-| The runtime config remains below the SSM Standard 4,096-byte limit. | Implemented; measured live size with new settings is 1,490 bytes; hosted CI pending |
-| Regression coverage verifies the setting placement. | Implemented; hosted CI pending |
-| Hosted CI passes on the final PR head. | Pending |
+| Export bucket settings are loaded from SSM runtime config before API/worker code reads them. | Implemented; hosted CI run `52850735167` passed |
+| The Lambda environment no longer includes the two export settings and remains below 4,000 bytes. | Implemented; hosted CI run `52850735167` passed |
+| The runtime config remains below the SSM Standard 4,096-byte limit. | Implemented; measured size with new settings is 1,490 bytes; hosted CI run `52850735167` passed |
+| Regression coverage verifies the setting placement. | Implemented; hosted CI run `52850735167` passed |
+| Hosted CI passes on the final PR head. | Passed on code head `eef0e35d` in run `52850735167`; the evidence update requires its own final-head run |
 | A same-commit canary and protected plan produce an inspectable result. | Pending |
 | No customer plan is approved or applied by this change. | In scope; verify during execution |
 
 ## Acceptance status
 
-The capacity finding is supported by live configuration and current Terraform source. The two non-secret settings now live in the existing runtime config map; a static regression verifies they are absent from the Lambda environment and present in runtime config. The implementation and regression are complete. The first hosted run found the static test selected both Terraform maps because the runtime-environment range ended after the later size-check local; the test range now ends immediately before runtime_config. A replacement hosted CI run is pending. No local test suite will be run.
+The capacity finding is supported by live configuration and current Terraform source. The two non-secret settings now live in the existing runtime config map; a static regression verifies they are absent from the Lambda environment and present in runtime config. The implementation and regression are complete. The first hosted run found the static test selected both Terraform maps because the runtime-environment range ended after the later size-check local; the test range now ends immediately before runtime_config. The replacement hosted CI run `52850735167` passed all eight jobs on code head `eef0e35d`. The final evidence update requires its own hosted run. No local test suite was run.
 
 ## Tests / validation performed
 
@@ -56,7 +56,8 @@ The capacity finding is supported by live configuration and current Terraform so
 - Estimated `jsonencode` size with the settings in runtime config: 1,490 bytes; SSM Standard limit: 4,096.
 - `git diff --check` — passed.
 - Hosted CI run `52849570219` — 3,698 passed, 1 failed; the static assertion included the runtime config map when checking that keys were absent from the Lambda environment. The test boundary is corrected.
-- Replacement hosted CI on final code is pending. No local test suite run.
+- Hosted CI run `52850735167` passed all eight jobs on code head `eef0e35d`.
+- No local test suite run.
 
 ## Evidence files produced
 
