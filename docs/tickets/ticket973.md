@@ -44,6 +44,8 @@ The first protected apply of the merged paid-readiness releases failed before th
 ## Validation and evidence
 
 - Hosted apply `52858368705` identifies the blocker; no local test suite will be run for this Nova release work.
+- `git diff --check` — passed.
+- Initial CI run `52863485979` skipped all jobs because it evaluated while the PR was still marked draft; it is not validation. The PR is now ready, and a new synchronize run will provide the required hosted checks.
 - Final GitHub Actions CI and the subsequent hosted canary/protected-plan evidence will be recorded here.
 
 ## Boundaries
