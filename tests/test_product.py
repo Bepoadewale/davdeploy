@@ -6,8 +6,8 @@ from datetime import UTC, datetime
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
-from davdeploy.customer_outcomes import customer_outcomes
 from davdeploy.contracts import TenantScope
+from davdeploy.customer_outcomes import customer_outcomes
 from davdeploy.db import make_engine, run_migrations
 from davdeploy.domain import (
     CloudInventorySnapshot,
