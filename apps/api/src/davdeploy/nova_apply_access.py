@@ -2363,6 +2363,30 @@ def build_nova_apply_access_policy(
 _PROBE = "probe"
 
 
+def _container_scope_for_policy(
+    session_policy: object, *, account: str, region: str, suffix: str, tag: str,
+    first_actions: list[str],
+) -> BlueprintApplyScope | None:
+    database = "rds:*" in first_actions
+    worker = "sqs:*" in first_actions
+    cache = "elasticache:*" in first_actions
+    file_storage = "s3:*" in first_actions
+    for identity in (False, True):
+        for domain in (False, True):
+            try:
+                scope = BlueprintApplyScope(
+                    name_suffix=suffix, project_tag=tag, container=True,
+                    container_database=database, container_worker=worker, container_cache=cache,
+                    container_identity=identity, container_file_storage=file_storage,
+                    domain_certificate=domain,
+                )
+            except NovaApplyAccessPolicyError:
+                continue
+            if session_policy == _container_scope_policy(account_id=account, region=region, scope=scope):
+                return scope
+    return None
+
+
 def _cache_probes(region: str, account: str, prefix: str, tags: dict[str, str], *,
                   worker: bool) -> list[tuple[str, frozenset[str], dict[str, str]]]:
     """The cache, the endpoints ElastiCache creates as the caller, its service-linked role and parameter."""
@@ -2410,28 +2434,18 @@ def container_simulation_targets(
     if found is None or found[2] != match.group("account") or not isinstance(tag, str):
         return None
     region, account, suffix = found[1], found[2], found[3]
-    database = isinstance(first.get("Action"), list) and "rds:*" in first["Action"]
-    worker = isinstance(first.get("Action"), list) and "sqs:*" in first["Action"]
-    cache = isinstance(first.get("Action"), list) and "elasticache:*" in first["Action"]
-    file_storage = isinstance(first.get("Action"), list) and "s3:*" in first["Action"]
-    found_scope = None
-    for identity in (False, True):
-        for domain in (False, True):
-            try:
-                scope = BlueprintApplyScope(name_suffix=suffix, project_tag=tag, container=True,
-                                            container_database=database, container_worker=worker, container_cache=cache,
-                                            container_identity=identity, container_file_storage=file_storage,
-                                            domain_certificate=domain)
-            except NovaApplyAccessPolicyError:
-                continue
-            if session_policy == _container_scope_policy(account_id=account, region=region, scope=scope):
-                found_scope = scope
-                break
-        if found_scope is not None:
-            break
+    first_actions = first.get("Action") if isinstance(first.get("Action"), list) else []
+    found_scope = _container_scope_for_policy(
+        session_policy, account=account, region=region, suffix=suffix, tag=tag,
+        first_actions=first_actions,
+    )
     if found_scope is None:
         return None
     identity, domain = found_scope.container_identity, found_scope.domain_certificate
+    database = found_scope.container_database
+    worker = found_scope.container_worker
+    cache = found_scope.container_cache
+    file_storage = found_scope.container_file_storage
     prefix = f"davdeploy-{suffix}"
     ecs = f"arn:aws:ecs:{region}:{account}"
     connection = match.group("connection")

@@ -22,17 +22,17 @@ gates.
 - DavDeploy `main`: `7463e9f8ce9ae183dc37032f0124c79c4b83df07`. Required CI,
   same-commit hosted canary, protected Terraform plan/apply and API health
   verification passed for the control-plane release.
-- Fitness-backend `main` now includes merged PR #2 at
-  `f3ea563f22770c424ad5e80c11ca40e1d867a0e6`. Its container app provides
-  Cognito sign-in, protected routes, Valkey-backed rate limits, private uploads
-  and durable async jobs. Follow-up PR #3 (`DATABASE_SECRET_ARN` lookup for the
-  worker) is required before this source is ready for the hosted workload.
+- Fitness-backend `main` now includes PR #2 and PR #3 at
+  `05fa2e356f707203b9242b1e809627c8006d08d7`. Its container app provides
+  Cognito sign-in, protected routes, Valkey-backed rate limits, private uploads,
+  durable async jobs, and worker lookup of the RDS-managed secret through its
+  injected `DATABASE_SECRET_ARN`. Hosted CI passed for PR #3.
 - Product project `fitness-backend-hosted-container` exists, but no hosted Nova
   customer plan, apply, or workload resource has been created.
 - The composed capability, compiler, private upload bucket, database-to-worker
   bindings, scoped task grants, actual-plan checks, teardown discovery and
   broker simulation are implemented on this branch; final hosted CI remains
-  pending. The source-side secret-ARN fix is being verified in PR #3.
+  pending.
 - The customer execution-role template now includes a narrowly named SSM read
   grant for the worker's database endpoint and secret ARN parameters. Its role
   profile version is `nova-apply-role-profile.v39`; the broker session-policy
