@@ -19,7 +19,7 @@ import httpx
 from botocore.exceptions import BotoCoreError, ClientError
 from httpx import HTTPError
 from opentelemetry import trace
-from sqlalchemy import and_, or_, select, update
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import set_committed_value
@@ -174,6 +174,7 @@ from davdeploy.models import (
     StoredArchitecturePlan,
     StoredCloudInventorySnapshot,
     StoredRepositoryAnalysis,
+    SubscriptionOperationAdmission,
     SupportTicket,
     TerraformPlanRender,
     TerraformPlanReview,
@@ -890,6 +891,25 @@ _REPLANNABLE_APPLY_ERRORS = frozenset({"APPLY_BUILD_FAILED"})
 
 _RETRYABLE_APPLY_DISPATCH_ERRORS = frozenset({"APPLY_BUILD_OUTCOME_UNCERTAIN", "APPLY_DISPATCH_LEASE_EXPIRED"})
 
+
+class SubscriptionEntitlementExceeded(Exception):
+    """The workspace's current subscription does not admit another operation."""
+
+    def __init__(
+        self,
+        metric: str,
+        reason: str,
+        limit: int | None = None,
+        used: int | None = None,
+        status_code: int = 429,
+    ) -> None:
+        super().__init__(reason)
+        self.metric = metric
+        self.limit = limit
+        self.used = used
+        self.status_code = status_code
+
+
 def as_aware_utc(value: datetime) -> datetime:
     """Database timestamps come back naive (stored as UTC); compare them as aware UTC."""
     return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
@@ -1252,6 +1272,115 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             "limits": subscription.limits,
             "trial_ends_at": subscription.trial_ends_at,
         }
+
+    def admit_subscription_operation(
+        self,
+        principal: Principal,
+        metric: str,
+        idempotency_key: str,
+        *,
+        quantity: int = 1,
+    ) -> SubscriptionOperationAdmission:
+        """Atomically enforce one workspace entitlement and claim its usage.
+
+        The subscription row serializes claims for this organization in PostgreSQL. The
+        operation's existing transaction commits the claim with its durable work, so a
+        failed operation does not consume quota and a retry with the same key is free.
+        Limits are cumulative from the latest subscription update; a billing/operator
+        entitlement update starts the next usage window.
+        """
+        allowed_metrics = {"plans_created", "repository_analyses", "execution_jobs"}
+        if metric not in allowed_metrics:
+            raise ValueError("unknown subscription usage metric")
+        if not re.fullmatch(r"[A-Za-z0-9._:-]{16,200}", idempotency_key):
+            raise ValueError("subscription operation idempotency key is invalid")
+        if quantity <= 0:
+            raise ValueError("subscription operation quantity must be positive")
+
+        self.workspace_profile(principal)
+        subscription = self.db.scalar(
+            select(WorkspaceSubscription)
+            .where(WorkspaceSubscription.organization_id == principal.organization_id)
+            .with_for_update()
+        )
+        if subscription is None:
+            try:
+                self.subscription(principal)
+            except IntegrityError:
+                # Another first request may have created the workspace's trial row.
+                self.db.rollback()
+            subscription = self.db.scalar(
+                select(WorkspaceSubscription)
+                .where(WorkspaceSubscription.organization_id == principal.organization_id)
+                .with_for_update()
+            )
+        if subscription is None:
+            raise SubscriptionEntitlementExceeded(metric, "workspace entitlement is unavailable")
+
+        existing = self.db.scalar(
+            select(SubscriptionOperationAdmission).where(
+                SubscriptionOperationAdmission.organization_id == principal.organization_id,
+                SubscriptionOperationAdmission.metric == metric,
+                SubscriptionOperationAdmission.idempotency_key == idempotency_key,
+            )
+        )
+        if existing is not None:
+            return existing
+
+        state = (subscription.state or "").upper()
+        now = datetime.now(UTC)
+        trial_ends_at = _aware(subscription.trial_ends_at)
+        if state == "TRIAL":
+            if trial_ends_at is None or trial_ends_at <= now:
+                raise SubscriptionEntitlementExceeded(
+                    metric, "workspace trial has expired", status_code=403
+                )
+        elif state != "ACTIVE":
+            raise SubscriptionEntitlementExceeded(
+                metric, "workspace subscription is not active", status_code=403
+            )
+
+        limits = subscription.limits if isinstance(subscription.limits, dict) else {}
+        raw_limit = limits.get(metric)
+        if isinstance(raw_limit, bool) or not isinstance(raw_limit, int) or raw_limit < 0:
+            raise SubscriptionEntitlementExceeded(
+                metric,
+                "workspace subscription has no valid limit for this operation",
+                status_code=403,
+            )
+        window_start = _aware(subscription.updated_at) or now
+        used = self.db.scalar(
+            select(func.coalesce(func.sum(SubscriptionOperationAdmission.quantity), 0)).where(
+                SubscriptionOperationAdmission.organization_id == principal.organization_id,
+                SubscriptionOperationAdmission.metric == metric,
+                SubscriptionOperationAdmission.admitted_at >= window_start,
+            )
+        )
+        if int(used or 0) + quantity > raw_limit:
+            raise SubscriptionEntitlementExceeded(
+                metric,
+                "workspace "
+                f"{metric.replace('_', ' ')} limit reached; update the subscription to continue",
+                limit=raw_limit,
+                used=int(used or 0),
+            )
+
+        admission = SubscriptionOperationAdmission(
+            organization_id=principal.organization_id,
+            metric=metric,
+            idempotency_key=idempotency_key,
+            quantity=quantity,
+        )
+        self.db.add(admission)
+        self.db.flush()
+        self.audit(
+            principal,
+            "subscription.operation_admitted",
+            "workspace_subscription",
+            subscription.id,
+            {"metric": metric, "quantity": quantity, "limit": raw_limit},
+        )
+        return admission
 
     def set_subscription(
         self, principal: Principal, plan_name: str, state: str, limits: dict[str, int]
@@ -3377,6 +3506,11 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             return self._existing_plan_request(
                 principal, existing_request, idempotency_key, idempotency_sha256, request_sha256)
 
+        self.admit_subscription_operation(
+            principal,
+            "plans_created",
+            f"nova-plan:{idempotency_sha256}",
+        )
         enforce_plan_generation_capacity(self.db, principal.organization_id)
         run_id = str(uuid.uuid4())
         run = GeneratedPlanRun(
@@ -6529,6 +6663,11 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             self._wake_generated_plan_apply_run(existing)
             return self.generated_plan_apply_run_detail(principal, existing.id)
         self._require_no_apply_in_flight(artifact)
+        self.admit_subscription_operation(
+            principal,
+            "execution_jobs",
+            f"exact-plan-apply:{idempotency_sha256}",
+        )
 
         run_id = str(uuid.uuid4())
         run = GeneratedPlanApplyRun(
@@ -9745,6 +9884,11 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             select(RepositoryConnection).where(RepositoryConnection.project_id == project.id)
         )
         selected_branch = connection.selected_branch if connection else None
+        self.admit_subscription_operation(
+            principal,
+            "repository_analyses",
+            f"repository-analysis:{uuid.uuid4()}",
+        )
         authorized_names = {
             item.full_name.lower() for item in self.github.repositories(installation_id)
         }
@@ -12224,6 +12368,11 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
         )
         if confirmation != expected_confirmation:
             raise ValueError("explicit confirmation for this cloud execution run is required")
+        self.admit_subscription_operation(
+            principal,
+            "execution_jobs",
+            f"cloud-execution:{run.id}",
+        )
         run.state = "QUEUED"
         work = (run.command or {}).get("universal_lifecycle_work")
         if run.module_instances and isinstance(work, list):

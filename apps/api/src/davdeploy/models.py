@@ -173,6 +173,34 @@ class WorkspaceSubscription(Base):
     )
 
 
+class SubscriptionOperationAdmission(Base):
+    """Durable, idempotent usage claims serialized by the workspace subscription row."""
+
+    __tablename__ = "subscription_operation_admissions"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    organization_id: Mapped[str] = mapped_column(
+        ForeignKey("organizations.id", ondelete="CASCADE"), index=True
+    )
+    metric: Mapped[str] = mapped_column(String(80))
+    idempotency_key: Mapped[str] = mapped_column(String(200))
+    quantity: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    admitted_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    __table_args__ = (
+        UniqueConstraint(
+            "organization_id",
+            "metric",
+            "idempotency_key",
+            name="uq_subscription_operation_admission_key",
+        ),
+        Index(
+            "ix_subscription_operation_admissions_usage", "organization_id", "metric", "admitted_at"
+        ),
+        CheckConstraint("quantity > 0", name="ck_subscription_operation_admission_quantity"),
+    )
+
+
 class SupportTicket(Base):
     __tablename__ = "support_tickets"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)

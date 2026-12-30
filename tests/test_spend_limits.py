@@ -294,12 +294,26 @@ def test_a_limit_waits_for_the_first_deployment_then_becomes_a_budget():
     service._sync_spend_limit(limit)
     detail = service.spend_limit_detail(founder(), project.id)
     assert detail["budget"]["state"] == "ACTIVE" and detail["budget"]["account_id"] == ACCOUNT
-    assert detail["spend"] == {"actual_usd": "12.35", "forecast_usd": "38.10"}
+    assert detail["spend"]["actual_usd"] == "12.35"
+    assert detail["spend"]["forecast_usd"] == "38.10"
+    assert detail["spend"]["source"] == "AWS Budgets calculated spend"
+    assert detail["spend"]["period"] == "current_month"
+    assert detail["spend"]["retrieved_at"]
     assert budgets.calls[0][0] == "create"
 
     service._spend_target = lambda _limit: ("TORN_DOWN", Connection(), ACCOUNT)
     service._sync_spend_limit(limit)
     assert limit.budget_state == "REMOVED" and budgets.budget is None
+
+
+def test_missing_aws_calculated_spend_is_unavailable_not_zero():
+    class BudgetWithoutCalculatedAmounts:
+        def describe_budget(self, **_):
+            return {"Budget": {"CalculatedSpend": {}}}
+
+    assert read_spend(
+        BudgetWithoutCalculatedAmounts(), account_id=ACCOUNT, project_id=PROJECT
+    ) == {"actual_usd": None, "forecast_usd": None}
 
 
 def test_an_earlier_deploy_role_stack_names_its_one_update_and_is_retried(monkeypatch):

@@ -96,7 +96,7 @@ from davdeploy.security import (
     verify_identity_token,
     verify_token,
 )
-from davdeploy.service import ProductService
+from davdeploy.service import ProductService, SubscriptionEntitlementExceeded
 from davdeploy.telemetry import configure_tracing
 from davdeploy.terraform_state import (
     MAX_TERRAFORM_STATE_BYTES,
@@ -519,6 +519,17 @@ async def unlock_terraform_state(
 
 
 def translate(error: Exception) -> None:
+    if isinstance(error, SubscriptionEntitlementExceeded):
+        raise HTTPException(
+            status_code=error.status_code,
+            detail={
+                "code": "subscription_entitlement_denied",
+                "metric": error.metric,
+                "used": error.used,
+                "limit": error.limit,
+                "message": str(error),
+            },
+        ) from error
     if isinstance(error, OrganizationRateLimitExceeded):
         raise HTTPException(
             status_code=429,
@@ -1564,7 +1575,7 @@ def get_repository_discovery(
     REQUESTS.labels("repositories.discovery").inc()
     try:
         return service.repository_discovery(principal, project_id)
-    except (PermissionError, ValueError, KeyError) as error:
+    except (PermissionError, ValueError, KeyError, SubscriptionEntitlementExceeded) as error:
         translate(error)
 
 
@@ -1775,7 +1786,7 @@ def execute_cloud_execution_run(
             content_digest=request.content_digest,
             confirmation=request.confirmation,
         )
-    except (PermissionError, ValueError, KeyError) as error:
+    except (PermissionError, ValueError, KeyError, SubscriptionEntitlementExceeded) as error:
         translate(error)
 
 
@@ -1891,6 +1902,7 @@ def request_generated_plan_run(
         )
     except (
         PermissionError,
+        SubscriptionEntitlementExceeded,
         OrganizationRateLimitExceeded,
         ValueError,
         KeyError,
@@ -2170,7 +2182,7 @@ def create_generated_plan_apply_run(
             idempotency_key,
             database_final_snapshot=request.database_final_snapshot,
         )
-    except (PermissionError, ValueError, KeyError) as error:
+    except (PermissionError, ValueError, KeyError, SubscriptionEntitlementExceeded) as error:
         translate(error)
 
 

@@ -14,10 +14,11 @@ distinct.
 
 - Plan reviews have estimated monthly ranges and cost components, but estimates have not been
   compared with actual AWS charges for representative workloads.
-- The spend-limit endpoint can read this month's AWS budget actual and forecast, but the comparison
-  to a plan estimate is not yet presented as traceable evidence.
-- Workspace subscriptions store a trial state, expiry and limits. The current API does not enforce
-  those limits at operation admission; usage records are not an atomic entitlement claim.
+- The spend-limit endpoint now returns actual and forecast amounts with AWS Budgets as the source,
+  a current-month window and a DavDeploy retrieval timestamp. Representative live estimate-to-bill
+  reconciliation is not yet evidenced.
+- Workspace subscriptions now have durable operation admissions, transactional quota checks and
+  audit records. Postgres concurrency CI and end-to-end integration remain pending.
 - Payment processing is not configured and is outside this release.
 
 ## Research / references used
@@ -27,6 +28,8 @@ distinct.
   tenant and admission boundary.
 - [`docs/architecture/spend-limits.md`](../architecture/spend-limits.md) — AWS budget and spend
   data contract.
+- [`docs/architecture/cost-estimates.md`](../architecture/cost-estimates.md) — estimate scope,
+  pricing evidence and limits of comparing modeled prices with AWS billing.
 - [`docs/DEVELOPMENT_WORKFLOW.md`](../DEVELOPMENT_WORKFLOW.md) — CI-first verification and PR
   workflow.
 
@@ -35,7 +38,7 @@ distinct.
 - Establish traceable estimate-to-actual evidence, preserving period, source, pricing coverage,
   assumptions, exclusions and billing delay. Missing actuals remain unavailable.
 - Enforce configured trial/subscription limits for expensive operations with a durable atomic,
-  tenant-scoped admission claim; cover expiry, concurrent requests, idempotency and failure paths.
+  tenant-scoped admission claim; cover expiry, concurrent requests, idempotency and rollback paths.
 - Update cost and entitlement documentation to state that modeled estimates are not bills or hard
   spend caps, and that AWS budget alerts are not product entitlement enforcement.
 - Add representative pricing and admission contracts. Do not claim live comparison without
@@ -45,18 +48,19 @@ distinct.
 
 | Task | Acceptance criterion | Status |
 |---|---|---|
-| B13 | Representative estimates can be compared to actual AWS charges with a traceable source and matching billing window. | Pending implementation and evidence. |
-| B15 | Configured trial/subscription quotas gate expensive operation admission atomically and tenant-safely, including concurrent requests and expiry. | Pending implementation and CI. |
-| BD8 | Estimate scope, uncertainty, exclusions and the separation from AWS alerts/spend enforcement are documented. | Pending documentation review. |
+| B13 | Representative estimates can be compared to actual AWS charges with a traceable source and matching billing window. | Partial: AWS Budgets source/window/retrieval metadata is implemented; live representative reconciliation and its customer-facing comparison remain open. |
+| B15 | Configured trial/subscription quotas gate expensive operation admission atomically and tenant-safely, including concurrent requests and expiry. | Partial: durable ledger and API gates are implemented; Postgres CI and hosted verification are pending. |
+| BD8 | Estimate scope, uncertainty, exclusions and the separation from AWS alerts/spend enforcement are documented. | Implemented in candidate docs; review and CI pending. |
 | Paired frontend | F6/F16 label estimate, actual and forecast distinctly; actual values appear only with supporting billing evidence. | Frontend PR #141 pending. |
 
 ## Acceptance status
 
-Bootstrap only. Release 6 is not implemented or verified.
+Implementation is in progress. Release 6 is not yet verified or review-ready.
 
 ## Tests / validation performed
 
-- No local test suite was run.
+- No local test suite was run, per the project workflow.
+- `git diff --check` and hosted CI are still required for this implementation commit.
 - Full GitHub Actions CI and paired frontend acceptance are required before this PR is review-ready.
 - Live AWS bill reconciliation is not claimed until actual evidence is available and verified.
 
@@ -75,6 +79,7 @@ Bootstrap only. Release 6 is not implemented or verified.
 
 ## Follow-up work
 
-- Complete B13, B15 and BD8 in this candidate and coordinate with frontend PR #141.
+- Complete the frontend comparison display in PR #141 and run the paired acceptance gates.
+- Run the PostgreSQL race/expiry contracts in hosted CI and review any failures before treating B15 as complete.
 - If customer-account billing evidence is unavailable, keep B13 explicitly open and report the
   exact source needed rather than substituting fixture data for actual charges.

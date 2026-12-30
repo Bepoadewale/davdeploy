@@ -243,8 +243,8 @@ def run_migrations(target: Engine | None = None) -> None:
             )
             _install_generated_plan_immutability(connection)
             # create_all uses current model metadata, so new databases already include
-            # every column through the latest schema version.
-            connection.execute(text("INSERT INTO schema_migrations(version) VALUES (44)"))
+            # every table and column through the latest schema version.
+            connection.execute(text("INSERT INTO schema_migrations(version) VALUES (45)"))
             return
         if version < 2:
             connection.execute(
@@ -628,6 +628,8 @@ def run_migrations(target: Engine | None = None) -> None:
                                          {"change_actions": "JSON"})
         # 44: shared organization-scoped admission buckets for expensive Nova plans.
         version = _create_missing_tables(connection, version, 44)
+        # 45: durable idempotent subscription entitlement admissions.
+        version = _create_missing_tables(connection, version, 45)
         _install_generated_plan_immutability(connection)
 
 

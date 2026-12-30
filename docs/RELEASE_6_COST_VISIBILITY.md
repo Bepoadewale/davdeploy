@@ -12,11 +12,31 @@ their source and time window.
 
 - Plan reviews contain a modelled monthly range and cost components. The range is not reconciled to
   actual AWS charges for representative workloads.
-- The project spend-limit endpoint can return AWS budget actual and forecast amounts, but the UI
-  does not yet present a traceable estimate-versus-actual comparison.
-- Workspace subscriptions store trial state and limits. The API does not enforce those limits at
-  expensive operation admission; `UsageRecord` is not a durable atomic entitlement claim.
+- The project spend-limit response now identifies AWS Budgets as the source, labels the period as
+  the current month and includes the DavDeploy retrieval time. AWS charge-data delay remains
+  possible, and live estimate-to-actual reconciliation is not proven.
+- Workspace subscriptions now have a durable admission ledger. Nova plan requests, repository
+  analysis and execution admission use the configured entitlement caps; Postgres CI is being added
+  to prove concurrent requests cannot oversubscribe them.
 - Payment collection is not configured and is outside this release.
+
+Cost-source and comparison limits are documented in
+[`docs/architecture/cost-estimates.md`](architecture/cost-estimates.md). AWS Budget actual charges
+are project-tagged month-to-date values, not revision-level billing evidence.
+
+## Entitlement window
+
+The default trial lasts 14 days and has cumulative caps of 25 Nova plan requests, 25 repository
+analyses and 10 execution jobs. Usage starts a new window when the trusted billing/operator
+boundary updates the subscription. There is no inferred monthly reset or payment collection.
+Missing or invalid metric limits deny that operation. The customer-facing response identifies the
+limited metric and does not imply that AWS spending is capped.
+
+Admission locks the organization's subscription row, checks trial state and expiry, counts durable
+admissions since the current entitlement update, and writes the new claim in the same transaction
+as its queued work. Database rollback leaves no charge for the failed transaction. Stable request
+keys make Nova plan and cloud execution retries idempotent; repository analysis requests are each
+counted separately. The implementation depends on PostgreSQL row locking in hosted operation.
 
 ## Exit criteria
 

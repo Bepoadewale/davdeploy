@@ -37,9 +37,11 @@ from davdeploy.models import (
     Project,
     Recommendation,
     RepositoryConnection,
+    SubscriptionOperationAdmission,
     UsageRecord,
     WorkloadIntent,
     WorkspaceInvitation,
+    WorkspaceSubscription,
 )
 from davdeploy.nova_plan_role_profile import NovaPlanRoleProfile
 from davdeploy.planner import AwsV1Planner
@@ -718,6 +720,106 @@ def test_workspace_roles_and_provider_neutral_subscription_controls(monkeypatch)
     active = service.set_subscription(operator(), "team", "ACTIVE", {"plans_created": 500})
     assert active["plan_name"] == "team"
     assert active["limits"]["plans_created"] == 500
+
+
+def test_subscription_admission_is_idempotent_and_enforces_trial_quota():
+    from davdeploy.service import SubscriptionEntitlementExceeded
+
+    service, _ = make_service()
+    service.subscription(founder())
+    subscription = service.db.scalar(
+        select(WorkspaceSubscription).where(
+            WorkspaceSubscription.organization_id == founder().organization_id
+        )
+    )
+    subscription.limits = {
+        "plans_created": 1,
+        "repository_analyses": 1,
+        "execution_jobs": 1,
+    }
+    service.db.commit()
+
+    first = service.admit_subscription_operation(
+        founder(), "plans_created", "nova-plan-idempotency-0001"
+    )
+    service.db.commit()
+    replay = service.admit_subscription_operation(
+        founder(), "plans_created", "nova-plan-idempotency-0001"
+    )
+    service.db.commit()
+    assert replay.id == first.id
+    assert (
+        service.db.query(SubscriptionOperationAdmission)
+        .filter_by(
+            organization_id=founder().organization_id,
+            metric="plans_created",
+        )
+        .count()
+        == 1
+    )
+
+    with pytest.raises(SubscriptionEntitlementExceeded, match="limit reached") as denied:
+        service.admit_subscription_operation(
+            founder(), "plans_created", "nova-plan-idempotency-0002"
+        )
+    assert denied.value.used == denied.value.limit == 1
+
+
+def test_subscription_admission_rejects_expired_trial():
+    from davdeploy.service import SubscriptionEntitlementExceeded
+
+    service, _ = make_service()
+    service.subscription(founder())
+    subscription = service.db.scalar(
+        select(WorkspaceSubscription).where(
+            WorkspaceSubscription.organization_id == founder().organization_id
+        )
+    )
+    subscription.trial_ends_at = datetime.now(UTC)
+    service.db.commit()
+
+    with pytest.raises(SubscriptionEntitlementExceeded, match="trial has expired"):
+        service.admit_subscription_operation(
+            founder(), "plans_created", "nova-plan-idempotency-expired"
+        )
+
+
+def test_subscription_admission_usage_is_scoped_to_each_organization():
+    service, _ = make_service()
+    other_organization_id = "org-entitlement-other"
+    service.db.add(Organization(id=other_organization_id, name="Other entitlement workspace"))
+    service.db.add(
+        ProductUser(
+            organization_id=other_organization_id,
+            subject="user-entitlement-other",
+            role="administrator",
+        )
+    )
+    service.db.commit()
+    other = Principal("user-entitlement-other", other_organization_id, "administrator")
+
+    service.subscription(founder())
+    service.subscription(other)
+    for principal in (founder(), other):
+        subscription = service.db.scalar(
+            select(WorkspaceSubscription).where(
+                WorkspaceSubscription.organization_id == principal.organization_id
+            )
+        )
+        subscription.limits = {"plans_created": 1}
+    service.db.commit()
+
+    service.admit_subscription_operation(founder(), "plans_created", "org-scoped-plan-key-01")
+    service.db.commit()
+    service.admit_subscription_operation(other, "plans_created", "org-scoped-plan-key-01")
+    service.db.commit()
+
+    assert (
+        service.db.query(SubscriptionOperationAdmission)
+        .filter(SubscriptionOperationAdmission.metric == "plans_created")
+        .count()
+        == 2
+    )
 
 
 def test_signed_identity_rejects_tampered_token():

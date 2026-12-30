@@ -36,7 +36,7 @@ The budget follows the project's latest finished deployment:
 
 The apply reconcile calls `sync_spend_limit_after_apply(run_id, state)` after it commits. It passes the final state along, because the reconcile writes run state with a bulk `UPDATE` and the session's copy is stale (`expire_on_commit=False`). A failing budget never fails the apply it follows.
 
-Reading a limit re-syncs it when the last sync is at least ten minutes old. That retry is what recovers a `ROLE_UPDATE_REQUIRED` or `FAILED` budget after the customer acts.
+Reading a limit re-syncs it when the last sync is at least ten minutes old. That retry is what recovers a `ROLE_UPDATE_REQUIRED` or `FAILED` budget after the customer acts. When the budget is active, the response's `spend` values come from `AWS Budgets calculated spend`; `period` is `current_month`, and `retrieved_at` records when DavDeploy read the budget. AWS billing data can be delayed, so a missing amount is unavailable evidence, not zero. The retrieval timestamp is not a guarantee that AWS's underlying charge data is current.
 
 ## Access
 
