@@ -69,6 +69,33 @@ def test_contract_accepts_a_typed_reference_and_infers_dependency() -> None:
     assert [item.resource_id for item in result.resources] == ["uploads", "api"]
 
 
+def test_only_the_trusted_runtime_capability_tag_survives_proposal_validation() -> None:
+    document = proposal(
+        [resource(
+            "task-role", "task_role", resource_type="aws_iam_role",
+            arguments={"tags": {"DavDeployRuntimeCapability": "polly-synthesize-speech"}},
+        )]
+    )
+
+    trusted = GeneratedDeploymentProposal.model_validate(document)
+    reloaded = GeneratedDeploymentProposal.model_validate(trusted.model_dump(mode="json"))
+    assert reloaded.resources[0].arguments["tags"] == {
+        "DavDeployRuntimeCapability": "polly-synthesize-speech",
+    }
+    with pytest.raises(ValidationError, match="reserved DavDeploy ownership tags"):
+        GeneratedDeploymentProposal.model_validate(
+            document, context={"untrusted_model_output": True}
+        )
+
+    wrong_resource = proposal([resource(
+        "task-role", "task_role", arguments={
+            "tags": {"DavDeployRuntimeCapability": "polly-synthesize-speech"}
+        },
+    )])
+    with pytest.raises(ValidationError, match="reserved DavDeploy ownership tags"):
+        GeneratedDeploymentProposal.model_validate(wrong_resource)
+
+
 def test_proposal_health_recovery_and_cost_evidence_is_bounded() -> None:
     base = proposal([resource("uploads", "uploads")])
     base["health_assertions"] = [

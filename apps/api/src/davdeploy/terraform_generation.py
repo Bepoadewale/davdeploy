@@ -2636,7 +2636,7 @@ class NovaTerraformGenerator:
                 normalized_output = normalize_managed_lambda_secret_reference(normalized_output)
                 normalized_output = normalize_lambda_http_response_target(normalized_output)
                 proposal = GeneratedDeploymentProposal.model_validate(
-                    normalized_output
+                    normalized_output, context={"untrusted_model_output": True}
                 )
             except ValidationError as error:
                 feedback = _prioritize_secret_reference_location_feedback(

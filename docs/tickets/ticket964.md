@@ -1,7 +1,7 @@
 # ticket964 — declared container runtime permissions
 
 PR: https://github.com/Bepoadewale/davdeploy/pull/964
-Branch: codex/container-runtime-polly
+Branch: codex/container-polly-runtime
 
 ## Problem / goal
 

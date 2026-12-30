@@ -9,7 +9,7 @@ import json
 import re
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, model_serializer, model_validator
 
 GENERATED_OUTPUT_PATH_PATTERN = (
     r"^[a-z][a-z0-9_]{0,62}(?:\[0\])?(?:\.[a-z][a-z0-9_]{0,62}(?:\[0\])?)*$"
@@ -132,7 +132,7 @@ class GeneratedResource(StrictContract):
     rationale: str = Field(min_length=1, max_length=500)
 
     @model_validator(mode="after")
-    def validate_arguments_and_outputs(self) -> GeneratedResource:
+    def validate_arguments_and_outputs(self, info: ValidationInfo) -> GeneratedResource:
         names = [output.name for output in self.outputs]
         if len(names) != len(set(names)):
             raise ValueError("generated output names must be unique")
@@ -278,7 +278,13 @@ class GeneratedResource(StrictContract):
             isinstance(key, str) and key.casefold().startswith("davdeploy")
             for key in proposed_tags
         ):
-            raise ValueError("generated arguments cannot set reserved DavDeploy ownership tags")
+            verified_runtime_tag = (
+                self.resource_type == "aws_iam_role"
+                and proposed_tags == {"DavDeployRuntimeCapability": "polly-synthesize-speech"}
+                and not (info.context or {}).get("untrusted_model_output")
+            )
+            if not verified_runtime_tag:
+                raise ValueError("generated arguments cannot set reserved DavDeploy ownership tags")
         return self
 
 

@@ -153,7 +153,13 @@ def test_the_origin_compiles_to_the_services_own_endpoint_host():
     assert origin["custom_origin_config"][0]["origin_protocol_policy"] == "https-only"
 
 
-@pytest.mark.parametrize("options", [{"identity": True}, {"worker_boundary": "arn:aws:iam::123456789012:policy/b"}])
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"identity": True},
+        {"worker_enabled": True, "worker_boundary": "arn:aws:iam::123456789012:policy/b"},
+    ],
+)
 def test_a_hostname_with_sign_in_or_jobs_is_refused_by_the_compiler(options):
     with pytest.raises(ValueError, match="custom domain"):
         _service(domain=CustomDomainBinding(HOST), **options)
