@@ -136,6 +136,120 @@ def _row_dict(table, row: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+class _ExportCollector:
+    def __init__(self, tables: tuple[Any, ...]) -> None:
+        self.rows_by_table: dict[str, dict[tuple[Any, ...], dict[str, Any]]] = {
+            table.name: {} for table in tables
+        }
+        self.primary_keys = {
+            table.name: tuple(column.name for column in table.primary_key.columns)
+            for table in tables
+        }
+        self.row_count = 0
+        self.encoded_row_bytes = 0
+
+    def add(self, table, mapping: Any) -> bool:
+        row = dict(mapping)
+        key = tuple(row.get(name) for name in self.primary_keys[table.name])
+        if key in self.rows_by_table[table.name]:
+            return False
+        sanitized = _row_dict(table, row)
+        self.row_count += 1
+        self.encoded_row_bytes += len(json.dumps(sanitized, default=str).encode("utf-8"))
+        if self.row_count > MAX_EXPORT_ROWS or self.encoded_row_bytes > MAX_EXPORT_BYTES:
+            raise ExportLimitExceeded("workspace export exceeds the configured size limit")
+        self.rows_by_table[table.name][key] = row
+        return True
+
+
+def _references_by_parent(tables: tuple[Any, ...]) -> dict[str, list[tuple[Any, Any]]]:
+    references: dict[str, list[tuple[Any, Any]]] = {}
+    for child in tables:
+        for constraint in child.foreign_key_constraints:
+            try:
+                parent_name = constraint.elements[0].column.table.name
+            except (AttributeError, IndexError):
+                continue
+            references.setdefault(parent_name, []).append((child, constraint))
+    return references
+
+
+def _collect_direct_tenant_rows(
+    db: Session, tables: tuple[Any, ...], organization_id: str, collector: _ExportCollector
+) -> None:
+    for table in tables:
+        if table.name in DIRECT_TENANT_TABLES:
+            statement = select(table).where(table.c.organization_id == organization_id)
+        elif table.name == "organizations" and "id" in table.c:
+            statement = select(table).where(table.c.id == organization_id)
+        else:
+            continue
+        for mapping in db.execute(statement).mappings().yield_per(250):
+            collector.add(table, mapping)
+
+
+def _collect_child_rows_for_constraint(
+    db: Session,
+    parent_name: str,
+    parent_rows: tuple[dict[str, Any], ...],
+    child_table,
+    constraint,
+    collector: _ExportCollector,
+) -> bool:
+    if "organization_id" in child_table.c or child_table.name == "organizations":
+        return False
+    elements = tuple(constraint.elements)
+    if not elements or any(element.column.table.name != parent_name for element in elements):
+        return False
+    child_columns = tuple(child_table.c[element.parent.name] for element in elements)
+    target_columns = tuple(element.column for element in elements)
+    values = {
+        tuple(row.get(column.name) for column in target_columns)
+        for row in parent_rows
+        if all(row.get(column.name) is not None for column in target_columns)
+    }
+    if not values:
+        return False
+    predicate = (
+        child_columns[0].in_({value[0] for value in values})
+        if len(child_columns) == 1
+        else tuple_(*child_columns).in_(values)
+    )
+    found_any = False
+    for mapping in db.execute(select(child_table).where(predicate)).mappings().yield_per(250):
+        found_any = collector.add(child_table, mapping) or found_any
+    return found_any
+
+
+def _collect_foreign_key_children(
+    db: Session,
+    references: dict[str, list[tuple[Any, Any]]],
+    collector: _ExportCollector,
+) -> None:
+    changed = True
+    while changed:
+        changed = False
+        for parent_name, children in references.items():
+            parent_rows = tuple(collector.rows_by_table[parent_name].values())
+            for child_table, constraint in children:
+                changed = _collect_child_rows_for_constraint(
+                    db, parent_name, parent_rows, child_table, constraint, collector
+                ) or changed
+
+
+def _export_records(tables: tuple[Any, ...], collector: _ExportCollector) -> dict[str, list[dict]]:
+    return {
+        table.name: [
+            _row_dict(table, row)
+            for _, row in sorted(
+                collector.rows_by_table[table.name].items(), key=lambda item: repr(item[0])
+            )
+        ]
+        for table in tables
+        if collector.rows_by_table[table.name]
+    }
+
+
 def build_organization_export(
     db: Session,
     *,
@@ -144,103 +258,11 @@ def build_organization_export(
     created_at: datetime | None = None,
 ) -> bytes:
     """Serialize directly scoped rows and their FK-owned children for one organization."""
-
     tables = tuple(Base.metadata.sorted_tables)
-    rows_by_table: dict[str, dict[tuple[Any, ...], dict[str, Any]]] = {
-        table.name: {} for table in tables
-    }
-    primary_keys = {
-        table.name: tuple(column.name for column in table.primary_key.columns) for table in tables
-    }
-    references_by_parent: dict[str, list[tuple[Any, Any]]] = {}
-    for child in tables:
-        for constraint in child.foreign_key_constraints:
-            try:
-                parent_name = constraint.elements[0].column.table.name
-            except (AttributeError, IndexError):
-                continue
-            references_by_parent.setdefault(parent_name, []).append((child, constraint))
-
-    row_count = 0
-    encoded_row_bytes = 0
-
-    def keep_row(table, mapping: Any) -> None:
-        nonlocal row_count, encoded_row_bytes
-        row = dict(mapping)
-        key = tuple(row.get(name) for name in primary_keys[table.name])
-        if key in rows_by_table[table.name]:
-            return
-        sanitized = _row_dict(table, row)
-        row_count += 1
-        encoded_row_bytes += len(json.dumps(sanitized, default=str).encode("utf-8"))
-        if row_count > MAX_EXPORT_ROWS or encoded_row_bytes > MAX_EXPORT_BYTES:
-            raise ExportLimitExceeded("workspace export exceeds the configured size limit")
-        rows_by_table[table.name][key] = row
-
-    for table in tables:
-        if table.name in DIRECT_TENANT_TABLES:
-            found = db.execute(
-                select(table).where(table.c.organization_id == organization_id)
-            ).mappings().yield_per(250)
-        elif table.name == "organizations" and "id" in table.c:
-            found = db.execute(
-                select(table).where(table.c.id == organization_id)
-            ).mappings().yield_per(250)
-        else:
-            continue
-        for mapping in found:
-            keep_row(table, mapping)
-
-    # Traverse foreign keys only from already-owned rows to their referencing child records.
-    # Never follow a foreign key from a customer row back to another tenant's parent records.
-    changed = True
-    while changed:
-        changed = False
-        for parent_name, children in references_by_parent.items():
-            parent_rows = tuple(rows_by_table[parent_name].values())
-            if not parent_rows:
-                continue
-            for child_table, constraint in children:
-                if "organization_id" in child_table.c or child_table.name == "organizations":
-                    continue
-                elements = tuple(constraint.elements)
-                if not elements or any(
-                    element.column.table.name != parent_name for element in elements
-                ):
-                    continue
-                child_columns = tuple(child_table.c[element.parent.name] for element in elements)
-                target_columns = tuple(element.column for element in elements)
-                values = {
-                    tuple(row.get(column.name) for column in target_columns)
-                    for row in parent_rows
-                    if all(row.get(column.name) is not None for column in target_columns)
-                }
-                if not values:
-                    continue
-                predicate = (
-                    child_columns[0].in_({value[0] for value in values})
-                    if len(child_columns) == 1
-                    else tuple_(*child_columns).in_(values)
-                )
-                found = db.execute(
-                    select(child_table).where(predicate)
-                ).mappings().yield_per(250)
-                for mapping in found:
-                    before = row_count
-                    keep_row(child_table, mapping)
-                    if row_count != before:
-                        changed = True
-
-    records = {
-        table.name: [
-            _row_dict(table, row)
-            for _, row in sorted(
-                rows_by_table[table.name].items(), key=lambda item: repr(item[0])
-            )
-        ]
-        for table in tables
-        if rows_by_table[table.name]
-    }
+    collector = _ExportCollector(tables)
+    _collect_direct_tenant_rows(db, tables, organization_id, collector)
+    _collect_foreign_key_children(db, _references_by_parent(tables), collector)
+    records = _export_records(tables, collector)
     document = {
         "format": "davdeploy-workspace-export",
         "format_version": EXPORT_FORMAT_VERSION,
