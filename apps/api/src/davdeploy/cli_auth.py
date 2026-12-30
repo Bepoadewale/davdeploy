@@ -15,6 +15,8 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import boto3
+from botocore import UNSIGNED
+from botocore.config import Config
 
 from davdeploy.client import ProductApiClient
 
@@ -186,7 +188,14 @@ def _refresh_session(session: CliSession) -> CliSession:
     if not session.refresh_token:
         raise RuntimeError("The saved DavDeploy session expired; run `davdeploy auth login`.")
     try:
-        result = boto3.client("cognito-idp", region_name=session.region).initiate_auth(
+        # Cognito InitiateAuth is not IAM-authorized. Disable request signing so
+        # Boto3 does not resolve unrelated AWS credentials (for example an SSO
+        # profile whose CRT dependency is unavailable) before refreshing.
+        result = boto3.client(
+            "cognito-idp",
+            region_name=session.region,
+            config=Config(signature_version=UNSIGNED),
+        ).initiate_auth(
             AuthFlow="REFRESH_TOKEN_AUTH",
             ClientId=session.client_id,
             AuthParameters={"REFRESH_TOKEN": session.refresh_token},
