@@ -38,16 +38,20 @@ language without overstating security controls, privacy guarantees or current av
 
 ## Acceptance criteria
 
-| Task | Acceptance criterion | Status |
-|---|---|---|
-| BD2 | Source access, data processing, build limitations and cloud authority are documented from current implementation evidence. | Implemented; hosted documentation checks pending. |
+| Task | Acceptance criterion                                                                                                       | Status                                            |
+| ---- | -------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
+| BD2  | Source access, data processing, build limitations and cloud authority are documented from current implementation evidence. | Implemented; hosted documentation checks pending. |
 
-## Tests / validation
+## Acceptance status
+
+The source and build boundary guide and trust overview are updated. Hosted PR checks are pending.
+
+## Tests / validation performed
 
 - No local test suite is required for this documentation-only backend change.
 - Hosted PR checks must validate references and document conventions.
 
-## Evidence
+## Evidence files produced
 
 - [`docs/test/test960.md`](../test/test960.md) records the hosted check result.
 
