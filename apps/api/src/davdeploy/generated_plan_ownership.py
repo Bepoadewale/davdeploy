@@ -382,9 +382,15 @@ def inject_trusted_ownership_tags(
             current = arguments.get("tags", {})
             if not isinstance(current, dict) or any(not isinstance(key, str) for key in current):
                 raise PlanOwnershipError("generated AWS resource tags are malformed")
-            if any(key.casefold().startswith("davdeploy") for key in current):
-                raise PlanOwnershipError("proposal attempted to set reserved ownership tags")
-            arguments["tags"] = {**current, **reserved_tags}
+            # Proposal-supplied tags are untrusted. Silently discard reserved
+            # ownership keys so a model-generated collision cannot block a
+            # safe plan, then overlay values derived from the trusted scope.
+            customer_tags = {
+                key: value
+                for key, value in current.items()
+                if not key.casefold().startswith("davdeploy")
+            }
+            arguments["tags"] = {**customer_tags, **reserved_tags}
             if resource_type == "aws_launch_template":
                 # The instance, its volumes and network interfaces carry the same tags from launch.
                 arguments["tag_specifications"] = [
