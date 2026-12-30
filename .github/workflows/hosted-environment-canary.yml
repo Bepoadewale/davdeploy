@@ -29,6 +29,9 @@ jobs:
       TF_PLAN_KMS_KEY_ARN: ${{ vars.TF_PLAN_KMS_KEY_ARN }}
       TF_RELEASE_BUCKET: ${{ vars.TF_RELEASE_BUCKET }}
       TF_RELEASE_KMS_KEY_ARN: ${{ vars.TF_RELEASE_KMS_KEY_ARN }}
+      AWS_CONNECTION_TEMPLATE_URL: ${{ vars.AWS_CONNECTION_TEMPLATE_URL }}
+      AWS_CONNECT_TEMPLATE_URL: ${{ vars.AWS_CONNECT_TEMPLATE_URL || '' }}
+      NOVA_APPLY_ROLE_TEMPLATE_URL: ${{ vars.NOVA_APPLY_ROLE_TEMPLATE_URL || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
@@ -58,6 +61,24 @@ jobs:
             key_state="$(aws kms describe-key --key-id "$key_arn" --query KeyMetadata.KeyState --output text 2>/dev/null || true)"
             if [[ "$key_state" == "Enabled" ]]; then status "$label" pass; else status "$label" fail; failed=1; fi
           }
+          check_template() {
+            label="$1"
+            url="$2"
+            file="$3"
+            key="cloudformation/$(basename "${file}" .yaml)-$(sha256sum "${file}" | cut -d' ' -f1).yaml"
+            if [[ -n "$url" && "$url" == */"$key" ]]; then status "$label" pass; else status "$label" fail; failed=1; fi
+          }
+          check_template customer_discovery_template "$AWS_CONNECTION_TEMPLATE_URL" infrastructure/cloudformation/customer-discovery-role.yaml
+          if [[ -n "$AWS_CONNECT_TEMPLATE_URL" ]]; then
+            check_template customer_connect_template "$AWS_CONNECT_TEMPLATE_URL" infrastructure/cloudformation/customer-connect.yaml
+          fi
+          if [[ -n "$NOVA_APPLY_ROLE_TEMPLATE_URL" ]]; then
+            check_template customer_apply_template "$NOVA_APPLY_ROLE_TEMPLATE_URL" infrastructure/cloudformation/customer-nova-apply-role.yaml
+          fi
+          if (( failed )); then
+            echo 'Customer template preflight failed. Do not run a protected plan.' >&2
+            exit 1
+          fi
           actual_account="$(aws sts get-caller-identity --query Account --output text 2>/dev/null || true)"
           if [[ "$actual_account" == "$EXPECTED_AWS_ACCOUNT_ID" ]]; then status account pass; else status account fail; failed=1; fi
           for function_name in davdeploy-api davdeploy-worker; do
