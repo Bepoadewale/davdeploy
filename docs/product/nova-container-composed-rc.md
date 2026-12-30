@@ -19,7 +19,9 @@ customer stack.
   private-upload resource graph, along with exact-plan checks, account-scoped
   apply grants and the matching customer execution-role template. The new
   broker session-policy contract is v27 and customer role profile is v39.
-  Required hosted CI and customer connection refresh are still pending.
+  Final-head hosted CI passed in [run 52812605703](https://github.com/Bepoadewale/davdeploy/actions/runs/52812605703).
+  The customer connection profile refresh and hosted workload acceptance are
+  still pending.
 - No customer plan, apply, or workload resource exists yet.
 
 ## Scope for this RC

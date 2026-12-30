@@ -87,13 +87,13 @@ gates.
 
 | Criterion | Status |
 |---|---|
-| The selected fixed composition supports identity, private uploads, database and jobs together. | Code changed; CI pending. |
-| S3 and task-role permissions are private and resource-scoped; worker has no public listener. | Code changed; CI pending. |
-| Actual-plan validation rejects missing controls, extra addresses, public storage, cross-project bindings and unsupported service combinations. | Code changed; CI pending. |
-| Cost evidence covers every material new resource; incomplete pricing remains unapprovable. | Existing S3/SQS pricing gates apply; hosted plan evidence pending. |
-| Exact-apply role template, broker/session policy, profile version and teardown inventory cover the new resources. | Template and profile changed; CI and hosted verification pending. |
-| Required hosted CI passes on the final PR head. | Not started. |
-| One hosted workload reaches approved apply, authenticated write/read, private object operation, async processing, update, controlled failure/recovery, destroy and independent absence verification. | Not started; requires a later authenticated hosted run. |
+| The selected fixed composition supports identity, private uploads, database and jobs together. | Implementation and final-head CI pass; hosted plan evidence pending. |
+| S3 and task-role permissions are private and resource-scoped; worker has no public listener. | Implementation and final-head CI pass; hosted plan evidence pending. |
+| Actual-plan validation rejects missing controls, extra addresses, public storage, cross-project bindings and unsupported service combinations. | Implementation and final-head CI pass; hosted plan evidence pending. |
+| Cost evidence covers every material new resource; incomplete pricing remains unapprovable. | Code and CI pass; exact hosted plan pricing evidence pending. |
+| Exact-apply role template, broker/session policy, profile version and teardown inventory cover the new resources. | Implementation and final-head CI pass; customer connection profile refresh pending. |
+| Required hosted CI passes on the final PR head. | Passed on `bd9b1556` in run [52812605703](https://github.com/Bepoadewale/davdeploy/actions/runs/52812605703). |
+| One hosted workload reaches approved apply, authenticated write/read, private object operation, async processing, update, controlled failure/recovery, destroy and independent absence verification. | Pending; no customer workload resources exist yet. |
 
 ## Acceptance status
 
@@ -109,15 +109,14 @@ gates.
 
 ## Tests / validation performed
 
-- No local test suites or customer workload request have been run. The draft
-  Nova contract workflow passed on `32d8f69b` in run
-  [52802698686](https://github.com/Bepoadewale/davdeploy/actions/runs/52802698686),
-  including representative blueprint validation with Terraform. Final-head
-  required PR CI is in progress.
-- `git diff --check` passed.
-- Record exact hosted commands and job/run URLs here as the RC advances. Do not
-  claim customer acceptance from CI, compilation, Terraform validation, or a
-  control-plane health check.
+- No local test suites or customer workload request have been run.
+- `git diff --check` — passed.
+- `gh pr checks 968 --repo Bepoadewale/davdeploy --watch --interval 120` — all
+  final-head checks passed in [run 52812605703](https://github.com/Bepoadewale/davdeploy/actions/runs/52812605703).
+- Hosted `make lint && make test && make audit` — passed; hosted
+  `make terraform-validate && make kubernetes-render` — passed in the same run.
+- CI, compilation, Terraform validation and control-plane health are not
+  customer workload acceptance evidence.
 
 ## Evidence files produced
 
