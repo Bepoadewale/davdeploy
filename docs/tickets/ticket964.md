@@ -17,19 +17,20 @@ Allow a supported container workload to request a narrowly allowlisted AWS runti
 - `apps/api/src/davdeploy/generated_plan_container_policy.py`
 - Coordinated source workload PR: `Bepoadewale/fitness-backend#1`
 
-## Planned work
+## Implementation in this candidate
 
-- Define one allowlisted image capability for `polly:SynthesizeSpeech` and bind it to the image digest.
-- Create a task role only when a declared runtime capability or worker requires it.
-- Render exact queue and Polly policy statements and reject extra actions, resources or role bindings.
-- Document the charge implication and the explicit plan review boundary.
+- The image verifier accepts only the `polly-synthesize-speech` capability in `tech.davdeploy.runtime-capabilities`, then carries that verified value through the durable build receipt and image binding.
+- A task role is created only for a worker or a verified runtime capability.
+- The task policy grants only `polly:SynthesizeSpeech`; the shared workload boundary allows that action only for a role tagged with the verified capability.
+- Worker SQS access remains an exact separate statement scoped to the workload queue.
+- Plan review explicitly calls out Polly usage charges, which are excluded from the infrastructure estimate.
 
 ## Acceptance criteria
 
 - An image without runtime capabilities receives no application task role.
 - A Polly-declaring image receives only `polly:SynthesizeSpeech` on `Resource: "*"`.
 - Worker queue permissions remain scoped to the workload queue; Polly permission composes without widening them.
-- The generated-plan policy rejects forged labels, unrecognized capability values, extra actions, broader resources and unexpected roles.
+- The image verifier rejects malformed or unrecognized capability values, and the generated-plan policy rejects runtime permissions absent from the trusted image binding and rejects extra actions or unexpected roles.
 - Hosted CI passes on the final candidate.
 
 ## Validation
@@ -38,13 +39,14 @@ Allow a supported container workload to request a narrowly allowlisted AWS runti
 
 ## Evidence
 
-- To be recorded after hosted CI completes.
+- Candidate code and contract checks are implemented; hosted CI evidence is pending.
 
 ## Boundaries
 
 - This capability allows speech synthesis at runtime and can incur AWS usage charges. It does not create an AWS resource or authorize plan approval, apply, or teardown.
+- The tag condition on the shared workload boundary means an untagged application role cannot use Polly even if it is attached to that boundary.
 - The user must review the exact saved plan before customer infrastructure is applied.
 
 ## Follow-up
 
-- Use the declared capability in the coordinated fitness workload container image, then verify the hosted build and review-only plan before any apply.
+- Add the label to the coordinated fitness image only after its billable Polly route has authentication and a bounded usage policy; then verify the hosted build and review-only plan before any apply.

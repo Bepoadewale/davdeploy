@@ -135,6 +135,18 @@ def test_the_uploaded_image_is_verified_and_its_runtime_recorded():
     assert receipt["container_image"] == {"manifest_digest": manifest, "container_port": 8000, "health_path": "/healthz"}
 
 
+def test_the_build_receipt_carries_only_the_image_verified_runtime_capabilities():
+    data, *_ = _archive(config={
+        "architecture": "amd64", "os": "linux",
+        "config": {"ExposedPorts": {"8000/tcp": {}},
+                   "Labels": {"tech.davdeploy.runtime-capabilities": '["polly-synthesize-speech"]'}},
+    })
+
+    receipt = verify_built_image(FakeS3(data), bucket="state-bucket", key=KEY)
+
+    assert receipt["container_image"]["runtime_capabilities"] == ["polly-synthesize-speech"]
+
+
 @pytest.mark.parametrize("s3", [
     FakeS3(_archive()[0], versions=("v1", "v2")),
     FakeS3(_archive()[0], versions=()),

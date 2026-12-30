@@ -25,7 +25,7 @@ from davdeploy.static_site_archive import MAX_SITE_ARCHIVE_BYTES
 
 _CONTAINER_IMAGE_FIELDS = {"manifest_digest", "container_port", "health_path"}
 # Present only when the image names a background worker command.
-_OPTIONAL_CONTAINER_IMAGE_FIELDS = {"worker_command"}
+_OPTIONAL_CONTAINER_IMAGE_FIELDS = {"worker_command", "runtime_capabilities"}
 
 
 @dataclass(frozen=True)
@@ -105,9 +105,11 @@ def container_image_binding(binding: ArtifactBuildBinding, receipt: dict[str, An
 
 def _image_binding(image: dict[str, Any]) -> ContainerImageBinding:
     command = image.get("worker_command")
+    capabilities = image.get("runtime_capabilities", [])
     return ContainerImageBinding(
         manifest_digest=image["manifest_digest"], container_port=image["container_port"],
         health_path=image["health_path"], worker_command=tuple(command) if isinstance(command, list) else command,
+        runtime_capabilities=tuple(capabilities) if isinstance(capabilities, list) else capabilities,
     )
 
 
@@ -386,7 +388,9 @@ def _validate_binding(binding: ArtifactBuildBinding, receipt: dict[str, Any]) ->
         image = detail["container_image"]
         if not isinstance(image, dict) or not (
             _CONTAINER_IMAGE_FIELDS <= set(image) <= _CONTAINER_IMAGE_FIELDS | _OPTIONAL_CONTAINER_IMAGE_FIELDS
-        ) or ("worker_command" in image and not isinstance(image["worker_command"], list)):
+        ) or ("worker_command" in image and not isinstance(image["worker_command"], list)) or (
+            "runtime_capabilities" in image and not isinstance(image["runtime_capabilities"], list)
+        ):
             raise ValueError("container image receipt is invalid")
         _image_binding(image)
     if is_static_site_receipt(receipt):

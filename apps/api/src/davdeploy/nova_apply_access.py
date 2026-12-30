@@ -2992,6 +2992,14 @@ def build_nova_workload_boundary_policy(account_id: str) -> dict[str, Any]:
             },
             {
                 "Effect": "Allow",
+                "Action": "polly:SynthesizeSpeech",
+                "Resource": "*",
+                "Condition": {"StringEquals": {
+                    "aws:PrincipalTag/DavDeployRuntimeCapability": "polly-synthesize-speech",
+                }},
+            },
+            {
+                "Effect": "Allow",
                 "Action": ["rds-data:BatchExecuteStatement", "rds-data:ExecuteStatement"],
                 "Resource": f"arn:aws:rds:*:{account_id}:cluster:{WORKLOAD_ROLE_PREFIX}*",
             },

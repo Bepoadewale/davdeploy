@@ -17,6 +17,7 @@ from davdeploy.generated_deployment_contract import (
 )
 from davdeploy.generated_plan_container_policy import (
     SERVICE_ADDRESS,
+    _Checker,
     check_container_blueprint,
     container_blueprint_shape_valid,
 )
@@ -76,10 +77,55 @@ def test_the_blueprint_compiles_one_service_with_its_network_repository_and_logs
     assert types.count("aws_subnet") == 2 and types.count("aws_route_table_association") == 2
     assert {"aws_ecs_express_gateway_service", "aws_ecr_repository", "aws_cloudwatch_log_group",
             "aws_vpc", "aws_internet_gateway", "aws_route_table", "aws_route"} <= set(types)
+    assert "aws_iam_role" not in types
     service = next(r for r in result.resources if r.resource_type == "aws_ecs_express_gateway_service")
     image = json.dumps(service.model_dump(mode="json"))
     assert "dkr.ecr.us-east-1.amazonaws.com/" in image and DIGEST in image
     assert "davdeployEcsTaskExecution-3964addb-9f00-4c87-b829-2c3cd3b0b48c" in image
+
+
+def test_a_polly_image_gets_only_its_declared_task_role_grant():
+    image = ContainerImageBinding(DIGEST, 8000, "/healthz", runtime_capabilities=("polly-synthesize-speech",))
+    result = compile_blueprint(SELECTION, context(container_image=image))
+    role = next(resource for resource in result.resources if resource.resource_id == "task-role")
+    policy = next(resource for resource in result.resources if resource.resource_id == "task-polly-access")
+    service = next(resource for resource in result.resources if resource.resource_id == "service")
+
+    assert role.arguments["tags"] == {"DavDeployRuntimeCapability": "polly-synthesize-speech"}
+    assert json.loads(policy.arguments["policy"]) == {
+        "Version": "2012-10-17", "Statement": [{
+            "Effect": "Allow", "Action": "polly:SynthesizeSpeech", "Resource": "*",
+        }],
+    }
+    assert service.arguments["task_role_arn"].endswith("/davdeploy-c17534630b5dfcafebe9-tasks")
+
+
+def test_runtime_policy_rejects_actions_beyond_speech_synthesis():
+    image = ContainerImageBinding(DIGEST, 8000, "/healthz", runtime_capabilities=("polly-synthesize-speech",))
+    compiled = compile_blueprint(SELECTION, context(container_image=image))
+    role = next(item for item in compiled.resources if item.resource_id == "task-role")
+    access = next(item for item in compiled.resources if item.resource_id == "task-polly-access")
+    policy = json.loads(access.arguments["policy"])
+    policy["Statement"][0]["Action"] = ["polly:SynthesizeSpeech", "polly:StartSpeechSynthesisTask"]
+    execution_role = "arn:aws:iam::123456789012:role/davdeployEcsTaskExecution-3964addb-9f00-4c87-b829-2c3cd3b0b48c"
+    resources_value = (
+        {"address": "aws_iam_role.task_role", "values": {
+            **role.arguments, "path": "/", "managed_policy_arns": [], "inline_policy": [],
+        }},
+        {"address": "aws_iam_role_policy.task_polly_access", "values": {
+            **access.arguments, "policy": json.dumps(policy, sort_keys=True, separators=(",", ":")),
+            "role": "davdeploy-c17534630b5dfcafebe9-tasks",
+        }},
+        {"address": SERVICE_ADDRESS, "values": {"execution_role_arn": execution_role}},
+    )
+    checker = _Checker({}, resources_value, "123456789012", "us-east-1",
+                       runtime_capabilities=("polly-synthesize-speech",))
+
+    checker.runtime_role("davdeploy-c17534630b5dfcafebe9")
+
+    assert ("deny", "container_runtime_role_invalid") in {
+        (severity, code) for severity, code, *_ in checker.findings
+    }
 
 
 def test_a_container_blueprint_needs_its_verified_image():
@@ -132,6 +178,24 @@ def test_policy_denies_a_push_that_is_not_the_runners_own():
     )
 
     assert ("deny", "container_image_push_invalid") in {(severity, code) for severity, code, *_ in findings}
+
+
+def test_policy_rejects_runtime_permissions_absent_from_the_verified_image_binding():
+    document, value = plan(), proposal()
+    document["planned_values"]["root_module"]["resources"].extend([
+        {"address": "aws_iam_role.task_role", "type": "aws_iam_role", "name": "task_role", "values": {}},
+        {"address": "aws_iam_role_policy.task_polly_access", "type": "aws_iam_role_policy",
+         "name": "task_polly_access", "values": {}},
+    ])
+
+    findings, _ = check_container_blueprint(
+        document, resources(document), account_id=ACCOUNT, region="us-east-1",
+        proposal=value, trusted_configuration=_configuration(value),
+    )
+
+    assert ("deny", "container_inventory_unsupported") in {
+        (severity, code) for severity, code, *_ in findings
+    }
 
 
 def _revision(profile: str, **workload) -> dict:

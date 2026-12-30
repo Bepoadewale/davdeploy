@@ -519,8 +519,8 @@ def _compile_container(
             name=name, image=image, **_container_size(selection, context),
             final_snapshot=f"{name}-final-{_deployment_token(context)}" if database else None,
             worker_boundary=(workload_boundary_arn(context.account_id, context.connection_id)
-                             if worker and context.connection_id else None),
-            cache=cache, identity=identity, settings=context.app_settings,
+                             if (worker or image.runtime_capabilities) and context.connection_id else None),
+            worker_enabled=worker, cache=cache, identity=identity, settings=context.app_settings,
             custom_domain=context.custom_domain,
         ),
         "health_assertions": [
@@ -532,7 +532,11 @@ def _compile_container(
                         f"The image serves HTTP on port {image.container_port} and answers {image.health_path}."],
         "limitations": [
             "This blueprint requires a verified container image and exact-plan review before execution.",
-            "The service runs one task with a public HTTPS endpoint and no AWS permissions of its own.",
+            "The service runs one task with a public HTTPS endpoint.",
+            *(["The app task has no AWS runtime permissions."] if not image.runtime_capabilities else []),
+            *([("The image declares Polly speech synthesis. Its task role may call only "
+                "polly:SynthesizeSpeech; use is billed by AWS and is not included in the infrastructure estimate.")]
+              if "polly-synthesize-speech" in image.runtime_capabilities else []),
             *([("PostgreSQL is reachable only from inside the service's VPC. The app reads DATABASE_HOST, "
                "DATABASE_PORT, DATABASE_NAME and DATABASE_USER, and the password from the JSON in DATABASE_SECRET."),
                "Teardown keeps a final database snapshot in the customer's account."] if database else []),
