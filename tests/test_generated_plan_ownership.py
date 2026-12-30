@@ -66,11 +66,23 @@ def test_ownership_tags_are_server_derived_and_custom_tags_are_preserved():
     assert tags["DavDeployWorkspace"] != trusted.workspace_id
 
 
-def test_reserved_ownership_tag_cannot_be_overridden():
-    generated = configuration({"davdeployworkspace": "spoofed"})
+def test_reserved_ownership_tags_are_discarded_and_trusted_values_are_applied():
+    trusted = scope()
+    generated = configuration(
+        {
+            "davdeployworkspace": "spoofed-lowercase",
+            "DaVDeployOrganization": "spoofed-mixed-case",
+            "Purpose": "customer-uploads",
+        }
+    )
 
-    with pytest.raises(PlanOwnershipError, match="reserved ownership tags"):
-        inject_trusted_ownership_tags(generated, provider_schema(), scope())
+    inject_trusted_ownership_tags(generated, provider_schema(), trusted)
+
+    tags = generated["resource"]["aws_s3_bucket"]["uploads"]["tags"]
+    assert tags["Purpose"] == "customer-uploads"
+    assert {key: tags[key] for key in trusted.tags()} == trusted.tags()
+    assert "davdeployworkspace" not in tags
+    assert "DaVDeployOrganization" not in tags
 
 
 def test_resource_without_writable_tag_schema_is_rejected():
