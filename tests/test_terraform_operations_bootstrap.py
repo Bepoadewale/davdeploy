@@ -173,9 +173,12 @@ def test_apply_role_can_manage_the_nova_plan_project_and_its_exact_log_group() -
     assert 'role/davdeploy-*' in runtime_roles
 
 
-def test_apply_role_can_provision_only_the_nova_state_bucket_and_owned_key_alias() -> None:
+def test_apply_role_can_provision_only_the_nova_state_and_customer_exports_buckets() -> None:
     source = bootstrap_source()
-    bucket = source.split('sid    = "ProvisionNovaTerraformStateBucket"', 1)[1].split(
+    state_bucket = source.split('sid    = "ProvisionNovaTerraformStateBucket"', 1)[1].split(
+        "statement {", 1
+    )[0]
+    export_bucket = source.split('sid    = "ProvisionCustomerExportsBucket"', 1)[1].split(
         "statement {", 1
     )[0]
     alias = source.split('sid       = "CreateNovaTerraformStateAlias"', 1)[1].split(
@@ -185,14 +188,26 @@ def test_apply_role_can_provision_only_the_nova_state_bucket_and_owned_key_alias
         "statement {", 1
     )[0]
 
-    assert '"s3:CreateBucket"' in bucket
-    assert '"s3:PutBucketVersioning"' in bucket
-    assert '"s3:PutEncryptionConfiguration"' in bucket
-    assert '"s3:PutBucketPolicy"' in bucket
-    assert 'arn:${data.aws_partition.current.partition}:s3:::davdeploy-tfstate-${data.aws_caller_identity.current.account_id}-${var.region}' in bucket
-    assert 'variable = "s3:LocationConstraint"' in bucket
-    assert '"s3:DeleteBucket"' not in bucket
-    assert '"s3:GetObject"' not in bucket
+    assert '"s3:CreateBucket"' in state_bucket
+    assert '"s3:PutBucketVersioning"' in state_bucket
+    assert '"s3:PutEncryptionConfiguration"' in state_bucket
+    assert '"s3:PutBucketPolicy"' in state_bucket
+    assert 'arn:${data.aws_partition.current.partition}:s3:::davdeploy-tfstate-${data.aws_caller_identity.current.account_id}-${var.region}' in state_bucket
+    assert 'variable = "s3:LocationConstraint"' in state_bucket
+    assert '"s3:DeleteBucket"' not in state_bucket
+    assert '"s3:GetObject"' not in state_bucket
+    assert '"s3:CreateBucket"' in export_bucket
+    assert '"s3:PutBucketVersioning"' in export_bucket
+    assert '"s3:PutBucketOwnershipControls"' in export_bucket
+    assert '"s3:PutBucketPublicAccessBlock"' in export_bucket
+    assert '"s3:PutEncryptionConfiguration"' in export_bucket
+    assert '"s3:PutBucketPolicy"' in export_bucket
+    assert '"s3:PutLifecycleConfiguration"' in export_bucket
+    assert 'arn:${data.aws_partition.current.partition}:s3:::davdeploy-customer-exports-${data.aws_caller_identity.current.account_id}-${var.region}' in export_bucket
+    assert 'variable = "s3:LocationConstraint"' in export_bucket
+    assert '"s3:DeleteBucket"' not in export_bucket
+    assert '"s3:GetObject"' not in export_bucket
+    assert '"s3:PutObject"' not in export_bucket
     assert 'alias/davdeploy-nova-terraform-state' in alias
     assert '"kms:CreateAlias"' in alias
     assert '"kms:DeleteAlias"' not in alias

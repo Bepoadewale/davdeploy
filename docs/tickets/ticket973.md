@@ -1,0 +1,57 @@
+# ticket973 — grant the Terraform apply role scoped export bucket setup
+
+PR: https://github.com/Bepoadewale/davdeploy/pull/973
+Branch: `fix/terraform-apply-export-bucket-permissions`
+
+## Problem / goal
+
+The first protected apply of the merged paid-readiness releases failed before the control-plane rollout completed. AWS denied `s3:CreateBucket` for the exact customer data export bucket. Add a narrow permission to the existing GitHub Terraform apply role so it can create and configure that named control-plane bucket, without bucket deletion or object access.
+
+## Current repo and hosted state
+
+- Main commit: `1d53d7092af55f070691528b6223fa6965fa7117` (Release 4 runtime settings fix, PR #972).
+- Protected plan `52857519352` passed on that commit after same-commit canary `52857179188`. It proposed 7 export-bucket resources and 12 updates, with zero destroys or replacements.
+- Protected apply `52858368705` failed with AWS `AccessDenied` for `s3:CreateBucket` on `davdeploy-customer-exports-<account>-us-east-1`.
+- The apply job had been waiting for the configured `terraform-apply` environment reviewer. The owner-approved deployment was then released; Terraform failed in 42 seconds. No customer workload plan was applied.
+- The failed apply partially updated two Nova runner IAM policies, two CodeBuild projects, and four Lambda functions before stopping at bucket creation. Terraform state therefore needs reconciliation through a fresh protected plan; never reuse the failed saved plan.
+
+## Research / references
+
+- Failed protected apply run `52858368705`, failure: missing identity-based `s3:CreateBucket` permission on the export bucket ARN.
+- `infrastructure/terraform/terraform-operations-bootstrap/main.tf`: `aws_iam_role.apply` and the existing narrowly scoped S3 provisioning statements.
+- `infrastructure/terraform/serverless-control-plane/customer_data_exports.tf`: exact bucket name and required public-access block, ownership, encryption, versioning, lifecycle and bucket policy resources.
+- `tests/test_terraform_operations_bootstrap.py`: existing source-level boundary checks for apply-role S3 permissions.
+
+## Work to be done
+
+- Add an apply-role statement scoped to `davdeploy-customer-exports-${account_id}-${region}`.
+- Allow only bucket creation and required tags, security configuration, lifecycle, versioning and policy configuration, with the existing region location condition.
+- Explicitly exclude bucket deletion and object access.
+- Add regression checks for the exact bucket scope and permission boundary.
+- Run the hosted PR checks; after merge, perform read-only canary, one fresh protected plan on the merged SHA, and review it before any apply retry.
+
+## Acceptance criteria
+
+| Criterion | Status |
+|---|---|
+| Apply role can create and configure only the named customer export bucket. | Implemented; hosted CI pending |
+| Permission does not include bucket deletion or object access. | Implemented; regression assertion added |
+| Regression coverage checks resource scope and forbidden actions. | Implemented; hosted CI pending |
+| Required hosted PR checks pass on final PR head. | Pending |
+| Fresh post-merge protected plan succeeds and is fully reviewed before any apply retry. | Pending |
+| No customer workload plan is approved or applied. | In scope |
+
+## Validation and evidence
+
+- Hosted apply `52858368705` identifies the blocker; no local test suite will be run for this Nova release work.
+- Final GitHub Actions CI and the subsequent hosted canary/protected-plan evidence will be recorded here.
+
+## Boundaries
+
+- Do not grant `s3:DeleteBucket`, object read/write/delete, or wildcard bucket access.
+- Do not reuse the failed saved Terraform plan for another apply attempt.
+- Do not apply or approve any customer workload plan.
+
+## Follow-up
+
+After merge, verify the exact state after the partial failed control-plane apply with a new protected plan. Only then consider a fresh reviewed apply; then continue with the hosted review-only customer plan smoke.

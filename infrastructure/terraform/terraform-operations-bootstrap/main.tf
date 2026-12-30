@@ -640,6 +640,31 @@ data "aws_iam_policy_document" "apply_backend" {
       values   = [var.region]
     }
   }
+  # The serverless-control-plane root owns this bucket's data-path resources,
+  # but the reviewed GitHub apply role provisions the bucket and its guardrails.
+  # Keep setup scoped to the exact account/region name and never allow deletion
+  # or object access through this bootstrap policy.
+  statement {
+    sid    = "ProvisionCustomerExportsBucket"
+    effect = "Allow"
+    actions = [
+      "s3:CreateBucket",
+      "s3:PutBucketTagging",
+      "s3:TagResource",
+      "s3:PutBucketVersioning",
+      "s3:PutBucketOwnershipControls",
+      "s3:PutBucketPublicAccessBlock",
+      "s3:PutEncryptionConfiguration",
+      "s3:PutBucketPolicy",
+      "s3:PutLifecycleConfiguration",
+    ]
+    resources = ["arn:${data.aws_partition.current.partition}:s3:::davdeploy-customer-exports-${data.aws_caller_identity.current.account_id}-${var.region}"]
+    condition {
+      test     = "StringEqualsIfExists"
+      variable = "s3:LocationConstraint"
+      values   = [var.region]
+    }
+  }
   statement {
     sid       = "CloudTrailAuditBucketLifecycle"
     effect    = "Allow"
