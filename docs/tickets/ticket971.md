@@ -37,16 +37,16 @@ A hosted plan request failed while validating its generated Terraform proposal. 
 
 | Criterion | Status |
 |---|---|
-| Proposal-supplied reserved keys cannot override or remove trusted ownership tags. | Implemented; final CI pending |
-| Non-reserved customer tags remain intact. | Implemented; final CI pending |
-| A regression covers case-insensitive reserved-key filtering. | Implemented; final CI pending |
-| Hosted CI passes on the final PR head, including the Nova draft-contract workflow. | Pending |
+| Proposal-supplied reserved keys cannot override or remove trusted ownership tags. | Implemented; regression passed in hosted CI run `52843864509` |
+| Non-reserved customer tags remain intact. | Implemented; regression passed in hosted CI run `52843864509` |
+| A regression covers case-insensitive reserved-key filtering. | Implemented; hosted CI run `52843864509` passed |
+| Hosted CI passes on the final PR head, including the Nova draft-contract workflow. | Passed: run `52843864509`, head `cb8a53302548912707f0e24161b924fce936f2b0` |
 | Protected release and hosted plan smoke reach a safe saved-plan state. | Pending |
 | No customer plan is approved or applied by this change. | In scope; verify during execution |
 
 ## Acceptance status
 
-The ownership-tag sanitization and regression are implemented. The first CI attempt exposed required ticket headings and the next attempt exposed the same missing heading in a parallel contract test, both now corrected. The Nova draft-contract workflow also had malformed pytest step commands; those are being repaired so this path can validate relevant changes. Final hosted CI and protected-release/hosted-plan evidence remain pending.
+The ownership-tag sanitization and regression are implemented. The first CI attempt exposed required ticket headings and the next attempt exposed the same missing heading in a parallel contract test, both now corrected. The Nova draft-contract workflow also had malformed pytest step commands; those are being repaired so this path can validate relevant changes. Hosted CI passed on `cb8a53302548912707f0e24161b924fce936f2b0` in run `52843864509`. Protected release and hosted-plan evidence remain pending.
 
 ## Tests / validation performed
 
