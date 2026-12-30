@@ -28,14 +28,15 @@ gates.
   command. Its separate Lambda adapter is not the selected path.
 - Product project `fitness-backend-hosted-container` exists, but no hosted Nova
   customer plan, apply, or workload resource has been created.
-- The composition work is in progress on this branch: container capabilities
-  and compilation now express the intended combined shape; the compiler adds
-  the private upload bucket, database-to-worker parameters and scoped task
-  grants; plan validation and broker simulation are being extended to match.
+- The composed capability, compiler, private upload bucket, database-to-worker
+  bindings, scoped task grants, actual-plan checks, teardown discovery and
+  broker simulation are implemented on this branch; final hosted CI remains
+  pending.
 - The customer execution-role template now includes a narrowly named SSM read
   grant for the worker's database endpoint and secret ARN parameters. Its role
-  profile version is `nova-apply-role-profile.v39`; the customer connection
-  stack must receive the matching template before the new profile is usable.
+  profile version is `nova-apply-role-profile.v39`; the broker session-policy
+  contract is `nova-apply-plan-scope.v27`. The customer connection stack must
+  receive the matching template before the new profile is usable.
 
 ## Research / references
 

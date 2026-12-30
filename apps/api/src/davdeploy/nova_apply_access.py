@@ -12,7 +12,7 @@ from typing import Any
 
 from davdeploy.regions import CLOUDFRONT_CERTIFICATE_REGION
 
-NOVA_APPLY_ACCESS_POLICY_VERSION = "nova-apply-plan-scope.v26"
+NOVA_APPLY_ACCESS_POLICY_VERSION = "nova-apply-plan-scope.v27"
 NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v39"
 APPLY_ROLE_POLICY_NAME = "davdeployNovaApplyBoundedExecution"
 APPLY_ROLE_ACCESS_TAG = "nova-apply-bounded-v1"
