@@ -22,7 +22,7 @@ The first protected apply of the merged paid-readiness releases failed before th
 - `infrastructure/terraform/serverless-control-plane/customer_data_exports.tf`: exact bucket name and required public-access block, ownership, encryption, versioning, lifecycle and bucket policy resources.
 - `tests/test_terraform_operations_bootstrap.py`: existing source-level boundary checks for apply-role S3 permissions.
 
-## Work to be done
+## Work planned for the PR
 
 - Add an apply-role statement scoped to `davdeploy-customer-exports-${account_id}-${region}`.
 - Allow only bucket creation and required tags, security configuration, lifecycle, versioning and policy configuration, with the existing region location condition.
@@ -52,6 +52,7 @@ The narrowly scoped grant and source-level regression are implemented. Hosted in
 - Initial CI run `52863485979` skipped all jobs because it evaluated while the PR was still marked draft; it is not validation. The PR is now ready, and a new synchronize run will provide the required hosted checks.
 - Hosted CI run `52863666404` found that the ticket heading must be exactly `## Current repo state`; the Python and local end-to-end jobs failed only because the repository ticket checker could not find that required heading. The heading is corrected.
 - Hosted CI run `52864606646` found that the research heading must be exactly `## Research / references used`; Python and local end-to-end also failed on that documentation requirement. This ticket now uses all required headings.
+- Hosted CI run `52865646773` found the required heading `## Work planned for the PR`; it is corrected now.
 - Final GitHub Actions CI and the subsequent hosted canary/protected-plan evidence will be recorded here.
 
 ## Evidence files produced
