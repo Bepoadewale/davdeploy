@@ -91,7 +91,9 @@ _SENSITIVE_VALUE = re.compile(
     r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|"
     r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b|"
     r"\bgh[pousr]_[A-Za-z0-9_]{30,}\b|"
-    r"\beyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"
+    r"\beyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b|"
+    r"(?i:\b(?:api[_ -]?key|client[_ -]?secret|password|token|secret[_ -]?key)\b"
+    r"\s*[:=]\s*\S+)"
 )
 
 
@@ -327,7 +329,7 @@ def upload_organization_export(
         Metadata={"sha256": digest, "request-id": request_id},
     )
     version_id = put_result.get("VersionId")
-    if not version_id:
+    if not isinstance(version_id, str) or not version_id or version_id == "null":
         raise RuntimeError("workspace export bucket versioning is not enabled")
     head_params = {
         "Bucket": bucket,

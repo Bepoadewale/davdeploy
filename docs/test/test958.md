@@ -43,6 +43,9 @@ No AWS or customer resources were created by these code and documentation change
   Terraform validation, blueprint validation, and OpenAPI checks. Its complexity ratchet correctly
   rejected the new 21-branch export builder; that logic has since been split into bounded helpers.
   A fresh candidate run is required.
+- Draft contract run `52641768060` passed the export tests, Terraform validation, complexity ratchet,
+  and full targeted contract steps on commit `3bf2d0e0`. The current follow-up adds free-text secret
+  redaction cases and strict rejection of the S3 `null` version ID; it needs a fresh CI run.
 - No customer-managed AWS account, customer repository, hosted data request, restore target, or
   deployment was accessed. The owner's AWS account was used only for read-only preflight.
 

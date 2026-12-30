@@ -22,6 +22,7 @@ from davdeploy.models import (
     Organization,
     Project,
     ProjectAppSettings,
+    SupportTicket,
 )
 from sqlalchemy.orm import sessionmaker
 
@@ -107,6 +108,13 @@ def test_workspace_export_is_tenant_scoped_and_redacts_secrets():
                 value="postgres://private-example",
                 sensitive="true",
             ),
+            SupportTicket(
+                id="ticket-one",
+                organization_id="org-one",
+                subject="Connection issue",
+                body="Please use api_key=must-not-leak to reproduce.",
+                created_by_subject="admin-one",
+            ),
         ]
     )
     db.commit()
@@ -140,6 +148,7 @@ def test_workspace_export_is_tenant_scoped_and_redacts_secrets():
     assert "arn:example" not in encoded.decode()
     assert "must-not-leak" not in encoded.decode()
     assert "postgres://private-example" not in encoded.decode()
+    assert "api_key=must-not-leak" not in encoded.decode()
     assert "project-two" not in encoded.decode()
     db.close()
 
