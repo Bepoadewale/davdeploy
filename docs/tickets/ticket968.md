@@ -97,8 +97,11 @@ gates.
 
 ## Validation record
 
-- Draft bootstrap only. No local tests or customer workload request have been
-  run. Full required GitHub CI is the implementation gate for this goal.
+- No local test suites or customer workload request have been run. The draft
+  Nova contract workflow passed on `32d8f69b` in run
+  [52802698686](https://github.com/Bepoadewale/davdeploy/actions/runs/52802698686),
+  including representative blueprint validation with Terraform. Full required
+  PR CI is pending after marking the PR ready.
 - Record exact hosted commands and job/run URLs here as the RC advances. Do not
   claim customer acceptance from CI, compilation, Terraform validation, or a
   control-plane health check.
