@@ -21,7 +21,8 @@ credential-provider configuration.
   Mac the AWS SSO credential provider fails with `MissingDependencyException`
   before Cognito receives the refresh request.
 - An unsigned Cognito refresh using the same Keychain refresh token succeeded;
-  no new password or authenticator code was needed.
+  no new password or authenticator code was needed. The CLI's `connections`
+  command then succeeded with the refreshed Keychain session.
 
 ## Research / references used
 
@@ -52,9 +53,13 @@ credential-provider configuration.
 ## Validation performed
 
 - Reproduced the failure with the default Boto3 credential chain; it raised
-  `MissingDependencyException` because the AWS SSO provider needs CRT.
+  `MissingDependencyException` because the AWS SSO provider needs CRT before
+  Cognito received a request. Cognito's live app-client configuration is 30 days,
+  and the saved token's authentication time was only six days old.
 - Refreshed the same session successfully with an unsigned Cognito client and
   saved the renewed token in macOS Keychain.
+- Verified authenticated access to the existing cloud connections after
+  refresh; no new password or authenticator code was needed.
 - Local test suites were not run.
 
 ## Evidence files
