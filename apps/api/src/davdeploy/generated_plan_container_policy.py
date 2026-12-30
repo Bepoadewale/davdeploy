@@ -563,9 +563,12 @@ class _Checker:
             "Condition": {"StringEquals": {"aws:SourceAccount": self.account_id}},
         }]}
         tags = role.get("tags") if isinstance(role.get("tags"), dict) else {}
-        if (role.get("name") != f"{name}-tasks" or role.get("permissions_boundary")
+        if (role.get("name") != f"{name}-tasks" or role.get("path") not in (None, "/")
+                or role.get("permissions_boundary")
                 != f"arn:aws:iam::{self.account_id}:policy/davdeployNovaWorkloadBoundary-{connection}"
                 or _json_value(role.get("assume_role_policy")) != trust
+                or role.get("managed_policy_arns") not in (None, [])
+                or role.get("inline_policy") not in (None, [], {})
                 or tags.get("DavDeployPrivateUploads") != "true"):
             self.deny("container_upload_task_role_invalid", "aws_iam_role.task_role",
                       "The task role is the plan's boundary-limited role tagged for private uploads.")
