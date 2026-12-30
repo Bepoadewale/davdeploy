@@ -2002,8 +2002,6 @@ locals {
       DAVDEPLOY_NOVA_PLAN_KMS_KEY_ARN                      = var.nova_plan_kms_key_arn
       DAVDEPLOY_NOVA_PLAN_BUCKET_OWNER                     = data.aws_caller_identity.current.account_id
       DAVDEPLOY_WORKER_QUEUE_URL                           = aws_sqs_queue.worker.id
-      DAVDEPLOY_CUSTOMER_DATA_EXPORT_BUCKET                = aws_s3_bucket.customer_data_exports.bucket
-      DAVDEPLOY_CUSTOMER_DATA_EXPORT_BUCKET_OWNER          = data.aws_caller_identity.current.account_id
       DAVDEPLOY_GITHUB_APP_READ_ONLY                       = tostring(var.enable_github_app_read_only)
       DAVDEPLOY_GITHUB_APP_ID                              = var.github_app_id
       DAVDEPLOY_GITHUB_APP_INSTALLATION_ID                 = var.github_app_installation_id
@@ -2035,6 +2033,10 @@ locals {
       DAVDEPLOY_AWS_CONNECTION_TEMPLATE_URL = var.aws_connection_template_url
       # Where GitHub sends deploy-on-push webhooks: the public edge, which reaches this API.
       DAVDEPLOY_PUBLIC_API_URL = var.public_api_url
+      # Keep export storage settings out of Lambda's nearly-full 4 KiB
+      # environment. These non-secret values are loaded before app imports.
+      DAVDEPLOY_CUSTOMER_DATA_EXPORT_BUCKET       = aws_s3_bucket.customer_data_exports.bucket
+      DAVDEPLOY_CUSTOMER_DATA_EXPORT_BUCKET_OWNER = data.aws_caller_identity.current.account_id
     },
     var.aws_connect_template_url != "" ? { DAVDEPLOY_AWS_CONNECT_TEMPLATE_URL = var.aws_connect_template_url } : {},
     var.enable_nova_exact_plan_apply_runner ? {

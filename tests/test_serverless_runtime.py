@@ -497,6 +497,9 @@ def test_lambda_environments_leave_room_for_aws_size_limit():
     runtime_environment = terraform.split(
         "  runtime_environment = merge(", 1
     )[1].split("  runtime_environment_size_bytes", 1)[0]
+    runtime_config = terraform.split("  runtime_config = merge(", 1)[1].split(
+        "  # AWS measures the JSON form", 1
+    )[0]
 
     assert 'var.resend_invitation_parameter_name != "" ? {' in runtime_environment
     assert "var.enable_serverless_api_hosted_certification ? {" in runtime_environment
@@ -507,6 +510,10 @@ def test_lambda_environments_leave_room_for_aws_size_limit():
     # AWS counts the JSON form; a key+value sum understated it by ~300 bytes and
     # let a 4,098-byte environment through (protected apply run 51528463243).
     assert "runtime_environment_size_bytes = length(jsonencode(local.runtime_environment))" in terraform
+    assert "DAVDEPLOY_CUSTOMER_DATA_EXPORT_BUCKET" not in runtime_environment
+    assert "DAVDEPLOY_CUSTOMER_DATA_EXPORT_BUCKET_OWNER" not in runtime_environment
+    assert "DAVDEPLOY_CUSTOMER_DATA_EXPORT_BUCKET" in runtime_config
+    assert "DAVDEPLOY_CUSTOMER_DATA_EXPORT_BUCKET_OWNER" in runtime_config
     for default_valued in ("DAVDEPLOY_AUTO_MIGRATE", "DAVDEPLOY_INTENT_SCHEMA_REPAIR_ATTEMPTS ", "DAVDEPLOY_DATABASE_NAME "):
         assert f"      {default_valued}" not in runtime_environment.split("    var.", 1)[0]
     assert 'var.database_name != "davdeploy" ? { DAVDEPLOY_DATABASE_NAME = var.database_name } : {}' in runtime_environment

@@ -25,7 +25,7 @@ No customer resources. Protected plan run `52846585908` uploaded immutable contr
 - Terraform source adds `DAVDEPLOY_CUSTOMER_DATA_EXPORT_BUCKET` and `DAVDEPLOY_CUSTOMER_DATA_EXPORT_BUCKET_OWNER` to API/worker environments. The bucket name is derived from `davdeploy-customer-exports-654654474502-us-east-1` (49 characters); owner is the 12-digit AWS account ID.
 - With those two entries, the Terraform-encoded environment is estimated at 4,107 bytes, exceeding the 4,000-byte precondition. Moving them to runtime config is estimated at 1,490 bytes, below the SSM Standard 4,096-byte limit.
 - Plan run `52846585908` failed at Terraform planning with the safe summary `terraform_plan_unknown_failure; terraform_resource_types=aws_lambda_function`. It did not save a plan or apply infrastructure.
-- The runtime config loader is called by the API and worker entrypoints before application imports.
+- The runtime config loader is called by the API and worker entrypoints before application imports. The Terraform configuration now places both export settings in that runtime config; a regression asserts they are absent from the Lambda environment. Hosted CI is pending.
 
 ## Teardown
 

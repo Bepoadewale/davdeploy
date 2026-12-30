@@ -36,17 +36,17 @@ The protected control-plane plan for merged Release 1 code failed while evaluati
 
 | Criterion | Status |
 |---|---|
-| Export bucket settings are loaded from SSM runtime config before API/worker code reads them. | Pending |
-| The Lambda environment no longer includes the two export settings and remains below 4,000 bytes. | Pending |
-| The runtime config remains below the SSM Standard 4,096-byte limit. | Pending |
-| Regression coverage verifies the setting placement. | Pending |
+| Export bucket settings are loaded from SSM runtime config before API/worker code reads them. | Implemented; hosted CI pending |
+| The Lambda environment no longer includes the two export settings and remains below 4,000 bytes. | Implemented; hosted CI pending |
+| The runtime config remains below the SSM Standard 4,096-byte limit. | Implemented; measured live size with new settings is 1,490 bytes; hosted CI pending |
+| Regression coverage verifies the setting placement. | Implemented; hosted CI pending |
 | Hosted CI passes on the final PR head. | Pending |
 | A same-commit canary and protected plan produce an inspectable result. | Pending |
 | No customer plan is approved or applied by this change. | In scope; verify during execution |
 
 ## Acceptance status
 
-The capacity finding is supported by live configuration and current Terraform source. The fix and regression coverage are not yet implemented. No local test suite will be run; hosted CI is the validation path.
+The capacity finding is supported by live configuration and current Terraform source. The two non-secret settings now live in the existing runtime config map; a static regression verifies they are absent from the Lambda environment and present in runtime config. Hosted CI remains pending. No local test suite will be run.
 
 ## Tests / validation performed
 
@@ -54,7 +54,7 @@ The capacity finding is supported by live configuration and current Terraform so
 - Read-only live SSM runtime config measurement: 1,337 bytes.
 - Estimated `jsonencode` size with the export settings in the Lambda environment: 4,107 bytes; configured limit: 4,000.
 - Estimated `jsonencode` size with the settings in runtime config: 1,490 bytes; SSM Standard limit: 4,096.
-- Hosted CI on final code is pending. No local test suite run.
+- `git diff --check` — passed. Hosted CI on final code is pending. No local test suite run.
 
 ## Evidence files produced
 
