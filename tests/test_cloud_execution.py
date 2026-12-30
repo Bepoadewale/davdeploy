@@ -17,6 +17,7 @@ from davdeploy.models import (
     InfrastructurePlanDecisionRecord,
     InfrastructurePlanRevision,
 )
+from davdeploy.domain import InfrastructurePlanState
 from davdeploy.service import plan_hash
 from sqlalchemy import select
 from test_customer_plan_review import (
@@ -1233,6 +1234,7 @@ def test_serverless_certification_run_chains_pinned_artifact_and_saved_plan(monk
     )
     assert wakeups == [artifact["id"]]
 
+
     artifact_run = db.get(CloudExecutionRun, artifact["id"])
     assert artifact_run is not None
     artifact_environment = dict(artifact_run.evidence["execution_environment"])
@@ -1490,6 +1492,62 @@ def test_serverless_certification_run_chains_pinned_artifact_and_saved_plan(monk
         f"/{revision.content_digest}/apply/{destroy['id']}.tfplan"
         in cleanup_environment["DAVDEPLOY_EXECUTION_SAVED_PLAN_S3_URI"]
     )
+
+
+def test_submitted_revision_can_build_source_artifact_before_approval(monkeypatch):
+    service, db = make_service()
+    revision, connection = approved_serverless_customer_review(service, db)
+    revision.state = InfrastructurePlanState.SUBMITTED
+    decision = db.scalar(
+        select(InfrastructurePlanDecisionRecord).where(
+            InfrastructurePlanDecisionRecord.revision_id == revision.id
+        )
+    )
+    assert decision is not None
+    db.delete(decision)
+    db.commit()
+    allow_serverless_certification(monkeypatch, founder().organization_id)
+    source_commit = "f" * 40
+
+    class GitHubResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"sha": source_commit}
+
+    monkeypatch.setattr("davdeploy.service.httpx.get", lambda *args, **kwargs: GitHubResponse())
+    artifact = service.create_cloud_execution_run_for_revision(
+        operator(),
+        revision.id,
+        content_digest=revision.content_digest,
+        terraform_render_id=None,
+        preflight_id=None,
+        terraform_plan_review_id=None,
+        expected_account_id=connection.account_id,
+        expected_region="us-east-1",
+        mode="AUTHENTICATED_SERVERLESS_CERTIFICATION",
+        confirmation=None,
+        serverless_operation="build-artifact",
+        source_commit=source_commit,
+    )
+
+    assert artifact["state"] == "READY_FOR_OPERATOR_SERVERLESS_CERTIFICATION"
+    with pytest.raises(ValueError, match="must be approved"):
+        service.create_cloud_execution_run_for_revision(
+            operator(),
+            revision.id,
+            content_digest=revision.content_digest,
+            terraform_render_id=None,
+            preflight_id=None,
+            terraform_plan_review_id=None,
+            expected_account_id=connection.account_id,
+            expected_region="us-east-1",
+            mode="AUTHENTICATED_SERVERLESS_CERTIFICATION",
+            confirmation=None,
+            serverless_operation="plan",
+            prior_run_id=artifact["id"],
+        )
 
 
 def test_serverless_certification_requires_an_explicit_workspace_allowlist(monkeypatch):
