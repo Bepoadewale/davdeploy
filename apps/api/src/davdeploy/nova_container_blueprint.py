@@ -609,7 +609,10 @@ def _worker_database_secret_policy(*, account_id: str, region: str, name: str) -
     cluster_arn = f"arn:aws:rds:{region}:{account_id}:cluster:{name}-database"
     grant = json.dumps({"Version": "2012-10-17", "Statement": [{
         "Effect": "Allow", "Action": "secretsmanager:GetSecretValue",
-        "Resource": f"arn:aws:secretsmanager:{region}:{account_id}:secret:rds!cluster-{name}-database-*",
+        # RDS names managed secrets from the generated cluster resource ID, not
+        # the customer-chosen cluster identifier; the owning-cluster tag below
+        # supplies the exact plan boundary.
+        "Resource": f"arn:aws:secretsmanager:{region}:{account_id}:secret:rds!cluster-*",
         "Condition": {"StringEquals": {
             "aws:ResourceTag/aws:secretsmanager:owningService": "rds",
             "aws:ResourceTag/aws:rds:primaryDBClusterArn": cluster_arn,
