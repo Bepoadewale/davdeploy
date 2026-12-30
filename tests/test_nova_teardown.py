@@ -78,7 +78,14 @@ class FakeS3:
 def test_resources_are_collected_only_inside_the_tenant_scope():
     resources = blueprint_resources(state(), account_id=ACCOUNT, name_suffix=SUFFIX)
     assert resources.tables == (f"{PREFIX}-records",) and resources.buckets == (BUCKET,)
-    for foreign in (("aws_dynamodb_table", {"name": "someone-else"}), ("aws_s3_bucket", {"bucket": "other"})):
+    parameters = blueprint_resources(state(
+        ("aws_ssm_parameter", {"name": f"{PREFIX}-database-host"}),
+        ("aws_ssm_parameter", {"name": f"{PREFIX}-database-secret-arn"}),
+    ), account_id=ACCOUNT, name_suffix=SUFFIX)
+    assert parameters.parameters == (f"{PREFIX}-database-host", f"{PREFIX}-database-secret-arn")
+    for foreign in (("aws_dynamodb_table", {"name": "someone-else"}),
+                    ("aws_s3_bucket", {"bucket": "other"}),
+                    ("aws_ssm_parameter", {"name": "someone-else"})):
         with pytest.raises(NovaTeardownError):
             blueprint_resources(state(foreign), account_id=ACCOUNT, name_suffix=SUFFIX)
 

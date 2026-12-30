@@ -745,7 +745,7 @@ Resources:
     Type: AWS::IAM::Role
     Properties:
       RoleName: !Sub "davdeployEcsTaskExecution-${ConnectionId}"
-      Description: Pulls the container blueprint's image, writes its logs and reads its database and application secrets.
+      Description: Pulls images, writes logs and reads the container blueprint's database, application secrets and private parameters.
       Tags:
       - Key: ManagedBy
         Value: davdeploy
@@ -783,6 +783,15 @@ Resources:
           - Effect: Allow
             Action: ssm:GetParameters
             Resource: !Sub "arn:${AWS::Partition}:ssm:*:${AWS::AccountId}:parameter/davdeploy-*-cache-host"
+      - PolicyName: davdeployWorkerDatabaseParametersRead
+        PolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+          - Effect: Allow
+            Action: ssm:GetParameters
+            Resource:
+            - !Sub "arn:${AWS::Partition}:ssm:*:${AWS::AccountId}:parameter/davdeploy-*-database-host"
+            - !Sub "arn:${AWS::Partition}:ssm:*:${AWS::AccountId}:parameter/davdeploy-*-database-secret-arn"
       - PolicyName: davdeployAppSecretRead
         PolicyDocument:
           Version: '2012-10-17'

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 from copy import deepcopy
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -103,10 +104,14 @@ def _context(*capabilities: str) -> BlueprintContext:
     )
 
 
-def test_the_planner_offers_sign_in_with_the_database_and_cache_but_not_jobs():
+def test_the_planner_offers_sign_in_with_the_database_cache_storage_and_jobs():
     assert profile_capability_gap("aws-app-runner", {"identity"}) is None
+    assert profile_capability_gap("aws-app-runner", {"identity", "cache"}) is None
     assert profile_capability_gap("aws-ecs-fargate", {"identity", "relational_data", "cache"}) is None
-    assert "not both" in profile_capability_gap("aws-app-runner", {"identity", "jobs"})
+    assert profile_capability_gap("aws-ecs-fargate", {
+        "identity", "relational_data", "cache", "file_storage", "jobs",
+    }) is None
+    assert profile_capability_gap("aws-app-runner", {"identity", "jobs"})
     assert "user sign-in" in profile_capability_gap("aws-lambda-api", {"identity", "file_storage", "jobs",
                                                                        "nosql_data"})
 
@@ -125,12 +130,37 @@ def test_the_service_gets_the_pool_and_its_public_client():
     assert any("COGNITO_USER_POOL_ID" in line for line in compiled.limitations)
 
 
-def test_sign_in_with_a_worker_is_refused_by_the_compiler():
+def test_postgres_container_composes_sign_in_private_uploads_and_background_jobs():
+    image = ContainerImageBinding(DIGEST, 8000, "/healthz", ("python", "worker.py"))
+    context = replace(_context("identity", "relational_data", "cache", "file_storage", "jobs"),
+                      container_image=image)
+    compiled = compile_blueprint(
+        BlueprintSelection(blueprint="container-postgres-v1", memory_mb=512, rationale="composed app"),
+        context,
+    )
+    by_id = {item.resource_id: item for item in compiled.resources}
+    assert {"uploads", "uploads-owner", "uploads-public-access", "uploads-encryption", "uploads-policy"} <= set(by_id)
+    assert {"jobs", "worker", "database-host", "database-secret-arn", "task-db-secret-access"} <= set(by_id)
+    assert by_id["task-upload-access"].resource_type == "aws_iam_role_policy"
+    assert by_id["uploads"].arguments["force_destroy"] is True
+    worker_db_grant = json.loads(by_id["task-db-secret-access"].arguments["policy"])["Statement"][0]
+    assert worker_db_grant["Resource"] == "arn:aws:secretsmanager:us-east-1:123456789012:secret:rds!cluster-*"
+    assert worker_db_grant["Condition"]["StringEquals"]["aws:ResourceTag/aws:rds:primaryDBClusterArn"] == (
+        f"arn:aws:rds:us-east-1:123456789012:cluster:{by_id['records'].arguments['cluster_identifier']}"
+    )
+    bucket_policy = json.loads(by_id["uploads-policy"].arguments["policy"])
+    assert bucket_policy["Statement"][0]["Condition"] == {"Bool": {"aws:SecureTransport": "false"}}
+
+
+def test_sign_in_with_a_worker_is_supported_with_database_and_cache():
     image = ContainerImageBinding(DIGEST, 8000, "/healthz", worker_command=("python", "worker.py"))
-    with pytest.raises(ValueError, match="not offered together"):
-        container_resources(account_id=ACCOUNT, region="us-east-1", connection_id="3964addb-9f00-4c87-b829-2c3cd3b0b48c",
-                            name="davdeploy-" + "a" * 20, image=image, cpu=256, memory_mb=512,
-                            worker_boundary="arn:aws:iam::654654474502:policy/b", worker_enabled=True, identity=True)
+    resources = container_resources(
+        account_id=ACCOUNT, region="us-east-1", connection_id="3964addb-9f00-4c87-b829-2c3cd3b0b48c",
+        name="davdeploy-" + "a" * 20, image=image, cpu=256, memory_mb=512,
+        final_snapshot="davdeploy-final", worker_boundary="arn:aws:iam::654654474502:policy/b",
+        worker_enabled=True, cache=True, identity=True,
+    )
+    assert {item["resource_id"] for item in resources} >= {"worker", "users", "cache", "records"}
 
 
 def test_the_planner_is_told_the_add_ons_are_part_of_the_offer():
@@ -257,10 +287,22 @@ def test_apply_access_refuses_a_pool_outside_the_tenant():
         _apply_policy(document)
 
 
-def test_a_scope_with_sign_in_and_a_worker_is_invalid():
-    with pytest.raises(NovaApplyAccessPolicyError):
-        BlueprintApplyScope(name_suffix="a" * 20, project_tag="sha256:" + "b" * 64, container=True,
-                            container_worker=True, container_identity=True)
+def test_a_scope_can_compose_sign_in_database_cache_and_a_worker():
+    scope = BlueprintApplyScope(name_suffix="a" * 20, project_tag="sha256:" + "b" * 64, container=True,
+                                container_database=True, container_cache=True, container_worker=True,
+                                container_identity=True)
+    assert scope.container_worker and scope.container_identity
+
+
+def test_a_scope_rejects_missing_container_add_on_dependencies():
+    common = {"name_suffix": "a" * 20, "project_tag": "sha256:" + "b" * 64, "container": True}
+    for add_ons in (
+        {"container_file_storage": True},
+        {"container_identity": True, "container_file_storage": True},
+        {"container_identity": True, "container_worker": True},
+    ):
+        with pytest.raises(NovaApplyAccessPolicyError):
+            BlueprintApplyScope(**common, **add_ons)
 
 
 @pytest.mark.parametrize("variant", VARIANTS)

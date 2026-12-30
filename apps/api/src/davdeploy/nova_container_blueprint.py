@@ -62,7 +62,7 @@ EDGE_CERTIFICATE_ID = "edge-certificate"
 
 
 
-def worker_egress(*, cache: bool) -> list[dict[str, Any]]:
+def worker_egress(*, cache: bool, database: bool = False) -> list[dict[str, Any]]:
     """HTTPS to AWS APIs and, with the cache add-on, the cache's ports inside the tenant network."""
     rule = {"ipv6_cidr_blocks": [], "prefix_list_ids": [], "security_groups": [], "self": False, "protocol": "tcp"}
     rules = [{**rule, "description": "HTTPS to AWS APIs", "from_port": 443, "to_port": 443,
@@ -70,6 +70,9 @@ def worker_egress(*, cache: bool) -> list[dict[str, Any]]:
     if cache:
         rules.append({**rule, "description": "The cache, inside the tenant network", "from_port": CACHE_PORT,
                       "to_port": CACHE_READER_PORT, "cidr_blocks": [_VPC_CIDR]})
+    if database:
+        rules.append({**rule, "description": "PostgreSQL inside the tenant network", "from_port": POSTGRES_PORT,
+                      "to_port": POSTGRES_PORT, "cidr_blocks": [_VPC_CIDR]})
     return rules
 
 def is_container_revision(revision_content: object) -> bool:
@@ -155,6 +158,10 @@ def image_repository_url(account_id: str, region: str, name: str) -> str:
     return f"{account_id}.dkr.ecr.{region}.amazonaws.com/{image_repository_name(name)}"
 
 
+def uploads_bucket_name(account_id: str, name: str) -> str:
+    return f"davdeploy-{account_id}-{name.removeprefix('davdeploy-')}"
+
+
 def _ref(resource_id: str, output_name: str, value_type: str) -> dict[str, str]:
     return {"kind": "resource_reference", "resource_id": resource_id,
             "output_name": output_name, "value_type": value_type}
@@ -176,7 +183,8 @@ def _output(name: str, value_type: str) -> dict:
 def container_resources(*, account_id: str, region: str, connection_id: str, name: str,
                         image: ContainerImageBinding, cpu: int, memory_mb: int,
                         final_snapshot: str | None = None, worker_boundary: str | None = None,
-                        worker_enabled: bool = False, cache: bool = False, identity: bool = False, settings: Any = None,
+                        worker_enabled: bool = False, cache: bool = False, identity: bool = False,
+                        file_storage: bool = False, settings: Any = None,
                         custom_domain: Any = None) -> list[dict]:
     """The service; with ``final_snapshot``, also its private PostgreSQL database;
     with ``worker_boundary``, also a job queue and a worker bound by that boundary;
@@ -220,11 +228,15 @@ def container_resources(*, account_id: str, region: str, connection_id: str, nam
     if identity:
         # Public values: the app (and its browser code) signs users in with them.
         container["environment"] = [*container.get("environment", []), *identity_environment(region)]
+    if file_storage:
+        container["environment"] = [*container.get("environment", []), {
+            "name": "UPLOADS_BUCKET_NAME", "value": uploads_bucket_name(account_id, name),
+        }]
     worker = worker_enabled
     if worker and worker_boundary is None:
         raise ValueError("the worker needs the connection's workload boundary")
-    if worker and identity:
-        raise ValueError("user sign-in and background jobs are not offered together yet")
+    if file_storage and not identity:
+        raise ValueError("private uploads require app sign-in")
     if custom_domain is not None and (worker or identity):
         # Their deploy session would exceed the size STS allows a session policy.
         raise ValueError("a custom domain is not offered with user sign-in or background jobs yet")
@@ -241,7 +253,7 @@ def container_resources(*, account_id: str, region: str, connection_id: str, nam
     if secrets:
         container["secret"] = [*container.get("secret", []),
                                *({"name": item["name"], "value_from": item["valueFrom"]} for item in secrets)]
-    needs_task_role = worker or bool(image.runtime_capabilities)
+    needs_task_role = worker or bool(image.runtime_capabilities) or file_storage
     task_role = ({"task_role_arn": role_base + task_role_name(name)} if needs_task_role else {})
     return [
         _resource("service-vpc", "aws_vpc", {
@@ -296,15 +308,63 @@ def container_resources(*, account_id: str, region: str, connection_id: str, nam
                      *([_output(SERVICE_ENDPOINT_OUTPUT, "https_host")] if custom_domain is not None else [])]),
         *(service_edge_resources(name, custom_domain) if custom_domain is not None else []),
         *(_database_resources(name, region, final_snapshot) if final_snapshot is not None else []),
+        *(_database_worker_parameters(name) if worker and database else []),
         *(_cache_resources(name, region, parameter=worker) if cache else []),
         *(identity_resources(name) if identity else []),
+        *(_upload_bucket_resources(account_id=account_id, name=name) if file_storage else []),
         *(_worker_resources(account_id=account_id, region=region, connection_id=connection_id, name=name,
                             image=image, environment=container.get("environment", []), boundary=worker_boundary,
-                            cache=cache, secrets=secrets)
+                            cache=cache, database=database, file_storage=file_storage, secrets=secrets)
           if worker else []),
         *(_runtime_role_resources(account_id=account_id, name=name, boundary=worker_boundary,
-                                  capabilities=image.runtime_capabilities)
-          if image.runtime_capabilities and not worker else []),
+                                  capabilities=image.runtime_capabilities, file_storage=file_storage)
+          if (image.runtime_capabilities or file_storage) and not worker else []),
+    ]
+
+
+def _upload_bucket_resources(*, account_id: str, name: str) -> list[dict]:
+    """Private, encrypted bucket for authenticated upload objects."""
+    bucket = uploads_bucket_name(account_id, name)
+    policy = json.dumps({"Version": "2012-10-17", "Statement": [{
+        "Sid": "DenyInsecureTransport", "Effect": "Deny", "Principal": "*", "Action": "s3:*",
+        "Resource": [f"arn:aws:s3:::{bucket}", f"arn:aws:s3:::{bucket}/*"],
+        "Condition": {"Bool": {"aws:SecureTransport": "false"}},
+    }]}, sort_keys=True, separators=(",", ":"))
+    return [
+        _resource("uploads", "aws_s3_bucket", {
+            "bucket": bucket, "force_destroy": True,
+        }, outputs=[_output("id", "resource_name"), _output("bucket", "resource_name")]),
+        _resource("uploads-owner", "aws_s3_bucket_ownership_controls", {
+            "bucket": _ref("uploads", "id", "resource_name"),
+            "rule": [{"object_ownership": "BucketOwnerEnforced"}],
+        }, depends_on=("uploads",)),
+        _resource("uploads-public-access", "aws_s3_bucket_public_access_block", {
+            "bucket": _ref("uploads", "id", "resource_name"), "block_public_acls": True,
+            "block_public_policy": True, "ignore_public_acls": True, "restrict_public_buckets": True,
+        }, depends_on=("uploads",)),
+        _resource("uploads-encryption", "aws_s3_bucket_server_side_encryption_configuration", {
+            "bucket": _ref("uploads", "id", "resource_name"),
+            "rule": [{"apply_server_side_encryption_by_default": [{"sse_algorithm": "AES256"}]}],
+        }, depends_on=("uploads",)),
+        _resource("uploads-policy", "aws_s3_bucket_policy", {
+            "bucket": _ref("uploads", "id", "resource_name"), "policy": policy,
+        }, depends_on=("uploads",)),
+    ]
+
+
+def _database_worker_parameters(name: str) -> list[dict]:
+    """Pass only the RDS endpoint and managed-secret ARN to the worker through SSM."""
+    return [
+        _resource("database-host", "aws_ssm_parameter", {
+            "name": f"{name}-database-host", "type": "String", "tier": "Standard",
+            "data_type": "text", "description": "The private database endpoint for the worker.",
+            "value": _ref("records", "endpoint", "resource_name"),
+        }),
+        _resource("database-secret-arn", "aws_ssm_parameter", {
+            "name": f"{name}-database-secret-arn", "type": "String", "tier": "Standard",
+            "data_type": "text", "description": "The managed database secret ARN for the worker.",
+            "value": _ref("records", "master_user_secret[0].secret_arn", "secret_reference"),
+        }),
     ]
 
 
@@ -426,7 +486,8 @@ def _cache_resources(name: str, region: str, *, parameter: bool) -> list[dict]:
 
 def _worker_resources(*, account_id: str, region: str, connection_id: str, name: str,
                       image: ContainerImageBinding, environment: list[dict], boundary: str,
-                      cache: bool = False, secrets: list[dict] | None = None) -> list[dict]:
+                      cache: bool = False, database: bool = False, file_storage: bool = False,
+                      secrets: list[dict] | None = None) -> list[dict]:
     """A Fargate worker running the image's worker command against the tenant's job queue."""
     queue_arn = f"arn:aws:sqs:{region}:{account_id}:{queue_name(name)}"
     dead_arn = f"{queue_arn}-dlq"
@@ -438,20 +499,23 @@ def _worker_resources(*, account_id: str, region: str, connection_id: str, name:
         "Effect": "Allow", "Resource": queue_arn,
         "Action": ["sqs:DeleteMessage", "sqs:GetQueueAttributes", "sqs:ReceiveMessage", "sqs:SendMessage"],
     }]}, sort_keys=True, separators=(",", ":"))
-    # The worker cannot read a reference inside its JSON definition, so it gets
-    # only the constant settings: the database host is the web service's alone.
-    # Sorted by name, as the provider normalizes it.
+    # References are passed through named SSM parameters because this provider
+    # takes container_definitions as JSON text. Sorted for stable plans.
     constant = sorted((item for item in environment if isinstance(item.get("value"), str)), key=lambda item: item["name"])
+    worker_secrets = [
+        *([{"name": "REDIS_HOST", "valueFrom": cache_host_parameter_arn(account_id, region, name)}] if cache else []),
+        *([{"name": "DATABASE_HOST", "valueFrom": f"arn:aws:ssm:{region}:{account_id}:parameter/{name}-database-host"},
+           {"name": "DATABASE_SECRET_ARN", "valueFrom": f"arn:aws:ssm:{region}:{account_id}:parameter/{name}-database-secret-arn"}]
+          if database else []),
+        *(secrets or []),
+    ]
     definition = json.dumps([{
         "name": "worker", "essential": True,
         "image": f"{image_repository_url(account_id, region, name)}@{image.manifest_digest}",
         "command": list(image.worker_command or ()),
         "environment": constant,
         # ECS reads the cache endpoint from its parameter when the task starts.
-        **({"secrets": [
-            *([{"name": "REDIS_HOST", "valueFrom": cache_host_parameter_arn(account_id, region, name)}] if cache else []),
-            *(secrets or []),
-        ]} if cache or secrets else {}),
+        **({"secrets": worker_secrets} if worker_secrets else {}),
         "logConfiguration": {"logDriver": "awslogs", "options": {
             "awslogs-group": f"/aws/ecs/{name}", "awslogs-region": region, "awslogs-stream-prefix": "worker"}},
     }], sort_keys=True, separators=(",", ":"))
@@ -468,17 +532,19 @@ def _worker_resources(*, account_id: str, region: str, connection_id: str, name:
         }, depends_on=("jobs-dead-letter",), outputs=(_output("arn", "aws_arn"),)),
         _resource("task-role", "aws_iam_role", {
             "name": task_role_name(name), "assume_role_policy": trust, "permissions_boundary": boundary,
-            **({"tags": {"DavDeployRuntimeCapability": "polly-synthesize-speech"}}
-               if "polly-synthesize-speech" in image.runtime_capabilities else {}),
+            **({"tags": _runtime_tags(image.runtime_capabilities, file_storage)}
+               if image.runtime_capabilities or file_storage else {}),
         }, outputs=[_output("name", "resource_name"), _output("arn", "aws_arn")]),
         _resource("task-queue-access", "aws_iam_role_policy", {
             "name": f"{name}-tasks-queue", "role": _ref("task-role", "name", "resource_name"), "policy": queue_policy,
         }),
         *(_polly_task_policy(name) if "polly-synthesize-speech" in image.runtime_capabilities else []),
+        *(_upload_task_policy(account_id=account_id, name=name) if file_storage else []),
+        *(_worker_database_secret_policy(account_id=account_id, region=region, name=name) if database else []),
         _resource("worker-security", "aws_security_group", {
             "name": f"{name}-worker", "description": "The worker reaches AWS APIs over HTTPS and accepts nothing.",
             "vpc_id": _ref("service-vpc", "id", "resource_name"), "ingress": [],
-            "egress": worker_egress(cache=cache),
+            "egress": worker_egress(cache=cache, database=database),
         }, outputs=[_output("id", "resource_name")]),
         _resource("worker-task", "aws_ecs_task_definition", {
             "family": f"{name}-worker", "cpu": str(WORKER_CPU), "memory": str(WORKER_MEMORY_MB),
@@ -487,7 +553,8 @@ def _worker_resources(*, account_id: str, region: str, connection_id: str, name:
             "task_role_arn": f"arn:aws:iam::{account_id}:role/{task_role_name(name)}",
             "runtime_platform": [{"operating_system_family": "LINUX", "cpu_architecture": "X86_64"}],
             "container_definitions": definition,
-        }, depends_on=("task-role", "service-logs", *(("cache-host",) if cache else ())),
+        }, depends_on=("task-role", "service-logs", *(("cache-host",) if cache else ()),
+                       *(("database-host", "database-secret-arn") if database else ())),
             outputs=[_output("arn", "aws_arn")]),
         _resource("worker", "aws_ecs_service", {
             "name": f"{name}-worker", "cluster": "default", "launch_type": "FARGATE",
@@ -516,10 +583,50 @@ def _polly_task_policy(name: str) -> list[dict]:
     }, depends_on=("task-role",))]
 
 
+def _runtime_tags(capabilities: tuple[str, ...], file_storage: bool) -> dict[str, str]:
+    tags = {}
+    if "polly-synthesize-speech" in capabilities:
+        tags["DavDeployRuntimeCapability"] = "polly-synthesize-speech"
+    if file_storage:
+        tags["DavDeployPrivateUploads"] = "true"
+    return tags
+
+
+def _upload_task_policy(*, account_id: str, name: str) -> list[dict]:
+    bucket = uploads_bucket_name(account_id, name)
+    grant = json.dumps({"Version": "2012-10-17", "Statement": [{
+        "Effect": "Allow", "Action": ["s3:DeleteObject", "s3:GetObject", "s3:PutObject"],
+        "Resource": f"arn:aws:s3:::{bucket}/users/*/uploads/*",
+    }]}, sort_keys=True, separators=(",", ":"))
+    return [_resource("task-upload-access", "aws_iam_role_policy", {
+        "name": f"{name}-tasks-uploads", "role": _ref("task-role", "name", "resource_name"),
+        "policy": grant,
+    }, depends_on=("task-role",))]
+
+
+def _worker_database_secret_policy(*, account_id: str, region: str, name: str) -> list[dict]:
+    cluster_arn = f"arn:aws:rds:{region}:{account_id}:cluster:{name}-database"
+    grant = json.dumps({"Version": "2012-10-17", "Statement": [{
+        "Effect": "Allow", "Action": "secretsmanager:GetSecretValue",
+        # RDS names managed secrets from the generated cluster resource ID, not
+        # the customer-chosen cluster identifier; the owning-cluster tag below
+        # supplies the exact plan boundary.
+        "Resource": f"arn:aws:secretsmanager:{region}:{account_id}:secret:rds!cluster-*",
+        "Condition": {"StringEquals": {
+            "aws:ResourceTag/aws:secretsmanager:owningService": "rds",
+            "aws:ResourceTag/aws:rds:primaryDBClusterArn": cluster_arn,
+        }},
+    }]}, sort_keys=True, separators=(",", ":"))
+    return [_resource("task-db-secret-access", "aws_iam_role_policy", {
+        "name": f"{name}-tasks-database-secret", "role": _ref("task-role", "name", "resource_name"),
+        "policy": grant,
+    }, depends_on=("task-role",))]
+
+
 def _runtime_role_resources(*, account_id: str, name: str, boundary: str | None,
-                            capabilities: tuple[str, ...]) -> list[dict]:
+                            capabilities: tuple[str, ...], file_storage: bool = False) -> list[dict]:
     """The web task's exact role grants, derived from verified image capabilities."""
-    if boundary is None or capabilities != ("polly-synthesize-speech",):
+    if boundary is None or not capabilities and not file_storage or set(capabilities) - {"polly-synthesize-speech"}:
         raise ValueError("container runtime capability is unsupported")
     trust = json.dumps({"Version": "2012-10-17", "Statement": [{
         "Effect": "Allow", "Action": "sts:AssumeRole", "Principal": {"Service": "ecs-tasks.amazonaws.com"},
@@ -528,9 +635,10 @@ def _runtime_role_resources(*, account_id: str, name: str, boundary: str | None,
     return [
         _resource("task-role", "aws_iam_role", {
             "name": task_role_name(name), "assume_role_policy": trust, "permissions_boundary": boundary,
-            "tags": {"DavDeployRuntimeCapability": "polly-synthesize-speech"},
+            "tags": _runtime_tags(capabilities, file_storage),
         }, outputs=[_output("name", "resource_name"), _output("arn", "aws_arn")]),
-        *_polly_task_policy(name),
+        *(_polly_task_policy(name) if "polly-synthesize-speech" in capabilities else []),
+        *(_upload_task_policy(account_id=account_id, name=name) if file_storage else []),
     ]
 
 

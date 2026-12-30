@@ -62,6 +62,19 @@ _CACHE_HOST_REFERENCES = {f"{CACHE_ADDRESS}.endpoint[0].address", f"{CACHE_ADDRE
 POOL_ADDRESS = "aws_cognito_user_pool.users"
 CLIENT_ADDRESS = "aws_cognito_user_pool_client.web_client"
 _IDENTITY_ADDRESSES = {POOL_ADDRESS, CLIENT_ADDRESS}
+UPLOAD_BUCKET_ADDRESS = "aws_s3_bucket.uploads"
+UPLOAD_RESOURCE_ADDRESSES = {
+    UPLOAD_BUCKET_ADDRESS, "aws_s3_bucket_ownership_controls.uploads_owner",
+    "aws_s3_bucket_public_access_block.uploads_public_access",
+    "aws_s3_bucket_server_side_encryption_configuration.uploads_encryption",
+    "aws_s3_bucket_policy.uploads_policy",
+}
+_DATABASE_WORKER_PARAMETER_ADDRESSES = {
+    "aws_ssm_parameter.database_host", "aws_ssm_parameter.database_secret_arn",
+}
+_UPLOAD_ROLE_POLICY_ADDRESS = "aws_iam_role_policy.task_upload_access"
+_DATABASE_ROLE_POLICY_ADDRESS = "aws_iam_role_policy.task_db_secret_access"
+_TASK_ROLE_NAME_REFERENCES = {"aws_iam_role.task_role.name", "aws_iam_role.task_role"}
 _POOL_REFERENCES = {f"{POOL_ADDRESS}.id", POOL_ADDRESS}
 _CLIENT_REFERENCES = {f"{CLIENT_ADDRESS}.id", CLIENT_ADDRESS}
 _POOL_SETTINGS = {
@@ -127,6 +140,10 @@ def container_unknown_paths(address: Any, document: dict[str, Any]) -> frozenset
                     for index, (_name, references) in enumerate(_environment_shape(document)) if references}
         if DATABASE_ADDRESS in _configured(document):
             allowed.add(("primary_container", 0, "secret", 0, "value_from"))
+    if UPLOAD_BUCKET_ADDRESS in _configured(document):
+        allowed |= {("primary_container", 0, "environment", index, "value")
+                    for index, (name, refs) in enumerate(_environment_shape(document))
+                    if name == "UPLOADS_BUCKET_NAME" and not refs}
     return frozenset(allowed)
 
 
@@ -165,6 +182,8 @@ def _environment_shape(document: dict[str, Any]) -> list[tuple[str, frozenset[st
     if POOL_ADDRESS in configured:
         shape += [("COGNITO_USER_POOL_ID", frozenset(_POOL_REFERENCES)),
                   ("COGNITO_CLIENT_ID", frozenset(_CLIENT_REFERENCES)), ("COGNITO_REGION", frozenset())]
+    if UPLOAD_BUCKET_ADDRESS in configured:
+        shape.append(("UPLOADS_BUCKET_NAME", frozenset()))
     if WORKER_ADDRESS in configured:
         shape.append(("QUEUE_URL", frozenset()))
     return shape
@@ -326,6 +345,7 @@ class _Checker:
                       else "polly-synthesize-speech" in runtime_capabilities)
         self.cache = CACHE_ADDRESS in self.by_address
         self.identity = POOL_ADDRESS in self.by_address
+        self.file_storage = UPLOAD_BUCKET_ADDRESS in self.by_address
         # A custom domain: a distribution in front of the service, and the hostname's certificate.
         self.edge = EDGE_ADDRESS in self.by_address
         self.domain = CustomDomainCheck(document, self.by_address, certificate_address=CERTIFICATE_ADDRESS,
@@ -354,9 +374,13 @@ class _Checker:
                     | (_CACHE_ADDRESSES if self.cache else set())
                     | ({CACHE_PARAMETER_ADDRESS} if self.cache and self.worker else set())
                     | (_IDENTITY_ADDRESSES if self.identity else set())
+                    | (UPLOAD_RESOURCE_ADDRESSES if self.file_storage else set())
+                    | ({"aws_iam_role.task_role"} if self.file_storage and not self.worker else set())
+                    | (_DATABASE_WORKER_PARAMETER_ADDRESSES if self.database and self.worker else set())
+                    | ({_UPLOAD_ROLE_POLICY_ADDRESS} if self.file_storage else set())
+                    | ({_DATABASE_ROLE_POLICY_ADDRESS} if self.database and self.worker else set())
                     | ({EDGE_ADDRESS, *self.domain.addresses()} if self.edge else set()))
-        if (self.database and self.worker or self.identity and self.worker
-                or self.edge and (self.domain.hostname is None or self.identity or self.worker)):
+        if self.edge and (self.domain.hostname is None or self.identity or self.worker):
             expected = set()  # Not offered together yet.
         if addresses - data != expected or not (
             data == {_GUARD_ADDRESS, IMAGE_PUSH_ADDRESS} if require_push else data <= {_GUARD_ADDRESS, IMAGE_PUSH_ADDRESS}
@@ -377,13 +401,18 @@ class _Checker:
             for field, prefix in (("execution_role_arn", "davdeployEcsTaskExecution"),
                                   ("infrastructure_role_arn", "davdeployEcsInfrastructure"))
         ) and values["execution_role_arn"].rsplit("-", 5)[1:] == values["infrastructure_role_arn"].rsplit("-", 5)[1:]
+        task_role_required = self.worker or self.polly or self.file_storage
+        task_role_invalid = (
+            values.get("task_role_arn") != self.task_role(name)
+            if task_role_required
+            else values.get("task_role_arn") not in (None, "")
+        )
         if (not isinstance(name, str) or _NAME_RE.fullmatch(name) is None or sizes is None
                 or not isinstance(memory, str) or not memory.isdigit() or int(memory) not in sizes
                 or not isinstance(values.get("health_check_path"), str)
                 or _HEALTH_RE.fullmatch(values["health_check_path"]) is None
                 or values.get("wait_for_steady_state") is not True
-                or values.get("task_role_arn") != (self.task_role(name) if self.worker or self.polly else None)
-                and not (not self.worker and not self.polly and values.get("task_role_arn") == "")
+                or task_role_invalid
                 or values.get("cluster") not in (None, "default")
                 or values.get("cpu_architecture") not in (None, "X86_64")
                 or values.get("region") not in (None, self.region) or not roles_ok):
@@ -468,9 +497,81 @@ class _Checker:
             expected += [("COGNITO_USER_POOL_ID", self.values(POOL_ADDRESS).get("id"), True),
                          ("COGNITO_CLIENT_ID", self.values(CLIENT_ADDRESS).get("id"), True),
                          ("COGNITO_REGION", self.region, False)]
+        if self.file_storage:
+            from davdeploy.nova_container_blueprint import uploads_bucket_name
+
+            expected.append(("UPLOADS_BUCKET_NAME", uploads_bucket_name(self.account_id, name), False))
         if self.worker:
             expected.append(("QUEUE_URL", self.queue_url(name), False))
         return expected + [(key, value, False) for key, value in self.customer_variables]
+
+    def upload_storage(self, name: str) -> None:
+        """The only storage add-on is one encrypted, private, TLS-only tenant bucket."""
+        from davdeploy.nova_container_blueprint import uploads_bucket_name
+
+        bucket = uploads_bucket_name(self.account_id, name)
+        arn = f"arn:aws:s3:::{bucket}"
+        values = self.values(UPLOAD_BUCKET_ADDRESS)
+        if (values.get("bucket") != bucket or values.get("force_destroy") is not True
+                or values.get("acl") not in (None, "") or values.get("object_lock_enabled") is True
+                or values.get("versioning") not in (None, [])):
+            self.deny("container_upload_bucket_invalid", UPLOAD_BUCKET_ADDRESS,
+                      "Uploads use only the plan's force-deletable private bucket with no ACL or versioning.")
+        owner = self.values("aws_s3_bucket_ownership_controls.uploads_owner")
+        if (not self.refers("aws_s3_bucket_ownership_controls.uploads_owner", "bucket", UPLOAD_BUCKET_ADDRESS)
+                or owner.get("rule") != [{"object_ownership": "BucketOwnerEnforced"}]):
+            self.deny("container_upload_ownership_invalid", "aws_s3_bucket_ownership_controls.uploads_owner",
+                      "The uploads bucket enforces bucket-owner object ownership.")
+        public = self.values("aws_s3_bucket_public_access_block.uploads_public_access")
+        if (not self.refers("aws_s3_bucket_public_access_block.uploads_public_access", "bucket", UPLOAD_BUCKET_ADDRESS)
+                or any(public.get(key) is not True for key in (
+                    "block_public_acls", "block_public_policy", "ignore_public_acls", "restrict_public_buckets"))):
+            self.deny("container_upload_public_access_invalid", "aws_s3_bucket_public_access_block.uploads_public_access",
+                      "All four S3 public-access blocks must be enabled.")
+        encryption = self.values("aws_s3_bucket_server_side_encryption_configuration.uploads_encryption")
+        if (not self.refers("aws_s3_bucket_server_side_encryption_configuration.uploads_encryption", "bucket",
+                            UPLOAD_BUCKET_ADDRESS)
+                or _one(_one(encryption.get("rule")).get("apply_server_side_encryption_by_default"))
+                != {"sse_algorithm": "AES256"}):
+            self.deny("container_upload_encryption_invalid",
+                      "aws_s3_bucket_server_side_encryption_configuration.uploads_encryption",
+                      "The uploads bucket uses server-side AES-256 encryption.")
+        policy = self.values("aws_s3_bucket_policy.uploads_policy")
+        expected = {"Version": "2012-10-17", "Statement": [{
+            "Sid": "DenyInsecureTransport", "Effect": "Deny", "Principal": "*", "Action": "s3:*",
+            "Resource": [arn, f"{arn}/*"], "Condition": {"Bool": {"aws:SecureTransport": "false"}},
+        }]}
+        if (not self.refers("aws_s3_bucket_policy.uploads_policy", "bucket", UPLOAD_BUCKET_ADDRESS)
+                or _json_value(policy.get("policy")) != expected):
+            self.deny("container_upload_policy_invalid", "aws_s3_bucket_policy.uploads_policy",
+                      "The uploads bucket policy denies every insecure transport request.")
+        access = self.values(_UPLOAD_ROLE_POLICY_ADDRESS)
+        grant = {"Version": "2012-10-17", "Statement": [{
+            "Effect": "Allow", "Action": ["s3:DeleteObject", "s3:GetObject", "s3:PutObject"],
+            "Resource": f"{arn}/users/*/uploads/*",
+        }]}
+        if (access.get("name") != f"{name}-tasks-uploads" or access.get("role") != f"{name}-tasks"
+                or _references(self.document, _UPLOAD_ROLE_POLICY_ADDRESS, "role") != _TASK_ROLE_NAME_REFERENCES
+                or _json_value(access.get("policy")) != grant):
+            self.deny("container_upload_role_invalid", _UPLOAD_ROLE_POLICY_ADDRESS,
+                      "The task role can access only user upload objects in this plan's bucket.")
+        role = self.values("aws_iam_role.task_role")
+        execution = str(self.values(SERVICE_ADDRESS).get("execution_role_arn") or "")
+        connection = execution.removeprefix(f"arn:aws:iam::{self.account_id}:role/davdeployEcsTaskExecution-")
+        trust = {"Version": "2012-10-17", "Statement": [{
+            "Effect": "Allow", "Action": "sts:AssumeRole", "Principal": {"Service": "ecs-tasks.amazonaws.com"},
+            "Condition": {"StringEquals": {"aws:SourceAccount": self.account_id}},
+        }]}
+        tags = role.get("tags") if isinstance(role.get("tags"), dict) else {}
+        if (role.get("name") != f"{name}-tasks" or role.get("path") not in (None, "/")
+                or role.get("permissions_boundary")
+                != f"arn:aws:iam::{self.account_id}:policy/davdeployNovaWorkloadBoundary-{connection}"
+                or _json_value(role.get("assume_role_policy")) != trust
+                or role.get("managed_policy_arns") not in (None, [])
+                or role.get("inline_policy") not in (None, [], {})
+                or tags.get("DavDeployPrivateUploads") != "true"):
+            self.deny("container_upload_task_role_invalid", "aws_iam_role.task_role",
+                      "The task role is the plan's boundary-limited role tagged for private uploads.")
 
     def customer_secrets_owned(self, name: str) -> bool:
         """Each customer secret is one of this workload's own application secrets, in this account and region."""
@@ -616,11 +717,30 @@ class _Checker:
                 != f"arn:aws:iam::{self.account_id}:policy/davdeployNovaWorkloadBoundary-{connection}"
                 or connection == execution or _json_value(role.get("assume_role_policy")) != trust
                 or role.get("managed_policy_arns") not in (None, [])
+                or (self.file_storage and (role.get("tags") or {}).get("DavDeployPrivateUploads") != "true")
                 or not _only_queue_grant(role.get("inline_policy"), f"{name}-tasks-queue", grant)
                 or access.get("name") != f"{name}-tasks-queue" or access.get("role") != f"{name}-tasks"
                 or _json_value(access.get("policy")) != grant):
             self.deny("container_worker_role_invalid", "aws_iam_role.task_role",
                       "The task role is the plan's own boundary-limited role that may use only the job queue.")
+        if self.database:
+            database_access = self.values(_DATABASE_ROLE_POLICY_ADDRESS)
+            database_grant = {"Version": "2012-10-17", "Statement": [{
+                "Effect": "Allow", "Action": "secretsmanager:GetSecretValue",
+                "Resource": f"arn:aws:secretsmanager:{self.region}:{self.account_id}:secret:rds!cluster-*",
+                "Condition": {"StringEquals": {
+                    "aws:ResourceTag/aws:secretsmanager:owningService": "rds",
+                    "aws:ResourceTag/aws:rds:primaryDBClusterArn":
+                    f"arn:aws:rds:{self.region}:{self.account_id}:cluster:{name}-database",
+                }},
+            }]}
+            if (database_access.get("name") != f"{name}-tasks-database-secret"
+                    or database_access.get("role") != f"{name}-tasks"
+                    or _references(self.document, _DATABASE_ROLE_POLICY_ADDRESS, "role")
+                    != _TASK_ROLE_NAME_REFERENCES
+                    or _json_value(database_access.get("policy")) != database_grant):
+                self.deny("container_worker_database_secret_invalid", _DATABASE_ROLE_POLICY_ADDRESS,
+                          "The worker can read only this plan's RDS-managed database secret.")
 
     def worker_task(self, name: str) -> None:
         """One worker container from the approved image, with the queue's URL, logging to the service's group."""
@@ -643,18 +763,23 @@ class _Checker:
                 or task.get("volume") not in (None, []) or task.get("pid_mode") or task.get("ipc_mode")
                 or not isinstance(definition, dict) or set(definition) != {
                     "name", "essential", "image", "command", "environment", "logConfiguration",
-                    *(("secrets",) if self.cache or self.customer_secrets else ())}
+                    *(("secrets",) if self.cache or self.database or self.customer_secrets else ())}
                 or definition.get("secrets", None) != ([*([{
                     "name": "REDIS_HOST", "valueFrom":
                     f"arn:aws:ssm:{self.region}:{self.account_id}:parameter/{name}-cache-host"}] if self.cache else []),
+                    *([{"name": "DATABASE_HOST", "valueFrom":
+                        f"arn:aws:ssm:{self.region}:{self.account_id}:parameter/{name}-database-host"},
+                       {"name": "DATABASE_SECRET_ARN", "valueFrom":
+                        f"arn:aws:ssm:{self.region}:{self.account_id}:parameter/{name}-database-secret-arn"}]
+                      if self.database else []),
                     *({"name": key, "valueFrom": arn} for key, arn in self.customer_secrets),
-                ] if self.cache or self.customer_secrets else None)
+                ] if self.cache or self.database or self.customer_secrets else None)
                 or definition.get("name") != "worker" or definition.get("essential") is not True
                 or not isinstance(image, str) or definition.get("image") != image
                 or not valid_worker_command(command)
                 or definition.get("environment") != sorted((
                     {"name": key, "value": value} for key, value, computed in self.expected_environment(name)
-                    if not computed and not key.startswith("DATABASE_")), key=lambda item: item["name"])
+                    if not computed), key=lambda item: item["name"])
                 or definition.get("logConfiguration") != {"logDriver": "awslogs", "options": {
                     "awslogs-group": f"/aws/ecs/{name}", "awslogs-region": self.region,
                     "awslogs-stream-prefix": "worker"}}):
@@ -677,10 +802,30 @@ class _Checker:
                 or _block_references(self.document, WORKER_ADDRESS, "network_configuration") != _WORKER_NETWORK_REFERENCES
                 or security.get("name") != f"{name}-worker" or security.get("ingress") not in (None, [])
                 or not self.refers("aws_security_group.worker_security", "vpc_id", "aws_vpc.service_vpc")
-                or _sorted_rules(security.get("egress")) != _sorted_rules(worker_egress(cache=self.cache))):
+                or _sorted_rules(security.get("egress")) != _sorted_rules(
+                    worker_egress(cache=self.cache, database=self.database))):
             self.deny("container_worker_service_invalid", WORKER_ADDRESS,
                       "The worker is one Fargate task in the plan's subnets, behind its own egress-only "
                       "security group, with no load balancer, command execution or other role.")
+
+    def database_worker_bindings(self, name: str) -> None:
+        """The worker receives the endpoint and secret ARN through two plain SSM parameters."""
+        cluster = self.values(DATABASE_ADDRESS)
+        host = self.values("aws_ssm_parameter.database_host")
+        secret = self.values("aws_ssm_parameter.database_secret_arn")
+        if (host.get("name") != f"{name}-database-host" or host.get("type") != "String"
+                or host.get("tier") != "Standard" or host.get("data_type") not in (None, "text")
+                or not _known_or_unknown(host, "value", cluster.get("endpoint"))
+                or _references(self.document, "aws_ssm_parameter.database_host", "value") != _HOST_REFERENCES):
+            self.deny("container_worker_database_host_invalid", "aws_ssm_parameter.database_host",
+                      "The worker's host parameter contains only this plan's private database endpoint.")
+        if (secret.get("name") != f"{name}-database-secret-arn" or secret.get("type") != "String"
+                or secret.get("tier") != "Standard" or secret.get("data_type") not in (None, "text")
+                or _references(self.document, "aws_ssm_parameter.database_secret_arn", "value")
+                != _SECRET_REFERENCES):
+            self.deny("container_worker_database_secret_parameter_invalid",
+                      "aws_ssm_parameter.database_secret_arn",
+                      "The worker's parameter contains only this plan's managed secret ARN.")
 
     def database_network(self, name: str) -> None:
         """Private subnets on the VPC's local-only main route table; PostgreSQL from the VPC only."""
@@ -899,6 +1044,8 @@ def check_container_blueprint(
         repository = checker.storage(name)
         if checker.database:
             checker.database_network(name)
+            if checker.worker:
+                checker.database_worker_bindings(name)
         if checker.worker:
             checker.worker_queue(name)
             checker.worker_task(name)
@@ -908,6 +1055,8 @@ def check_container_blueprint(
             checker.cache_network(name)
         if checker.identity:
             checker.identity_pool(name)
+        if checker.file_storage:
+            checker.upload_storage(name)
         if checker.edge:
             checker.service_edge(name)
     checker.network()

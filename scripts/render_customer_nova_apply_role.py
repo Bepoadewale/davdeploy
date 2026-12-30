@@ -135,6 +135,25 @@ _CACHE_HOST_READ = {
 }
 
 
+# A combined PostgreSQL + worker blueprint passes the endpoint and the managed
+# secret ARN to its worker through two private SSM parameters. The worker then
+# reads the secret under its own narrower task role.
+_WORKER_DATABASE_PARAMETERS_READ = {
+    "PolicyName": "davdeployWorkerDatabaseParametersRead",
+    "PolicyDocument": {
+        "Version": "2012-10-17",
+        "Statement": [{
+            "Effect": "Allow",
+            "Action": "ssm:GetParameters",
+            "Resource": [
+                SUB + "arn:${AWS::Partition}:ssm:*:${AWS::AccountId}:parameter/davdeploy-*-database-host",
+                SUB + "arn:${AWS::Partition}:ssm:*:${AWS::AccountId}:parameter/davdeploy-*-database-secret-arn",
+            ],
+        }],
+    },
+}
+
+
 # The virtual machine blueprint's instance: pull DavDeploy images, write DavDeploy logs, nothing else.
 _INSTANCE_ACCESS = [{
     "PolicyName": "davdeployInstanceAccess",
@@ -326,8 +345,8 @@ def render() -> str:
             "EcsTaskExecutionRole": _ecs_role(
                 "davdeployEcsTaskExecution-${ConnectionId}", "ecs-tasks.amazonaws.com",
                 "service-role/AmazonECSTaskExecutionRolePolicy",
-                "Pulls the container blueprint's image, writes its logs and reads its database and application secrets.",
-                [*_DATABASE_SECRET_READ, _CACHE_HOST_READ, _APP_SECRET_READ],
+                "Pulls images, writes logs and reads the container blueprint's database, application secrets and private parameters.",
+                [*_DATABASE_SECRET_READ, _CACHE_HOST_READ, _WORKER_DATABASE_PARAMETERS_READ, _APP_SECRET_READ],
             ),
             "EcsInfrastructureRole": _ecs_role(
                 "davdeployEcsInfrastructure-${ConnectionId}", "ecs.amazonaws.com",

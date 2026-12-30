@@ -55,7 +55,7 @@ CodeBuild never assumes a customer role. The plan and apply builds receive short
 - the exact set of attached managed policies (`davdeployNovaApplyContainers-`, `-Vms-`, `-Kubernetes-` and `-Spend-<connection>`), each byte for byte against its builder;
 - IAM policy simulation for the actions the plan needs. That is the permission check: it runs in the SQS worker (`run_next_permission_preflight`), because it can take longer than one API request may. `POST …/permission-preflight` queues it and returns 202, and `GET` on the same path returns its result (#938).
 
-The profile version is `NOVA_APPLY_ROLE_PROFILE_VERSION` (v37 now). Any difference raises `NovaApplyRoleOutdatedError`. The API then returns `role_update`: the stack to update, its template URL, and the parameters to set (`ApplyTemplateUrl` for a one-stack connection).
+The profile version is `NOVA_APPLY_ROLE_PROFILE_VERSION` (`v39` for the composed container workload). Any difference raises `NovaApplyRoleOutdatedError`. The API then returns `role_update`: the stack to update, its template URL, and the parameters to set (`ApplyTemplateUrl` for a one-stack connection).
 
 Constraints to know before changing the role:
 

@@ -95,6 +95,16 @@ def test_only_the_trusted_runtime_capability_tag_survives_proposal_validation() 
     with pytest.raises(ValidationError, match="reserved DavDeploy ownership tags"):
         GeneratedDeploymentProposal.model_validate(wrong_resource)
 
+    uploads = proposal([resource(
+        "task-role", "task_role", resource_type="aws_iam_role",
+        arguments={"tags": {"DavDeployPrivateUploads": "true"}},
+    )])
+    assert GeneratedDeploymentProposal.model_validate(uploads).resources[0].arguments["tags"] == {
+        "DavDeployPrivateUploads": "true",
+    }
+    with pytest.raises(ValidationError, match="reserved DavDeploy ownership tags"):
+        GeneratedDeploymentProposal.model_validate(uploads, context={"untrusted_model_output": True})
+
 
 def test_proposal_health_recovery_and_cost_evidence_is_bounded() -> None:
     base = proposal([resource("uploads", "uploads")])
@@ -444,6 +454,33 @@ def test_contract_accepts_typed_secret_reference_without_secret_material() -> No
     assert len(result.resources) == 2
 
 
+def test_contract_allows_the_rds_secret_arn_only_in_the_worker_parameter():
+    secret_reference = {
+        "kind": "resource_reference", "resource_id": "database",
+        "output_name": "master_user_secret[0].secret_arn", "value_type": "secret_reference",
+    }
+    result = GeneratedDeploymentProposal.model_validate(proposal([
+        resource("database", "database", resource_type="aws_rds_cluster",
+                 arguments={"manage_master_user_password": True}, outputs=(
+                     {"name": "master_user_secret[0].secret_arn", "value_type": "secret_reference",
+                      "sensitive": True},)),
+        resource("database-secret-arn", "database_secret_arn", resource_type="aws_ssm_parameter",
+                 arguments={"name": "davdeploy-" + "a" * 20 + "-database-secret-arn", "type": "String",
+                            "value": secret_reference}),
+    ]))
+    assert len(result.resources) == 2
+
+    with pytest.raises(ValidationError):
+        GeneratedDeploymentProposal.model_validate(proposal([
+            resource("database", "database", resource_type="aws_rds_cluster",
+                     arguments={"manage_master_user_password": True}, outputs=(
+                         {"name": "master_user_secret[0].secret_arn", "value_type": "secret_reference",
+                          "sensitive": True},)),
+            resource("other", "other", resource_type="aws_ssm_parameter",
+                     arguments={"name": "other-parameter", "type": "String", "value": secret_reference}),
+        ]))
+
+
 def rds_secret_grant_proposal(*, extra_lambda: bool = False, kms_key: str | None = None):
     cluster_arguments = {
         "cluster_identifier": "app-database",
@@ -559,7 +596,7 @@ def test_rds_secret_grant_requires_trusted_account_and_region_to_compile():
 
 
 def test_contract_rejects_secret_arn_reference_as_a_password_value() -> None:
-    with pytest.raises(ValidationError, match="Lambda secret ARN environment variable"):
+    with pytest.raises(ValidationError, match="supported secret ARN binding"):
         GeneratedDeploymentProposal.model_validate(
             proposal(
                 [

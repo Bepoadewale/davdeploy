@@ -447,7 +447,7 @@ def compile_blueprint(selection: BlueprintSelection, context: BlueprintContext) 
         raise ValueError("selected blueprint does not match the packaged artifact")
     if container_blueprint and (
         (selection.blueprint == CONTAINER_POSTGRES_BLUEPRINT) != ("relational_data" in context.required_capabilities)
-        or (selection.blueprint == CONTAINER_WORKER_BLUEPRINT) != ("jobs" in context.required_capabilities)
+        or (selection.blueprint == CONTAINER_WORKER_BLUEPRINT and "jobs" not in context.required_capabilities)
     ):
         raise ValueError("selected blueprint does not match the required database or jobs")
     image = context.container_image
@@ -506,9 +506,10 @@ def _compile_container(
                                    context.project_id, context.environment_id)
     name = f"davdeploy-{suffix}"
     database = selection.blueprint == CONTAINER_POSTGRES_BLUEPRINT
-    worker = selection.blueprint == CONTAINER_WORKER_BLUEPRINT
+    worker = "jobs" in context.required_capabilities
     cache = "cache" in context.required_capabilities
     identity = "identity" in context.required_capabilities
+    file_storage = "file_storage" in context.required_capabilities
     if worker and not context.connection_id:
         raise ValueError("the worker blueprint needs the connection's workload boundary")
     return GeneratedDeploymentProposal.model_validate({
@@ -520,7 +521,8 @@ def _compile_container(
             final_snapshot=f"{name}-final-{_deployment_token(context)}" if database else None,
             worker_boundary=(workload_boundary_arn(context.account_id, context.connection_id)
                              if (worker or image.runtime_capabilities) and context.connection_id else None),
-            worker_enabled=worker, cache=cache, identity=identity, settings=context.app_settings,
+            worker_enabled=worker, cache=cache, identity=identity, file_storage=file_storage,
+            settings=context.app_settings,
             custom_domain=context.custom_domain,
         ),
         "health_assertions": [

@@ -28,17 +28,19 @@ def _subsets():
 
 
 def _previous_rule(kind: str, required: set[str]) -> bool:
-    """The compiler's rules as they were written inline before #937, kept here as the reference.
-    Since then a serverless API may have both databases: PostgreSQL with a DynamoDB table beside it,
-    and a container may have user sign-in, except with background jobs."""
+    """Independent reference rules for the deterministic blueprint capability matrix."""
     if kind in {STATIC, HOST}:
         return not required
     if kind == CONTAINER:
-        if {"identity", "jobs"} <= required:
+        rest = required - {"cache"}
+        allowed = {"relational_data", "backup_recovery", "jobs", "identity", "file_storage"}
+        if rest - allowed:
             return False
-        rest = required - {"cache", "identity"}
-        return (not rest or ("relational_data" in rest and rest <= {"relational_data", "backup_recovery"})
-                or rest == {"jobs"})
+        if "backup_recovery" in rest and "relational_data" not in rest:
+            return False
+        if ("file_storage" in rest or "jobs" in rest and len(rest) > 1) and "relational_data" not in rest:
+            return False
+        return not ("file_storage" in rest and "identity" not in rest)
     return not ("file_storage" not in required or not required.intersection({"jobs", "events"})
                 or not required.intersection({"nosql_data", "relational_data"})
                 or not required <= {"backup_recovery", "file_storage", "nosql_data", "relational_data", "jobs",
@@ -71,10 +73,10 @@ def test_hosted_planning_never_offers_an_architecture_no_blueprint_builds():
 
 
 def test_hosted_planning_offers_a_container_for_user_sign_in():
-    request = spec(capability_requirements=["identity", "relational_data"])
+    request = spec(capability_requirements=["identity", "relational_data", "cache"])
     hosted = AwsV1Planner(blueprints_only=True).plan(request)
-    assert profile_capability_gap(hosted.selected_candidate_id, ["identity", "relational_data"]) is None
-    assert "not both" in profile_capability_gap("aws-app-runner", ["identity", "jobs"])
+    assert profile_capability_gap(hosted.selected_candidate_id, ["identity", "relational_data", "cache"]) is None
+    assert profile_capability_gap("aws-app-runner", ["identity", "jobs", "relational_data", "cache"]) is None
 
 
 def test_hosted_planning_passes_over_a_cheaper_candidate_it_cannot_build():

@@ -75,6 +75,8 @@ def _add_on_note(context: BlueprintContext) -> str:
     added = [text for capability, text in (
         ("cache", "a private Valkey (Redis-compatible) cache"),
         ("identity", "a Cognito user pool for the app's users to sign up and sign in"),
+        ("file_storage", "a private S3 bucket for authenticated uploads"),
+        ("jobs", "an SQS queue and a worker task running the image's declared command"),
     ) if capability in context.required_capabilities]
     return (" The blueprint also provides " + " and ".join(added)
             + "; these are part of the offer, not reasons to choose unsupported.") if added else ""
@@ -95,8 +97,9 @@ def _selection_task(expected: str, with_table: bool = False) -> str:
                 "It runs the repository's own container image, built from its Dockerfile, as one "
                 "ECS Express service with a public HTTPS endpoint, plus one private Aurora "
                 "PostgreSQL database reachable only from that service. Choose it only if the "
-                "application is one web service whose data lives in PostgreSQL and needs no other "
-                "managed storage or queue; otherwise choose unsupported. The approved plan's "
+                "application is one web service whose data lives in PostgreSQL; trusted capabilities "
+                "may add private uploads, sign-in, cache and a worker as described below. Otherwise "
+                "choose unsupported. The approved plan's "
                 "module list names every candidate the planner considered, not the modules to "
                 "build. Set memory_mb to 512 or 1024 for the container, and timeout_seconds to "
                 "the longest one HTTP request should take, a whole number from 1 to 120. "

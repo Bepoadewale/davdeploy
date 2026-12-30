@@ -57,17 +57,21 @@ def _validate_generated_resource_tags(
     *,
     untrusted_model_output: bool,
 ) -> None:
-    """Permit only the compiler-owned Polly capability tag on trusted resources."""
+    """Permit only the compiler-owned runtime-capability tags on trusted resources."""
     proposed_tags = arguments.get("tags")
     if not isinstance(proposed_tags, dict) or not any(
         isinstance(key, str) and key.casefold().startswith("davdeploy")
         for key in proposed_tags
     ):
         return
+    allowed_runtime_tags = {
+        ("DavDeployRuntimeCapability", "polly-synthesize-speech"),
+        ("DavDeployPrivateUploads", "true"),
+    }
     allowed_runtime_tag = (
         resource_type == "aws_iam_role"
-        and proposed_tags == {"DavDeployRuntimeCapability": "polly-synthesize-speech"}
         and not untrusted_model_output
+        and all((key, value) in allowed_runtime_tags for key, value in proposed_tags.items())
     )
     if not allowed_runtime_tag:
         raise ValueError("generated arguments cannot set reserved DavDeploy ownership tags")
@@ -118,7 +122,7 @@ class InvalidSecretReferenceLocationError(ValueError):
 
     def __init__(self, resource_type: str, location: str) -> None:
         super().__init__(
-            "secret_reference values may only populate a Lambda secret ARN environment variable or a validated RDS secret grant"
+            "secret_reference values may only populate a supported secret ARN binding or a validated RDS secret grant"
         )
         self.resource_type = resource_type
         self.location = location
@@ -694,6 +698,16 @@ def _is_supported_secret_reference_location(
         and isinstance(path[3], int)
         and path[4] == "value_from"
     )
+    # The ECS worker's JSON task definition reads this SSM parameter at task
+    # start; the parameter contains only the RDS-managed secret ARN, never its value.
+    container_worker_secret_arn_parameter = (
+        resource_type == "aws_ssm_parameter"
+        and path == ("value",)
+        and isinstance(arguments, dict)
+        and arguments.get("type") == "String"
+        and isinstance(arguments.get("name"), str)
+        and re.fullmatch(r"davdeploy-[a-f0-9]{20}-database-secret-arn", arguments["name"]) is not None
+    )
     role_policy_grant = (
         resource_type == "aws_iam_role_policy"
         and path == ("policy", "secret_reference")
@@ -701,7 +715,8 @@ def _is_supported_secret_reference_location(
         and isinstance(arguments.get("policy"), dict)
         and arguments["policy"].get("kind") == "rds_managed_secret_access"
     )
-    return lambda_secret_environment or ecs_container_secret or role_policy_grant
+    return (lambda_secret_environment or ecs_container_secret or container_worker_secret_arn_parameter
+            or role_policy_grant)
 
 
 def _validate_rds_managed_secret_access(

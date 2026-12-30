@@ -207,6 +207,18 @@ def _express_service_name(values: dict[str, Any]) -> str | None:
     return match.group(1) if match else None
 
 
+def _container_cognito_pool(values: dict[str, Any], service_name: str) -> tuple[str, str]:
+    identifier = values.get("id")
+    tags = values.get("tags_all") or values.get("tags") or {}
+    valid_identifier = isinstance(identifier, str) and re.fullmatch(
+        r"[a-z]{2}(?:-[a-z]+)+-\d_[A-Za-z0-9]{1,40}", identifier
+    )
+    if (values.get("name") != f"{service_name}-users" or not valid_identifier
+            or not isinstance(tags, dict) or tags.get("DavDeployManagedBy") != "davdeploy"):
+        raise NovaTeardownError("applied state holds a resource outside the tenant scope")
+    return "user_pools", identifier
+
+
 def _container_item(kind: str, values: dict[str, Any], service_name: str, prefix: str) -> tuple[str, str] | None:
     """The container blueprint's named resources: the service, its log group and repository."""
     if kind == "aws_ecs_express_gateway_service":
@@ -226,19 +238,21 @@ def _container_item(kind: str, values: dict[str, Any], service_name: str, prefix
             raise NovaTeardownError("applied state holds a resource outside the tenant scope")
         return "services", values["name"]
     if kind == "aws_cognito_user_pool":
-        identifier = values.get("id")
-        tags = values.get("tags_all") or values.get("tags") or {}
-        if values.get("name") != f"{service_name}-users" or not isinstance(identifier, str) or not re.fullmatch(
-                r"[a-z]{2}(?:-[a-z]+)+-\d_[A-Za-z0-9]{1,40}", identifier) or (
-                not isinstance(tags, dict) or tags.get("DavDeployManagedBy") != "davdeploy"):
+        return _container_cognito_pool(values, service_name)
+    if kind == "aws_elasticache_serverless_cache":
+        if values.get("name") != f"{service_name}-cache":
             raise NovaTeardownError("applied state holds a resource outside the tenant scope")
-        return "user_pools", identifier
-    cache_kinds = {"aws_elasticache_serverless_cache": ("caches", f"{service_name}-cache"),
-                   "aws_ssm_parameter": ("parameters", f"{service_name}-cache-host")}
-    if kind in cache_kinds:
-        if values.get("name") != cache_kinds[kind][1]:
+        return "caches", values["name"]
+    if kind == "aws_ssm_parameter":
+        name = values.get("name")
+        parameters = {
+            f"{service_name}-cache-host",
+            f"{service_name}-database-host",
+            f"{service_name}-database-secret-arn",
+        }
+        if not isinstance(name, str) or name not in parameters:
             raise NovaTeardownError("applied state holds a resource outside the tenant scope")
-        return cache_kinds[kind]
+        return "parameters", name
     if kind == "aws_cloudwatch_log_group" and values.get("name") in {
         f"/aws/ecs/{service_name}", f"/davdeploy/vm/{service_name}"
     }:

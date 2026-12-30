@@ -32,7 +32,7 @@ def policy(*changes: dict):
 def test_apply_scope_binds_supported_create_to_exact_bucket_and_operations():
     result = policy(change("aws_s3_bucket", ["create"], after={"bucket": "pilot-data"}))
 
-    assert result.version == "nova-apply-plan-scope.v26"
+    assert result.version == "nova-apply-plan-scope.v27"
     assert result.version == NOVA_APPLY_ACCESS_POLICY_VERSION
     allows = [
         statement
@@ -332,6 +332,47 @@ def test_blueprint_plan_is_scoped_to_its_trusted_tenant_prefix_under_the_sts_lim
     assert f"davdeploy-{'a' * 20}-*" in encoded and "davdeploy-123456789012-" + "a" * 20 in encoded
     deny = next(s for s in policy.document["Statement"] if s["Effect"] == "Deny" and "NotResource" in s)
     assert "arn:aws:*:us-east-1:123456789012:*" in deny["NotResource"]
+
+
+def test_full_container_composition_stays_under_sts_limit_with_resource_scoped_grants():
+    from davdeploy.nova_apply_access import BlueprintApplyScope, _container_scope_policy
+
+    account, region, suffix = "123456789012", "ap-southeast-2", "a" * 20
+    scope = BlueprintApplyScope(
+        name_suffix=suffix, project_tag="sha256:" + "b" * 64, container=True,
+        container_database=True, container_worker=True, container_cache=True,
+        container_identity=True, container_file_storage=True,
+    )
+    policy = _container_scope_policy(account_id=account, region=region, scope=scope)
+    encoded = json.dumps(policy, sort_keys=True, separators=(",", ":"))
+    assert len(encoded) <= 2048
+    assert not any(statement.get("Effect") == "Deny" for statement in policy["Statement"])
+
+    wildcard_reads = [statement for statement in policy["Statement"]
+                      if statement.get("Effect") == "Allow" and statement.get("Resource") == "*"
+                      and "Condition" not in statement]
+    assert len(wildcard_reads) == 1
+    assert set(wildcard_reads[0]["Action"]) == {
+        "ec2:Describe*", "logs:DescribeLogGroups", "rds:Describe*", "cognito-idp:ListUserPools",
+    }
+    pool_creation = next(statement for statement in policy["Statement"]
+                         if "cognito-idp:CreateUserPool" in statement.get("Action", []))
+    assert pool_creation["Resource"] == "*"
+    assert pool_creation["Condition"] == {
+        "StringEquals": {"aws:RequestTag/DavDeployProject": scope.project_tag}
+    }
+
+    scoped_resources = [resource for statement in policy["Statement"]
+                        for resource in (statement.get("Resource") if isinstance(statement.get("Resource"), list)
+                                         else [statement.get("Resource")])]
+    assert f"arn:aws:kms:{region}:{account}:key/*" in scoped_resources
+    assert f"arn:aws:secretsmanager:{region}:{account}:secret:rds!cluster-*" in scoped_resources
+    s3_resources = next(
+        statement["Resource"] for statement in policy["Statement"]
+        if isinstance(statement.get("Action"), list) and "s3:*" in statement["Action"]
+    )
+    assert {f"arn:aws:s3:::davdeploy-{account}-{suffix}",
+            f"arn:aws:s3:::davdeploy-{account}-{suffix}/*"} <= set(s3_resources)
 
 
 @pytest.mark.parametrize(
