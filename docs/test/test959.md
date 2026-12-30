@@ -1,47 +1,31 @@
 # test959 — backend Release 6
 
 Date: 2026-12-30
-Execution type: GitHub Actions CI planned; no local test suite
+Execution type: Hosted GitHub Actions; no local test suite
 Customer repository: none
-Code commit: `ef3f9839` (`feat: enforce paid readiness cost and usage gates`)
+Commit: 54bd4661 (rebased candidate on main)
 AWS account: read-only billing and cost-allocation queries; identifier omitted
-AWS region: none
+AWS region: none for account-level billing; regional tag inventory was read-only
 
 ## Resources created
 
-No AWS or customer resources were created by this bootstrap.
+- None. No customer workload, AWS resource or billing configuration was changed.
 
 ## Commands executed
 
-- No local test suite was run, per the project workflow.
-- Added AWS Budgets source/window/retrieval metadata coverage to `tests/test_spend_limits.py`.
-- Added trial quota idempotency and expiry contracts to `tests/test_product.py`.
-- Added a PostgreSQL concurrent quota-admission contract in
-  `tests/test_subscription_admission_postgres.py` and a PostgreSQL service to the backend CI job.
-- Hosted run [52652266906](https://github.com/Bepoadewale/davdeploy/actions/runs/52652266906)
-  reached the quota contracts: 79 passed and 2 failed. One SQLite contract exposed timestamp
-  precision at the subscription usage-window boundary; admission records now use the service's
-  UTC timestamp. The PostgreSQL contract verified the concurrent claim but its cleanup omitted
-  audit rows; cleanup now removes those test-owned rows before its organization.
-- Read-only AWS billing inspection found project-tagged ECS/ELB/VPC charges with no verified
-  project-to-estimate mapping. No AWS resources or budget settings were changed; no new billable
-  workload was started.
+- No local test suite was run.
+- Hosted run [52652266906](https://github.com/Bepoadewale/davdeploy/actions/runs/52652266906) reached the quota contracts: 79 passed and 2 failed. One SQLite contract exposed timestamp precision at the subscription usage-window boundary; admission records now use the service's UTC timestamp. The PostgreSQL contract verified the concurrent claim, but its cleanup omitted audit rows; cleanup now removes those test-owned rows before their organization.
+- Read-only AWS cost-allocation and tag queries found no representative live workload with charges traceable to a named estimate and billing period. The `pilot` tag currently covers budget, DynamoDB and S3 resources only; this is not sufficient evidence for B13.
+- Hosted draft-contract run [52663812134](https://github.com/Bepoadewale/davdeploy/actions/runs/52663812134) passed after rebasing: Release 6 quota/idempotency/expiry contracts, PostgreSQL concurrent-admission contracts, lint/complexity, representative blueprint validation and OpenAPI checks.
 
-## Result
+## Observed result
 
-Backend B15 implementation is present; the hosted contract run found two test failures, now fixed
-in the candidate. A fresh hosted run is pending. Backend B13 remains
-partial until representative live AWS charge evidence exists and the frontend labels the period
-and comparison clearly. BD8 documentation is present but awaits CI/review.
+The entitlement implementation and Release 6 targeted contracts passed hosted validation in run 52663812134. Full standard CI remains pending after the PR is marked ready. B13 remains partial because no comparable workload-to-estimate billing evidence exists.
 
-## Execution boundary
+## Teardown
 
-No customer account, workload, cloud resource or billing configuration was changed. The owner's AWS
-account was queried read-only; the current charge evidence cannot be attributed to a named workload
-and modeled estimate from the repository data available here.
+Not applicable; this work created no resources.
 
-## Known limitations
+## Final boundary
 
-- Update this record with exact hosted CI checks and outcomes before marking PR #959 review-ready.
-- Actual-versus-estimated AWS charge evidence remains unverified; the observed project-tagged charges
-  are not mapped to a named workload and plan estimate, and fixtures cannot close B13.
+AWS access was read-only. No customer account, workload, cloud resource or billing configuration was changed. Account identifiers and individual billing amounts are not published here. Actual-versus-estimated charges remain unverified.

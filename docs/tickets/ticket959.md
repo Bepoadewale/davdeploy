@@ -49,13 +49,15 @@ distinct.
 | Task | Acceptance criterion | Status |
 |---|---|---|
 | B13 | Representative estimates can be compared to actual AWS charges with a traceable source and matching billing window. | Partial: AWS Budgets source/window/retrieval metadata is implemented; live representative reconciliation and its customer-facing comparison remain open. |
-| B15 | Configured trial/subscription quotas gate expensive operation admission atomically and tenant-safely, including concurrent requests and expiry. | Partial: durable ledger and API gates are implemented; Postgres CI and hosted verification are pending. |
+| B15 | Configured trial/subscription quotas gate expensive operation admission atomically and tenant-safely, including concurrent requests and expiry. | Implementation and PostgreSQL concurrency contracts passed hosted draft gate 52663812134; full standard CI is pending. |
 | BD8 | Estimate scope, uncertainty, exclusions and the separation from AWS alerts/spend enforcement are documented. | Implemented in candidate docs; review and CI pending. |
 | Paired frontend | F6/F16 label estimate, actual and forecast distinctly; actual values appear only with supporting billing evidence. | Frontend PR #141 pending. |
 
 ## Acceptance status
 
-Implementation is in progress. Release 6 is not yet verified or review-ready.
+The candidate is rebased on current main. B15 targeted contracts and BD8 documentation are in place;
+standard CI remains pending. B13 is still partial because actual billing evidence is not mapped to a
+representative estimate and matching period.
 
 ## Tests / validation performed
 
