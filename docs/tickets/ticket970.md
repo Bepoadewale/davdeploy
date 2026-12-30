@@ -52,19 +52,20 @@ customer's planned resources.
 
 | Criterion | Status |
 |---|---|
-| The composed customer workload produces a policy no larger than 2,048 bytes. | Pending. |
-| Session permissions remain read-only and bounded to the customer's planned resources and region. | Pending. |
-| Regression checks reject write actions and workload-data reads. | Pending. |
-| Hosted CI passes on the final PR head. | Pending. |
+| The composed customer workload produces a policy no larger than 2,048 bytes. | Passed in the hosted regression on `22faa3f0`. |
+| Session permissions remain read-only and bounded to the customer's planned resources and region. | Passed in the hosted regression on `22faa3f0`; the fixed customer role profile is unchanged. |
+| Regression checks reject write actions and workload-data reads. | Passed in the hosted regression on `22faa3f0`. |
+| Hosted CI passes on the final PR head. | Run `52829108705` passed on `22faa3f0`; documentation is being updated and requires final-head CI. |
 | The protected backend release succeeds and the hosted plan request advances beyond permission preflight. | Pending. |
 
 ## Acceptance status
 
 The size-triggered compaction and composed-workload regression are implemented.
-The first full hosted CI run passed the new composed-policy size regression but
-flagged an accidental removal from the fixed role profile. That removal has
-been reverted; only the equivalent session-policy action is compacted now.
-Hosted CI on the corrected head and the post-release hosted plan request are
+The composed-policy regression now passes. The fixed customer role profile is
+unchanged; only the temporary session policy omits the exact S3 read that is
+already covered by a broader, equivalent read-only pattern. Hosted CI passed on
+code head `22faa3f0`; the documentation-only acceptance update requires a final
+head run. The protected release and post-release hosted plan request remain
 pending.
 
 ## Tests / validation performed
@@ -76,6 +77,8 @@ pending.
   caught an unrelated removal of an action from the immutable role profile.
   That action has been restored and is omitted only from the session document,
   where an existing broader read-only pattern already covers it.
+- Hosted CI run 52829108705 passed all required checks on code head
+  `22faa3f08e026e183648d1392177b8ec754a2c72`.
 - No local test suite run; hosted CI is the validation path for this workload.
 
 ## Evidence files produced
