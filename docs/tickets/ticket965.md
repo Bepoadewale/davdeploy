@@ -1,20 +1,29 @@
-# PR #965 — catch stale role templates before the protected plan
+# ticket965 — catch stale role templates before the protected plan
 
-## Goal
+PR: https://github.com/Bepoadewale/davdeploy/pull/965
+Branch: codex/terraform-plan-canary-template-preflight
+
+## Problem / goal
 
 Move customer role-template consistency checks into the read-only hosted environment preflight so a stale GitHub Actions variable is found before a protected Terraform plan starts.
 
-## Current state
+## Current repo state
 
 - Protected plan run `52721217287` passed the same-commit AWS canary, then stopped in configuration validation before Terraform initialization or saved-plan creation.
-- The configured `NOVA_APPLY_ROLE_TEMPLATE_URL` points at a previous immutable template key; the checked-in `customer-nova-apply-role.yaml` now has a different content hash.
-- The environment canary does not currently validate these template inputs, so it reported success despite the known setup mismatch.
-- The plan workflow intentionally allows one run per release-candidate commit, so this pre-plan configuration failure requires a new candidate commit after it is fixed.
+- `NOVA_APPLY_ROLE_TEMPLATE_URL` pointed at a previous immutable template key; the checked-in `customer-nova-apply-role.yaml` had a different content hash.
+- The environment canary did not validate these template inputs, so it reported success despite the setup mismatch.
+- The plan workflow allows one run per release-candidate commit, so the mismatch required a new candidate commit.
 
-## Implementation in this candidate
+## Research / references used
+
+- `infrastructure/cloudformation/customer-nova-apply-role.yaml`
+- Hosted canary and protected-plan logs for runs `52720776261` and `52721217287`.
+- `tests/test_terraform_workflows.py`
+
+## Work planned for the PR
 
 - Add the discovery, connection and apply-role template URLs to the read-only environment canary.
-- Verify each configured URL ends in the content-hash key for its current checked-in template, and stop before AWS service checks when any check fails.
+- Verify each configured URL ends in the content-hash key for its current checked-in template.
 - Keep the protected plan's duplicate validation as a final fail-closed check.
 - Add a workflow contract test for the early template checks.
 
@@ -25,12 +34,24 @@ Move customer role-template consistency checks into the read-only hosted environ
 - The protected plan still independently rejects stale template URLs.
 - Hosted CI passes on the final candidate.
 
-## Validation
+## Acceptance status
 
-- Hosted PR CI only; no local test suite.
-- Exact failure and candidate evidence are in `docs/test/test965.md`.
+Met: PR #965 merged. Its targeted `nova-contracts` check passed. Merged-main CI later exposed unrelated runtime-capability contract failures from PR #964; PR #966 tracks those failures.
+
+## Tests / validation performed
+
+- Hosted targeted `nova-contracts` check passed at PR head `4354db27070c08a0dd48c5213df19f0c62cc670a`.
+- No local test suite was run.
+
+## Evidence files produced
+
+- `docs/tickets/ticket965.md`
+- `docs/test/test965.md`
 
 ## Boundaries
 
-- This changes no AWS resources and does not relax plan, approval, tenant, or apply controls.
-- The failed run created no saved plan and performed no Terraform mutation.
+The canary checks URL-to-source hash consistency. The protected plan retains its independent check. A passing canary does not prove customer stack role trust, customer workload permission preflight, or workload execution.
+
+## Follow-up work
+
+Use the canary and protected plan sequence after the current Nova container release candidate has green main CI.

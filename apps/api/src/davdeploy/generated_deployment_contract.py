@@ -9,7 +9,7 @@ import json
 import re
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, model_serializer, model_validator
 
 GENERATED_OUTPUT_PATH_PATTERN = (
     r"^[a-z][a-z0-9_]{0,62}(?:\[0\])?(?:\.[a-z][a-z0-9_]{0,62}(?:\[0\])?)*$"
@@ -49,6 +49,28 @@ def _is_typed_ecs_secret_list(resource_type: str, normalized: str, parent_key: s
         if ResourceReference.model_validate(reference).value_type != "secret_reference":
             return False
     return True
+
+
+def _validate_generated_resource_tags(
+    resource_type: str,
+    arguments: dict[str, Any],
+    *,
+    untrusted_model_output: bool,
+) -> None:
+    """Permit only the compiler-owned Polly capability tag on trusted resources."""
+    proposed_tags = arguments.get("tags")
+    if not isinstance(proposed_tags, dict) or not any(
+        isinstance(key, str) and key.casefold().startswith("davdeploy")
+        for key in proposed_tags
+    ):
+        return
+    allowed_runtime_tag = (
+        resource_type == "aws_iam_role"
+        and proposed_tags == {"DavDeployRuntimeCapability": "polly-synthesize-speech"}
+        and not untrusted_model_output
+    )
+    if not allowed_runtime_tag:
+        raise ValueError("generated arguments cannot set reserved DavDeploy ownership tags")
 
 class StrictContract(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -132,7 +154,7 @@ class GeneratedResource(StrictContract):
     rationale: str = Field(min_length=1, max_length=500)
 
     @model_validator(mode="after")
-    def validate_arguments_and_outputs(self) -> GeneratedResource:
+    def validate_arguments_and_outputs(self, info: ValidationInfo) -> GeneratedResource:
         names = [output.name for output in self.outputs]
         if len(names) != len(set(names)):
             raise ValueError("generated output names must be unique")
@@ -273,12 +295,11 @@ class GeneratedResource(StrictContract):
                 for child in value:
                     visit(child, parent_key=parent_key)
         visit(self.arguments)
-        proposed_tags = self.arguments.get("tags")
-        if isinstance(proposed_tags, dict) and any(
-            isinstance(key, str) and key.casefold().startswith("davdeploy")
-            for key in proposed_tags
-        ):
-            raise ValueError("generated arguments cannot set reserved DavDeploy ownership tags")
+        _validate_generated_resource_tags(
+            self.resource_type,
+            self.arguments,
+            untrusted_model_output=bool((info.context or {}).get("untrusted_model_output")),
+        )
         return self
 
 

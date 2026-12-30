@@ -97,7 +97,7 @@ def test_a_polly_image_gets_only_its_declared_task_role_grant():
             "Effect": "Allow", "Action": "polly:SynthesizeSpeech", "Resource": "*",
         }],
     }
-    assert service.arguments["task_role_arn"].endswith("/davdeploy-c17534630b5dfcafebe9-tasks")
+    assert service.arguments["task_role_arn"].endswith(f"/{role.arguments['name']}")
 
 
 def test_runtime_policy_rejects_actions_beyond_speech_synthesis():

@@ -138,13 +138,19 @@ def test_worker_queue_grants_compose_with_the_verified_polly_capability():
     image = ContainerImageBinding(
         DIGEST, 8000, "/healthz", COMMAND, runtime_capabilities=("polly-synthesize-speech",)
     )
-    resources_by_id = {item.resource_id: item for item in compile_blueprint(SELECTION, context(container_image=image)).resources}
+    resources_by_id = {
+        item.resource_id: item
+        for item in compile_blueprint(SELECTION, context(container_image=image)).resources
+    }
 
     queue_policy = json.loads(resources_by_id["task-queue-access"].arguments["policy"])
     polly_policy = json.loads(resources_by_id["task-polly-access"].arguments["policy"])
     role = resources_by_id["task-role"].arguments
 
-    assert queue_policy["Statement"][0]["Resource"] == f"arn:aws:sqs:us-east-1:123456789012:{NAME}-jobs"
+    queue_name = resources_by_id["jobs"].arguments["name"]
+    assert queue_policy["Statement"][0]["Resource"] == (
+        f"arn:aws:sqs:us-east-1:123456789012:{queue_name}"
+    )
     assert queue_policy["Statement"][0]["Action"] == [
         "sqs:DeleteMessage", "sqs:GetQueueAttributes", "sqs:ReceiveMessage", "sqs:SendMessage",
     ]

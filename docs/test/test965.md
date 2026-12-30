@@ -1,23 +1,28 @@
-# PR #965 verification evidence
+# test965 — customer role template preflight
 
-## Scope
+Date: 2026-12-30
+Execution type: hosted GitHub Actions contract check; no AWS mutation
+Customer repository: DavDeploy infrastructure repository
+Commit: `4354db27070c08a0dd48c5213df19f0c62cc670a`
+AWS account: None
+AWS region: None
 
-This PR moves the existing customer CloudFormation template-hash check into the read-only hosted environment canary. A mismatch stops the canary before it queries AWS services. It does not execute Terraform or create customer resources.
+## Resources created
 
-## Baseline failure
+None. The check exercises workflow configuration and template hash validation only.
 
-- Hosted environment canary passed at merged `main` commit `af43b21b9827ccededc501781c62c31346398425` in run [52720776261](https://github.com/Bepoadewale/davdeploy/actions/runs/52720776261).
-- The following protected plan, run [52721217287](https://github.com/Bepoadewale/davdeploy/actions/runs/52721217287), passed the same-commit canary check and then failed in `Validate required configuration and AWS identity`.
-- The failure identified a stale `NOVA_APPLY_ROLE_TEMPLATE_URL`: its content-hash key did not match `infrastructure/cloudformation/customer-nova-apply-role.yaml` at that commit.
-- The repository-level `NOVA_APPLY_ROLE_TEMPLATE_URL` variable was corrected to the current checked-in content-hash URL for the next release candidate. Publishing that immutable S3 object remains part of the protected Terraform apply.
-- Terraform initialization and planning did not start. No saved plan, apply, migration, or AWS resource mutation was produced.
+## Commands executed
 
-## Candidate checks
+- GitHub Actions `nova-contracts` check for PR #965.
 
-- No local test suite was run, per the active workflow preference.
-- The candidate adds `test_hosted_canary_preflights_customer_template_hashes` to `tests/test_terraform_workflows.py`.
-- Record the final commit and hosted check result here before merging.
+## Observed result
 
-## Limits
+The targeted `nova-contracts` check passed. Merged-main CI later exposed separate regressions in the container runtime capability work; those are tracked in PR #966.
 
-The canary checks URL-to-source hash consistency. The protected Terraform plan retains its existing independent check. A passing canary does not prove customer stack role trust, customer workload permission preflight, or workload execution.
+## Teardown
+
+No AWS resources or cloud execution runs were created.
+
+## Final boundary
+
+The preflight validates configured template URLs against checked-in template content hashes. It does not prove customer role trust, run Terraform, create a saved plan, apply infrastructure, or certify a customer workload.
