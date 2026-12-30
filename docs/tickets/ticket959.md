@@ -12,13 +12,15 @@ distinct.
 
 ## Current repo state
 
-- Plan reviews have estimated monthly ranges and cost components, but estimates have not been
-  compared with actual AWS charges for representative workloads.
+- Plan reviews have estimated monthly ranges and cost components; the project spend view separates
+  the full-month range from AWS Budget actuals and forecast.
 - The spend-limit endpoint now returns actual and forecast amounts with AWS Budgets as the source,
-  a current-month window and a DavDeploy retrieval timestamp. Representative live estimate-to-bill
-  reconciliation is not yet evidenced.
+  a current-month window and a DavDeploy retrieval timestamp. A read-only cross-check mapped one
+  project budget to its plan, but that project has no successful applied execution; its charges do
+  not establish a representative estimate-to-bill comparison.
 - Workspace subscriptions now have durable operation admissions, transactional quota checks and
-  audit records. Postgres concurrency CI and end-to-end integration remain pending.
+  audit records. PostgreSQL concurrency contracts and the full CI matrix passed hosted run
+  `52666167134` on the code candidate.
 - Payment processing is not configured and is outside this release.
 
 ## Research / references used
@@ -48,16 +50,17 @@ distinct.
 
 | Task | Acceptance criterion | Status |
 |---|---|---|
-| B13 | Representative estimates can be compared to actual AWS charges with a traceable source and matching billing window. | Partial: AWS Budgets source/window/retrieval metadata is implemented; live representative reconciliation and its customer-facing comparison remain open. |
-| B15 | Configured trial/subscription quotas gate expensive operation admission atomically and tenant-safely, including concurrent requests and expiry. | Implementation and PostgreSQL concurrency contracts passed hosted draft gate 52663812134; full standard CI is pending. |
+| B13 | Representative estimates can be compared to actual AWS charges with a traceable source and matching billing window. | Partial: AWS Budgets actuals are project-tagged and visible beside the estimate, but the mapped project's execution history has no successful apply. A representative applied workload and matching-period reconciliation remain open. |
+| B15 | Configured trial/subscription quotas gate expensive operation admission atomically and tenant-safely, including concurrent requests and expiry. | Implementation, PostgreSQL concurrency contracts and full standard CI passed hosted run 52666167134; the new evidence update needs a fresh CI run. |
 | BD8 | Estimate scope, uncertainty, exclusions and the separation from AWS alerts/spend enforcement are documented. | Implemented in candidate docs; review and CI pending. |
 | Paired frontend | F6/F16 label estimate, actual and forecast distinctly; actual values appear only with supporting billing evidence. | Frontend PR #141 pending. |
 
 ## Acceptance status
 
-The candidate is rebased on current main. B15 targeted contracts and BD8 documentation are in place;
-standard CI remains pending. B13 is still partial because actual billing evidence is not mapped to a
-representative estimate and matching period.
+The code candidate is rebased on current main. B15 and BD8 are implemented and passed hosted CI.
+B13 is still partial: a read-only project-budget-to-plan cross-check found no successful applied
+execution for the mapped project, so the available charges cannot support a representative
+estimate-to-actual claim.
 
 ## Tests / validation performed
 
