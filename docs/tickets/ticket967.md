@@ -32,7 +32,7 @@ Run the repository's required CI against the completed Nova container release-ca
 | Criterion | Status |
 |---|---|
 | The final candidate receives non-skipped hosted CI checks. | Met: run `52769796385` ran on head `4ed91b766d8e395e2d6d292481fd1e23cb75a39c`. |
-| CI passes, including Python, documentation, local-e2e, cloud contracts, policy, security and supply-chain checks. | In progress: docs, cloud contracts, policy, Terraform security, secrets and supply-chain passed. The first run found a complexity regression; the next run found two tests pinned to an obsolete generated resource suffix. Both causes are fixed in this candidate. |
+| CI passes, including Python, documentation, local-e2e, cloud contracts, policy, security and supply-chain checks. | Met: run `52772526840` passed all eight required CI jobs on head `cb06a42a72bfedbbc38d2cacbd9d0af6cb5fc2b2`. |
 | No local test suite or AWS mutation is performed. | Met. |
 
 ## Hosted CI evidence
@@ -42,17 +42,18 @@ Run the repository's required CI against the completed Nova container release-ca
 - The tag policy was extracted into `_validate_generated_resource_tags`, keeping the existing reserved-tag boundary while reducing complexity in the validated-resource method. The updated commit is awaiting hosted CI.
 - Run `52771121615` passed documentation, cloud contracts, policy, Terraform security, secrets and supply-chain. Python and local-e2e reached the test suite and each reported 3,671 passing tests plus two stale assertions that expected a previous generated resource suffix (`c17534630b5dfcafebe9`).
 - Updated the assertions to compare the generated task-role and queue policy against the resources produced by the same compilation. No permission or blueprint behavior was relaxed.
+- Run `52772526840` passed all eight required checks: Python, docs conventions, local end-to-end, cloud contracts, policy, Terraform security, secrets and supply-chain.
 - No check was bypassed and no customer AWS plan or resource was created.
 
 ## Acceptance status
 
-Pending hosted CI for the updated commit. Merge only after all required checks pass.
+Hosted CI passed on the exact candidate head. No self-review or external approval is pending; merge with the required checks intact.
 
 ## Tests / validation performed
 
 - `git diff --check` passed on the carried-forward implementation before the complexity refactor.
 - No local test suite was run.
-- Hosted run `52769796385` exposed and documented the complexity regression.
+- Hosted CI runs `52769796385` and `52771121615` exposed the regressions documented above; final run `52772526840` passed on the exact current head.
 
 ## Evidence files produced
 
@@ -65,11 +66,10 @@ This PR does not create AWS resources, generate a customer plan, approve a plan,
 
 ## Follow-up work
 
-After required hosted CI passes, close the duplicate PR #966 and merge this candidate. Then run the same-commit AWS canary, followed by one protected plan and exact plan review.
+Close the duplicate PR #966 and merge this candidate. Then run the same-commit AWS canary, followed by one protected plan and exact plan review.
 
 
-## Retry evidence — GitHub App branch update
+## CI trigger resolution
 
-- The owner authorized clearing any available GitHub approval prompt. PR #967 currently has no pending review or Actions run; Actions is enabled at repository level.
-- A connected GitHub integration is now updating this ticket on the PR branch to create a fresh hosted push/PR synchronization event. Verify the resulting run by its exact head SHA before proceeding.
-- This update does not bypass CI requirements or authorize customer plan approval/application.
+- Initial PR checks were not scheduled while the branch conflicted with current `main`; merging `main` resolved the conflict and produced hosted CI run `52769796385`.
+- No approval bypass was used. The ready PR's normal `pull_request` workflow ran after the branch became mergeable.
