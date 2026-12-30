@@ -19,7 +19,10 @@ from davdeploy.customer_data_exports import (
     _references_by_parent,
     export_object_key,
 )
-from davdeploy.generated_plan_artifacts import S3GeneratedPlanArtifactStore
+from davdeploy.generated_plan_artifacts import (
+    GeneratedPlanArtifactError,
+    S3GeneratedPlanArtifactStore,
+)
 from davdeploy.models import Base
 from davdeploy.nova_plan_dispatch import NovaPlanOnlyDispatcher
 
@@ -148,7 +151,7 @@ def _add_plan_artifact_scopes(
                     )
         except DeletionInventoryIncomplete:
             raise
-        except (KeyError, TypeError, ValueError) as error:
+        except (GeneratedPlanArtifactError, KeyError, TypeError, ValueError) as error:
             raise DeletionInventoryIncomplete(
                 "generated plan object identity is incomplete"
             ) from error
