@@ -10812,19 +10812,35 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             "verify-cleanup",
         }:
             raise ValueError("a supported serverless certification phase is required")
-        revision, infrastructure_plan, _ = self._approved_customer_revision(principal, revision_id)
+        if operation == "build-artifact":
+            # Package the immutable repository before plan approval. Nova needs
+            # this exact artifact to produce the plan that the owner will review;
+            # packaging is isolated and creates no customer infrastructure.
+            revision = self._infrastructure_revision(principal, revision_id)
+            infrastructure_plan = self._infrastructure_plan(
+                principal, revision.infrastructure_plan_id
+            )
+            if revision.state not in {
+                InfrastructurePlanState.SUBMITTED,
+                InfrastructurePlanState.APPROVED,
+            }:
+                raise ValueError("source-artifact build requires a submitted customer revision")
+        else:
+            revision, infrastructure_plan, _ = self._approved_customer_revision(
+                principal, revision_id
+            )
         if (
             revision.content_digest != content_digest
             or plan_hash(revision.content) != content_digest
         ):
-            raise ValueError("stale serverless certification request: approved digest changed")
+            raise ValueError("stale serverless certification request: revision digest changed")
         content = revision.content
         container = is_container_revision(content) or is_vm_revision(content) or is_eks_revision(content)
         static_site = is_static_site_revision(content)
         if (content.get("summary") or {}).get("selected_profile") != "aws-lambda-api" and not (
             (container or static_site) and operation == "build-artifact"
         ):
-            raise ValueError("serverless certification requires an approved Lambda API plan")
+            raise ValueError("serverless certification requires a Lambda API plan")
         _check_serverless_certification_modules(content, operation)
         connection_id = str((content.get("target") or {}).get("connection_id") or "")
         if not connection_id:
@@ -10862,7 +10878,7 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             )
         )
         if not repository_url or not branch or repository_connection is None:
-            raise ValueError("approved plan must use a repository connected to this project")
+            raise ValueError("submitted plan must use a repository connected to this project")
         if (
             repository_connection.selected_branch
             and repository_connection.selected_branch != branch
