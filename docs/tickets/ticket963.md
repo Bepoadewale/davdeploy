@@ -43,15 +43,16 @@ the paid package build, and make the failure actionable.
 
 | Criterion | Status |
 |---|---|
-| Unsupported or mismatched layouts are rejected before a cloud execution run is created. | Pending implementation and CI. |
-| A supported layout matching the selected workload remains eligible for isolated packaging. | Pending regression coverage and CI. |
-| The error tells the customer what root layout the selected workload needs. | Pending implementation and CI. |
+| Unsupported or mismatched layouts are rejected before a cloud execution run is created. | Regression test and required CI passed; hosted verification pending. |
+| A supported layout matching the selected workload remains eligible for isolated packaging. | Existing supported-layout coverage and required CI passed. |
+| The error tells the customer what root layout the selected workload needs. | Error assertion and required CI passed. |
 | The hosted failure is recorded with its exact repo, commit, region, run and no-customer-infrastructure boundary. | Recorded in `docs/test/test963.md`. |
 
 ## Acceptance status
 
-Partially met: the hosted evidence is captured. Code, regression coverage and required CI remain
-pending.
+Partially met: the hosted evidence is captured, and the compatibility guard plus regression
+coverage passed required CI. The post-change hosted behavior remains unverified because this
+project has no compatible submitted repository.
 
 ## Tests / validation performed
 
@@ -60,7 +61,8 @@ pending.
 - Hosted CodeBuild source-artifact run failed with the expected missing-entrypoint error; no
   customer infrastructure was created.
 - No local test suite was run. The first GitHub run was for the draft and skipped the full matrix;
-  `nova-contracts` passed. The full matrix is pending a ready-branch synchronize run.
+  `nova-contracts` passed. Required CI passed in run
+  [52703363633](https://github.com/Bepoadewale/davdeploy/actions/runs/52703363633).
 
 ## Evidence files produced
 
