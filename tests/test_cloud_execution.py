@@ -3131,7 +3131,7 @@ def test_container_revision_packages_its_image_through_the_isolated_builder(monk
 
     run.state = "ARTIFACT_READY"
     db.commit()
-    with pytest.raises(ValueError, match="approved Lambda API plan"):
+    with pytest.raises(ValueError, match="requires a Lambda API plan"):
         service.create_cloud_execution_run_for_revision(
             operator(), revision.id, serverless_operation="plan", prior_run_id=run.id, **request,
         )
