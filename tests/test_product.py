@@ -28,6 +28,7 @@ from davdeploy.main import app, product_service
 from davdeploy.models import (
     AuditEvent,
     CloudExecutionRun,
+    DataLifecycleRequest,
     Incident,
     InfrastructurePlan,
     InfrastructurePlanRevision,
@@ -451,7 +452,8 @@ def test_private_beta_workspace_controls_are_durable_and_tenant_scoped():
     assert "export" not in exported
     assert service.data_lifecycle_requests(operator()) == [exported]
     deleted = service.request_data_lifecycle(operator(), "DELETE")
-    assert deleted["state"] == "REQUESTED"
+    assert deleted["state"] == "AWAITING_CONFIRMATION"
+    assert deleted["confirmation_phrase"]
     assert [item["id"] for item in service.data_lifecycle_requests(operator())] == [
         deleted["id"],
         exported["id"],
@@ -460,7 +462,71 @@ def test_private_beta_workspace_controls_are_durable_and_tenant_scoped():
     assert service.data_lifecycle_requests(foreign_admin) == []
 
 
-<<<<<<< HEAD
+def test_workspace_deletion_requires_tenant_admin_confirmation_and_is_retry_safe():
+    service, _ = make_service()
+    requested = service.request_data_lifecycle(operator(), "DELETE")
+    assert requested["state"] == "AWAITING_CONFIRMATION"
+    assert requested["confirmation_phrase"]
+    with pytest.raises(ValueError, match="did not match"):
+        service.confirm_data_lifecycle_delete(operator(), requested["id"], "DELETE other")
+
+    confirmed = service.confirm_data_lifecycle_delete(
+        operator(), requested["id"], requested["confirmation_phrase"]
+    )
+    assert confirmed["state"] == "CONFIRMED"
+    assert confirmed["confirmation_phrase"] is None
+    assert service.confirm_data_lifecycle_delete(
+        operator(), requested["id"], requested["confirmation_phrase"]
+    )["state"] == "CONFIRMED"
+
+    foreign_admin = Principal("foreign-admin", "org-foreign", "administrator")
+    with pytest.raises(KeyError, match="not found"):
+        service.confirm_data_lifecycle_delete(
+            foreign_admin, requested["id"], requested["confirmation_phrase"]
+        )
+
+
+def test_workspace_deletion_worker_ignores_unconfirmed_requests(monkeypatch):
+    service, _ = make_service()
+    service.request_data_lifecycle(operator(), "DELETE")
+    monkeypatch.setattr(
+        "davdeploy.service.delete_organization_rows",
+        lambda *_args, **_kwargs: pytest.fail("unconfirmed deletion must not run"),
+    )
+    assert service.run_next_data_lifecycle_delete() is False
+    assert service.data_lifecycle_requests(operator())[0]["state"] == "AWAITING_CONFIRMATION"
+
+
+def test_workspace_deletion_worker_claims_only_confirmed_request(monkeypatch):
+    service, _ = make_service()
+    requested = service.request_data_lifecycle(operator(), "DELETE")
+    service.confirm_data_lifecycle_delete(
+        operator(), requested["id"], requested["confirmation_phrase"]
+    )
+
+    def complete_deletion(db, *, organization_id, lifecycle_request_id, claim_token):
+        request = db.get(DataLifecycleRequest, lifecycle_request_id)
+        assert request.organization_id == organization_id
+        assert request.detail["claim_token"] == claim_token
+        request.state = "COMPLETED"
+        request.detail = {
+            "completed": True,
+            "completed_at": datetime.now(UTC).isoformat(),
+            "rows_deleted": 4,
+            "object_versions_deleted": 2,
+            "retained_exceptions": ["Configured logs and backups follow retention."],
+        }
+        db.commit()
+        return {"rows_deleted": 4, "object_versions_deleted": 2}
+
+    monkeypatch.setattr("davdeploy.service.delete_organization_rows", complete_deletion)
+    assert service.run_next_data_lifecycle_delete() is True
+    completed = service.data_lifecycle_requests(operator())[0]
+    assert completed["state"] == "COMPLETED"
+    assert completed["deletion"]["rows_deleted"] == 4
+    assert completed["deletion"]["object_versions_deleted"] == 2
+
+
 def test_customer_outcomes_are_aggregate_only_and_support_context_is_tenant_checked():
     service, _ = make_service()
     organization_id = founder().organization_id
@@ -588,6 +654,8 @@ def test_customer_outcomes_are_aggregate_only_and_support_context_is_tenant_chec
     }
     assert "organization_id" not in outcomes
     assert "repository_url" not in outcomes
+
+
 def test_workspace_export_worker_publishes_audited_short_lived_download(monkeypatch):
     from davdeploy.customer_data_exports import export_object_key
 

@@ -42,9 +42,9 @@ back to a parent row or traverse from shared records into other organizations.
 - GitHub App installation and AWS CloudFormation role stacks belong to the customer. Disconnecting
   the metadata does not uninstall or delete them; follow
   [`customer-aws-connection.md`](architecture/customer-aws-connection.md).
-- CloudWatch logs, database snapshots, backups, and audit records have separate retention controls.
-  A data request must state which records are preserved for security, support, billing, or legal
-  retention and when they expire.
+- Tenant-scoped `audit_events` rows are included in the database deletion inventory. CloudWatch
+  logs, database snapshots/backups and platform-level audit trails have separate retention
+  controls; the deletion completion record states that they remain until their configured expiry.
 - API credentials and invitation tokens are stored as digests. These digests are never included in
   an export; credential revocation and invitation cancellation are required on deletion.
 
@@ -65,10 +65,13 @@ For an export, the processor must:
 5. Reject exports larger than 25 MiB or 50,000 rows with a truthful failed state; do not publish a
    partial file.
 
-For deletion, the processor still must show the customer the exact scope and retained exceptions,
-require explicit confirmation, revoke workspace product credentials, remove database rows and
-verified object data idempotently, verify the scoped inventory is empty, and keep only a minimal
-non-identifying tombstone plus records whose documented retention period has not expired.
+For deletion, the Settings page shows the workspace-data scope and retained exceptions and requires
+the exact workspace-specific confirmation phrase. The durable worker processes only confirmed
+requests. It removes workspace credentials, database rows and all versions/delete markers for
+validated tenant-owned object keys, then verifies the scoped inventory is empty. It keeps only an
+anonymised organization row and a minimal non-identifying completion record. Customer AWS resources,
+GitHub App installations, CloudWatch logs and database backups are retained under their stated
+ownership and retention boundaries.
 
 ## Current status
 
@@ -77,9 +80,11 @@ Export requests are claimed by the durable worker and move through `REQUESTED`, 
 object, and offers a short-lived link to a workspace administrator. S3 object contents and
 customer-owned AWS/GitHub resources are outside the export. A 25 MiB and 50,000-row maximum
 applies. Current S3 objects become eligible for lifecycle expiration after seven days and
-noncurrent versions after one day; S3 expiration is asynchronous. Deletion requests remain
-`REQUESTED`; no deletion processor, object-version deletion inventory or completion verifier exists
-yet. This is partial B10 evidence, not a claim that deletion is complete.
+noncurrent versions after one day; S3 expiration is asynchronous. Deletion requests require a
+separate administrator confirmation and move through `AWAITING_CONFIRMATION`, `CONFIRMED`,
+`PROCESSING`, and `COMPLETED` or `FAILED`. The worker removes validated database and S3 object
+inventory, verifies the result, and keeps only the anonymised organization/tombstone and documented
+retention exceptions. Hosted deletion verification remains a separate acceptance gate.
 
 Backend CI compares the documented table list with the SQLAlchemy model metadata. Any change that
 adds an organization-scoped table must update this inventory in the same change.

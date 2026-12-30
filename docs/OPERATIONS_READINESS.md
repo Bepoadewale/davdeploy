@@ -103,9 +103,11 @@ requests are processed by the durable worker and become `READY` only after the p
 version, encryption and checksum are verified; the workspace administrator gets a 15-minute
 download link. Current export objects become eligible for lifecycle expiration after seven days and
 noncurrent versions after one day; S3 expiration is asynchronous. Deletion requests remain
-`REQUESTED`: the hosted service does not yet provide deletion processing, external object cleanup
-or a completion verifier. Follow [`customer-data-lifecycle.md`](customer-data-lifecycle.md); never
-interpret a pending deletion request as deletion evidence. Release 4 remains open on this item.
+`AWAITING_CONFIRMATION` until an administrator types the workspace-specific phrase. The durable
+worker then removes validated tenant database rows and exact S3 object versions, checks that the
+scoped inventory is empty, and leaves an anonymised tombstone with the stated log/backup retention
+exceptions. A `FAILED` request is not a completion receipt. Live hosted verification remains
+pending. Follow [`customer-data-lifecycle.md`](customer-data-lifecycle.md).
 
 ## Support handoff
 

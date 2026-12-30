@@ -48,6 +48,10 @@ from davdeploy.customer_data_exports import (
     export_object_key,
     upload_organization_export,
 )
+from davdeploy.customer_data_deletion import (
+    DeletionInventoryIncomplete,
+    delete_organization_rows,
+)
 from davdeploy.day2 import FixtureDay2Advisor
 from davdeploy.domain import (
     ArchitectureModule,
@@ -1533,6 +1537,12 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             organization_id=principal.organization_id,
             request_type=request_type,
             requested_by_subject=principal.subject,
+            state="AWAITING_CONFIRMATION" if request_type == "DELETE" else "REQUESTED",
+            detail=(
+                {"confirmation_phrase": f"DELETE {self._organization_name(principal)}"}
+                if request_type == "DELETE"
+                else {}
+            ),
         )
         self.db.add(request)
         self.db.flush()
@@ -1546,6 +1556,56 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
         self.db.commit()
         if request_type == "EXPORT":
             self._wake_worker("customer_data_export", request.id)
+        return self._data_lifecycle_request_view(request)
+
+    def _organization_name(self, principal: Principal) -> str:
+        organization = self.db.get(Organization, principal.organization_id)
+        if organization is None:
+            raise KeyError("workspace not found")
+        return organization.name
+
+    def confirm_data_lifecycle_delete(
+        self, principal: Principal, request_id: str, confirmation_phrase: str
+    ) -> dict[str, Any]:
+        self._require_workspace_admin(principal)
+        request = self.db.scalar(
+            select(DataLifecycleRequest).where(
+                DataLifecycleRequest.id == request_id,
+                DataLifecycleRequest.organization_id == principal.organization_id,
+                DataLifecycleRequest.request_type == "DELETE",
+            )
+        )
+        if request is None:
+            raise KeyError("workspace deletion request not found")
+        detail = request.detail if isinstance(request.detail, dict) else {}
+        if request.state in {"CONFIRMED", "PROCESSING"}:
+            self._wake_worker("customer_data_delete", request.id)
+            return self._data_lifecycle_request_view(request)
+        if request.state == "COMPLETED":
+            return self._data_lifecycle_request_view(request)
+        expected_phrase = detail.get("confirmation_phrase")
+        if not isinstance(expected_phrase, str) or not secrets.compare_digest(
+            confirmation_phrase.encode("utf-8"), expected_phrase.encode("utf-8")
+        ):
+            raise ValueError("workspace deletion confirmation did not match")
+        if request.state != "AWAITING_CONFIRMATION":
+            raise ValueError("workspace deletion request is no longer awaiting confirmation")
+        request.state = "CONFIRMED"
+        request.detail = {
+            **detail,
+            "confirmation_phrase": None,
+            "confirmed_at": datetime.now(UTC).isoformat(),
+            "confirmed_by_subject": principal.subject,
+        }
+        self.audit(
+            principal,
+            "data_lifecycle.delete_confirmed",
+            "data_lifecycle_request",
+            request.id,
+            {"scope_version": 1},
+        )
+        self.db.commit()
+        self._wake_worker("customer_data_delete", request.id)
         return self._data_lifecycle_request_view(request)
 
     def run_next_data_lifecycle_export(self) -> bool:
@@ -1657,6 +1717,98 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
         self.db.commit()
         return True
 
+    def run_next_data_lifecycle_delete(self) -> bool:
+        """Delete one explicitly confirmed workspace using the recorded exact object inventory."""
+        now = datetime.now(UTC)
+        candidates = self.db.scalars(
+            select(DataLifecycleRequest)
+            .where(
+                DataLifecycleRequest.request_type == "DELETE",
+                DataLifecycleRequest.state.in_(("CONFIRMED", "PROCESSING")),
+            )
+            .order_by(DataLifecycleRequest.created_at, DataLifecycleRequest.id)
+            .limit(25)
+            .with_for_update(skip_locked=True)
+        ).all()
+        request = None
+        for candidate in candidates:
+            detail = candidate.detail if isinstance(candidate.detail, dict) else {}
+            claim_expiry = detail.get("claim_expires_at")
+            try:
+                lease_expired = not claim_expiry or datetime.fromisoformat(claim_expiry) <= now
+            except (TypeError, ValueError):
+                lease_expired = True
+            if candidate.state == "CONFIRMED" or (
+                candidate.state == "PROCESSING" and lease_expired
+            ):
+                request = candidate
+                break
+        if request is None:
+            self.db.rollback()
+            return False
+
+        now = datetime.now(UTC)
+        claim_token = secrets.token_hex(24)
+        detail = request.detail if isinstance(request.detail, dict) else {}
+        attempt = int(detail.get("attempt", 0)) + 1
+        request.state = "PROCESSING"
+        request.detail = {
+            **detail,
+            "attempt": attempt,
+            "claim_token": claim_token,
+            "claim_expires_at": (now + timedelta(minutes=5)).isoformat(),
+        }
+        request_id = request.id
+        organization_id = request.organization_id
+        self.db.commit()
+
+        try:
+            delete_organization_rows(
+                self.db,
+                organization_id=organization_id,
+                lifecycle_request_id=request_id,
+                claim_token=claim_token,
+            )
+        except Exception as error:  # noqa: BLE001 - keep provider details out of customer records
+            self.db.rollback()
+            current = self.db.get(DataLifecycleRequest, request_id)
+            if current is None:
+                return True
+            current_detail = current.detail if isinstance(current.detail, dict) else {}
+            if current_detail.get("claim_token") != claim_token:
+                self.db.rollback()
+                return True
+            permanent = isinstance(error, DeletionInventoryIncomplete)
+            should_retry = not permanent and attempt < 3
+            current.state = "CONFIRMED" if should_retry else "FAILED"
+            current.detail = {
+                **current_detail,
+                "claim_token": None,
+                "claim_expires_at": None,
+                "failure_code": "DELETE_INVENTORY_INCOMPLETE"
+                if permanent
+                else "DELETE_PROCESSING_FAILED",
+            }
+            failure_code = (
+                "DELETE_INVENTORY_INCOMPLETE"
+                if permanent
+                else "DELETE_PROCESSING_FAILED"
+            )
+            self.audit(
+                Principal("davdeploy-data-delete-worker", organization_id, "operator"),
+                "data_lifecycle.delete_retry_scheduled"
+                if should_retry
+                else "data_lifecycle.delete_failed",
+                "data_lifecycle_request",
+                request_id,
+                {"attempt": attempt, "failure_code": failure_code},
+            )
+            self.db.commit()
+            if should_retry:
+                raise RuntimeError(f"workspace deletion {request_id} will be retried") from error
+            return True
+        return True
+
     @staticmethod
     def _data_export_failure_code(error: Exception) -> str:
         if isinstance(error, ExportLimitExceeded):
@@ -1744,6 +1896,17 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             "state": request.state,
             "created_at": request.created_at.isoformat() if request.created_at else None,
             "failure_code": detail.get("failure_code"),
+            "confirmation_phrase": detail.get("confirmation_phrase"),
+            "deletion": (
+                {
+                    "completed_at": detail.get("completed_at"),
+                    "rows_deleted": detail.get("rows_deleted"),
+                    "object_versions_deleted": detail.get("object_versions_deleted"),
+                    "retained_exceptions": detail.get("retained_exceptions", []),
+                }
+                if request.request_type == "DELETE" and detail.get("completed") is True
+                else None
+            ),
             "export": (
                 {
                     "sha256": export.get("sha256"),

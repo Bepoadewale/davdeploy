@@ -628,6 +628,21 @@
         "title": "DataLifecycleRequestBody",
         "type": "object"
       },
+      "DataLifecycleDeleteConfirmationBody": {
+        "properties": {
+          "confirmation_phrase": {
+            "maxLength": 220,
+            "minLength": 1,
+            "title": "Confirmation Phrase",
+            "type": "string"
+          }
+        },
+        "required": [
+          "confirmation_phrase"
+        ],
+        "title": "DataLifecycleDeleteConfirmationBody",
+        "type": "object"
+      },
       "DesiredStatePublicationRequest": {
         "properties": {
           "content_digest": {
@@ -4718,6 +4733,62 @@
           }
         },
         "summary": "Request Data Lifecycle"
+      }
+    },
+    "/api/v1/data-lifecycle/{request_id}/confirm-delete": {
+      "post": {
+        "operationId": "confirm_data_lifecycle_delete_api_v1_data_lifecycle__request_id__confirm_delete_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": true,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DataLifecycleDeleteConfirmationBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Confirm Data Lifecycle Delete"
       }
     },
     "/api/v1/data-lifecycle/{request_id}/download": {

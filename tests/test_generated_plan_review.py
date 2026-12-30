@@ -30,7 +30,12 @@ from davdeploy.generated_plan_pricing import (
 )
 from davdeploy.generated_terraform_plan import GeneratedTerraformPlan
 from davdeploy.main import app, product_service
-from davdeploy.models import GeneratedPlanApplyRun, GeneratedPlanApproval, GeneratedPlanArtifact
+from davdeploy.models import (
+    DataLifecycleRequest,
+    GeneratedPlanApplyRun,
+    GeneratedPlanApproval,
+    GeneratedPlanArtifact,
+)
 from davdeploy.policy import PolicyClient
 from davdeploy.security import Principal, issue_local_token
 from davdeploy.service import ProductService, plan_hash
@@ -358,6 +363,23 @@ def test_submitted_generated_plan_persists_and_waits_for_cost_evidence(tmp_path)
         service.infrastructure_plan_revision_detail(founder(), revision.id)["state"] == "SUBMITTED"
     )
     assert store.verified == []
+
+    db.add(
+        DataLifecycleRequest(
+            id=str(uuid.uuid4()),
+            organization_id=artifact.organization_id,
+            request_type="DELETE",
+            state="PROCESSING",
+            requested_by_subject="user-administrator",
+        )
+    )
+    db.commit()
+    db.execute(delete(GeneratedPlanArtifact).where(GeneratedPlanArtifact.id == artifact.id))
+    db.commit()
+    assert (
+        db.scalar(select(GeneratedPlanArtifact.id).where(GeneratedPlanArtifact.id == artifact.id))
+        is None
+    )
 
 
 def test_generated_plan_review_displays_revision_bound_usage_assumptions(tmp_path):

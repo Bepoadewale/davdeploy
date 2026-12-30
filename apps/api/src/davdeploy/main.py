@@ -45,6 +45,7 @@ from davdeploy.domain import (
     CloudExecutionRunRequest,
     CloudInventorySnapshotRequest,
     CloudReadinessPreflightRequest,
+    DataLifecycleDeleteConfirmationBody,
     DataLifecycleRequestBody,
     DesiredStatePublicationRequest,
     DesiredStatePublicationStateRequest,
@@ -907,6 +908,21 @@ def request_data_lifecycle(
     try:
         return service.request_data_lifecycle(principal, request.request_type)
     except (PermissionError, ValueError) as error:
+        translate(error)
+
+
+@app.post("/api/v1/data-lifecycle/{request_id}/confirm-delete", status_code=202)
+def confirm_data_lifecycle_delete(
+    request_id: str,
+    request: DataLifecycleDeleteConfirmationBody,
+    principal: Principal = Depends(verify_token),
+    service: ProductService = Depends(product_service),
+):
+    try:
+        return service.confirm_data_lifecycle_delete(
+            principal, request_id, request.confirmation_phrase
+        )
+    except (PermissionError, KeyError, ValueError) as error:
         translate(error)
 
 

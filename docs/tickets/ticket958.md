@@ -53,16 +53,15 @@ and F15 in paired PR #139 before calling the release complete.
 |---|---|---|
 | B8 | Interrupted or partial operations recover or report safely without duplicate execution. | Existing lease recovery and reconciliation code has regression coverage; hosted interrupted-run recovery remains pending. |
 | B9 | Isolated control-plane restore has integrity checks and measured RTO/RPO. | Aurora Serverless v2 point-in-time drill script and guards are implemented; billable live restore and exact-target cleanup remain pending. |
-| B10 | Export and deletion requests have durable, auditable status and truthful completion semantics. | Export worker, scoped/redacted JSON generation, S3 version/checksum/size/encryption checks, and short-lived authenticated download pass the targeted GitHub gate. Hosted rollout and live verification remain pending. Deletion processing, exact object cleanup, and completion verification remain open. |
+| B10 | Export and deletion requests have durable, auditable status and truthful completion semantics. | Export and two-step deletion workers, scoped database/object inventory, exact version cleanup, anonymised tombstone, and post-delete verification are implemented in this candidate. Hosted CI, rollout and live verification remain pending. |
 | B11 | Customer AWS and GitHub access removal has a supported, verifiable offboarding path. | Current and legacy stack removal plus IAM verification are documented; live removal verification pending. |
 | B12 | Operators can correlate actionable alarms and incidents without exposing customer secrets. | UUID request IDs and redacted failure logs are included in the draft regression gate; hosted alarm routing evidence pending. |
 | BD5/BD6/BD9 | Recovery, data lifecycle and offboarding docs match actual behavior. | Updated for the current Aurora control-plane shape and request/offboarding boundaries; final evidence review pending. |
 
 ## Acceptance status
 
-Partial implementation is validated by the targeted draft CI gate. Release 4 is not complete: the
-billable restore drill, live export verification, deletion processing, full access revocation evidence, and live
-incident/recovery evidence remain open.
+Release 4 is not complete: hosted CI, the billable restore drill, live export/deletion verification,
+full access revocation evidence, and live incident/recovery evidence remain open.
 
 ## Tests / validation performed
 
