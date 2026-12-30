@@ -130,7 +130,7 @@ def test_sign_in_with_a_worker_is_refused_by_the_compiler():
     with pytest.raises(ValueError, match="not offered together"):
         container_resources(account_id=ACCOUNT, region="us-east-1", connection_id="3964addb-9f00-4c87-b829-2c3cd3b0b48c",
                             name="davdeploy-" + "a" * 20, image=image, cpu=256, memory_mb=512,
-                            worker_boundary="arn:aws:iam::654654474502:policy/b", identity=True)
+                            worker_boundary="arn:aws:iam::654654474502:policy/b", worker_enabled=True, identity=True)
 
 
 def test_the_planner_is_told_the_add_ons_are_part_of_the_offer():

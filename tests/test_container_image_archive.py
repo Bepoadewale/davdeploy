@@ -60,6 +60,30 @@ def test_a_well_formed_single_platform_archive_is_verified():
     assert verified.archive_bytes == len(data)
 
 
+def test_runtime_capabilities_come_only_from_the_allowlisted_image_label():
+    data, *_ = _archive(config={
+        "architecture": "amd64", "os": "linux",
+        "config": {
+            "ExposedPorts": {"8000/tcp": {}},
+            "Labels": {"tech.davdeploy.runtime-capabilities": '["polly-synthesize-speech"]'},
+        },
+    })
+
+    assert verify_image_archive(io.BytesIO(data)).runtime_capabilities == ("polly-synthesize-speech",)
+
+
+@pytest.mark.parametrize("value", ["not-json", "[]", '["s3-read"]', '["polly-synthesize-speech","polly-synthesize-speech"]'])
+def test_unknown_or_malformed_runtime_capabilities_are_refused(value):
+    data, *_ = _archive(config={
+        "architecture": "amd64", "os": "linux",
+        "config": {"ExposedPorts": {"8000/tcp": {}},
+                   "Labels": {"tech.davdeploy.runtime-capabilities": value}},
+    })
+
+    with pytest.raises(ContainerImageArchiveError, match="runtime-capabilities"):
+        verify_image_archive(io.BytesIO(data))
+
+
 @pytest.mark.parametrize("kwargs", [
     {"tamper": True},
     {"platform": {"architecture": "arm64", "os": "linux"}},

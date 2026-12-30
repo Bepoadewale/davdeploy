@@ -154,5 +154,6 @@ def verify_built_image(s3: Any, *, bucket: str, key: str) -> dict[str, Any]:
             "container_port": verified.container_port,
             "health_path": verified.health_path,
             **({"worker_command": list(verified.worker_command)} if verified.worker_command else {}),
+            **({"runtime_capabilities": list(verified.runtime_capabilities)} if verified.runtime_capabilities else {}),
         },
     }

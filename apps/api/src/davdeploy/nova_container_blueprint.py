@@ -99,14 +99,22 @@ class ContainerImageBinding:
     health_path: str = DEFAULT_HEALTH_PATH
     # The command a background worker runs from the same image, if any.
     worker_command: tuple[str, ...] | None = None
+    # AWS actions the verified image may call at runtime.
+    runtime_capabilities: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
-        from davdeploy.container_image_archive import valid_worker_command
+        from davdeploy.container_image_archive import RUNTIME_CAPABILITIES, valid_worker_command
 
         if self.worker_command is not None and (
             not isinstance(self.worker_command, tuple) or not valid_worker_command(self.worker_command)
         ):
             raise ValueError("container worker command is invalid")
+        if (not isinstance(self.runtime_capabilities, tuple)
+                or any(not isinstance(item, str) or item not in RUNTIME_CAPABILITIES
+                       for item in self.runtime_capabilities)
+                or len(set(self.runtime_capabilities)) != len(self.runtime_capabilities)
+                or tuple(sorted(self.runtime_capabilities)) != self.runtime_capabilities):
+            raise ValueError("container runtime capabilities are invalid")
         if not re.fullmatch(r"sha256:[a-f0-9]{64}", self.manifest_digest or ""):
             raise ValueError("container image digest is invalid")
         if (not isinstance(self.container_port, int) or isinstance(self.container_port, bool)
@@ -168,7 +176,7 @@ def _output(name: str, value_type: str) -> dict:
 def container_resources(*, account_id: str, region: str, connection_id: str, name: str,
                         image: ContainerImageBinding, cpu: int, memory_mb: int,
                         final_snapshot: str | None = None, worker_boundary: str | None = None,
-                        cache: bool = False, identity: bool = False, settings: Any = None,
+                        worker_enabled: bool = False, cache: bool = False, identity: bool = False, settings: Any = None,
                         custom_domain: Any = None) -> list[dict]:
     """The service; with ``final_snapshot``, also its private PostgreSQL database;
     with ``worker_boundary``, also a job queue and a worker bound by that boundary;
@@ -212,7 +220,9 @@ def container_resources(*, account_id: str, region: str, connection_id: str, nam
     if identity:
         # Public values: the app (and its browser code) signs users in with them.
         container["environment"] = [*container.get("environment", []), *identity_environment(region)]
-    worker = worker_boundary is not None
+    worker = worker_enabled
+    if worker and worker_boundary is None:
+        raise ValueError("the worker needs the connection's workload boundary")
     if worker and identity:
         raise ValueError("user sign-in and background jobs are not offered together yet")
     if custom_domain is not None and (worker or identity):
@@ -231,7 +241,8 @@ def container_resources(*, account_id: str, region: str, connection_id: str, nam
     if secrets:
         container["secret"] = [*container.get("secret", []),
                                *({"name": item["name"], "value_from": item["valueFrom"]} for item in secrets)]
-    task_role = ({"task_role_arn": role_base + task_role_name(name)} if worker else {})
+    needs_task_role = worker or bool(image.runtime_capabilities)
+    task_role = ({"task_role_arn": role_base + task_role_name(name)} if needs_task_role else {})
     return [
         _resource("service-vpc", "aws_vpc", {
             "cidr_block": _VPC_CIDR, "enable_dns_support": True, "enable_dns_hostnames": True,
@@ -278,6 +289,8 @@ def container_resources(*, account_id: str, region: str, connection_id: str, nam
         }, depends_on=("image-repository", "service-logs", "service-internet-route", "service-route-a",
                        "service-route-b", *(("records", "database-writer") if database else ()),
                        *(("task-role", "task-queue-access", "jobs") if worker else ()),
+                       *(("task-polly-access",) if "polly-synthesize-speech" in image.runtime_capabilities else ()),
+                       *(("task-role",) if image.runtime_capabilities and not worker else ()),
                        *(("cache",) if cache else ()), *(("users", "web-client") if identity else ())),
             outputs=[_output("service_arn", "aws_arn"),
                      *([_output(SERVICE_ENDPOINT_OUTPUT, "https_host")] if custom_domain is not None else [])]),
@@ -288,7 +301,10 @@ def container_resources(*, account_id: str, region: str, connection_id: str, nam
         *(_worker_resources(account_id=account_id, region=region, connection_id=connection_id, name=name,
                             image=image, environment=container.get("environment", []), boundary=worker_boundary,
                             cache=cache, secrets=secrets)
-          if worker_boundary is not None else []),
+          if worker else []),
+        *(_runtime_role_resources(account_id=account_id, name=name, boundary=worker_boundary,
+                                  capabilities=image.runtime_capabilities)
+          if image.runtime_capabilities and not worker else []),
     ]
 
 
@@ -452,10 +468,13 @@ def _worker_resources(*, account_id: str, region: str, connection_id: str, name:
         }, depends_on=("jobs-dead-letter",), outputs=(_output("arn", "aws_arn"),)),
         _resource("task-role", "aws_iam_role", {
             "name": task_role_name(name), "assume_role_policy": trust, "permissions_boundary": boundary,
+            **({"tags": {"DavDeployRuntimeCapability": "polly-synthesize-speech"}}
+               if "polly-synthesize-speech" in image.runtime_capabilities else {}),
         }, outputs=[_output("name", "resource_name"), _output("arn", "aws_arn")]),
         _resource("task-queue-access", "aws_iam_role_policy", {
             "name": f"{name}-tasks-queue", "role": _ref("task-role", "name", "resource_name"), "policy": queue_policy,
         }),
+        *(_polly_task_policy(name) if "polly-synthesize-speech" in image.runtime_capabilities else []),
         _resource("worker-security", "aws_security_group", {
             "name": f"{name}-worker", "description": "The worker reaches AWS APIs over HTTPS and accepts nothing.",
             "vpc_id": _ref("service-vpc", "id", "resource_name"), "ingress": [],
@@ -485,6 +504,33 @@ def _worker_resources(*, account_id: str, region: str, connection_id: str, name:
             }],
         }, depends_on=("service", "task-queue-access", "jobs", "service-internet-route",
                        "service-route-a", "service-route-b")),
+    ]
+
+
+def _polly_task_policy(name: str) -> list[dict]:
+    policy = json.dumps({"Version": "2012-10-17", "Statement": [{
+        "Effect": "Allow", "Action": "polly:SynthesizeSpeech", "Resource": "*",
+    }]}, sort_keys=True, separators=(",", ":"))
+    return [_resource("task-polly-access", "aws_iam_role_policy", {
+        "name": f"{name}-tasks-polly", "role": _ref("task-role", "name", "resource_name"), "policy": policy,
+    }, depends_on=("task-role",))]
+
+
+def _runtime_role_resources(*, account_id: str, name: str, boundary: str | None,
+                            capabilities: tuple[str, ...]) -> list[dict]:
+    """The web task's exact role grants, derived from verified image capabilities."""
+    if boundary is None or capabilities != ("polly-synthesize-speech",):
+        raise ValueError("container runtime capability is unsupported")
+    trust = json.dumps({"Version": "2012-10-17", "Statement": [{
+        "Effect": "Allow", "Action": "sts:AssumeRole", "Principal": {"Service": "ecs-tasks.amazonaws.com"},
+        "Condition": {"StringEquals": {"aws:SourceAccount": account_id}},
+    }]}, sort_keys=True, separators=(",", ":"))
+    return [
+        _resource("task-role", "aws_iam_role", {
+            "name": task_role_name(name), "assume_role_policy": trust, "permissions_boundary": boundary,
+            "tags": {"DavDeployRuntimeCapability": "polly-synthesize-speech"},
+        }, outputs=[_output("name", "resource_name"), _output("arn", "aws_arn")]),
+        *_polly_task_policy(name),
     ]
 
 

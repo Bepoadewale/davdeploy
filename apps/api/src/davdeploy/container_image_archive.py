@@ -38,6 +38,8 @@ DEFAULT_HEALTH_PATH = "/healthz"
 _HEALTH_PATH_RE = re.compile(r"/[A-Za-z0-9._~/-]{0,127}\Z")
 # A JSON array naming the command a background worker runs from the same image.
 WORKER_COMMAND_LABEL = "tech.davdeploy.worker-command"
+RUNTIME_CAPABILITIES_LABEL = "tech.davdeploy.runtime-capabilities"
+RUNTIME_CAPABILITIES = frozenset({"polly-synthesize-speech"})
 MAX_WORKER_COMMAND_ARGS = 16
 _WORKER_ARG_RE = re.compile(r"[\x20-\x7e]{1,256}\Z")
 _UPLOAD_PART_BYTES = 8 * 1024 * 1024
@@ -61,6 +63,8 @@ class VerifiedContainerImage:
     health_path: str
     # The worker's command, when the image names one.
     worker_command: tuple[str, ...] | None = None
+    # AWS actions the verified image asks its task role to use.
+    runtime_capabilities: tuple[str, ...] = ()
 
 
 def valid_worker_command(value: object) -> bool:
@@ -207,6 +211,21 @@ def _worker_command(labels: dict[str, Any]) -> tuple[str, ...] | None:
     return tuple(command)
 
 
+def _runtime_capabilities(labels: dict[str, Any]) -> tuple[str, ...]:
+    raw = labels.get(RUNTIME_CAPABILITIES_LABEL)
+    if raw is None:
+        return ()
+    try:
+        values = json.loads(raw) if isinstance(raw, str) else None
+    except ValueError:
+        values = None
+    if (not isinstance(values, list) or not values or len(values) > len(RUNTIME_CAPABILITIES)
+            or any(not isinstance(item, str) or item not in RUNTIME_CAPABILITIES for item in values)
+            or len(set(values)) != len(values)):
+        raise _fail("image runtime-capabilities label must be a JSON array of unique supported capabilities")
+    return tuple(sorted(values))
+
+
 def _runtime_settings(config: dict[str, Any]) -> tuple[int, str]:
     """The one TCP port the image exposes and the path its health check probes."""
     runtime = config.get("config") if isinstance(config.get("config"), dict) else {}
@@ -243,6 +262,7 @@ def verify_image_archive(stream: IO[bytes], *, max_bytes: int = MAX_IMAGE_ARCHIV
     runtime = config.get("config") if isinstance(config.get("config"), dict) else {}
     labels = runtime.get("Labels") if isinstance(runtime.get("Labels"), dict) else {}
     worker_command = _worker_command(labels)
+    runtime_capabilities = _runtime_capabilities(labels)
     return VerifiedContainerImage(
         manifest_digest=manifest_digest,
         config_digest=config_digest,
@@ -253,6 +273,7 @@ def verify_image_archive(stream: IO[bytes], *, max_bytes: int = MAX_IMAGE_ARCHIV
         container_port=port,
         health_path=health_path,
         worker_command=worker_command,
+        runtime_capabilities=runtime_capabilities,
     )
 
 

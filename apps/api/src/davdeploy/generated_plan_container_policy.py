@@ -98,6 +98,7 @@ _WORKER_ADDRESSES = {
     "aws_iam_role_policy.task_queue_access", "aws_security_group.worker_security",
     "aws_ecs_task_definition.worker_task", WORKER_ADDRESS,
 }
+_RUNTIME_ROLE_ADDRESSES = {"aws_iam_role.task_role", "aws_iam_role_policy.task_polly_access"}
 _QUEUE_ACTIONS = ["sqs:DeleteMessage", "sqs:GetQueueAttributes", "sqs:ReceiveMessage", "sqs:SendMessage"]
 _NAME_RE = re.compile(r"davdeploy-[a-f0-9]{20}")
 _HEALTH_RE = re.compile(r"/[A-Za-z0-9._~/-]{0,127}")
@@ -312,7 +313,7 @@ def _only_queue_grant(inline_policy: object, name: str, grant: dict[str, Any]) -
 
 class _Checker:
     def __init__(self, document: dict[str, Any], resources: tuple[dict[str, Any], ...],
-                 account_id: str, region: str) -> None:
+                 account_id: str, region: str, runtime_capabilities: tuple[str, ...] | None = None) -> None:
         self.document, self.account_id, self.region = document, account_id, region
         self.by_address = {item.get("address"): item for item in resources}
         self.by_type: dict[str, list[dict[str, Any]]] = {}
@@ -321,6 +322,8 @@ class _Checker:
         self.findings: list[Finding] = []
         self.database = DATABASE_ADDRESS in self.by_address
         self.worker = WORKER_ADDRESS in self.by_address
+        self.polly = ("aws_iam_role_policy.task_polly_access" in self.by_address if runtime_capabilities is None
+                      else "polly-synthesize-speech" in runtime_capabilities)
         self.cache = CACHE_ADDRESS in self.by_address
         self.identity = POOL_ADDRESS in self.by_address
         # A custom domain: a distribution in front of the service, and the hostname's certificate.
@@ -346,6 +349,8 @@ class _Checker:
         data = {address for address in addresses if str(address).startswith("terraform_data.")}
         expected = (_EXPECTED_ADDRESSES | (_DATABASE_ADDRESSES if self.database else set())
                     | (_WORKER_ADDRESSES if self.worker else set())
+                    | (_RUNTIME_ROLE_ADDRESSES if self.polly and not self.worker else set())
+                    | ({"aws_iam_role_policy.task_polly_access"} if self.polly and self.worker else set())
                     | (_CACHE_ADDRESSES if self.cache else set())
                     | ({CACHE_PARAMETER_ADDRESS} if self.cache and self.worker else set())
                     | (_IDENTITY_ADDRESSES if self.identity else set())
@@ -377,8 +382,8 @@ class _Checker:
                 or not isinstance(values.get("health_check_path"), str)
                 or _HEALTH_RE.fullmatch(values["health_check_path"]) is None
                 or values.get("wait_for_steady_state") is not True
-                or values.get("task_role_arn") != (self.task_role(name) if self.worker else None)
-                and not (not self.worker and values.get("task_role_arn") == "")
+                or values.get("task_role_arn") != (self.task_role(name) if self.worker or self.polly else None)
+                and not (not self.worker and not self.polly and values.get("task_role_arn") == "")
                 or values.get("cluster") not in (None, "default")
                 or values.get("cpu_architecture") not in (None, "X86_64")
                 or values.get("region") not in (None, self.region) or not roles_ok):
@@ -393,6 +398,33 @@ class _Checker:
 
     def task_role(self, name: Any) -> str:
         return f"arn:aws:iam::{self.account_id}:role/{name}-tasks"
+
+    def runtime_role(self, name: str) -> None:
+        """Only the verified Polly capability may add speech synthesis to the task role."""
+        role = self.values("aws_iam_role.task_role")
+        access = self.values("aws_iam_role_policy.task_polly_access")
+        execution = str(self.values(SERVICE_ADDRESS).get("execution_role_arn") or "")
+        connection = execution.removeprefix(f"arn:aws:iam::{self.account_id}:role/davdeployEcsTaskExecution-")
+        trust = {"Version": "2012-10-17", "Statement": [{
+            "Effect": "Allow", "Action": "sts:AssumeRole", "Principal": {"Service": "ecs-tasks.amazonaws.com"},
+            "Condition": {"StringEquals": {"aws:SourceAccount": self.account_id}},
+        }]}
+        grant = {"Version": "2012-10-17", "Statement": [{
+            "Effect": "Allow", "Action": "polly:SynthesizeSpeech", "Resource": "*",
+        }]}
+        tags = role.get("tags") if isinstance(role.get("tags"), dict) else {}
+        if (role.get("name") != f"{name}-tasks" or role.get("path") not in (None, "/")
+                or role.get("permissions_boundary")
+                != f"arn:aws:iam::{self.account_id}:policy/davdeployNovaWorkloadBoundary-{connection}"
+                or re.fullmatch(r"[A-Za-z0-9-]{8,40}", connection) is None
+                or _json_value(role.get("assume_role_policy")) != trust
+                or role.get("managed_policy_arns") not in (None, [])
+                or tags.get("DavDeployRuntimeCapability") != "polly-synthesize-speech"
+                or role.get("inline_policy") not in (None, [])
+                or access.get("name") != f"{name}-tasks-polly" or access.get("role") != f"{name}-tasks"
+                or _json_value(access.get("policy")) != grant):
+            self.deny("container_runtime_role_invalid", "aws_iam_role.task_role",
+                      "The plan grants Polly only to the boundary-limited task role tagged for the verified capability.")
 
     def queue_url(self, name: str) -> str:
         return f"https://sqs.{self.region}.amazonaws.com/{self.account_id}/{name}-jobs"
@@ -795,6 +827,8 @@ def container_blueprint_shape_valid(
     if checker.worker:
         checker.worker_queue(name)
         checker.worker_task(name)
+    if checker.polly:
+        checker.runtime_role(name)
     if checker.cache:
         checker.cache_network(name)
     if checker.identity:
@@ -851,7 +885,10 @@ def check_container_blueprint(
     proposal: GeneratedDeploymentProposal, trusted_configuration: dict[str, Any] | None,
 ) -> tuple[list[Finding], frozenset[str]]:
     """Return policy findings and the one repository allowed to force-delete its images."""
-    checker = _Checker(document, resources, account_id, region)
+    runtime_capabilities = ("polly-synthesize-speech",) if any(
+        item.resource_id == "task-polly-access" for item in proposal.resources
+    ) else ()
+    checker = _Checker(document, resources, account_id, region, runtime_capabilities=runtime_capabilities)
     checker.customer_variables, checker.customer_secrets = proposal_app_settings(proposal)
     if not checker.inventory():
         return checker.findings, frozenset()
@@ -865,6 +902,8 @@ def check_container_blueprint(
         if checker.worker:
             checker.worker_queue(name)
             checker.worker_task(name)
+        if checker.polly:
+            checker.runtime_role(name)
         if checker.cache:
             checker.cache_network(name)
         if checker.identity:
@@ -887,4 +926,7 @@ def check_container_blueprint(
         ("review", "container_public_endpoint_review", SERVICE_ADDRESS,
          "The service gets a public HTTPS endpoint, and its task a public address for outbound traffic."),
     ])
+    if checker.polly:
+        checker.findings.append(("review", "container_polly_usage_review", "aws_iam_role_policy.task_polly_access",
+                                 "The image can synthesize speech with Amazon Polly; AWS usage charges are not in the plan estimate."))
     return checker.findings, frozenset({repository} if repository else set())

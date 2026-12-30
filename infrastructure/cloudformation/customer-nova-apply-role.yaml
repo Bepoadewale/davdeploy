@@ -50,6 +50,12 @@ Resources:
           - sqs:SendMessage
           Resource: !Sub "arn:${AWS::Partition}:sqs:*:${AWS::AccountId}:davdeploy-*"
         - Effect: Allow
+          Action: polly:SynthesizeSpeech
+          Resource: '*'
+          Condition:
+            StringEquals:
+              aws:PrincipalTag/DavDeployRuntimeCapability: polly-synthesize-speech
+        - Effect: Allow
           Action:
           - rds-data:BatchExecuteStatement
           - rds-data:ExecuteStatement

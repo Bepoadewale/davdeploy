@@ -134,6 +134,26 @@ def test_the_worker_reads_the_queue_through_its_own_boundary_limited_role():
     assert service["propagate_tags"] == "SERVICE" and service["enable_ecs_managed_tags"] is True
 
 
+def test_worker_queue_grants_compose_with_the_verified_polly_capability():
+    image = ContainerImageBinding(
+        DIGEST, 8000, "/healthz", COMMAND, runtime_capabilities=("polly-synthesize-speech",)
+    )
+    resources_by_id = {item.resource_id: item for item in compile_blueprint(SELECTION, context(container_image=image)).resources}
+
+    queue_policy = json.loads(resources_by_id["task-queue-access"].arguments["policy"])
+    polly_policy = json.loads(resources_by_id["task-polly-access"].arguments["policy"])
+    role = resources_by_id["task-role"].arguments
+
+    assert queue_policy["Statement"][0]["Resource"] == f"arn:aws:sqs:us-east-1:123456789012:{NAME}-jobs"
+    assert queue_policy["Statement"][0]["Action"] == [
+        "sqs:DeleteMessage", "sqs:GetQueueAttributes", "sqs:ReceiveMessage", "sqs:SendMessage",
+    ]
+    assert polly_policy["Statement"] == [{
+        "Effect": "Allow", "Action": "polly:SynthesizeSpeech", "Resource": "*",
+    }]
+    assert role["tags"] == {"DavDeployRuntimeCapability": "polly-synthesize-speech"}
+
+
 def _configuration(value: GeneratedDeploymentProposal) -> dict:
     block = container_image_push_block(value)
     assert block is not None
