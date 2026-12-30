@@ -30,6 +30,9 @@ pricing, observed-output and webhook safety checks that stay distinct from live 
 The active Resend/Cloudflare setup, aliases, secret boundary, testing and provider-change process
 are in [email operations](EMAIL_OPERATIONS.md).
 
+The customer-facing [source and build boundary](customer-source-and-build-boundaries.md) explains
+repository access, model input, source retention and the limits of the isolated build path.
+
 The current hosted-control-plane DLQ assessment, incident procedure, recovery-drill boundary, and
 customer support handoff are in [operations readiness](OPERATIONS_READINESS.md).
 
