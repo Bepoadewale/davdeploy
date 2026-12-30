@@ -606,10 +606,10 @@ def _upload_task_policy(*, account_id: str, name: str) -> list[dict]:
 
 
 def _worker_database_secret_policy(*, account_id: str, region: str, name: str) -> list[dict]:
-    cluster_arn = f"arn:aws:rds:{region}:{account_id}:cluster:{name}"
+    cluster_arn = f"arn:aws:rds:{region}:{account_id}:cluster:{name}-database"
     grant = json.dumps({"Version": "2012-10-17", "Statement": [{
         "Effect": "Allow", "Action": "secretsmanager:GetSecretValue",
-        "Resource": f"arn:aws:secretsmanager:{region}:{account_id}:secret:rds!cluster-{name}-*",
+        "Resource": f"arn:aws:secretsmanager:{region}:{account_id}:secret:rds!cluster-{name}-database-*",
         "Condition": {"StringEquals": {
             "aws:ResourceTag/aws:secretsmanager:owningService": "rds",
             "aws:ResourceTag/aws:rds:primaryDBClusterArn": cluster_arn,

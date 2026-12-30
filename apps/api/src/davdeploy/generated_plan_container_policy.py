@@ -724,11 +724,11 @@ class _Checker:
             database_access = self.values(_DATABASE_ROLE_POLICY_ADDRESS)
             database_grant = {"Version": "2012-10-17", "Statement": [{
                 "Effect": "Allow", "Action": "secretsmanager:GetSecretValue",
-                "Resource": f"arn:aws:secretsmanager:{self.region}:{self.account_id}:secret:rds!cluster-{name}-*",
+                "Resource": f"arn:aws:secretsmanager:{self.region}:{self.account_id}:secret:rds!cluster-{name}-database-*",
                 "Condition": {"StringEquals": {
                     "aws:ResourceTag/aws:secretsmanager:owningService": "rds",
                     "aws:ResourceTag/aws:rds:primaryDBClusterArn":
-                    f"arn:aws:rds:{self.region}:{self.account_id}:cluster:{name}",
+                    f"arn:aws:rds:{self.region}:{self.account_id}:cluster:{name}-database",
                 }},
             }]}
             if (database_access.get("name") != f"{name}-tasks-database-secret"

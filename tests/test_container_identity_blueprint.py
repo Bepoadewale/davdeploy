@@ -143,6 +143,11 @@ def test_postgres_container_composes_sign_in_private_uploads_and_background_jobs
     assert {"jobs", "worker", "database-host", "database-secret-arn", "task-db-secret-access"} <= set(by_id)
     assert by_id["task-upload-access"].resource_type == "aws_iam_role_policy"
     assert by_id["uploads"].arguments["force_destroy"] is True
+    worker_db_grant = json.loads(by_id["task-db-secret-access"].arguments["policy"])["Statement"][0]
+    assert worker_db_grant["Resource"].endswith(f"{by_id['records'].arguments['cluster_identifier']}-*")
+    assert worker_db_grant["Condition"]["StringEquals"]["aws:ResourceTag/aws:rds:primaryDBClusterArn"] == (
+        f"arn:aws:rds:us-east-1:{ACCOUNT}:{by_id['records'].arguments['cluster_identifier']}"
+    )
     bucket_policy = json.loads(by_id["uploads-policy"].arguments["policy"])
     assert bucket_policy["Statement"][0]["Condition"] == {"Bool": {"aws:SecureTransport": "false"}}
 
