@@ -10765,6 +10765,22 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             "boundary": "Terraform apply/destroy is unavailable. This record does not create AWS resources.",
         }
 
+    def _serverless_certification_revision(
+        self, principal: Principal, revision_id: str, operation: str
+    ) -> tuple[InfrastructurePlanRevision, InfrastructurePlan, DeploymentPlan | None]:
+        if operation != "build-artifact":
+            revision, plan, source = self._approved_customer_revision(principal, revision_id)
+            return revision, plan, source
+
+        revision = self._infrastructure_revision(principal, revision_id)
+        plan = self._infrastructure_plan(principal, revision.infrastructure_plan_id)
+        if revision.state not in {
+            InfrastructurePlanState.SUBMITTED,
+            InfrastructurePlanState.APPROVED,
+        }:
+            raise ValueError("source-artifact build requires a submitted customer revision")
+        return revision, plan, None
+
     def _create_serverless_certification_run(
         self,
         principal: Principal,
@@ -10812,19 +10828,23 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             "verify-cleanup",
         }:
             raise ValueError("a supported serverless certification phase is required")
-        revision, infrastructure_plan, _ = self._approved_customer_revision(principal, revision_id)
+        # Build the pinned source before plan approval; keep lifecycle changes
+        # behind the normal durable customer-plan approval gate.
+        revision, infrastructure_plan, _ = self._serverless_certification_revision(
+            principal, revision_id, operation
+        )
         if (
             revision.content_digest != content_digest
             or plan_hash(revision.content) != content_digest
         ):
-            raise ValueError("stale serverless certification request: approved digest changed")
+            raise ValueError("stale serverless certification request: revision digest changed")
         content = revision.content
         container = is_container_revision(content) or is_vm_revision(content) or is_eks_revision(content)
         static_site = is_static_site_revision(content)
         if (content.get("summary") or {}).get("selected_profile") != "aws-lambda-api" and not (
             (container or static_site) and operation == "build-artifact"
         ):
-            raise ValueError("serverless certification requires an approved Lambda API plan")
+            raise ValueError("serverless certification requires a Lambda API plan")
         _check_serverless_certification_modules(content, operation)
         connection_id = str((content.get("target") or {}).get("connection_id") or "")
         if not connection_id:
@@ -10862,7 +10882,7 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             )
         )
         if not repository_url or not branch or repository_connection is None:
-            raise ValueError("approved plan must use a repository connected to this project")
+            raise ValueError("submitted plan must use a repository connected to this project")
         if (
             repository_connection.selected_branch
             and repository_connection.selected_branch != branch
