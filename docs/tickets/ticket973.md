@@ -15,7 +15,7 @@ The first protected apply of the merged paid-readiness releases failed before th
 - The apply job had been waiting for the configured `terraform-apply` environment reviewer. The owner-approved deployment was then released; Terraform failed in 42 seconds. No customer workload plan was applied.
 - The failed apply partially updated two Nova runner IAM policies, two CodeBuild projects, and four Lambda functions before stopping at bucket creation. Terraform state therefore needs reconciliation through a fresh protected plan; never reuse the failed saved plan.
 
-## Research / references
+## Research / references used
 
 - Failed protected apply run `52858368705`, failure: missing identity-based `s3:CreateBucket` permission on the export bucket ARN.
 - `infrastructure/terraform/terraform-operations-bootstrap/main.tf`: `aws_iam_role.apply` and the existing narrowly scoped S3 provisioning statements.
@@ -41,13 +41,22 @@ The first protected apply of the merged paid-readiness releases failed before th
 | Fresh post-merge protected plan succeeds and is fully reviewed before any apply retry. | Pending |
 | No customer workload plan is approved or applied. | In scope |
 
-## Validation and evidence
+## Acceptance status
+
+The narrowly scoped grant and source-level regression are implemented. Hosted infrastructure, Python, secrets, policy and Terraform security checks passed on the current candidate; hosted Python and local end-to-end checks need a rerun after correcting the ticket headings. The root cause is confirmed by the failed protected apply. The failed apply partially changed control-plane resources, so the next protected plan must reconcile actual state before any retry.
+
+## Tests / validation performed
 
 - Hosted apply `52858368705` identifies the blocker; no local test suite will be run for this Nova release work.
 - `git diff --check` — passed.
 - Initial CI run `52863485979` skipped all jobs because it evaluated while the PR was still marked draft; it is not validation. The PR is now ready, and a new synchronize run will provide the required hosted checks.
 - Hosted CI run `52863666404` found that the ticket heading must be exactly `## Current repo state`; the Python and local end-to-end jobs failed only because the repository ticket checker could not find that required heading. The heading is corrected.
+- Hosted CI run `52864606646` found that the research heading must be exactly `## Research / references used`; Python and local end-to-end also failed on that documentation requirement. This ticket now uses all required headings.
 - Final GitHub Actions CI and the subsequent hosted canary/protected-plan evidence will be recorded here.
+
+## Evidence files produced
+
+- `docs/tickets/ticket973.md`
 
 ## Boundaries
 
@@ -55,6 +64,6 @@ The first protected apply of the merged paid-readiness releases failed before th
 - Do not reuse the failed saved Terraform plan for another apply attempt.
 - Do not apply or approve any customer workload plan.
 
-## Follow-up
+## Follow-up work
 
 After merge, verify the exact state after the partial failed control-plane apply with a new protected plan. Only then consider a fresh reviewed apply; then continue with the hosted review-only customer plan smoke.
