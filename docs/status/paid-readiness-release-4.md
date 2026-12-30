@@ -7,15 +7,16 @@ Release 4 covers backend recovery, monitoring, data lifecycle and offboarding (B
 ## Candidate
 
 - Backend PR: [#958](https://github.com/Bepoadewale/davdeploy/pull/958)
-- Current source candidate: `cd51dc82` (backend follow-up evidence commit is being prepared).
+- Current source candidate: `62b6c04f`; a deterministic-order assertion fix is being added after the hosted run below exposed a flaky tie case.
 - Paired frontend PR: [davdeploy-frontend#139](https://github.com/Bepoadewale/davdeploy-frontend/pull/139), currently at `e76b8d5`.
 
 ## Verification
 
 - Hosted targeted backend contracts, lifecycle integration, Terraform and blueprint validation, lint/complexity and OpenAPI checks passed on an earlier candidate (`ee6705eb`).
 - The first full backend run found five regression classes: deletion result counts, a Secrets Manager test double, durable worker test doubles, absent-export response shape, and Terraform formatting. The candidate includes fixes for all five.
-- Full hosted CI for `cd51dc82` found that the PR body omitted the required `## Verification report` heading. The body now includes the required report; the next source synchronization will rerun the check.
-- Frontend verification found an ambiguous test query because the status appears in both the confirmation panel and request history. The test now accepts both visible occurrences; hosted CI for `e76b8d5` is pending.
+- Full hosted CI run [52675976265](https://github.com/Bepoadewale/davdeploy/actions/runs/52675976265) passed all checks for backend candidate `62b6c04f`.
+- The earlier run `52675454307` exposed an order-dependent lifecycle assertion when two requests shared a timestamp. The test now checks membership and descending timestamps, allowing ties; the updated source candidate still needs hosted CI.
+- Frontend full CI run [52675921939](https://github.com/Bepoadewale/davdeploy-frontend/actions/runs/52675921939) passed all checks for candidate `e76b8d5`.
 - No local test suite, AWS mutation, customer workload, restore drill, offboarding action or incident drill was run.
 
 ## Remaining exit evidence

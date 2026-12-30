@@ -454,10 +454,10 @@ def test_private_beta_workspace_controls_are_durable_and_tenant_scoped():
     deleted = service.request_data_lifecycle(operator(), "DELETE")
     assert deleted["state"] == "AWAITING_CONFIRMATION"
     assert deleted["confirmation_phrase"]
-    assert [item["id"] for item in service.data_lifecycle_requests(operator())] == [
-        deleted["id"],
-        exported["id"],
-    ]
+    lifecycle_requests = service.data_lifecycle_requests(operator())
+    assert {item["id"] for item in lifecycle_requests} == {deleted["id"], exported["id"]}
+    created_at = [item["created_at"] for item in lifecycle_requests]
+    assert created_at == sorted(created_at, reverse=True)
     foreign_admin = Principal("foreign-admin", "org-foreign", "administrator")
     assert service.data_lifecycle_requests(foreign_admin) == []
 
