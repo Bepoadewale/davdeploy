@@ -1908,15 +1908,17 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
                 if request.request_type == "DELETE" and detail.get("completed") is True
                 else None
             ),
-            "export": (
+            **(
                 {
-                    "sha256": export.get("sha256"),
-                    "byte_count": export.get("byte_count"),
-                    "expires_at": export.get("expires_at"),
-                    "format_version": export.get("format_version"),
+                    "export": {
+                        "sha256": export.get("sha256"),
+                        "byte_count": export.get("byte_count"),
+                        "expires_at": export.get("expires_at"),
+                        "format_version": export.get("format_version"),
+                    }
                 }
                 if export
-                else None
+                else {}
             ),
         }
 

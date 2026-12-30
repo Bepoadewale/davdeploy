@@ -61,6 +61,10 @@ class FakeSecretsManager:
         assert ForceDeleteWithoutRecovery is True
         self.deleted.append(SecretId)
 
+    def describe_secret(self, *, SecretId):
+        assert SecretId.startswith("arn:aws:secretsmanager:")
+        return {}
+
 
 def test_delete_workspace_removes_rows_and_keeps_only_anonymized_tombstone(monkeypatch):
     engine = make_engine("sqlite+pysqlite:///:memory:")

@@ -639,4 +639,8 @@ def delete_organization_rows(
     if remaining:
         raise DeletionInventoryIncomplete("tenant rows remain after deletion")
     db.commit()
-    return {"rows_deleted": count, "object_versions_deleted": deleted_object_versions}
+    return {
+        "rows_deleted": count,
+        "object_versions_deleted": deleted_object_versions,
+        "secrets_deleted": deleted_secrets,
+    }

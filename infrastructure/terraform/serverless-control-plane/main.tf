@@ -292,31 +292,31 @@ resource "aws_iam_role_policy" "api" {
       },
       ],
       var.nova_plan_artifact_bucket != "" ? [{
-          Effect   = "Allow"
-          Action   = ["s3:ListBucketVersions"]
-          Resource = "arn:aws:s3:::${var.nova_plan_artifact_bucket}"
-          Condition = {
-            StringLike = { "s3:prefix" = ["plans/nova-generated/*"] }
-          }
-        }] : [],
+        Effect   = "Allow"
+        Action   = ["s3:ListBucketVersions"]
+        Resource = "arn:aws:s3:::${var.nova_plan_artifact_bucket}"
+        Condition = {
+          StringLike = { "s3:prefix" = ["plans/nova-generated/*"] }
+        }
+      }] : [],
       var.nova_plan_artifact_bucket != "" ? [{
-          Effect   = "Allow"
-          Action   = ["s3:DeleteObjectVersion"]
-          Resource = "arn:aws:s3:::${var.nova_plan_artifact_bucket}/plans/nova-generated/*"
-        }] : [],
+        Effect   = "Allow"
+        Action   = ["s3:DeleteObjectVersion"]
+        Resource = "arn:aws:s3:::${var.nova_plan_artifact_bucket}/plans/nova-generated/*"
+      }] : [],
       var.enable_nova_terraform_state_storage ? [{
-          Effect   = "Allow"
-          Action   = ["s3:ListBucketVersions"]
-          Resource = aws_s3_bucket.nova_terraform_state[0].arn
-          Condition = {
-            StringLike = { "s3:prefix" = ["terraform-state/*"] }
-          }
-        }] : [],
+        Effect   = "Allow"
+        Action   = ["s3:ListBucketVersions"]
+        Resource = aws_s3_bucket.nova_terraform_state[0].arn
+        Condition = {
+          StringLike = { "s3:prefix" = ["terraform-state/*"] }
+        }
+      }] : [],
       var.enable_nova_terraform_state_storage ? [{
-          Effect   = "Allow"
-          Action   = ["s3:DeleteObjectVersion"]
-          Resource = "${aws_s3_bucket.nova_terraform_state[0].arn}/terraform-state/*"
-        }] : [],
+        Effect   = "Allow"
+        Action   = ["s3:DeleteObjectVersion"]
+        Resource = "${aws_s3_bucket.nova_terraform_state[0].arn}/terraform-state/*"
+      }] : [],
       # Keep this gated list as a separate concat argument. Nesting it in the
       # base list produces a nested Statement array rather than a statement.
       var.enable_nova_plan_only_runner ? [{
@@ -337,7 +337,7 @@ resource "aws_iam_role_policy" "api" {
           Resource = var.customer_execution_kms_key_arns
         },
         {
-          Effect   = "Allow"
+          Effect = "Allow"
           Action = [
             "secretsmanager:CreateSecret",
             "secretsmanager:DeleteSecret",
