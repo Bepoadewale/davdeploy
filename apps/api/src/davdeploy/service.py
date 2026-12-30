@@ -40,6 +40,10 @@ from davdeploy.connection_secrets import (
     configured_connection_secret_store,
 )
 from davdeploy.contracts import EvidenceRef, TenantScope
+from davdeploy.customer_data_deletion import (
+    DeletionInventoryIncomplete,
+    delete_organization_rows,
+)
 from davdeploy.customer_data_exports import (
     EXPORT_CLAIM_MINUTES,
     MAX_EXPORT_ATTEMPTS,
@@ -47,10 +51,6 @@ from davdeploy.customer_data_exports import (
     create_download_url,
     export_object_key,
     upload_organization_export,
-)
-from davdeploy.customer_data_deletion import (
-    DeletionInventoryIncomplete,
-    delete_organization_rows,
 )
 from davdeploy.day2 import FixtureDay2Advisor
 from davdeploy.domain import (

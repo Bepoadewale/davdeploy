@@ -614,20 +614,6 @@
         "title": "CloudReadinessPreflightRequest",
         "type": "object"
       },
-      "DataLifecycleRequestBody": {
-        "properties": {
-          "request_type": {
-            "pattern": "^(EXPORT|DELETE)$",
-            "title": "Request Type",
-            "type": "string"
-          }
-        },
-        "required": [
-          "request_type"
-        ],
-        "title": "DataLifecycleRequestBody",
-        "type": "object"
-      },
       "DataLifecycleDeleteConfirmationBody": {
         "properties": {
           "confirmation_phrase": {
@@ -641,6 +627,20 @@
           "confirmation_phrase"
         ],
         "title": "DataLifecycleDeleteConfirmationBody",
+        "type": "object"
+      },
+      "DataLifecycleRequestBody": {
+        "properties": {
+          "request_type": {
+            "pattern": "^(EXPORT|DELETE)$",
+            "title": "Request Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_type"
+        ],
+        "title": "DataLifecycleRequestBody",
         "type": "object"
       },
       "DesiredStatePublicationRequest": {
