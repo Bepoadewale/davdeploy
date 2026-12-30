@@ -57,3 +57,10 @@ This PR does not create AWS resources, generate a customer plan, approve a plan,
 ## Follow-up work
 
 Merge only after required hosted CI passes and the duplicate PR #966 is closed. Then run the same-commit AWS canary, followed by one protected plan and exact plan review.
+
+
+## Retry evidence — GitHub App branch update
+
+- The owner authorized clearing any available GitHub approval prompt. PR #967 currently has no pending review or Actions run; Actions is enabled at repository level.
+- A connected GitHub integration is now updating this ticket on the PR branch to create a fresh hosted push/PR synchronization event. Verify the resulting run by its exact head SHA before proceeding.
+- This update does not bypass CI requirements or authorize customer plan approval/application.
