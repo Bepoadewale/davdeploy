@@ -57,7 +57,7 @@ def _validate_generated_resource_tags(
     *,
     untrusted_model_output: bool,
 ) -> None:
-    """Permit only the compiler-owned Polly capability tag on trusted resources."""
+    """Permit only the compiler-owned runtime-capability tags on trusted resources."""
     proposed_tags = arguments.get("tags")
     if not isinstance(proposed_tags, dict) or not any(
         isinstance(key, str) and key.casefold().startswith("davdeploy")

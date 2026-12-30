@@ -105,7 +105,7 @@ def _context(*capabilities: str) -> BlueprintContext:
 
 
 def test_the_planner_offers_sign_in_with_the_database_cache_storage_and_jobs():
-    assert "rate-limit cache" in profile_capability_gap("aws-app-runner", {"identity"})
+    assert profile_capability_gap("aws-app-runner", {"identity"}) is None
     assert profile_capability_gap("aws-app-runner", {"identity", "cache"}) is None
     assert profile_capability_gap("aws-ecs-fargate", {"identity", "relational_data", "cache"}) is None
     assert profile_capability_gap("aws-ecs-fargate", {
@@ -119,7 +119,7 @@ def test_the_planner_offers_sign_in_with_the_database_cache_storage_and_jobs():
 def test_the_service_gets_the_pool_and_its_public_client():
     compiled = compile_blueprint(
         BlueprintSelection(blueprint="container-web-service-v1", memory_mb=512, rationale="sign-in"),
-        _context("identity", "cache"))
+        _context("identity"))
     by_type = {item.resource_type: item for item in compiled.resources}
     pool, client = by_type["aws_cognito_user_pool"], by_type["aws_cognito_user_pool_client"]
     assert pool.arguments["user_pool_tier"] == "LITE" and pool.arguments["username_attributes"] == ["email"]
@@ -144,7 +144,7 @@ def test_postgres_container_composes_sign_in_private_uploads_and_background_jobs
     assert by_id["task-upload-access"].resource_type == "aws_iam_role_policy"
     assert by_id["uploads"].arguments["force_destroy"] is True
     worker_db_grant = json.loads(by_id["task-db-secret-access"].arguments["policy"])["Statement"][0]
-    assert worker_db_grant["Resource"] == f"arn:aws:secretsmanager:us-east-1:{ACCOUNT}:secret:rds!cluster-*"
+    assert worker_db_grant["Resource"] == "arn:aws:secretsmanager:us-east-1:123456789012:secret:rds!cluster-*"
     assert worker_db_grant["Condition"]["StringEquals"]["aws:ResourceTag/aws:rds:primaryDBClusterArn"] == (
         f"arn:aws:rds:us-east-1:{ACCOUNT}:{by_id['records'].arguments['cluster_identifier']}"
     )
@@ -297,9 +297,9 @@ def test_a_scope_can_compose_sign_in_database_cache_and_a_worker():
 def test_a_scope_rejects_missing_container_add_on_dependencies():
     common = {"name_suffix": "a" * 20, "project_tag": "sha256:" + "b" * 64, "container": True}
     for add_ons in (
-        {"container_identity": True},
-        {"container_database": True, "container_identity": True, "container_file_storage": True},
-        {"container_cache": True, "container_identity": True, "container_worker": True},
+        {"container_file_storage": True},
+        {"container_identity": True, "container_file_storage": True},
+        {"container_identity": True, "container_worker": True},
     ):
         with pytest.raises(NovaApplyAccessPolicyError):
             BlueprintApplyScope(**common, **add_ons)

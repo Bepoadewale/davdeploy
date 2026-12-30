@@ -1233,7 +1233,9 @@ class BlueprintApplyScope:
             # The runner passes it before the plan's changes name the blueprint.
             self.domain_certificate and self.relational
         ) or (
-            self.container_file_storage and not self.container_identity
+            self.container_file_storage and (not self.container_identity or not self.container_database)
+        ) or (
+            self.container_identity and self.container_worker and not self.container_database
         ) or (
             self.container and self.domain_certificate and (self.container_identity or self.container_worker)
         ):
@@ -2416,7 +2418,7 @@ def container_simulation_targets(
     """
     match = _APPLY_ROLE_ARN.fullmatch(role_arn) if isinstance(role_arn, str) else None
     statements = session_policy.get("Statement") if isinstance(session_policy, dict) else None
-    if match is None or not isinstance(statements, list) or not 7 <= len(statements) <= 10:
+    if match is None or not isinstance(statements, list) or not 6 <= len(statements) <= 10:
         return None
     first = statements[0]
     ec2 = next((item for item in statements if isinstance(item, dict)

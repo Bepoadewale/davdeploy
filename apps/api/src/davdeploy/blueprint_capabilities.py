@@ -56,8 +56,8 @@ def capability_gap(kind: str, required: set[str]) -> str | None:
                 f"{_names(required)} yet") if required else None
     if kind == CONTAINER:
         # One web container can compose the fixed PostgreSQL, queue/worker, identity, private
-        # uploads and cache add-ons. Stateful capabilities require PostgreSQL; identity requires
-        # the shared rate-limit cache. Custom domains remain separately restricted by the compiler.
+        # uploads and cache add-ons. Stateful capabilities require PostgreSQL; custom domains
+        # remain separately restricted by the compiler.
         rest = required - {"cache"}
         if rest - _CONTAINER_ADD_ONS:
             return f"DavDeploy's container blueprints cannot build {_names(rest - _CONTAINER_ADD_ONS)} yet"
@@ -66,8 +66,6 @@ def capability_gap(kind: str, required: set[str]) -> str | None:
         needs_database = "file_storage" in rest or ("jobs" in rest and len(rest) > 1)
         if needs_database and "relational_data" not in rest:
             return "the selected container data, identity and storage add-ons require PostgreSQL"
-        if "identity" in rest and "cache" not in required:
-            return "container sign-in requires the shared rate-limit cache"
         if "file_storage" in rest and "identity" not in rest:
             return "private uploads require authenticated app users"
         return None
