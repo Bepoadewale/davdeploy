@@ -121,7 +121,6 @@ PLAN_ROLE_READ_ACTIONS = (
     "rds:DescribeDBSubnetGroups",
     "rds:DescribeGlobalClusters",
     "rds:ListTagsForResource",
-    "s3:GetAccelerateConfiguration",
     "s3:GetBucket*",
     "s3:Get*Configuration",
     "s3:ListBucket",
@@ -629,6 +628,35 @@ def _fit_session_policy(
         for item in statements:
             if item.get("NotResource") == scoped_resources:
                 item["NotResource"] = grouped
+    if _policy_bytes(statements) > 2048 and scoped_resources:
+        # A composed container proposal can have several independent read
+        # families and still exceed STS's 2,048-byte session-policy limit. In
+        # this oversized case, compact only read-only API families. The
+        # independent NotResource deny below continues to confine resource-
+        # scoped APIs; its explicit unscoped exceptions remain unchanged.
+        compact_families = (
+            ({"ecs:DescribeExpressGatewayService", "ecs:DescribeServices", "ecs:DescribeTaskDefinition"},
+             "ecs:Describe*"),
+            ({"ecr:DescribeRepositories"}, "ecr:Describe*"),
+            ({"elasticache:DescribeServerlessCaches"}, "elasticache:Describe*"),
+            ({"rds:DescribeDBClusters", "rds:DescribeDBInstances", "rds:DescribeDBSubnetGroups"},
+             "rds:DescribeDB*"),
+            ({"cognito-idp:DescribeUserPool", "cognito-idp:DescribeUserPoolClient"},
+             "cognito-idp:DescribeUserPool*"),
+            ({"sqs:GetQueueAttributes", "sqs:ListQueueTags"}, "sqs:Get*", "sqs:List*"),
+        )
+        for item in statements:
+            not_action = item.get("NotAction")
+            if item.get("Effect") != "Deny" or item.get("Resource") != "*" \
+                    or not isinstance(not_action, list):
+                continue
+            actions = set(not_action)
+            for family in compact_families:
+                exact_actions, *patterns = family
+                if exact_actions <= actions:
+                    actions.difference_update(exact_actions)
+                    actions.update(patterns)
+            item["NotAction"] = sorted(actions)
     return statements
 
 

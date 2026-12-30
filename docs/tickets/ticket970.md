@@ -38,7 +38,8 @@ customer's planned resources.
 - Reduce redundant read-only policy representation for large composed
   container proposals while preserving the fixed role ceiling, customer
   account and region boundaries, planned-resource scope, and all explicit
-  write and workload-data-read denials.
+  write and workload-data-read denials. Size-triggered API-family patterns
+  remain guarded by the independent resource-scope deny.
 - Add a regression for the composed workload shape and assert the serialized
   session policy stays within 2,048 bytes and continues to deny writes and
   workload data reads.
@@ -57,12 +58,13 @@ customer's planned resources.
 
 ## Acceptance status
 
-Implementation has not started. The hosted failure is reproduced and this PR
-will add a focused regression before changing policy behavior.
+The size-triggered compaction and composed-workload regression are implemented.
+Hosted CI and the post-release hosted plan request are pending.
 
 ## Tests / validation performed
 
 - Reviewed the exact hosted failure evidence and current size-fallback logic.
+- `git diff --check` — passed.
 - No local test suite run; hosted CI is the validation path for this workload.
 
 ## Evidence files produced
