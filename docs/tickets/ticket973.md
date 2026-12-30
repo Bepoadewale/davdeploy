@@ -7,7 +7,7 @@ Branch: `fix/terraform-apply-export-bucket-permissions`
 
 The first protected apply of the merged paid-readiness releases failed before the control-plane rollout completed. AWS denied `s3:CreateBucket` for the exact customer data export bucket. Add a narrow permission to the existing GitHub Terraform apply role so it can create and configure that named control-plane bucket, without bucket deletion or object access.
 
-## Current repo and hosted state
+## Current repo state
 
 - Main commit: `1d53d7092af55f070691528b6223fa6965fa7117` (Release 4 runtime settings fix, PR #972).
 - Protected plan `52857519352` passed on that commit after same-commit canary `52857179188`. It proposed 7 export-bucket resources and 12 updates, with zero destroys or replacements.
@@ -46,6 +46,7 @@ The first protected apply of the merged paid-readiness releases failed before th
 - Hosted apply `52858368705` identifies the blocker; no local test suite will be run for this Nova release work.
 - `git diff --check` — passed.
 - Initial CI run `52863485979` skipped all jobs because it evaluated while the PR was still marked draft; it is not validation. The PR is now ready, and a new synchronize run will provide the required hosted checks.
+- Hosted CI run `52863666404` found that the ticket heading must be exactly `## Current repo state`; the Python and local end-to-end jobs failed only because the repository ticket checker could not find that required heading. The heading is corrected.
 - Final GitHub Actions CI and the subsequent hosted canary/protected-plan evidence will be recorded here.
 
 ## Boundaries
