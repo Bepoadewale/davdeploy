@@ -60,6 +60,6 @@ The source and build boundary guide and trust overview are updated. Hosted PR ch
 - This PR creates no AWS resources and makes no customer privacy, deletion, compliance or service-level guarantee beyond the cited implementation.
 - The paired frontend pages describe pilot scope and do not replace a customer-specific written agreement.
 
-## Follow-up
+## Follow-up work
 
 - Keep any legal or data-processing terms required for a paid pilot in the written customer agreement; do not infer those terms from these implementation notes.
