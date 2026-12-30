@@ -43,6 +43,21 @@ A hosted plan request failed while validating its generated Terraform proposal. 
 | Protected release and hosted plan smoke reach a safe saved-plan state. | Pending |
 | No customer plan is approved or applied by this change. | In scope; verify during execution |
 
+## Acceptance status
+
+The ownership-tag sanitization and regression are implemented. The first full CI attempt exposed documentation-convention gaps, now being corrected. Final hosted CI and protected-release/hosted-plan evidence remain pending.
+
+## Tests / validation performed
+
+- `git diff --check` — passed.
+- Hosted CI run `52842563665` — documentation conventions failed because the PR ticket/evidence did not yet include the repository-required fields; implementation checks are pending in that run.
+- No local test suite run; validation uses hosted CI.
+
+## Evidence files produced
+
+- `docs/test/test971.md` — baseline hosted failure and follow-up evidence.
+- `docs/status/paid-readiness-release-1-owner-tags.md` — scoped failure summary.
+
 ## Validation and evidence
 
 - Baseline hosted failure: run `94f1f995-0250-45d7-be0b-8570e567a874`.
