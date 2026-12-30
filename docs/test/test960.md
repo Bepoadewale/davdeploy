@@ -3,7 +3,7 @@
 Date: 2026-12-30
 Execution type: Hosted documentation and repository checks
 Customer repository: none
-Commit: 164ab826 (documentation convention fix; hosted checks still pending)
+Commit: 533e36a5 (documentation convention evidence fix)
 AWS account: none
 AWS region: none
 
@@ -13,12 +13,12 @@ AWS region: none
 
 ## Commands executed
 
-- Hosted GitHub Actions checks for PR #960; result pending at this revision.
+- Hosted GitHub Actions run [52658867886](https://github.com/Bepoadewale/davdeploy/actions/runs/52658867886): document convention checks passed; the PR verification report check failed because the report section was missing. The report has since been added to the PR description.
 - No local test suite was run.
 
 ## Observed result
 
-The source and build boundaries and hosted pilot limitations are documented. Hosted acceptance remains pending.
+The source and build boundaries and hosted pilot limitations are documented. Ticket and evidence file conventions passed in run 52658867886. Full hosted acceptance is pending a rerun with the now-complete PR verification report.
 
 ## Teardown
 
