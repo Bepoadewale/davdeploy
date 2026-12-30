@@ -49,6 +49,10 @@ No AWS or customer resources were created by these code and documentation change
 - Draft contract run `52642376818` passed on commit `3e61f239`: targeted Nova/artifact and Release 4
   tests, workspace export service integration, Terraform validation, blueprint validation, Ruff,
   complexity ratchet, and OpenAPI contract check.
+- Draft contract run `52673551272` passed on candidate `ee6705eb`. It covered the Nova/artifact
+  contract suite, Release 4 operational contracts, workspace export/deletion integration, control-
+  plane Terraform validation, blueprint validation, lint/complexity, and OpenAPI. This is targeted
+  hosted validation, not the full CI matrix.
 - No customer-managed AWS account, customer repository, hosted data request, restore target, or
   deployment was accessed. The owner's AWS account was used only for read-only preflight.
 
