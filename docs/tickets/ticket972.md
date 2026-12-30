@@ -46,7 +46,7 @@ The protected control-plane plan for merged Release 1 code failed while evaluati
 
 ## Acceptance status
 
-The capacity finding is supported by live configuration and current Terraform source. The two non-secret settings now live in the existing runtime config map; a static regression verifies they are absent from the Lambda environment and present in runtime config. The implementation and regression are complete; PR #972 is ready for review and final hosted CI is pending. No local test suite will be run.
+The capacity finding is supported by live configuration and current Terraform source. The two non-secret settings now live in the existing runtime config map; a static regression verifies they are absent from the Lambda environment and present in runtime config. The implementation and regression are complete. The first hosted run found the static test selected both Terraform maps because the runtime-environment range ended after the later size-check local; the test range now ends immediately before runtime_config. A replacement hosted CI run is pending. No local test suite will be run.
 
 ## Tests / validation performed
 
@@ -54,7 +54,9 @@ The capacity finding is supported by live configuration and current Terraform so
 - Read-only live SSM runtime config measurement: 1,337 bytes.
 - Estimated `jsonencode` size with the export settings in the Lambda environment: 4,107 bytes; configured limit: 4,000.
 - Estimated `jsonencode` size with the settings in runtime config: 1,490 bytes; SSM Standard limit: 4,096.
-- `git diff --check` — passed. Hosted CI on final code is pending. No local test suite run.
+- `git diff --check` — passed.
+- Hosted CI run `52849570219` — 3,698 passed, 1 failed; the static assertion included the runtime config map when checking that keys were absent from the Lambda environment. The test boundary is corrected.
+- Replacement hosted CI on final code is pending. No local test suite run.
 
 ## Evidence files produced
 

@@ -496,7 +496,7 @@ def test_lambda_environments_leave_room_for_aws_size_limit():
     terraform = (ROOT / "infrastructure/terraform/serverless-control-plane/main.tf").read_text()
     runtime_environment = terraform.split(
         "  runtime_environment = merge(", 1
-    )[1].split("  runtime_environment_size_bytes", 1)[0]
+    )[1].split("  # Static, non-secret settings", 1)[0]
     runtime_config = terraform.split("  runtime_config = merge(", 1)[1].split(
         "  # AWS measures the JSON form", 1
     )[0]
