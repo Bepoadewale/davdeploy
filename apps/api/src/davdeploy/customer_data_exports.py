@@ -33,6 +33,7 @@ DIRECT_TENANT_TABLES = frozenset(
         "api_credentials",
         "workspace_subscriptions",
         "organization_plan_rate_limits",
+        "subscription_operation_admissions",
         "usage_records",
         "support_tickets",
         "data_lifecycle_requests",
@@ -86,6 +87,7 @@ _SENSITIVE_FIELD_PARTS = (
     "private_key",
     "access_key",
     "external_id",
+    "idempotency",
 )
 _SENSITIVE_VALUE = re.compile(
     r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|"

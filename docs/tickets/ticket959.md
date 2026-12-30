@@ -88,3 +88,5 @@ estimate-to-actual claim.
 - Run the PostgreSQL race/expiry contracts in hosted CI and review any failures before treating B15 as complete.
 - If customer-account billing evidence is unavailable, keep B13 explicitly open and report the
   exact source needed rather than substituting fixture data for actual charges.
+- Keep organization-scoped subscription-admission records in Release 4 export/deletion scope;
+  redact their caller-supplied idempotency keys from exports.

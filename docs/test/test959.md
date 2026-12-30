@@ -24,6 +24,11 @@ AWS region: none for account-level billing; regional tag inventory was read-only
 
 The entitlement implementation and full standard CI passed hosted validation in run 52666167134. Read-only billing review found current project-tagged actual charges, but the linked project has no successful apply to define a comparable workload period. B13 remains partial until a representative applied workload has a traceable estimate and matching billing window.
 
+Backend CI run [52837692036](https://github.com/Bepoadewale/davdeploy/actions/runs/52837692036)
+exposed that the new tenant-scoped subscription-admission table was not yet in the Release 4
+export/deletion inventory. The allowlist and inventory now include it, and workspace exports
+redact its caller-supplied idempotency key.
+
 ## Teardown
 
 Not applicable; this work created no resources.
