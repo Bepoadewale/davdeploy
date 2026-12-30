@@ -39,7 +39,9 @@ Allow a supported container workload to request a narrowly allowlisted AWS runti
 
 ## Evidence
 
-- Candidate code and contract checks are implemented; hosted CI evidence is pending.
+- Hosted `nova-contracts` CI passed for commit `3c0cccc1`: [run 52716421563](https://github.com/Bepoadewale/davdeploy/actions/runs/52716421563).
+- The other workflow jobs were skipped by their path filters; no AWS resources were created or changed by this PR.
+- The coordinated fitness image now declares the capability, but the source PR still needs its new hosted CI run and the authenticated review-only workload plan.
 
 ## Boundaries
 
