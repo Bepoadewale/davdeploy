@@ -25,7 +25,7 @@ def test_lambda_and_static_entrypoints_are_reported_as_distinct_supported_paths(
 
 def test_unsupported_or_nested_only_layout_is_blocked_with_remediation() -> None:
     result = assess_repository_compatibility(
-        {"manifests": ["go.mod", "k8s", "terraform"]}
+        {"manifests": ["app.py", "go.mod", "k8s", "requirements.txt", "terraform"]}
     )
 
     assert result["status"] == "UNSUPPORTED_LAYOUT"
