@@ -20,7 +20,7 @@ distinct.
   not establish a representative estimate-to-bill comparison.
 - Workspace subscriptions now have durable operation admissions, transactional quota checks and
   audit records. PostgreSQL concurrency contracts and the full CI matrix passed hosted run
-  `52666167134` on the code candidate.
+  `52839055465` on the current candidate.
 - Payment processing is not configured and is outside this release.
 
 ## Research / references used
@@ -51,9 +51,9 @@ distinct.
 | Task | Acceptance criterion | Status |
 |---|---|---|
 | B13 | Representative estimates can be compared to actual AWS charges with a traceable source and matching billing window. | Partial: AWS Budgets actuals are project-tagged and visible beside the estimate, but the mapped project's execution history has no successful apply. A representative applied workload and matching-period reconciliation remain open. |
-| B15 | Configured trial/subscription quotas gate expensive operation admission atomically and tenant-safely, including concurrent requests and expiry. | Implementation, PostgreSQL concurrency contracts and full standard CI passed hosted run 52666167134; the new evidence update needs a fresh CI run. |
-| BD8 | Estimate scope, uncertainty, exclusions and the separation from AWS alerts/spend enforcement are documented. | Implemented in candidate docs; review and CI pending. |
-| Paired frontend | F6/F16 label estimate, actual and forecast distinctly; actual values appear only with supporting billing evidence. | Frontend PR #141 pending. |
+| B15 | Configured trial/subscription quotas gate expensive operation admission atomically and tenant-safely, including concurrent requests and expiry. | Implementation and PostgreSQL concurrency contracts passed current full backend CI run 52839055465. |
+| BD8 | Estimate scope, uncertainty, exclusions and the separation from AWS alerts/spend enforcement are documented. | Implemented; current backend CI run 52839055465 passed. |
+| Paired frontend | F6/F16 label estimate, actual and forecast distinctly; actual values appear only with supporting billing evidence. | Frontend PR #141 passed browser acceptance, verification, evidence, secrets and Cloudflare Pages in run 52837891196. |
 
 ## Acceptance status
 
@@ -65,8 +65,9 @@ estimate-to-actual claim.
 ## Tests / validation performed
 
 - No local test suite was run, per the project workflow.
-- `git diff --check` and hosted CI are still required for this implementation commit.
-- Full GitHub Actions CI and paired frontend acceptance are required before this PR is review-ready.
+- `git diff --check` passed on the current implementation candidate.
+- Backend full CI passed in [run 52839055465](https://github.com/Bepoadewale/davdeploy/actions/runs/52839055465).
+- Frontend PR #141 passed hosted checks in [run 52837891196](https://github.com/Bepoadewale/davdeploy-frontend/actions/runs/52837891196).
 - Live AWS bill reconciliation is not claimed until actual evidence is available and verified.
 
 ## Evidence files produced
@@ -84,8 +85,6 @@ estimate-to-actual claim.
 
 ## Follow-up work
 
-- Complete the frontend comparison display in PR #141 and run the paired acceptance gates.
-- Run the PostgreSQL race/expiry contracts in hosted CI and review any failures before treating B15 as complete.
 - If customer-account billing evidence is unavailable, keep B13 explicitly open and report the
   exact source needed rather than substituting fixture data for actual charges.
 - Keep organization-scoped subscription-admission records in Release 4 export/deletion scope;
