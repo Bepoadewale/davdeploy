@@ -11,6 +11,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from davdeploy.db import make_engine, run_migrations
 from davdeploy.models import (
+    AuditEvent,
     Organization,
     ProductUser,
     SubscriptionOperationAdmission,
@@ -86,6 +87,9 @@ def test_postgres_subscription_limit_is_atomic_under_concurrent_requests():
                 delete(SubscriptionOperationAdmission).where(
                     SubscriptionOperationAdmission.organization_id == organization_id
                 )
+            )
+            connection.execute(
+                delete(AuditEvent).where(AuditEvent.organization_id == organization_id)
             )
             connection.execute(
                 delete(WorkspaceSubscription).where(

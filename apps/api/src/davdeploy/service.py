@@ -1370,6 +1370,7 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             metric=metric,
             idempotency_key=idempotency_key,
             quantity=quantity,
+            admitted_at=now,
         )
         self.db.add(admission)
         self.db.flush()
