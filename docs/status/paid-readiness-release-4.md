@@ -7,7 +7,7 @@ Release 4 covers backend recovery, monitoring, data lifecycle and offboarding (B
 ## Candidate
 
 - Backend PR: [#958](https://github.com/Bepoadewale/davdeploy/pull/958)
-- Current source candidate: `5a278ab1`.
+- Current source candidate: `76456fda`.
 - Paired frontend PR: [davdeploy-frontend#139](https://github.com/Bepoadewale/davdeploy-frontend/pull/139), currently at `e76b8d5`.
 
 ## Verification
@@ -15,6 +15,7 @@ Release 4 covers backend recovery, monitoring, data lifecycle and offboarding (B
 - Hosted targeted backend contracts, lifecycle integration, Terraform and blueprint validation, lint/complexity and OpenAPI checks passed on an earlier candidate (`ee6705eb`).
 - The first full backend run found five regression classes: deletion result counts, a Secrets Manager test double, durable worker test doubles, absent-export response shape, and Terraform formatting. The candidate includes fixes for all five.
 - Full hosted CI run [52677315066](https://github.com/Bepoadewale/davdeploy/actions/runs/52677315066) passed all checks for backend candidate `5a278ab1`.
+- Full hosted CI run [52678369083](https://github.com/Bepoadewale/davdeploy/actions/runs/52678369083) passed all checks for the current candidate `76456fda`.
 - Earlier run `52675454307` exposed an order-dependent lifecycle assertion when two requests shared a timestamp. The test now checks membership and descending timestamps, allowing ties.
 - Frontend full CI run [52675921939](https://github.com/Bepoadewale/davdeploy-frontend/actions/runs/52675921939) passed all checks for candidate `e76b8d5`.
 - No local test suite, AWS mutation, customer workload, restore drill, offboarding action or incident drill was run.
