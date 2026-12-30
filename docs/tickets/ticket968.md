@@ -17,7 +17,7 @@ Implement the complete bounded composition in one release candidate and retain
 all existing approval, cost, policy, permission, tenant-isolation and teardown
 gates.
 
-## Current repo and hosted state
+## Current repo state
 
 - DavDeploy `main`: `7463e9f8ce9ae183dc37032f0124c79c4b83df07`. Required CI,
   same-commit hosted canary, protected Terraform plan/apply and API health
@@ -39,7 +39,7 @@ gates.
   contract is `nova-apply-plan-scope.v27`. The customer connection stack must
   receive the matching template before the new profile is usable.
 
-## Research / references
+## Research / references used
 
 - `AGENTS.md`: one customer connection stack; all new customer permissions go
   through the existing connection templates and profile version; Nova goal
@@ -61,16 +61,16 @@ gates.
 - AWS S3 security baseline: block public access, bucket-owner-enforced
   ownership, encryption, and least-privilege object access.
 
-## Work planned
+## Work planned for the PR
 
-- Add a private S3 uploads bucket and required deterministic bindings to the
+- Added a private S3 uploads bucket and required deterministic bindings to the
   selected container stack; expose only its name to the app and grant the ECS
   task role only the required object operations on that bucket. (Implementation
-  is in progress; hosted verification is pending.)
-- Support a web task with Cognito identity, the existing database/cache
+  is complete; hosted verification is pending.)
+- Added a web task with Cognito identity, the existing database/cache
   add-ons, an SQS queue and worker. Keep the worker private and bound to the
-  same verified image digest; do not expose it publicly. (Implementation is in
-  progress; hosted verification is pending.)
+  same verified image digest; do not expose it publicly. (Implementation is
+  complete; hosted verification is pending.)
 - Extend capability inference, blueprint selection, exact expected inventory,
   actual-plan policy, ownership manifest, cost evidence, IAM broker and
   customer-role template as one contract. Preserve resource and service
@@ -95,18 +95,31 @@ gates.
 | Required hosted CI passes on the final PR head. | Not started. |
 | One hosted workload reaches approved apply, authenticated write/read, private object operation, async processing, update, controlled failure/recovery, destroy and independent absence verification. | Not started; requires a later authenticated hosted run. |
 
-## Validation record
+## Acceptance status
+
+| Criterion | Status |
+|---|---|
+| The selected fixed composition supports identity, private uploads, database and jobs together. | Implemented; final PR CI pending. |
+| S3 and task-role permissions are private and resource-scoped; worker has no public listener. | Implemented; final PR CI pending. |
+| Actual-plan validation rejects missing controls, extra addresses, public storage, cross-project bindings and unsupported service combinations. | Implemented; final PR CI pending. |
+| Cost evidence covers every material new resource; incomplete pricing remains unapprovable. | Existing S3/SQS pricing gates apply; hosted plan evidence pending. |
+| Exact-apply role template, broker/session policy, profile version and teardown inventory cover the new resources. | Implemented; final PR CI and hosted verification pending. |
+| Required hosted CI passes on the final PR head. | Pending. |
+| One hosted workload completes approved apply, authenticated writes/reads, private object operations, async processing, update, controlled failure/recovery, destroy and independent absence verification. | Pending; requires the later hosted customer run. |
+
+## Tests / validation performed
 
 - No local test suites or customer workload request have been run. The draft
   Nova contract workflow passed on `32d8f69b` in run
   [52802698686](https://github.com/Bepoadewale/davdeploy/actions/runs/52802698686),
-  including representative blueprint validation with Terraform. Full required
-  PR CI is pending after marking the PR ready.
+  including representative blueprint validation with Terraform. Final-head
+  required PR CI is in progress.
+- `git diff --check` passed.
 - Record exact hosted commands and job/run URLs here as the RC advances. Do not
   claim customer acceptance from CI, compilation, Terraform validation, or a
   control-plane health check.
 
-## Evidence files
+## Evidence files produced
 
 - `docs/product/nova-container-composed-rc.md` — RC scope and current evidence.
 - `docs/test/test968.md` — to be added before recording a real hosted customer
@@ -121,7 +134,7 @@ gates.
   hosted CI prove the complete composition is available.
 - No customer plan or apply is approved by this documentation PR.
 
-## Follow-up
+## Follow-up work
 
 After this bounded composition is released, resume the existing
 `fitness-backend-hosted-container` project and continue through the first

@@ -333,7 +333,6 @@ def _upload_bucket_resources(*, account_id: str, name: str) -> list[dict]:
     return [
         _resource("uploads", "aws_s3_bucket", {
             "bucket": bucket, "force_destroy": True,
-            "tags": {"Name": bucket, "DavDeployManaged": "true"},
         }, outputs=[_output("id", "resource_name"), _output("bucket", "resource_name")]),
         _resource("uploads-owner", "aws_s3_bucket_ownership_controls", {
             "bucket": _ref("uploads", "id", "resource_name"),

@@ -64,10 +64,14 @@ def _validate_generated_resource_tags(
         for key in proposed_tags
     ):
         return
+    allowed_runtime_tags = {
+        ("DavDeployRuntimeCapability", "polly-synthesize-speech"),
+        ("DavDeployPrivateUploads", "true"),
+    }
     allowed_runtime_tag = (
         resource_type == "aws_iam_role"
-        and proposed_tags == {"DavDeployRuntimeCapability": "polly-synthesize-speech"}
         and not untrusted_model_output
+        and all((key, value) in allowed_runtime_tags for key, value in proposed_tags.items())
     )
     if not allowed_runtime_tag:
         raise ValueError("generated arguments cannot set reserved DavDeploy ownership tags")

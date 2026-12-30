@@ -1233,11 +1233,7 @@ class BlueprintApplyScope:
             # The runner passes it before the plan's changes name the blueprint.
             self.domain_certificate and self.relational
         ) or (
-            self.container_identity and not self.container_cache
-        ) or (
-            self.container_file_storage and (not self.container_identity or not self.container_database)
-        ) or (
-            self.container_identity and self.container_worker and not self.container_database
+            self.container_file_storage and not self.container_identity
         ) or (
             self.container and self.domain_certificate and (self.container_identity or self.container_worker)
         ):

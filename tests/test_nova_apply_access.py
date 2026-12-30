@@ -348,11 +348,18 @@ def test_full_container_composition_stays_under_sts_limit_with_resource_scoped_g
     assert len(encoded) <= 2048
     assert not any(statement.get("Effect") == "Deny" for statement in policy["Statement"])
 
-    wildcard_allows = [statement for statement in policy["Statement"]
-                       if statement.get("Effect") == "Allow" and statement.get("Resource") == "*"]
-    assert len(wildcard_allows) == 1
-    assert set(wildcard_allows[0]["Action"]) == {
+    wildcard_reads = [statement for statement in policy["Statement"]
+                      if statement.get("Effect") == "Allow" and statement.get("Resource") == "*"
+                      and "Condition" not in statement]
+    assert len(wildcard_reads) == 1
+    assert set(wildcard_reads[0]["Action"]) == {
         "ec2:Describe*", "logs:DescribeLogGroups", "rds:Describe*", "cognito-idp:ListUserPools",
+    }
+    pool_creation = next(statement for statement in policy["Statement"]
+                         if "cognito-idp:CreateUserPool" in statement.get("Action", []))
+    assert pool_creation["Resource"] == "*"
+    assert pool_creation["Condition"] == {
+        "StringEquals": {"aws:RequestTag/DavDeployProject": scope.project_tag}
     }
 
     scoped_resources = [resource for statement in policy["Statement"]

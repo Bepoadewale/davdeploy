@@ -119,7 +119,7 @@ def test_the_planner_offers_sign_in_with_the_database_cache_storage_and_jobs():
 def test_the_service_gets_the_pool_and_its_public_client():
     compiled = compile_blueprint(
         BlueprintSelection(blueprint="container-web-service-v1", memory_mb=512, rationale="sign-in"),
-        _context("identity"))
+        _context("identity", "cache"))
     by_type = {item.resource_type: item for item in compiled.resources}
     pool, client = by_type["aws_cognito_user_pool"], by_type["aws_cognito_user_pool_client"]
     assert pool.arguments["user_pool_tier"] == "LITE" and pool.arguments["username_attributes"] == ["email"]
