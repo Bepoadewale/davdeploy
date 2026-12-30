@@ -1422,7 +1422,33 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             ).all()
         )
 
-    def create_support_ticket(self, principal: Principal, subject: str, body: str) -> SupportTicket:
+    def create_support_ticket(
+        self,
+        principal: Principal,
+        subject: str,
+        body: str,
+        deployment_reference: dict[str, str] | None = None,
+    ) -> SupportTicket:
+        safe_reference = None
+        if deployment_reference is not None:
+            reference_kind = deployment_reference.get("kind")
+            reference_id = deployment_reference.get("id")
+            reference_model = {
+                "cloud_execution_run": CloudExecutionRun,
+                "generated_plan_apply_run": GeneratedPlanApplyRun,
+            }.get(reference_kind)
+            if not reference_model or not reference_id:
+                raise ValueError("deployment reference is invalid")
+            exists = self.db.scalar(
+                select(reference_model.id).where(
+                    reference_model.id == reference_id,
+                    reference_model.organization_id == principal.organization_id,
+                )
+            )
+            if not exists:
+                raise PermissionError("deployment reference not found in this workspace")
+            safe_reference = {"kind": reference_kind, "id": reference_id}
+            body = f"{body.rstrip()}\n\nDavDeploy deployment reference: {reference_kind}:{reference_id}"
         ticket = SupportTicket(
             organization_id=principal.organization_id,
             subject=subject,
@@ -1432,7 +1458,11 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
         self.db.add(ticket)
         self.db.flush()
         self.audit(
-            principal, "support.ticket_created", "support_ticket", ticket.id, {"subject": subject}
+            principal,
+            "support.ticket_created",
+            "support_ticket",
+            ticket.id,
+            {"subject": subject, "deployment_reference": safe_reference},
         )
         self.db.commit()
         return ticket

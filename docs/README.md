@@ -36,6 +36,9 @@ repository access, model input, source retention and the limits of the isolated 
 The current hosted-control-plane DLQ assessment, incident procedure, recovery-drill boundary, and
 customer support handoff are in [operations readiness](OPERATIONS_READINESS.md).
 
+The aggregate customer onboarding, healthy-deployment, repeat-use and support report is defined in
+[customer pilot outcome reporting](architecture/customer-pilot-outcomes.md).
+
 The repeatable [development workflow](DEVELOPMENT_WORKFLOW.md) covers batching hosted acceptance
 fixes, read-only provider preflight, CI/deployment watchers, and the active Nova validation preference.
 

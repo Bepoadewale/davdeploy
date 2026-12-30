@@ -1145,9 +1145,16 @@ class BlogCommentRequest(BaseModel):
     body: str = Field(min_length=1, max_length=4000)
 
 
+class SupportDeploymentReference(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["cloud_execution_run", "generated_plan_apply_run"]
+    id: str = Field(pattern=r"^[0-9a-fA-F-]{36}$")
+
+
 class SupportTicketRequest(BaseModel):
     subject: str = Field(min_length=3, max_length=160)
     body: str = Field(min_length=1, max_length=8000)
+    deployment_reference: SupportDeploymentReference | None = None
 
 
 class SupportTicketStateRequest(BaseModel):

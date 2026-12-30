@@ -7,6 +7,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from davdeploy.contracts import TenantScope
+from davdeploy.customer_outcomes import customer_outcomes
 from davdeploy.db import make_engine, run_migrations
 from davdeploy.domain import (
     CloudInventorySnapshot,
@@ -26,7 +27,13 @@ from davdeploy.invitation_email import (
 from davdeploy.main import app, product_service
 from davdeploy.models import (
     AuditEvent,
+    CloudExecutionRun,
     Incident,
+    InfrastructurePlan,
+    InfrastructurePlanRevision,
+    Organization,
+    ProductUser,
+    Project,
     Recommendation,
     RepositoryConnection,
     UsageRecord,
@@ -440,6 +447,135 @@ def test_private_beta_workspace_controls_are_durable_and_tenant_scoped():
         service.update_support_ticket_state(founder(), ticket.id, "RESOLVED")
     exported = service.request_data_lifecycle(operator(), "EXPORT")
     assert exported["state"] == "READY"
+
+
+def test_customer_outcomes_are_aggregate_only_and_support_context_is_tenant_checked():
+    service, _ = make_service()
+    organization_id = founder().organization_id
+    project = Project(
+        organization_id=organization_id,
+        name="pilot-outcome",
+        repository_url="https://github.com/example/pilot-outcome",
+    )
+    service.db.add(project)
+    service.db.flush()
+    plan = InfrastructurePlan(
+        organization_id=organization_id,
+        project_id=project.id,
+        creator_subject=founder().subject,
+        title="Pilot outcome",
+    )
+    service.db.add(plan)
+    service.db.flush()
+    revision = InfrastructurePlanRevision(
+        infrastructure_plan_id=plan.id,
+        organization_id=organization_id,
+        revision_number=1,
+        state="APPROVED",
+        content={},
+        content_digest="a" * 64,
+    )
+    service.db.add(revision)
+    service.db.flush()
+
+    healthy_runs = [
+        CloudExecutionRun(
+            organization_id=organization_id,
+            revision_id=revision.id,
+            project_id=project.id,
+            profile="aws-serverless-api",
+            state="HEALTHY",
+            content_digest="a" * 64,
+            requested_by_subject=founder().subject,
+        )
+        for _ in range(2)
+    ]
+    service.db.add_all(healthy_runs)
+    service.db.add(
+        AuditEvent(
+            organization_id=organization_id,
+            actor_subject=founder().subject,
+            action="workspace.identity_onboarded",
+            entity_type="user",
+            entity_id=founder().subject,
+            detail={},
+        )
+    )
+    service.db.commit()
+
+    ticket = service.create_support_ticket(
+        founder(),
+        "Deployment needs help",
+        "The health check did not pass.",
+        {"kind": "cloud_execution_run", "id": healthy_runs[0].id},
+    )
+    assert f"cloud_execution_run:{healthy_runs[0].id}" in ticket.body
+
+    other_organization = Organization(id="org-support-reference-other", name="Other reference")
+    service.db.add(other_organization)
+    service.db.add(
+        ProductUser(
+            organization_id=other_organization.id,
+            subject="other-reference-user",
+            role="administrator",
+        )
+    )
+    other_project = Project(
+        organization_id=other_organization.id,
+        name="other-pilot",
+        repository_url="https://github.com/example/other-pilot",
+    )
+    service.db.add(other_project)
+    service.db.flush()
+    other_plan = InfrastructurePlan(
+        organization_id=other_organization.id,
+        project_id=other_project.id,
+        creator_subject="other-reference-user",
+        title="Other pilot",
+    )
+    service.db.add(other_plan)
+    service.db.flush()
+    other_revision = InfrastructurePlanRevision(
+        infrastructure_plan_id=other_plan.id,
+        organization_id=other_organization.id,
+        revision_number=1,
+        state="APPROVED",
+        content={},
+        content_digest="b" * 64,
+    )
+    service.db.add(other_revision)
+    service.db.flush()
+    other_run = CloudExecutionRun(
+        organization_id=other_organization.id,
+        revision_id=other_revision.id,
+        project_id=other_project.id,
+        profile="aws-serverless-api",
+        state="HEALTHY",
+        content_digest="b" * 64,
+        requested_by_subject="other-reference-user",
+    )
+    service.db.add(other_run)
+    service.db.commit()
+    with pytest.raises(PermissionError, match="not found in this workspace"):
+        service.create_support_ticket(
+            founder(),
+            "Cross-workspace reference",
+            "This reference must be rejected.",
+            {"kind": "cloud_execution_run", "id": other_run.id},
+        )
+
+    outcomes = customer_outcomes(service.db, days=90)
+    assert outcomes == {
+        "window_days": 90,
+        "workspaces_onboarded": 1,
+        "workspaces_with_healthy_deployment": 2,
+        "workspaces_with_repeat_healthy_deployment": 1,
+        "healthy_deployments": 3,
+        "support_requests": 1,
+        "support_requests_by_state": {"OPEN": 1},
+    }
+    assert "organization_id" not in outcomes
+    assert "repository_url" not in outcomes
 
 
 def test_workspace_administrators_cannot_grant_themselves_a_subscription(monkeypatch):
