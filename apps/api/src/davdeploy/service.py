@@ -10765,6 +10765,30 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             "boundary": "Terraform apply/destroy is unavailable. This record does not create AWS resources.",
         }
 
+    @staticmethod
+    def _require_serverless_artifact_compatibility(revision: InfrastructurePlanRevision) -> None:
+        content = revision.content or {}
+        application = content.get("application_analysis") or {}
+        repository_analysis = application.get("repository_analysis")
+        analysis = repository_analysis if isinstance(repository_analysis, dict) else {}
+        compatibility = assess_repository_compatibility(analysis)
+
+        if is_container_revision(content) or is_vm_revision(content) or is_eks_revision(content):
+            expected_path = "container"
+            required_layout = "a root Dockerfile"
+        elif is_static_site_revision(content):
+            expected_path = "static-site"
+            required_layout = "root index.html or package.json with a build script"
+        else:
+            expected_path = "python-lambda"
+            required_layout = "a root index.py defining index.handler"
+
+        if expected_path not in compatibility["supported_paths"]:
+            raise ValueError(
+                "the selected workload does not match a supported repository layout; "
+                f"it requires {required_layout}"
+            )
+
     def _serverless_certification_revision(
         self, principal: Principal, revision_id: str, operation: str
     ) -> tuple[InfrastructurePlanRevision, InfrastructurePlan, DeploymentPlan | None]:
@@ -10779,6 +10803,7 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             InfrastructurePlanState.APPROVED,
         }:
             raise ValueError("source-artifact build requires a submitted customer revision")
+        self._require_serverless_artifact_compatibility(revision)
         return revision, plan, None
 
     def _create_serverless_certification_run(

@@ -103,6 +103,11 @@ def approved_serverless_customer_review(service, db):
     revision = db.get(InfrastructurePlanRevision, approved.id)
     assert revision is not None
     content = dict(revision.content)
+    application = dict(content.get("application_analysis") or {})
+    repository_analysis = dict(application.get("repository_analysis") or {})
+    repository_analysis["manifests"] = ["Dockerfile", "index.html", "index.py"]
+    application["repository_analysis"] = repository_analysis
+    content["application_analysis"] = application
     content["summary"] = {**content["summary"], "selected_profile": "aws-lambda-api"}
     content["target"] = {
         **content["target"],
@@ -1548,6 +1553,46 @@ def test_submitted_revision_can_build_source_artifact_before_approval(monkeypatc
             serverless_operation="plan",
             prior_run_id=artifact["id"],
         )
+
+
+def test_incompatible_legacy_revision_is_rejected_before_codebuild(monkeypatch):
+    service, db = make_service()
+    revision, connection = approved_serverless_customer_review(service, db)
+    revision.state = InfrastructurePlanState.SUBMITTED
+    decision = db.scalar(
+        select(InfrastructurePlanDecisionRecord).where(
+            InfrastructurePlanDecisionRecord.revision_id == revision.id
+        )
+    )
+    assert decision is not None
+    db.delete(decision)
+    content = dict(revision.content)
+    application = dict(content["application_analysis"])
+    repository_analysis = dict(application["repository_analysis"])
+    repository_analysis["manifests"] = ["app.py", "requirements.txt"]
+    application["repository_analysis"] = repository_analysis
+    content["application_analysis"] = application
+    revision.content = content
+    revision.content_digest = plan_hash(content)
+    db.commit()
+    allow_serverless_certification(monkeypatch, founder().organization_id)
+
+    with pytest.raises(ValueError, match="requires a root index.py"):
+        service.create_cloud_execution_run_for_revision(
+            operator(),
+            revision.id,
+            content_digest=revision.content_digest,
+            terraform_render_id=None,
+            preflight_id=None,
+            terraform_plan_review_id=None,
+            expected_account_id=connection.account_id,
+            expected_region="us-east-1",
+            mode="AUTHENTICATED_SERVERLESS_CERTIFICATION",
+            confirmation=None,
+            serverless_operation="build-artifact",
+        )
+
+    assert db.scalars(select(CloudExecutionRun)).all() == []
 
 
 def test_serverless_certification_requires_an_explicit_workspace_allowlist(monkeypatch):
