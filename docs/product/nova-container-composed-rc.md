@@ -12,7 +12,9 @@ customer stack.
 - DavDeploy main is `7463e9f8ce9ae183dc37032f0124c79c4b83df07`; required CI,
   same-commit hosted canary, protected control-plane plan/apply, and `/healthz`
   verification passed.
-- Fitness-backend main is `06fffb3e6720d87a1ea23ba9fd5d42354be982e3`.
+- Fitness-backend main is `f3ea563f22770c424ad5e80c11ca40e1d867a0e6` after PR #2.
+  Source PR #3 adds the worker's database-secret ARN lookup and remains a
+  required gate before the hosted workload.
 - The branch now adds the composed identity, PostgreSQL, cache, worker and
   private-upload resource graph, along with exact-plan checks, account-scoped
   apply grants and the matching customer execution-role template. The new
