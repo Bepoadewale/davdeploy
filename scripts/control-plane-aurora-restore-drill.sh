@@ -19,7 +19,7 @@ require AWS_REGION
   exit 3
 }
 
-aws_args=()
+aws_args=(--no-cli-pager)
 if [[ -n "${AWS_PROFILE:-}" ]]; then aws_args+=(--profile "$AWS_PROFILE"); fi
 account="$(aws sts get-caller-identity "${aws_args[@]}" --query Account --output text)"
 [[ "$account" == "$EXPECTED_AWS_ACCOUNT_ID" ]] || {
