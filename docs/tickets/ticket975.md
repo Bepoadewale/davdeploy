@@ -55,6 +55,7 @@ The apply failure and current 10,133-byte inline-policy size are confirmed. The 
 - Read-only AWS IAM inspection: `davdeploy-api` inline policies total 10,133 bytes; 7 managed policies are attached.
 - Read-only export bucket inspection confirms the controls listed above are active.
 - Hosted run `52875931024` identifies the inline-policy size failure.
+- `git diff --check` — passed on implementation commit `f3a78e84`; PR is ready and hosted CI is pending.
 - No local test suite will be run for this Nova release work; hosted CI is the validation gate.
 
 ## Evidence files produced
