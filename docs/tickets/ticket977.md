@@ -54,17 +54,19 @@ generation.
 
 | Criterion | Status |
 |---|---|
-| The hosted smoke is recorded as blocked by entitlement before generated-run creation. | Recorded; hosted CI pending |
-| The expired trial state and date are recorded without exposing account identifiers. | Recorded; hosted CI pending |
-| The Release 1 smoke is not misreported as a Terraform or Nova failure. | Recorded; hosted CI pending |
-| The unsupported composition finding is recorded for a future supported-profile decision. | Recorded; hosted CI pending |
+| The hosted smoke is recorded as blocked by entitlement before generated-run creation. | Met |
+| The expired trial state and date are recorded without exposing account identifiers. | Met |
+| The Release 1 smoke is not misreported as a Terraform or Nova failure. | Met |
+| The unsupported composition finding is recorded for a future supported-profile decision. | Met |
 | No customer infrastructure mutation or billing bypass is performed. | Met |
 
 ## Acceptance status
 
-Documentation drafted and `git diff --check` passed. Hosted CI is pending. The owner workspace must have an active
-entitlement before another hosted plan request can be made. The submitted
-revision must not be retried while the entitlement remains expired.
+Documentation complete. Hosted CI run
+[52896628750](https://github.com/Bepoadewale/davdeploy/actions/runs/52896628750)
+passed all required checks on the evidence commit. The owner workspace must
+have an active entitlement before another hosted plan request can be made. The
+submitted revision must not be retried while the entitlement remains expired.
 
 ## Tests / validation performed
 
@@ -72,9 +74,10 @@ revision must not be retried while the entitlement remains expired.
   state.
 - The hosted smoke returned HTTP 403 before a generated-plan run was created.
 - `git diff --check` — passed.
+- Hosted GitHub Actions CI run [52896628750](https://github.com/Bepoadewale/davdeploy/actions/runs/52896628750) — all required checks passed.
 - Local test suites are not applicable; hosted docs-conventions CI will validate
   this documentation-only PR. Initial checks while the PR was a draft were
-  skipped; this follow-up commit on the ready PR triggers required CI.
+  skipped; the ready PR checks passed.
 
 ## Evidence files produced
 

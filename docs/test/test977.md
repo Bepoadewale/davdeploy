@@ -27,6 +27,7 @@ or CodeBuild build was created.
 - Read-only `GET /api/v1/billing/subscription` — plan `beta`, state `TRIAL`, trial end `2026-11-15T15:30:22.928Z`.
 - A separate full-composition architecture request returned HTTP 409 because the available deployment profiles do not support all requested integrations together; no deployment plan was created.
 - Initial CI runs while PR #977 was a draft skipped all jobs. This evidence update is being pushed after marking the PR ready so required hosted checks run.
+- Hosted CI run [52896628750](https://github.com/Bepoadewale/davdeploy/actions/runs/52896628750) — all required checks passed on the evidence commit.
 
 ## Observed result
 
