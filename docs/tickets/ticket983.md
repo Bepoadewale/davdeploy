@@ -53,17 +53,19 @@ array failure under macOS Bash with nounset enabled.
 |---|---|
 | Only the fixed restore-drill cluster and instance are targeted, after exact tags are verified. | Met; cleanup script completed |
 | Cluster, instance, snapshots, automated backups and tagged restore secret are absent. | Met; independent read-only checks |
-| Bash nounset no longer fails when no AWS profile is supplied. | Implemented; CI pending |
-| Readiness documents show cleanup and the live customer gates accurately. | Implemented; CI pending |
+| Bash nounset no longer fails when no AWS profile is supplied. | Met; run 52950758442 |
+| Readiness documents show cleanup and the live customer gates accurately. | Met; run 52950758442 |
 | No hosted customer plan or unrelated AWS resource is changed. | Met |
-| Required GitHub Actions checks pass. | Pending |
+| Required GitHub Actions checks pass. | Met; all eight checks passed in run 52950758442 |
 
 ## Acceptance status
 
 The exact temporary restore target has been removed and independently checked
-absent. A cleanup-script portability fix and documentation update are prepared.
-Required CI is pending. Customer acceptance remains blocked by expired
-entitlement and absent pilot evidence.
+absent. The cleanup-script portability fix and documentation update passed all
+eight required checks in run
+[52950758442](https://github.com/Bepoadewale/davdeploy/actions/runs/52950758442).
+Customer acceptance remains blocked by expired entitlement and absent pilot
+evidence.
 
 ## Tests / validation performed
 
@@ -79,6 +81,9 @@ entitlement and absent pilot evidence.
   `DBClusterNotFoundFault`; cluster/instance snapshot queries, automated-backup
   queries and restore-drill-tagged secret queries returned empty results.
 - Read-only hosted environment canary run `52920701453` — passed.
+- Full GitHub Actions run
+  [52950758442](https://github.com/Bepoadewale/davdeploy/actions/runs/52950758442)
+  — all eight checks passed on the cleanup/script-fix candidate.
 - Read-only billing API query — plan `beta`, state `TRIAL`, trial end
   `2026-11-15T15:30:22.928Z`.
 - `git diff --check` — passed.

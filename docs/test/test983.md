@@ -1,9 +1,9 @@
 # test983 — restore-drill cleanup and current gate check
 
 Date: 2026-12-31
-Execution type: Real AWS cleanup of a tagged control-plane restore drill; read-only hosted canary and subscription query; no customer workload mutation.
+Execution type: Real AWS cleanup of a tagged control-plane restore drill; read-only hosted canary and subscription query; full GitHub Actions CI; no customer workload mutation.
 Customer repository: Not applicable; no customer workload was run.
-Commit: PR #983 candidate; final SHA pending.
+Commit: Candidate `73465c63` (full CI passed); evidence refresh follows that candidate.
 AWS account: Redacted from this public evidence file; expected account identity was verified before cleanup.
 AWS region: `us-east-1`
 
@@ -34,6 +34,9 @@ cleanup.
   `2026-11-15T15:30:22.928Z`.
 - `git diff --check` — passed.
 - `bash -n scripts/control-plane-aurora-restore-drill.sh` — passed.
+- Full GitHub Actions run
+  [52950758442](https://github.com/Bepoadewale/davdeploy/actions/runs/52950758442)
+  — all eight checks passed, including Python and local integration suites.
 - No local test suite and no hosted customer plan request were run.
 
 ## Observed result
@@ -41,7 +44,7 @@ cleanup.
 The temporary restore target and associated snapshots, automated backups and
 restore-drill-tagged secrets are absent. The restore drill's measured integrity,
 RPO and RTO remain in historical evidence [test978](test978.md); this cleanup
-does not change those results.
+does not change those results. Full required CI passed on the cleanup candidate.
 
 The fixed read-only environment canary passed, while the workspace entitlement
 remains expired. No customer plan, build, approval, deployment or customer
