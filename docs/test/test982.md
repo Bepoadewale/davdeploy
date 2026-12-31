@@ -1,0 +1,38 @@
+# test982 — Polly intent normalization follow-up
+
+Date: 2026-12-31
+Execution type: Regression fix; required GitHub Actions validation pending; no local test suite or AWS/customer request.
+Customer repository: `fitness-backend` is an unexecuted hosted-certification target.
+Commit: PR #982 candidate; final SHA pending.
+AWS account: Not applicable; no AWS call was made.
+AWS region: Not applicable.
+
+## Resources created
+
+None. No customer plan, build, approval, workload, or AWS resource was created.
+
+## Commands executed
+
+- Reviewed CI run [52915704096](https://github.com/Bepoadewale/davdeploy/actions/runs/52915704096).
+- Python and local integration checks both found the list/set normalization
+  error; local integration checks also found the stale add-on expectation.
+- `git diff --check` — passed.
+- No local test suite or hosted customer request was run.
+
+## Observed result
+
+The failing full CI run proved the earlier Nova-contract-only check was
+insufficient for this change. The code candidate converts model capabilities
+to a set before narrowing generic media, and the existing contract test now
+includes speech synthesis as a container add-on. Candidate validation remains
+pending.
+
+## Teardown
+
+None required.
+
+## Final boundary
+
+This PR addresses code-test failures only. It does not prove a hosted plan,
+customer build, AWS deployment, or the full fitness-backend capability
+combination.

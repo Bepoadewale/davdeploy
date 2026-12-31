@@ -345,4 +345,4 @@ def test_a_containerized_web_app_with_its_worker_and_cache_is_not_multi_service(
 def test_add_on_capabilities_do_not_make_a_service_multi_service():
     from davdeploy.intent import SINGLE_SERVICE_ADD_ONS
 
-    assert {"cache", "jobs", "relational_data"} == SINGLE_SERVICE_ADD_ONS
+    assert {"cache", "jobs", "relational_data", "speech_synthesis"} == SINGLE_SERVICE_ADD_ONS
