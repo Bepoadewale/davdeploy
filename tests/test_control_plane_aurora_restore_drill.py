@@ -8,10 +8,13 @@ def test_control_plane_restore_uses_the_deployed_aurora_serverless_shape():
     assert "restore-db-cluster-to-point-in-time" in SCRIPT
     assert "--use-latest-restorable-time" in SCRIPT
     assert "--db-instance-class db.serverless" in SCRIPT
+    restore_call = SCRIPT.split("aws rds restore-db-cluster-to-point-in-time", 1)[1].split(">/dev/null", 1)[0]
+    instance_call = SCRIPT.split("aws rds create-db-instance", 1)[1].split(">/dev/null", 1)[0]
+    assert "--no-publicly-accessible" not in restore_call
+    assert "--no-publicly-accessible" in instance_call
     assert "--enable-http-endpoint" in SCRIPT
     assert "--no-deletion-protection" in SCRIPT
     assert "ServerlessV2ScalingConfiguration" in SCRIPT
-    assert "--no-publicly-accessible" in SCRIPT
 
 
 def test_restore_checks_core_data_and_records_measured_recovery_fields():

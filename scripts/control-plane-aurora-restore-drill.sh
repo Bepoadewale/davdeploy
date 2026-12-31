@@ -147,7 +147,7 @@ case "$operation" in
     aws rds restore-db-cluster-to-point-in-time "${aws_args[@]}" --region "$AWS_REGION" \
       --source-db-cluster-identifier "$source_cluster" --db-cluster-identifier "$restore_cluster" \
       --use-latest-restorable-time --db-subnet-group-name "$subnet_group" \
-      --vpc-security-group-ids "${security_group_ids[@]}" --no-publicly-accessible \
+      --vpc-security-group-ids "${security_group_ids[@]}" \
       --serverless-v2-scaling-configuration "$scaling" \
       --tags Key=Project,Value=davdeploy Key=Scope,Value=control-plane Key=Purpose,Value=restore-drill >/dev/null
     aws rds wait db-cluster-available "${aws_args[@]}" --region "$AWS_REGION" \
@@ -159,7 +159,7 @@ case "$operation" in
       --db-cluster-identifier "$restore_cluster"
     aws rds create-db-instance "${aws_args[@]}" --region "$AWS_REGION" \
       --db-instance-identifier "$restore_instance" --db-cluster-identifier "$restore_cluster" \
-      --engine "$engine" --db-instance-class db.serverless \
+      --engine "$engine" --db-instance-class db.serverless --no-publicly-accessible \
       --tags Key=Project,Value=davdeploy Key=Scope,Value=control-plane Key=Purpose,Value=restore-drill >/dev/null
     aws rds wait db-instance-available "${aws_args[@]}" --region "$AWS_REGION" \
       --db-instance-identifier "$restore_instance"
