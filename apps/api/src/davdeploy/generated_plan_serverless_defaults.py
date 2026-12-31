@@ -53,13 +53,24 @@ DEFAULT_SERVERLESS_RDS_USAGE = {
     "aurora_monthly_cross_region_transfer_gb": _R(minimum=0, maximum=0),
     "aurora_monthly_internet_egress_gb": _R(minimum=0, maximum=0),
 }
-# The data blueprint's DynamoDB table.
-DEFAULT_SERVERLESS_DYNAMODB_USAGE = {"tables": {"aws_dynamodb_table.records": {
+# The bounds for the serverless blueprints' one DynamoDB table.
+_DYNAMODB_TABLE_USAGE = {
     "monthly_read_request_units": _R(minimum=0, maximum=10_000_000),
     "monthly_write_request_units": _R(minimum=0, maximum=2_000_000),
     "monthly_storage_gb_month": _R(minimum=0, maximum=5),
     "monthly_pitr_storage_gb_month": _R(minimum=0, maximum=5),
-}}}
+}
+
+
+def default_dynamodb_usage(relational: bool) -> dict[str, Any]:
+    """Bounds keyed by the table the blueprint plans: beside PostgreSQL it is not "records"."""
+    from davdeploy.nova_blueprints import serverless_table_id
+
+    return {"tables": {f"aws_dynamodb_table.{serverless_table_id(relational)}": _DYNAMODB_TABLE_USAGE}}
+
+
+# The data blueprint's DynamoDB table, with no PostgreSQL beside it.
+DEFAULT_SERVERLESS_DYNAMODB_USAGE = {"tables": {"aws_dynamodb_table.records": _DYNAMODB_TABLE_USAGE}}
 
 
 def is_serverless_revision(revision_content: object) -> bool:
@@ -80,5 +91,6 @@ def serverless_usage_or_defaults(revision_content: object, *, s3: Any, sqs: Any,
         sqs if sqs is not None else DEFAULT_SERVERLESS_SQS_USAGE,
         rds if rds is not None or "relational_data" not in required else DEFAULT_SERVERLESS_RDS_USAGE,
         serverless if serverless is not None else DEFAULT_SERVERLESS_USAGE,
-        dynamodb if dynamodb is not None or "nosql_data" not in required else DEFAULT_SERVERLESS_DYNAMODB_USAGE,
+        dynamodb if dynamodb is not None or "nosql_data" not in required
+        else default_dynamodb_usage("relational_data" in required),
     )

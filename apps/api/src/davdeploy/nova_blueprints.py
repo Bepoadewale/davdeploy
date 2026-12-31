@@ -216,8 +216,8 @@ def _with_table(context: BlueprintContext) -> bool:
     return "nosql_data" in context.required_capabilities
 
 
-def _table_id(relational: bool) -> str:
-    # The only database is "records"; beside PostgreSQL (which is "records") the table is "items".
+def serverless_table_id(relational: bool) -> str:
+    """The DynamoDB table's resource ID: "records" alone, "items" beside PostgreSQL (which is "records")."""
     return "items" if relational else "records"
 
 
@@ -274,7 +274,7 @@ def _data_resources(context: BlueprintContext, name: str, bucket: str, timeout: 
             "bucket": _ref("uploads", "id", "resource_name"),
             "versioning_configuration": [{"status": "Enabled"}],
         }),
-        *([] if relational and not _with_table(context) else [_resource(_table_id(relational), "aws_dynamodb_table", {
+        *([] if relational and not _with_table(context) else [_resource(serverless_table_id(relational), "aws_dynamodb_table", {
             "name": f"{name}-table", "billing_mode": "PAY_PER_REQUEST", "hash_key": "id",
             "attribute": [{"name": "id", "type": "S"}],
             # Plan policy requires each of these to be explicit and known.
