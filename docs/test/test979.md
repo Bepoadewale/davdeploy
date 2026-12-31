@@ -16,7 +16,7 @@ None. No AWS service, workspace subscription, customer account, or customer work
 - Exact saved-plan apply `52892170534` — passed.
 - Post-deploy read-only canary `52894830050` — passed.
 - `git diff --check` — passed before final CI.
-- Final required GitHub Actions checks — pending.
+- The initial `ready_for_review` run `52911361193` skipped every CI job; this workflow runs the full matrix on branch updates. A branch update is being used to trigger the required checks.
 
 ## Observed result
 
