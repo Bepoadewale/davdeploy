@@ -251,9 +251,9 @@ resource "aws_iam_policy" "api_customer_data_lifecycle" {
         Resource = "arn:${data.aws_partition.current.partition}:s3:::davdeploy-customer-exports-${data.aws_caller_identity.current.account_id}-${var.region}/workspace-exports/*"
       },
       {
-        Sid    = "ListExportVersions"
-        Effect = "Allow"
-        Action = ["s3:ListBucketVersions"]
+        Sid      = "ListExportVersions"
+        Effect   = "Allow"
+        Action   = ["s3:ListBucketVersions"]
         Resource = "arn:${data.aws_partition.current.partition}:s3:::davdeploy-customer-exports-${data.aws_caller_identity.current.account_id}-${var.region}"
         Condition = {
           StringLike = { "s3:prefix" = ["workspace-exports/*"] }
@@ -266,9 +266,9 @@ resource "aws_iam_policy" "api_customer_data_lifecycle" {
         Resource = "arn:${data.aws_partition.current.partition}:s3:::davdeploy-customer-exports-${data.aws_caller_identity.current.account_id}-${var.region}/workspace-exports/*"
       },
       {
-        Sid    = "ListCustomerExecutionStateVersions"
-        Effect = "Allow"
-        Action = ["s3:ListBucketVersions"]
+        Sid      = "ListCustomerExecutionStateVersions"
+        Effect   = "Allow"
+        Action   = ["s3:ListBucketVersions"]
         Resource = "arn:${data.aws_partition.current.partition}:s3:::${var.state_bucket_name}"
         Condition = {
           StringLike = { "s3:prefix" = ["davdeploy/customer/*"] }
@@ -281,9 +281,9 @@ resource "aws_iam_policy" "api_customer_data_lifecycle" {
         Resource = "arn:${data.aws_partition.current.partition}:s3:::${var.state_bucket_name}/davdeploy/customer/*"
       },
       {
-        Sid    = "ListNovaPlanArtifactVersions"
-        Effect = "Allow"
-        Action = ["s3:ListBucketVersions"]
+        Sid      = "ListNovaPlanArtifactVersions"
+        Effect   = "Allow"
+        Action   = ["s3:ListBucketVersions"]
         Resource = aws_s3_bucket.plans.arn
         Condition = {
           StringLike = { "s3:prefix" = ["plans/nova-generated/*"] }
@@ -296,9 +296,9 @@ resource "aws_iam_policy" "api_customer_data_lifecycle" {
         Resource = "${aws_s3_bucket.plans.arn}/plans/nova-generated/*"
       },
       {
-        Sid    = "ListNovaTerraformStateVersions"
-        Effect = "Allow"
-        Action = ["s3:ListBucketVersions"]
+        Sid      = "ListNovaTerraformStateVersions"
+        Effect   = "Allow"
+        Action   = ["s3:ListBucketVersions"]
         Resource = "arn:${data.aws_partition.current.partition}:s3:::davdeploy-tfstate-${data.aws_caller_identity.current.account_id}-${var.region}"
         Condition = {
           StringLike = { "s3:prefix" = ["terraform-state/*"] }
