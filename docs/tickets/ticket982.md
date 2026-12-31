@@ -41,23 +41,25 @@ capability. Fix both without broadening supported Polly operations.
 
 | Criterion | Status |
 |---|---|
-| Polly text-to-speech normalization succeeds when Nova proposes `media`. | Implemented; CI pending |
-| Single-service add-on contract covers the bounded speech capability. | Implemented; CI pending |
-| Generic media remains unenabled by the Polly-specific request. | Existing guard retained; CI pending |
-| Full required GitHub Actions checks pass. | Pending |
+| Polly text-to-speech normalization succeeds when Nova proposes `media`. | Met; run 52916841903 passed |
+| Single-service add-on contract covers the bounded speech capability. | Met; run 52916841903 passed |
+| Generic media remains unenabled by the Polly-specific request. | Met; run 52916841903 passed |
+| Full required GitHub Actions checks pass. | Met; run 52916841903 passed |
 | Hosted full customer workload is certified. | Not claimed; entitlement remains expired |
 
 ## Acceptance status
 
 The two CI-discovered regressions have focused fixes and regression coverage.
-Required CI is pending. Hosted workload certification remains separate and
-unverified.
+Full required CI passed in run [52916841903](https://github.com/Bepoadewale/davdeploy/actions/runs/52916841903).
+Hosted workload certification remains separate and unverified.
 
 ## Tests / validation performed
 
 - `git diff --check` — passed.
 - Full CI run [52915704096](https://github.com/Bepoadewale/davdeploy/actions/runs/52915704096)
-  failed with the two documented assertions; this PR adds fixes for both.
+  failed with the two documented assertions; this PR fixes both.
+- Full CI run [52916841903](https://github.com/Bepoadewale/davdeploy/actions/runs/52916841903)
+  passed all eight checks on the final implementation candidate.
 - No local test suite or hosted customer request was run.
 
 ## Evidence files produced
