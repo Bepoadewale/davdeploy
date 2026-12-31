@@ -88,8 +88,11 @@ from davdeploy.rate_limit import (
     OrganizationRateLimitExceeded,
     SlidingWindowRateLimiter,
 )
+from davdeploy.runner_credentials import (
+    apply_build_may_still_save_state,
+    terraform_state_authorization,
+)
 from davdeploy.runner_credentials import router as runner_credentials_router
-from davdeploy.runner_credentials import terraform_state_authorization
 from davdeploy.security import (
     IdentityClaims,
     Principal,
@@ -394,7 +397,11 @@ def _reclaim_expired_terraform_lock(
                 ),
             )
         ).all()
-        if any(apply.codebuild_build_id is None and apply.state == "DISPATCHING" for apply in applies):
+        if any(
+            (apply.codebuild_build_id is None and apply.state == "DISPATCHING")
+            or apply_build_may_still_save_state(apply)
+            for apply in applies
+        ):
             return
         holders.update({
             apply.codebuild_build_id: apply.codebuild_project
