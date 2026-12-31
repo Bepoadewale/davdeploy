@@ -381,6 +381,7 @@ def _nova_plan_access_repair_code(
     return None
 
 
+
 def _optional_int(value: Any) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
@@ -399,12 +400,8 @@ def served_custom_domain(
 ) -> CustomDomainBinding | None:
     """The hostname, for a service served through CloudFront: the static website, the
     virtual machine, Kubernetes and a container service (in front of its own endpoint)."""
-    if (
-        static_site
-        or is_vm_revision(revision_content)
-        or is_eks_revision(revision_content)
-        or is_container_revision(revision_content)
-    ):
+    if (static_site or is_vm_revision(revision_content) or is_eks_revision(revision_content)
+            or is_container_revision(revision_content)):
         return custom_domain
     return None
 
@@ -470,18 +467,13 @@ def _nova_blueprint_context(
         recovery=recovery,
         container_image=container_image,
         static_site=static_site,
-        custom_domain=served_custom_domain(
-            custom_domain, revision_content, static_site=static_site is not None
-        ),
+        custom_domain=served_custom_domain(custom_domain, revision_content, static_site=static_site is not None),
         virtual_machine=is_vm_revision(revision_content),
         gpu=is_gpu_revision(revision_content),
         kubernetes=is_eks_revision(revision_content),
         cpu_inference=is_cpu_inference_revision(revision_content),
-        model_access=(
-            model_access_of(revision_content)
-            if container_image is None and static_site is None
-            else None
-        ),
+        model_access=(model_access_of(revision_content)
+                      if container_image is None and static_site is None else None),
         plan_run_id=plan_run_id,
         # A static website has no runtime to configure.
         app_settings=app_settings if static_site is None else None,
@@ -490,33 +482,25 @@ def _nova_blueprint_context(
 
 def _bound_static_site(source_artifact_document: dict[str, Any] | None) -> Any:
     """The verified site facts from a site build's receipt, else None."""
-    if source_artifact_document is None or not is_static_site_receipt(
-        source_artifact_document.get("receipt")
-    ):
+    if source_artifact_document is None or not is_static_site_receipt(source_artifact_document.get("receipt")):
         return None
     return static_site_binding(
-        ArtifactBuildBinding(**source_artifact_document["binding"]),
-        source_artifact_document["receipt"],
+        ArtifactBuildBinding(**source_artifact_document["binding"]), source_artifact_document["receipt"]
     )
 
 
 def _bound_container_image(source_artifact_document: dict[str, Any] | None) -> Any:
     """The verified image facts from a container build's receipt, else None."""
-    if source_artifact_document is None or not is_container_receipt(
-        source_artifact_document.get("receipt")
-    ):
+    if source_artifact_document is None or not is_container_receipt(source_artifact_document.get("receipt")):
         return None
     return container_image_binding(
-        ArtifactBuildBinding(**source_artifact_document["binding"]),
-        source_artifact_document["receipt"],
+        ArtifactBuildBinding(**source_artifact_document["binding"]), source_artifact_document["receipt"]
     )
 
 
 # Resource types that run the verified container image: the ECS Express service,
 # or the virtual machine's launch template.
-_IMAGE_RUNNER_TYPES = frozenset(
-    {"aws_ecs_express_gateway_service", "aws_launch_template", "aws_eks_cluster"}
-)
+_IMAGE_RUNNER_TYPES = frozenset({"aws_ecs_express_gateway_service", "aws_launch_template", "aws_eks_cluster"})
 
 
 def _proposal_runs_container(proposal: GeneratedDeploymentProposal) -> bool:
@@ -627,17 +611,17 @@ def _verified_source_artifact_manifest_for_result(
         binding_document, receipt = source_parts
         try:
             source_binding = ArtifactBuildBinding(**binding_document)
-            if not all(
-                (
-                    source_binding.organization_id == run.organization_id,
-                    source_binding.project_id == run.project_id,
-                    source_binding.revision_id == revision.id,
-                    source_binding.revision_sha256 == revision.content_digest,
-                    source_binding.connection_id == connection.id,
-                )
-            ):
+            if not all((
+                source_binding.organization_id == run.organization_id,
+                source_binding.project_id == run.project_id,
+                source_binding.revision_id == revision.id,
+                source_binding.revision_sha256 == revision.content_digest,
+                source_binding.connection_id == connection.id,
+            )):
                 raise ValueError
-            source_manifest = source_artifact_evidence(source_binding, receipt)
+            source_manifest = source_artifact_evidence(
+                source_binding, receipt
+            )
         except (TypeError, ValueError):
             raise ValueError("durable Nova source-artifact evidence is invalid") from None
         if manifest.get("source_artifact") != source_manifest:
@@ -677,10 +661,7 @@ def _verified_static_site_manifest_for_result(
         evidence = static_site_evidence(binding, parts[1])
     except (TypeError, ValueError):
         raise ValueError("durable Nova static site evidence is invalid") from None
-    if (
-        evidence["manifest_digest"] != static_site_digest(proposal)
-        or manifest.get("static_site") != evidence
-    ):
+    if evidence["manifest_digest"] != static_site_digest(proposal) or manifest.get("static_site") != evidence:
         raise ValueError("Nova static site manifest differs from its staged input")
     return evidence
 
@@ -727,10 +708,7 @@ def _execution_result(run: CloudExecutionRun, evidence: dict[str, Any], result_u
     """
     environment = evidence.get("execution_environment")
     kind = environment.get("DAVDEPLOY_ARTIFACT_KIND") if isinstance(environment, dict) else None
-    if isinstance(environment, dict) and kind in {
-        CONTAINER_IMAGE_ARTIFACT_KIND,
-        STATIC_SITE_ARTIFACT_KIND,
-    }:
+    if isinstance(environment, dict) and kind in {CONTAINER_IMAGE_ARTIFACT_KIND, STATIC_SITE_ARTIFACT_KIND}:
         uri = str(environment.get("DAVDEPLOY_SERVERLESS_ARTIFACT_S3_URI") or "")
         if not uri.startswith("s3://"):
             raise ValueError("packaged artifact URI is missing")
@@ -761,9 +739,7 @@ def _packaging_failure(run: CloudExecutionRun, build: dict[str, Any], status: st
     if (run.command or {}).get("operation") != "build-artifact":
         return None
     environment = (run.evidence or {}).get("execution_environment")
-    kind = (
-        environment.get("DAVDEPLOY_ARTIFACT_KIND") if isinstance(environment, dict) else None
-    ) or "lambda"
+    kind = (environment.get("DAVDEPLOY_ARTIFACT_KIND") if isinstance(environment, dict) else None) or "lambda"
     lines = [] if status == "TIMED_OUT" else read_build_log_lines(boto3.client("logs"), build)
     return packaging_failure_reason(str(kind), status, lines)
 
@@ -775,11 +751,7 @@ def _check_serverless_certification_connection(connection: CloudConnection, oper
     plane's own bucket. Nova connections are discovery plus plan role (and a
     separate Nova apply role), so they never carry a broad execution role.
     """
-    if (
-        connection.provider != "aws"
-        or connection.setup_state != "VERIFIED"
-        or not connection.account_id
-    ):
+    if connection.provider != "aws" or connection.setup_state != "VERIFIED" or not connection.account_id:
         raise ValueError("cloud connection is not verified for bounded execution")
     if operation != "build-artifact" and (
         not connection.execution_role_arn or not connection.external_id_secret_ref
@@ -797,9 +769,7 @@ def _check_serverless_certification_modules(content: dict[str, Any], operation: 
     module_payload = (content.get("architecture") or {}).get("modules") or []
     module_ids = [module.get("identifier") for module in module_payload if isinstance(module, dict)]
     if operation == "build-artifact" and (
-        is_container_revision(content)
-        or is_vm_revision(content)
-        or is_eks_revision(content)
+        is_container_revision(content) or is_vm_revision(content) or is_eks_revision(content)
         or is_static_site_revision(content)
     ):
         return  # an image or a site is built from the repository by its isolated builder
@@ -808,6 +778,7 @@ def _check_serverless_certification_modules(content: dict[str, Any], operation: 
             raise ValueError("a source-artifact build requires a Lambda API module")
     elif module_ids != ["aws-serverless-api"]:
         raise ValueError("serverless certification requires exactly one Lambda API module")
+
 
 
 _RESULT_SUMMARY_COUNTS = frozenset(
@@ -850,12 +821,9 @@ def _valid_result_summary(summary_doc: Any) -> bool:
 _SAFE_RESULT_CHECK = re.compile(r"[A-Za-z0-9 ,.'()_-]{1,200}")
 
 
+
 def _trusted_apply_access_fields(
-    reported: object,
-    *,
-    account_id: str,
-    region: str,
-    ownership_scope: PlanOwnershipScope,
+    reported: object, *, account_id: str, region: str, ownership_scope: PlanOwnershipScope,
     relational: bool = False,
     relational_table: bool = False,
     container: bool = False,
@@ -883,11 +851,8 @@ def _trusted_apply_access_fields(
             region=region,
             scope=BlueprintApplyScope(
                 name_suffix=blueprint_name_suffix(
-                    account_id,
-                    region,
-                    ownership_scope.organization_id,
-                    ownership_scope.project_id,
-                    ownership_scope.environment_id,
+                    account_id, region, ownership_scope.organization_id,
+                    ownership_scope.project_id, ownership_scope.environment_id,
                 ),
                 project_tag=ownership_scope.tags()["DavDeployProject"],
                 relational=relational,
@@ -899,8 +864,7 @@ def _trusted_apply_access_fields(
                 container_cache=container_cache,
                 container_identity=container_identity,
                 container_file_storage=container_file_storage,
-                domain_certificate=domain_certificate
-                and (static_site or vm or kubernetes or container),
+                domain_certificate=domain_certificate and (static_site or vm or kubernetes or container),
                 vm=vm,
                 kubernetes=kubernetes,
             ),
@@ -925,9 +889,7 @@ def _trusted_blueprint_flags(proposal: GeneratedDeploymentProposal) -> dict[str,
 _FAILED_APPLY_STATES = frozenset({"RECONCILIATION_REQUIRED", "FAILED"})
 _REPLANNABLE_APPLY_ERRORS = frozenset({"APPLY_BUILD_FAILED"})
 
-_RETRYABLE_APPLY_DISPATCH_ERRORS = frozenset(
-    {"APPLY_BUILD_OUTCOME_UNCERTAIN", "APPLY_DISPATCH_LEASE_EXPIRED"}
-)
+_RETRYABLE_APPLY_DISPATCH_ERRORS = frozenset({"APPLY_BUILD_OUTCOME_UNCERTAIN", "APPLY_DISPATCH_LEASE_EXPIRED"})
 
 
 class SubscriptionEntitlementExceeded(Exception):
@@ -963,11 +925,7 @@ def _safe_plan_result_check(error: Exception) -> str:
     if type(error) not in {ValueError, GeneratedPlanArtifactError, NovaPlanDispatchError}:
         return "unclassified" + _unclassified_origin(error)
     message = str(error).strip().rstrip(".")
-    return (
-        message
-        if _SAFE_RESULT_CHECK.fullmatch(message)
-        else "unclassified" + _unclassified_origin(error)
-    )
+    return message if _SAFE_RESULT_CHECK.fullmatch(message) else "unclassified" + _unclassified_origin(error)
 
 
 _SAFE_TOKEN = re.compile(r"[A-Za-z][A-Za-z0-9_.]{0,80}")
@@ -985,16 +943,11 @@ def _unclassified_origin(error: Exception) -> str:
         operation = str(getattr(error, "operation_name", "") or "")
         parts += [token for token in (operation, code) if _SAFE_TOKEN.fullmatch(token)]
     package = os.path.dirname(os.path.abspath(__file__))
-    frames = [
-        frame
-        for frame in traceback.extract_tb(error.__traceback__)
-        if os.path.dirname(os.path.abspath(frame.filename)) == package
-    ]
+    frames = [frame for frame in traceback.extract_tb(error.__traceback__)
+              if os.path.dirname(os.path.abspath(frame.filename)) == package]
     if frames:
         parts.append(f"in {frames[-1].name} line {frames[-1].lineno}")
-    return (
-        " (" + ", ".join(part for part in parts if _SAFE_TOKEN.fullmatch(part.split(" ")[0])) + ")"
-    )
+    return " (" + ", ".join(part for part in parts if _SAFE_TOKEN.fullmatch(part.split(" ")[0])) + ")"
 
 
 def revision_is_current(db: Session, revision: InfrastructurePlanRevision) -> bool:
@@ -1064,7 +1017,6 @@ def _require_snapshot_choice(choice: str, *, teardown: bool | None = None) -> No
 def _snapshot_choice_fields(choice: str) -> dict[str, str]:
     """Bound into the apply request only when chosen, so every earlier request keeps its digest."""
     return {"database_final_snapshot": "DISCARD"} if choice == "DISCARD" else {}
-
 
 def _pricing_finished_incomplete(manifest: Any) -> bool:
     pricing = manifest.get("pricing_evidence") if isinstance(manifest, dict) else None
@@ -1868,7 +1820,9 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
                 )
                 self.db.commit()
                 if should_retry:
-                    raise RuntimeError(f"customer data export {request_id} needs a retry") from None
+                    raise RuntimeError(
+                        f"customer data export {request_id} needs a retry"
+                    ) from None
             return True
 
         current = self.db.get(DataLifecycleRequest, request_id)
@@ -1968,7 +1922,9 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
                 else "DELETE_PROCESSING_FAILED",
             }
             failure_code = (
-                "DELETE_INVENTORY_INCOMPLETE" if permanent else "DELETE_PROCESSING_FAILED"
+                "DELETE_INVENTORY_INCOMPLETE"
+                if permanent
+                else "DELETE_PROCESSING_FAILED"
             )
             self.audit(
                 Principal("davdeploy-data-delete-worker", organization_id, "operator"),
@@ -2334,7 +2290,8 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
                     select(InfrastructurePlanRevision, InfrastructurePlan)
                     .join(
                         InfrastructurePlan,
-                        InfrastructurePlan.id == InfrastructurePlanRevision.infrastructure_plan_id,
+                        InfrastructurePlan.id
+                        == InfrastructurePlanRevision.infrastructure_plan_id,
                     )
                     .where(
                         InfrastructurePlanRevision.organization_id == organization_id,
@@ -2468,9 +2425,7 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             InfrastructurePlanState.REJECTED,
             InfrastructurePlanState.APPROVED,
         }:
-            raise ValueError(
-                "a revision can be created only from a draft, rejected or approved plan"
-            )
+            raise ValueError("a revision can be created only from a draft, rejected or approved plan")
         revision = self._new_infrastructure_plan_revision(
             plan, principal, content, previous.revision_number + 1
         )
@@ -2510,9 +2465,7 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             InfrastructurePlanState.REJECTED,
             InfrastructurePlanState.APPROVED,
         }:
-            raise ValueError(
-                "a revision can be created only from a draft, rejected or approved plan"
-            )
+            raise ValueError("a revision can be created only from a draft, rejected or approved plan")
         updated = self._content_with_constraint_updates(previous.content, constraints)
         revision = self.revise_infrastructure_plan(principal, plan_id, updated)
         self.audit(
@@ -2618,9 +2571,7 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
                 workload["ecs_express_pricing_usage_assumptions"] = usage_assumptions
                 next_constraints["ecs_express_pricing_usage_assumptions"] = usage_assumptions
         ProductService._apply_custom_domain_constraint(constraints, target, next_constraints)
-        ProductService._apply_model_access_constraint(
-            constraints, content, target, next_constraints
-        )
+        ProductService._apply_model_access_constraint(constraints, content, target, next_constraints)
         if constraints.get("region"):
             workload["region_constraints"] = [constraints["region"]]
             target["region"] = constraints["region"]
@@ -2672,9 +2623,7 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
 
     @staticmethod
     def _apply_model_access_constraint(
-        constraints: dict[str, Any],
-        content: dict[str, Any],
-        target: dict[str, Any],
+        constraints: dict[str, Any], content: dict[str, Any], target: dict[str, Any],
         next_constraints: dict[str, Any],
     ) -> None:
         """Set (or, with "", remove) the serverless API's Amazon Bedrock model."""
@@ -2857,32 +2806,20 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
         """The revision's custom domain: its stage and the DNS records to add, checked in public DNS."""
         revision = self._infrastructure_revision(principal, revision_id)
         plan = self._infrastructure_plan(principal, revision.infrastructure_plan_id)
-        if (
-            not self._is_workspace_administrator(principal)
-            and plan.creator_subject != principal.subject
-        ):
+        if not self._is_workspace_administrator(principal) and plan.creator_subject != principal.subject:
             raise PermissionError("infrastructure plan revision is not visible to this user")
         status = self.custom_domain_status(principal, revision, plan.project_id)
         if status is None:
             return {"hostname": None, "stage": "NONE", "records": []}
-        records = [
-            {**record.as_dict(), "published": self.dns_record_published(record)}
-            for record in status.records()
-        ]
-        validation = next(
-            (item for item in records if item["purpose"].startswith("Lets AWS")), None
-        )
+        records = [{**record.as_dict(), "published": self.dns_record_published(record)}
+                   for record in status.records()]
+        validation = next((item for item in records if item["purpose"].startswith("Lets AWS")), None)
         stage = custom_domain_stage(
-            status,
-            None if validation is None else validation["published"],
-            self.domain_serves_https,
+            status, None if validation is None else validation["published"], self.domain_serves_https
         )
-        return {
-            "hostname": status.hostname,
-            "stage": stage,
-            "certificate_status": reported_certificate_status(status, stage),
-            "records": records,
-        }
+        return {"hostname": status.hostname, "stage": stage,
+                "certificate_status": reported_certificate_status(status, stage),
+                "records": records}
 
     def infrastructure_plan_revision_detail(
         self, principal: Principal, revision_id: str
@@ -3568,8 +3505,7 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
         )
         if existing_request:
             return self._existing_plan_request(
-                principal, existing_request, idempotency_key, idempotency_sha256, request_sha256
-            )
+                principal, existing_request, idempotency_key, idempotency_sha256, request_sha256)
 
         self.admit_subscription_operation(
             principal,
@@ -3741,9 +3677,7 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
         action = "generated_plan_run.replan_requested"
         key_sha256 = hashlib.sha256(idempotency_key.encode("utf-8")).hexdigest()
         events = self._generated_plan_run_retry_events(principal.organization_id, run.id, action)
-        if any(
-            (event.detail or {}).get("idempotency_key_sha256") == key_sha256 for event in events
-        ):
+        if any((event.detail or {}).get("idempotency_key_sha256") == key_sha256 for event in events):
             if run.state == "QUEUED":
                 self._wake_generated_plan_run(run)
             return self.generated_plan_run_detail(principal, run.id)
@@ -3752,26 +3686,18 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
         # A finished plan whose result the control plane refused is never
         # approvable, and planning only reads the customer's account, so it may
         # be planned again (for instance once the refusing check is fixed).
-        rejected = (
-            run.state == "RECONCILIATION_REQUIRED"
-            and run.error_code == "PLAN_RESULT_RECONCILIATION_REQUIRED"
-        )
+        rejected = run.state == "RECONCILIATION_REQUIRED" and run.error_code == "PLAN_RESULT_RECONCILIATION_REQUIRED"
         # A failed plan (a build or role error, since fixed) has no result either.
         rejected = rejected or run.state == "FAILED"
         if self._binds_older_permissions(run) or self._binds_older_settings(run):
             # The runner refuses a request bound to older permission versions, and a
             # request bound to older settings would roll out the old ones; planning
             # again is the same revision and mode as a new request.
-            mode = (
-                "destroy" if (run.request_document or {}).get("plan_mode") == "destroy" else "apply"
-            )
+            mode = "destroy" if (run.request_document or {}).get("plan_mode") == "destroy" else "apply"
             return self.request_generated_plan_run(
-                principal, run.revision_id, run.revision_sha256, idempotency_key, mode=mode
-            )
+                principal, run.revision_id, run.revision_sha256, idempotency_key, mode=mode)
         if run.state != "PLAN_READY_REVIEW_ONLY" and not rejected:
-            raise ValueError(
-                "only a ready plan, or one whose result was refused, can be planned again"
-            )
+            raise ValueError("only a ready plan, or one whose result was refused, can be planned again")
         reason = self._rejected_result_replan_reason(run) if rejected else self._replan_reason(run)
         if reason is None:
             raise ValueError(
@@ -3791,12 +3717,8 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
         )
 
     def _existing_plan_request(
-        self,
-        principal: Principal,
-        run: GeneratedPlanRun,
-        idempotency_key: str,
-        idempotency_sha256: str,
-        request_sha256: str,
+        self, principal: Principal, run: GeneratedPlanRun, idempotency_key: str,
+        idempotency_sha256: str, request_sha256: str,
     ) -> dict[str, Any]:
         """The run for a request already made; planned again (it only reads) if it failed or no longer applies.
 
@@ -3805,40 +3727,25 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
         must not be handed back for approval: asking to deploy is asking for a plan
         of the account as it is now.
         """
-        if run.state == "FAILED" or (
-            run.state == "PLAN_READY_REVIEW_ONLY" and self._replan_reason(run)
-        ):
+        if run.state == "FAILED" or (run.state == "PLAN_READY_REVIEW_ONLY" and self._replan_reason(run)):
             return self.replan_generated_plan_run(principal, run.id, idempotency_key)
         run = self._bind_generated_plan_run_idempotency_key(
-            run, principal.organization_id, idempotency_sha256, request_sha256
-        )
+            run, principal.organization_id, idempotency_sha256, request_sha256)
         self._wake_generated_plan_run(run)
         return self.generated_plan_run_detail(principal, run.id)
 
     def _binds_older_settings(self, run: GeneratedPlanRun) -> bool:
         """The project's application settings changed after this request bound them."""
         revision = self.db.get(InfrastructurePlanRevision, run.revision_id)
-        plan = (
-            self.db.get(InfrastructurePlan, revision.infrastructure_plan_id)
-            if revision is not None
-            else None
-        )
+        plan = self.db.get(InfrastructurePlan, revision.infrastructure_plan_id) if revision is not None else None
         document = run.request_document if isinstance(run.request_document, dict) else {}
         # A rollback deploys an earlier deploy's settings on purpose.
-        if (
-            plan is None
-            or document.get("plan_mode") == "destroy"
-            or document.get("rollback_of_apply_run_id")
-        ):
+        if plan is None or document.get("plan_mode") == "destroy" or document.get("rollback_of_apply_run_id"):
             return False
         current: dict[str, Any] = {}
         try:
-            self._bind_app_settings(
-                plan.project_id,
-                (revision.content or {}).get("target") or {},
-                run.organization_id,
-                current,
-            )
+            self._bind_app_settings(plan.project_id, (revision.content or {}).get("target") or {},
+                                    run.organization_id, current)
         except AppSettingsError:
             return True  # a fresh request reports why the settings must be saved again
         return current.get("app_settings") != document.get("app_settings")
@@ -3853,30 +3760,22 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             "plan_access_policy_version": PLAN_ROLE_ACCESS_POLICY_VERSION,
             "plan_role_profile_version": NOVA_PLAN_ROLE_PROFILE_VERSION,
         }
-        return any(
-            field in document and document[field] != value for field, value in current.items()
-        )
+        return any(field in document and document[field] != value for field, value in current.items())
 
     def _environment_state(
         self, organization_id: str, project_id: str, target: dict[str, Any]
     ) -> bytes | None:
         """The deployment's latest Terraform state, which DavDeploy stores, or None."""
         environment_id = target.get("environment_id")
-        if not all(
-            isinstance(value, str) and value
-            for value in (environment_id, target.get("account_id"), target.get("region"))
-        ):
+        if not all(isinstance(value, str) and value for value in (
+            environment_id, target.get("account_id"), target.get("region")
+        )):
             return None
         scope = terraform_state_scope_digest(
-            organization_id=organization_id,
-            project_id=project_id,
-            environment_id=environment_id,
-            target_account_id=target["account_id"],
-            region=target["region"],
+            organization_id=organization_id, project_id=project_id, environment_id=environment_id,
+            target_account_id=target["account_id"], region=target["region"],
         )
-        state = self.db.scalar(
-            select(TerraformRemoteState).where(TerraformRemoteState.scope_sha256 == scope)
-        )
+        state = self.db.scalar(select(TerraformRemoteState).where(TerraformRemoteState.scope_sha256 == scope))
         if state is None:
             return None
         reader = self.terraform_state_reader or configured_terraform_state_reader(self.db)
@@ -3897,10 +3796,7 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
         return custom_domain_state(raw, hostname)
 
     def _custom_domain_binding(
-        self,
-        principal: Principal,
-        revision: InfrastructurePlanRevision,
-        customer_plan: InfrastructurePlan,
+        self, principal: Principal, revision: InfrastructurePlanRevision, customer_plan: InfrastructurePlan,
         target: dict[str, Any],
     ) -> CustomDomainBinding | None:
         """Attach the hostname once it is attached, or once its validation record resolves."""
@@ -3915,10 +3811,8 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
     def _rejected_result_replan_reason(self, run: GeneratedPlanRun) -> str | None:
         """A refused or failed plan is planned again only for the current revision, with no artifact."""
         revision = self.db.get(InfrastructurePlanRevision, run.revision_id)
-        if (
-            revision is None
-            or revision.organization_id != run.organization_id
-            or not revision_is_current(self.db, revision)
+        if revision is None or revision.organization_id != run.organization_id or not revision_is_current(
+            self.db, revision
         ):
             return None
         metadata = run.result_metadata if isinstance(run.result_metadata, dict) else {}
@@ -3952,17 +3846,9 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             expires_at = expires_at.replace(tzinfo=UTC)
         if applied is None and expires_at <= datetime.now(UTC):
             return "PLAN_EXPIRED"
-        boundary = (
-            (artifact.manifest or {}).get("planning_boundary")
-            if isinstance(artifact.manifest, dict)
-            else None
-        )
-        if (
-            applied is None
-            and isinstance(boundary, dict)
-            and boundary.get("mode") == "TENANT_ISOLATED_HTTP_STATE"
-            and boundary.get("approval_allowed") is not True
-        ):
+        boundary = (artifact.manifest or {}).get("planning_boundary") if isinstance(artifact.manifest, dict) else None
+        if applied is None and isinstance(boundary, dict) and boundary.get("mode") == "TENANT_ISOLATED_HTTP_STATE" \
+                and boundary.get("approval_allowed") is not True:
             # The runner could grant this plan no apply scope (for instance, a
             # resource changed outside DavDeploy no longer matches the tenant's
             # scope). It can never be approved; once that is put right, only a
@@ -3972,12 +3858,9 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             # Pricing runs once, when the plan is saved; without complete cost evidence
             # the plan is never approvable. Once that is put right, only a fresh plan prices.
             return "COST_EVIDENCE_INCOMPLETE"
-        if (
-            applied is not None
-            and applied.state in _FAILED_APPLY_STATES
-            and applied.error_code in (_REPLANNABLE_APPLY_ERRORS)
-            and self._newest_apply_for_revision(run.organization_id, revision.id) is applied
-        ):
+        if applied is not None and applied.state in _FAILED_APPLY_STATES and applied.error_code in (
+            _REPLANNABLE_APPLY_ERRORS
+        ) and self._newest_apply_for_revision(run.organization_id, revision.id) is applied:
             # A saved plan applies once. After its apply failed, the account
             # holds whatever that apply created; only a fresh plan of the
             # current state (reviewed and approved again) can continue.
@@ -3997,9 +3880,7 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             return None
         return "DEPLOYMENT_TORN_DOWN"
 
-    def _newest_apply_for_revision(
-        self, organization_id: str, revision_id: str
-    ) -> GeneratedPlanApplyRun | None:
+    def _newest_apply_for_revision(self, organization_id: str, revision_id: str) -> GeneratedPlanApplyRun | None:
         return self.db.scalar(
             select(GeneratedPlanApplyRun)
             .where(
@@ -4228,9 +4109,7 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             raise ValueError("plan mode must be apply or destroy")
         revision = self.db.get(InfrastructurePlanRevision, revision_id)
         applied = (
-            self._newest_reversible_apply_run(
-                principal.organization_id, revision.infrastructure_plan_id
-            )
+            self._newest_reversible_apply_run(principal.organization_id, revision.infrastructure_plan_id)
             if revision is not None
             else None
         )
@@ -4978,11 +4857,13 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
         proposal = request_payload.get("proposal")
         resources = proposal.get("resources") if isinstance(proposal, dict) else None
         has_lambda = isinstance(resources, list) and any(
-            isinstance(resource, dict) and resource.get("resource_type") == "aws_lambda_function"
+            isinstance(resource, dict)
+            and resource.get("resource_type") == "aws_lambda_function"
             for resource in resources
         )
         runs_container = isinstance(resources, list) and any(
-            isinstance(resource, dict) and resource.get("resource_type") in _IMAGE_RUNNER_TYPES
+            isinstance(resource, dict)
+            and resource.get("resource_type") in _IMAGE_RUNNER_TYPES
             for resource in resources
         )
         if runs_container:
@@ -4993,9 +4874,7 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             ):
                 raise NovaPlanDispatchError("durable Nova container image evidence is unavailable")
             return None
-        if isinstance(source_document, dict) and is_static_site_receipt(
-            source_document.get("receipt")
-        ):
+        if isinstance(source_document, dict) and is_static_site_receipt(source_document.get("receipt")):
             # Likewise a site: only its identity is planned; apply restores the archive.
             if has_lambda:
                 raise NovaPlanDispatchError("durable Nova static site evidence is unavailable")
@@ -5781,10 +5660,7 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
         raise ValueError("the source ref is not a branch head the repository advertises")
 
     def _bind_custom_domain(
-        self,
-        principal: Principal,
-        revision: InfrastructurePlanRevision,
-        customer_plan: InfrastructurePlan,
+        self, principal: Principal, revision: InfrastructurePlanRevision, customer_plan: InfrastructurePlan,
         request_document: dict[str, Any],
     ) -> None:
         """Whether the plan attaches the custom domain is decided now and bound into the request.
@@ -5796,10 +5672,7 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
         """
         binding = self._custom_domain_binding(principal, revision, customer_plan, {})
         if binding is not None:
-            request_document["custom_domain"] = {
-                "hostname": binding.hostname,
-                "attach": binding.attach,
-            }
+            request_document["custom_domain"] = {"hostname": binding.hostname, "attach": binding.attach}
 
     def _bind_source_build(
         self,
@@ -5838,11 +5711,8 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             .limit(20)
         )
         return next(
-            (
-                candidate
-                for candidate in candidates
-                if (candidate.command or {}).get("operation") == "build-artifact"
-            ),
+            (candidate for candidate in candidates
+             if (candidate.command or {}).get("operation") == "build-artifact"),
             None,
         )
 
@@ -5904,31 +5774,21 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
         if not bucket or not re.fullmatch(r"[0-9]{12}", bucket_owner):
             raise ValueError("the trusted customer artifact bucket owner is not configured")
         # A virtual machine runs the same verified container image.
-        container = (
-            is_container_revision(revision.content or {})
-            or is_vm_revision(revision.content or {})
-            or is_eks_revision(revision.content or {})
-        )
+        container = (is_container_revision(revision.content or {}) or is_vm_revision(revision.content or {})
+                     or is_eks_revision(revision.content or {}))
         static_site = is_static_site_revision(revision.content or {})
-        if container != is_container_receipt(receipt) or static_site != is_static_site_receipt(
-            receipt
-        ):
+        if container != is_container_receipt(receipt) or static_site != is_static_site_receipt(receipt):
             raise ValueError("the source-artifact build does not match the approved revision")
         expected_key = (
             f"davdeploy/customer/{connection.id}/projects/{customer_plan.project_id}/"
             f"artifacts/{revision.content_digest}/{artifact_run.id}/"
-            + (
-                IMAGE_ARCHIVE_NAME
-                if container
-                else SITE_ARCHIVE_NAME
-                if static_site
-                else "lambda.zip"
-            )
+            + (IMAGE_ARCHIVE_NAME if container else SITE_ARCHIVE_NAME if static_site else "lambda.zip")
         )
         expected_uri = f"s3://{bucket}/{expected_key}"
         source_commit = str(environment.get("DAVDEPLOY_CUSTOMER_SOURCE_COMMIT") or "")
         if (
-            environment.get("DAVDEPLOY_EXECUTION_RESULT_S3_URI") != evidence.get("result_s3_uri")
+            environment.get("DAVDEPLOY_EXECUTION_RESULT_S3_URI")
+            != evidence.get("result_s3_uri")
             or detail.get("artifact_s3_uri") != expected_uri
             or detail.get("artifact_version_id") in {None, "", "null"}
             or not isinstance(detail.get("artifact_sha256"), str)
@@ -5976,10 +5836,7 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             source = read_bound_source_artifact(s3, binding, receipt)
         except (BotoCoreError, ClientError, OSError, TypeError, ValueError):
             raise ValueError("the exact source artifact could not be verified") from None
-        return source_artifact_document or {
-            "binding": asdict(binding),
-            "receipt": receipt,
-        }, source.content
+        return source_artifact_document or {"binding": asdict(binding), "receipt": receipt}, source.content
 
     def _prepare_generated_plan_run(
         self,
@@ -6275,7 +6132,9 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
                 "validation_feedback": list(error.validation_feedback),
             }
             if error.provider_error_category is not None:
-                generation_diagnostics["provider_error_category"] = error.provider_error_category
+                generation_diagnostics["provider_error_category"] = (
+                    error.provider_error_category
+                )
             if error.structured_response_category is not None:
                 generation_diagnostics["structured_response_category"] = (
                     error.structured_response_category
@@ -6700,9 +6559,7 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
         )
         source_run = self._artifact_source_run(artifact)
         revision = self.db.get(InfrastructurePlanRevision, artifact.revision_id)
-        plan = (
-            self.db.get(InfrastructurePlan, revision.infrastructure_plan_id) if revision else None
-        )
+        plan = self.db.get(InfrastructurePlan, revision.infrastructure_plan_id) if revision else None
         tenant = manifest.get("tenant") or {}
         target = manifest.get("target") or {}
         boundary = manifest.get("planning_boundary") or {}
@@ -6737,8 +6594,7 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             raise ValueError("current exact-plan approval and execution bindings are required")
         _require_snapshot_choice(
             database_final_snapshot,
-            teardown=self._plan_mode_fields(source_run)["plan_mode"] == "destroy"
-            and destroy_only_manifest(manifest),
+            teardown=self._plan_mode_fields(source_run)["plan_mode"] == "destroy" and destroy_only_manifest(manifest),
         )
         if as_aware_utc(artifact.expires_at) <= datetime.now(UTC):
             raise ValueError("generated plan artifact has expired")
@@ -6873,13 +6729,11 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
         Terraform's state lock and the saved plan's state serial remain the runner's own guards."""
         self.db.scalar(select(Project).where(Project.id == artifact.project_id).with_for_update())
         running = self.db.scalar(
-            select(GeneratedPlanApplyRun.id)
-            .where(
+            select(GeneratedPlanApplyRun.id).where(
                 GeneratedPlanApplyRun.organization_id == artifact.organization_id,
                 GeneratedPlanApplyRun.project_id == artifact.project_id,
                 GeneratedPlanApplyRun.state.in_(APPLY_IN_FLIGHT_STATES),
-            )
-            .limit(1)
+            ).limit(1)
         )
         if running is not None:
             raise ValueError("another deploy of this project is running; wait for it to finish")
@@ -7003,11 +6857,8 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
         except (AttributeError, TypeError, ValueError):
             raise ValueError("apply run identifier is invalid") from None
         row = self.db.execute(
-            select(
-                GeneratedPlanApplyRun,
-                InfrastructurePlan.title,
-                InfrastructurePlanRevision.revision_number,
-            )
+            select(GeneratedPlanApplyRun, InfrastructurePlan.title,
+                   InfrastructurePlanRevision.revision_number)
             .join(
                 InfrastructurePlanRevision,
                 GeneratedPlanApplyRun.revision_id == InfrastructurePlanRevision.id,
@@ -7241,9 +7092,7 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
         teardown = metadata.get("teardown")
         if not isinstance(teardown, dict):
             return []
-        document = (
-            apply_run.request_document if isinstance(apply_run.request_document, dict) else {}
-        )
+        document = apply_run.request_document if isinstance(apply_run.request_document, dict) else {}
         region = (document.get("target") or {}).get("region")
         snapshots = []
         for key, status in (("retained", "RETAINED"), ("discarded", "DISCARDED")):
@@ -7271,11 +7120,7 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
     @staticmethod
     def _plan_mode_fields(run: GeneratedPlanRun | None) -> dict[str, Any]:
         """Whether a plan request deploys or tears down, as bound into its request."""
-        document = (
-            run.request_document
-            if run is not None and isinstance(run.request_document, dict)
-            else {}
-        )
+        document = run.request_document if run is not None and isinstance(run.request_document, dict) else {}
         destroying = document.get("plan_mode") == "destroy"
         reversed_apply = document.get("destroys_apply_run_id") if destroying else None
         return {
@@ -7289,20 +7134,6 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
         generation_diagnostics = result_metadata.get("generation_diagnostics")
         if not isinstance(generation_diagnostics, dict):
             generation_diagnostics = None
-        raw_policy_codes = result_metadata.get("policy_finding_codes")
-        policy_finding_codes = (
-            sorted(
-                {
-                    code
-                    for code in raw_policy_codes
-                    if isinstance(code, str) and re.fullmatch(r"[a-z][a-z0-9_]{1,79}", code)
-                }
-            )[:20]
-            if run.state == "FAILED"
-            and run.error_code == "PLAN_POLICY_DENIED"
-            and isinstance(raw_policy_codes, list)
-            else []
-        )
         source_artifact = result_metadata.get("source_artifact")
         if not isinstance(source_artifact, dict):
             source_artifact = None
@@ -7327,7 +7158,6 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             "finished_at": run.finished_at.isoformat() if run.finished_at else None,
             "error_code": run.error_code,
             "error_summary": run.error_summary,
-            "policy_finding_codes": policy_finding_codes,
             "generation_diagnostics": generation_diagnostics,
             "source_artifact": source_artifact,
             "execution_boundary": (
@@ -7481,38 +7311,6 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             error_code = f"CODEBUILD_{build.status}"
             error_summary = "Nova plan generation did not complete successfully."
             audit_state = state
-            if build.status == "FAILED":
-                try:
-                    denial, denial_version_id, denial_sha256 = dispatcher.read_policy_denial_result(
-                        run.runner_run_id or run.id,
-                        run.result_key,
-                        normalized_build_id,
-                        build.build_arn,
-                    )
-                except (
-                    BotoCoreError,
-                    ClientError,
-                    NovaPlanDispatchError,
-                    ValueError,
-                    TypeError,
-                    KeyError,
-                ):
-                    denial = None
-                if denial is not None:
-                    failure = denial["failure"]
-                    error_code = failure["code"]
-                    error_summary = (
-                        "The proposed infrastructure plan did not meet DavDeploy's safety policy. "
-                        "Review the listed policy checks before changing the request."
-                    )
-                    result_metadata = {
-                        **(run.result_metadata if isinstance(run.result_metadata, dict) else {}),
-                        "codebuild_build_arn": build.build_arn,
-                        "policy_denial_result_key": run.result_key,
-                        "policy_denial_result_version_id": denial_version_id,
-                        "policy_denial_result_sha256": denial_sha256,
-                        "policy_finding_codes": failure["policy_finding_codes"],
-                    }
 
         allowed_errors = (
             "BUILD_START_RECONCILIATION_REQUIRED",
@@ -8639,17 +8437,9 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
     @staticmethod
     def _artifact_apply_scope(artifact: GeneratedPlanArtifact) -> tuple[dict[str, Any], str] | None:
         """The artifact's per-run session policy and its digest, if it can be applied."""
-        access = (
-            artifact.manifest.get("customer_apply_access")
-            if isinstance(artifact.manifest, dict)
-            else None
-        )
+        access = artifact.manifest.get("customer_apply_access") if isinstance(artifact.manifest, dict) else None
         policy = access.get("session_policy") if isinstance(access, dict) else None
-        if (
-            not isinstance(access, dict)
-            or access.get("status") != "READY"
-            or not isinstance(policy, dict)
-        ):
+        if not isinstance(access, dict) or access.get("status") != "READY" or not isinstance(policy, dict):
             return None
         digest = hashlib.sha256(
             json.dumps(policy, sort_keys=True, separators=(",", ":")).encode("utf-8")
@@ -8667,10 +8457,8 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             .where(
                 GeneratedPlanPermissionPreflight.artifact_id == artifact.id,
                 GeneratedPlanPermissionPreflight.session_policy_sha256 == digest,
-                GeneratedPlanPermissionPreflight.access_policy_version
-                == NOVA_APPLY_ACCESS_POLICY_VERSION,
-                GeneratedPlanPermissionPreflight.role_profile_version
-                == NOVA_APPLY_ROLE_PROFILE_VERSION,
+                GeneratedPlanPermissionPreflight.access_policy_version == NOVA_APPLY_ACCESS_POLICY_VERSION,
+                GeneratedPlanPermissionPreflight.role_profile_version == NOVA_APPLY_ROLE_PROFILE_VERSION,
             )
             .order_by(GeneratedPlanPermissionPreflight.checked_at.desc())
             .limit(1)
@@ -8678,10 +8466,7 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
         checked_at = record.checked_at if record is not None else None
         if checked_at is not None and checked_at.tzinfo is None:
             checked_at = checked_at.replace(tzinfo=UTC)
-        fresh = (
-            checked_at is not None
-            and checked_at > datetime.now(UTC) - NOVA_PERMISSION_PREFLIGHT_TTL
-        )
+        fresh = checked_at is not None and checked_at > datetime.now(UTC) - NOVA_PERMISSION_PREFLIGHT_TTL
         detail = record.detail if record is not None and fresh else None
         if record is None or not fresh:
             status, blocker = "REQUIRED", "PERMISSION_PREFLIGHT_REQUIRED"
@@ -8696,11 +8481,7 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
                 status, blocker = record.status, "PERMISSION_PREFLIGHT_RUNNING"
         else:
             status = record.status
-            blocker = (
-                "ROLE_UPDATE_REQUIRED"
-                if record.status == "ROLE_UPDATE_REQUIRED"
-                else "PERMISSION_PREFLIGHT_FAILED"
-            )
+            blocker = "ROLE_UPDATE_REQUIRED" if record.status == "ROLE_UPDATE_REQUIRED" else "PERMISSION_PREFLIGHT_FAILED"
         connection_id = self._artifact_connection_id(artifact)
         connection = self.db.get(CloudConnection, connection_id) if connection_id else None
         return {
@@ -8710,12 +8491,8 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             "access_policy_version": NOVA_APPLY_ACCESS_POLICY_VERSION,
             "checked_at": checked_at.isoformat() if checked_at and record is not None else None,
             "detail": detail,
-            "missing_permissions": list(record.missing_permissions or [])
-            if record is not None and fresh
-            else [],
-            "missing_role_actions": list(record.missing_role_actions or [])
-            if record is not None and fresh
-            else [],
+            "missing_permissions": list(record.missing_permissions or []) if record is not None and fresh else [],
+            "missing_role_actions": list(record.missing_role_actions or []) if record is not None and fresh else [],
             "role_update": (
                 self._deploy_role_update(connection)
                 if status == "ROLE_UPDATE_REQUIRED" and connection is not None
@@ -8723,9 +8500,7 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             ),
         }
 
-    def request_rollback_plan(
-        self, principal: Principal, project_id: str, idempotency_key: str
-    ) -> dict[str, Any]:
+    def request_rollback_plan(self, principal: Principal, project_id: str, idempotency_key: str) -> dict[str, Any]:
         """Plan the previous healthy deploy again: its source build and its settings.
 
         The plan goes through the same review, preflight and approval as any plan.
@@ -8733,12 +8508,9 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
         project = self._project(principal, project_id)
         runs = self.db.scalars(
             select(GeneratedPlanApplyRun)
-            .where(
-                GeneratedPlanApplyRun.project_id == project.id,
-                GeneratedPlanApplyRun.organization_id == principal.organization_id,
-            )
-            .order_by(GeneratedPlanApplyRun.created_at.desc())
-            .limit(50)
+            .where(GeneratedPlanApplyRun.project_id == project.id,
+                   GeneratedPlanApplyRun.organization_id == principal.organization_id)
+            .order_by(GeneratedPlanApplyRun.created_at.desc()).limit(50)
         ).all()
         if not runs or runs[0].state == "DESTROYED_VERIFIED":
             raise ValueError("nothing is deployed to roll back")
@@ -8751,30 +8523,22 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             earlier = self._rollback_source(run)
             if earlier is None or earlier.get("plan_mode") == "destroy":
                 continue
-            if (
-                latest is not None
-                and runs[0].state == "APPLIED_HEALTHY"
-                and all(earlier.get(key) == latest.get(key) for key in _ROLLBACK_KEYS)
-            ):
+            if latest is not None and runs[0].state == "APPLIED_HEALTHY" and all(
+                earlier.get(key) == latest.get(key) for key in _ROLLBACK_KEYS):
                 continue  # the same build and settings as what runs now
             revision = self._infrastructure_revision(principal, run.revision_id)
             pinned = {key: earlier[key] for key in _ROLLBACK_KEYS if key in earlier}
             pinned["rollback_of_apply_run_id"] = run.id
             for key in _ROLLBACK_KEYS:
                 pinned.setdefault(key, None)
-            return self.request_generated_plan_run(
-                principal, revision.id, revision.content_digest, idempotency_key, pinned=pinned
-            )
+            return self.request_generated_plan_run(principal, revision.id, revision.content_digest, idempotency_key,
+                                                   pinned=pinned)
         raise ValueError("there is no earlier healthy deploy to roll back to")
 
     def _rollback_source(self, run: GeneratedPlanApplyRun) -> dict[str, Any] | None:
         artifact = self.db.get(GeneratedPlanArtifact, run.artifact_id) if run.artifact_id else None
         source = self._artifact_source_run(artifact) if artifact is not None else None
-        return (
-            source.request_document
-            if source is not None and isinstance(source.request_document, dict)
-            else None
-        )
+        return source.request_document if source is not None and isinstance(source.request_document, dict) else None
 
     def one_stack_migration(self, principal: Principal, connection_id: str) -> dict[str, Any]:
         """The script that nests an earlier connection's three stacks in one connect stack.
@@ -8786,70 +8550,38 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
         connection = self._cloud_connection(principal, connection_id)
         if connection.connection_mode == ONE_STACK_CONNECTION_MODE:
             raise ValueError("this connection is already one stack")
-        if (
-            connection.provider != "aws"
-            or connection.setup_state != "VERIFIED"
-            or not connection.account_id
-            or not connection.external_id_secret_ref
-            or not connection.plan_role_arn
-        ):
+        if (connection.provider != "aws" or connection.setup_state != "VERIFIED" or not connection.account_id
+                or not connection.external_id_secret_ref or not connection.plan_role_arn):
             raise ValueError("only a verified connection with its plan role can move to one stack")
-        urls = {
-            name: os.getenv(variable, "").strip()
-            for name, variable in (
-                ("connect", "DAVDEPLOY_AWS_CONNECT_TEMPLATE_URL"),
-                ("connection", "DAVDEPLOY_AWS_CONNECTION_TEMPLATE_URL"),
-                ("apply", "DAVDEPLOY_NOVA_APPLY_ROLE_TEMPLATE_URL"),
-            )
-        }
+        urls = {name: os.getenv(variable, "").strip() for name, variable in (
+            ("connect", "DAVDEPLOY_AWS_CONNECT_TEMPLATE_URL"), ("connection", "DAVDEPLOY_AWS_CONNECTION_TEMPLATE_URL"),
+            ("apply", "DAVDEPLOY_NOVA_APPLY_ROLE_TEMPLATE_URL"))}
         broker = os.getenv("DAVDEPLOY_NOVA_APPLY_BROKER_ROLE_ARN", "").strip()
         if not all(urls.values()) or not broker:
             raise RuntimeError("one-stack connection setup is not configured")
         script = migration_script(
-            connection_id=connection.id,
-            account_id=connection.account_id,
+            connection_id=connection.id, account_id=connection.account_id,
             external_id=self.connection_secrets.get_external_id(connection.external_id_secret_ref),
-            broker_role_arn=broker,
-            discovery_template_url=urls["connection"],
-            apply_template_url=urls["apply"],
+            broker_role_arn=broker, discovery_template_url=urls["connection"], apply_template_url=urls["apply"],
             connect_template_url=urls["connect"],
         )
-        self.audit(
-            principal,
-            "cloud_connection.one_stack_migration_issued",
-            "cloud_connection",
-            connection.id,
-            {"account_id": connection.account_id},
-        )
+        self.audit(principal, "cloud_connection.one_stack_migration_issued", "cloud_connection", connection.id,
+                   {"account_id": connection.account_id})
         self.db.commit()
-        return {
-            "connection_id": connection.id,
-            "stack_name": f"davdeploy-Connect-{connection.id}",
-            "filename": f"davdeploy-one-stack-{connection.id[:8]}.sh",
-            "script": script,
-        }
+        return {"connection_id": connection.id, "stack_name": f"davdeploy-Connect-{connection.id}",
+                "filename": f"davdeploy-one-stack-{connection.id[:8]}.sh", "script": script}
 
-    def complete_one_stack_migration(
-        self, principal: Principal, connection_id: str
-    ) -> dict[str, Any]:
+    def complete_one_stack_migration(self, principal: Principal, connection_id: str) -> dict[str, Any]:
         """The customer ran the script: stack updates now go to the connect stack."""
         self._require_workspace_admin(principal)
         connection = self._cloud_connection(principal, connection_id)
         if connection.connection_mode != ONE_STACK_CONNECTION_MODE:
             connection.connection_mode = ONE_STACK_CONNECTION_MODE
-            self.audit(
-                principal,
-                "cloud_connection.one_stack_migration_completed",
-                "cloud_connection",
-                connection.id,
-                {"account_id": connection.account_id},
-            )
+            self.audit(principal, "cloud_connection.one_stack_migration_completed", "cloud_connection", connection.id,
+                       {"account_id": connection.account_id})
             self.db.commit()
-        return {
-            "connection_id": connection.id,
-            "connection_mode": connection.connection_mode,
-            "stack_name": f"davdeploy-Connect-{connection.id}",
-        }
+        return {"connection_id": connection.id, "connection_mode": connection.connection_mode,
+                "stack_name": f"davdeploy-Connect-{connection.id}"}
 
     def _deploy_role_update(self, connection: CloudConnection) -> dict[str, Any] | None:
         """The one stack update that brings a connection's deploy role to the current profile.
@@ -8870,11 +8602,7 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
                 "template_url": connect_template,
                 "parameters": {"ApplyTemplateUrl": apply_template},
             }
-        return {
-            "stack_name": f"davdeploy-NovaApply-{connection.id}",
-            "template_url": apply_template,
-            "parameters": {},
-        }
+        return {"stack_name": f"davdeploy-NovaApply-{connection.id}", "template_url": apply_template, "parameters": {}}
 
     def _require_passing_permission_preflight(self, artifact: GeneratedPlanArtifact) -> None:
         preflight = self._permission_preflight_view(artifact)
@@ -8886,16 +8614,12 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
 
     def _artifact_connection_id(self, artifact: GeneratedPlanArtifact) -> str | None:
         revision = self.db.get(InfrastructurePlanRevision, artifact.revision_id)
-        content = (
-            revision.content if revision is not None and isinstance(revision.content, dict) else {}
-        )
+        content = revision.content if revision is not None and isinstance(revision.content, dict) else {}
         target = content.get("target") if isinstance(content.get("target"), dict) else {}
         connection_id = target.get("connection_id")
         return connection_id if isinstance(connection_id, str) else None
 
-    def _permission_preflight_target(
-        self, principal: Principal, artifact_id: str
-    ) -> tuple[Any, ...]:
+    def _permission_preflight_target(self, principal: Principal, artifact_id: str) -> tuple[Any, ...]:
         """The plan, its apply scope and its verified connection, or why it cannot be checked."""
         artifact = self.db.scalar(
             select(GeneratedPlanArtifact).where(
@@ -8923,16 +8647,11 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
         return artifact, session_policy, digest, connection
 
     def _check_apply_role(
-        self,
-        artifact: GeneratedPlanArtifact,
-        connection: CloudConnection,
-        session_policy: Any,
+        self, artifact: GeneratedPlanArtifact, connection: CloudConnection, session_policy: Any,
         verifier: Any | None = None,
     ) -> tuple[str, list[str], list[str], str | None]:
         """Simulate the plan's whole apply scope against the customer's deploy role (read-only)."""
-        role_arn = (
-            f"arn:aws:iam::{artifact.target_account_id}:role/davdeployNovaApply-{connection.id}"
-        )
+        role_arn = f"arn:aws:iam::{artifact.target_account_id}:role/davdeployNovaApply-{connection.id}"
         status, missing, missing_role_actions, detail = "PASSED", [], [], None
         try:
             external_id = self.connection_secrets.get_external_id(connection.external_id_secret_ref)
@@ -8942,47 +8661,30 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             if profile.account_id != artifact.target_account_id or profile.role_arn != role_arn:
                 status, detail = "UNVERIFIABLE", "customer apply role identity changed"
         except NovaApplyRoleOutdatedError as error:
-            status, missing_role_actions, detail = (
-                "ROLE_UPDATE_REQUIRED",
-                error.missing_actions,
-                str(error),
-            )
+            status, missing_role_actions, detail = "ROLE_UPDATE_REQUIRED", error.missing_actions, str(error)
         except NovaApplyPermissionGapError as error:
             status, missing, detail = "PERMISSION_GAP", error.missing, str(error)
         except NovaApplyRoleProfileError as error:
             status, detail = "UNVERIFIABLE", str(error)
         except Exception:  # noqa: BLE001 - AWS/STS failures are reported, never raised
-            status, detail = (
-                "UNVERIFIABLE",
-                "the customer apply role could not be assumed or inspected",
-            )
+            status, detail = "UNVERIFIABLE", "the customer apply role could not be assumed or inspected"
         return status, missing, missing_role_actions, detail
 
     def _record_permission_preflight(
-        self,
-        principal: Principal,
-        record: GeneratedPlanPermissionPreflight,
+        self, principal: Principal, record: GeneratedPlanPermissionPreflight,
         result: tuple[str, list[str], list[str], str | None],
     ) -> None:
         status, missing, missing_role_actions, detail = result
-        record.status, record.missing_permissions, record.missing_role_actions = (
-            status,
-            missing,
-            missing_role_actions,
-        )
+        record.status, record.missing_permissions, record.missing_role_actions = status, missing, missing_role_actions
         record.detail, record.checked_at = detail, datetime.now(UTC)
         self.audit(
             principal,
             "generated_plan_artifact.permission_preflight",
             "generated_plan_artifact",
             record.artifact_id,
-            {
-                "status": status,
-                "missing_permissions": len(missing),
-                "missing_role_actions": len(missing_role_actions),
-                "role_profile_version": record.role_profile_version,
-                "access_policy_version": record.access_policy_version,
-            },
+            {"status": status, "missing_permissions": len(missing), "missing_role_actions": len(missing_role_actions),
+             "role_profile_version": record.role_profile_version,
+             "access_policy_version": record.access_policy_version},
         )
         self.db.commit()
 
@@ -9015,14 +8717,10 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
         worker runs it this way; a customer's request queues it instead
         (``queue_generated_plan_permission_preflight``).
         """
-        artifact, session_policy, digest, connection = self._permission_preflight_target(
-            principal, artifact_id
-        )
+        artifact, session_policy, digest, connection = self._permission_preflight_target(principal, artifact_id)
         record = self._new_permission_preflight(principal, artifact, digest, "RUNNING")
         self._record_permission_preflight(
-            principal,
-            record,
-            self._check_apply_role(artifact, connection, session_policy, verifier),
+            principal, record, self._check_apply_role(artifact, connection, session_policy, verifier)
         )
         view = self._permission_preflight_view(artifact)
         assert view is not None
@@ -9121,7 +8819,9 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
         if not isinstance(toolchain, dict):
             raise TypeError("generated plan schema provenance is missing")
         try:
-            validate_provider_schema_format_version(toolchain.get("provider_schema_format_version"))
+            validate_provider_schema_format_version(
+                toolchain.get("provider_schema_format_version")
+            )
         except GeneratedProviderSchemaError:
             raise ValueError("generated plan schema format evidence is invalid") from None
         if not isinstance(toolchain.get("provider_schema_sha256"), str) or not re.fullmatch(
@@ -9574,7 +9274,9 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
         """Generate a one-click AWS Console setup; it does not create AWS resources itself."""
         connection = self._cloud_connection(principal, connection_id)
         if access_mode == "nova-apply":
-            return self._nova_apply_role_quick_create_setup(principal, connection, account_id)
+            return self._nova_apply_role_quick_create_setup(
+                principal, connection, account_id
+            )
         if access_mode == "connect":
             return self._connect_quick_create_setup(principal, connection, account_id)
         if access_mode == "plan-only":
@@ -9708,23 +9410,17 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
         template, nested by URL, so the roles are the ones the separate links install.
         """
         self._require_workspace_admin(principal)
-        if (
-            os.getenv("DAVDEPLOY_NOVA_PLAN_ROLE_VERIFY_ENABLED", "false").lower() != "true"
-            or os.getenv("DAVDEPLOY_NOVA_APPLY_ROLE_SETUP_ENABLED", "false").lower() != "true"
-        ):
-            raise RuntimeError(
-                "one-stack connection setup needs plan-role verification and apply-role onboarding"
-            )
+        if os.getenv("DAVDEPLOY_NOVA_PLAN_ROLE_VERIFY_ENABLED", "false").lower() != "true" or os.getenv(
+            "DAVDEPLOY_NOVA_APPLY_ROLE_SETUP_ENABLED", "false"
+        ).lower() != "true":
+            raise RuntimeError("one-stack connection setup needs plan-role verification and apply-role onboarding")
         urls = {
             "connect": os.getenv("DAVDEPLOY_AWS_CONNECT_TEMPLATE_URL", "").strip(),
             "connection": os.getenv("DAVDEPLOY_AWS_CONNECTION_TEMPLATE_URL", "").strip(),
             "apply": os.getenv("DAVDEPLOY_NOVA_APPLY_ROLE_TEMPLATE_URL", "").strip(),
         }
-        discovery_broker = (
-            os.getenv("DAVDEPLOY_DISCOVERY_BROKER_ROLE_ARN")
-            or os.getenv("DAVDEPLOY_CONTROL_PLANE_ROLE_ARN")
-            or ""
-        ).strip()
+        discovery_broker = (os.getenv("DAVDEPLOY_DISCOVERY_BROKER_ROLE_ARN") or os.getenv(
+            "DAVDEPLOY_CONTROL_PLANE_ROLE_ARN") or "").strip()
         apply_broker = os.getenv("DAVDEPLOY_NOVA_APPLY_BROKER_ROLE_ARN", "").strip()
         if not all(urls.values()) or not discovery_broker or not apply_broker:
             raise RuntimeError("one-stack connection setup is not configured")
@@ -9734,9 +9430,7 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             or connection.plan_role_arn
             or connection.execution_role_arn
         ):
-            raise ValueError(
-                "one-stack setup is for a new connection; create a new connection for this account"
-            )
+            raise ValueError("one-stack setup is for a new connection; create a new connection for this account")
         external_id = secrets.token_urlsafe(32)
         stack_name = f"davdeploy-Connect-{connection.id}"
         parameters = {
@@ -9756,9 +9450,7 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
         )
         plan_role_arn = f"arn:aws:iam::{account_id}:role/davdeployPlan-{connection.id}"
         connection.account_id = account_id
-        connection.discovery_role_arn = (
-            f"arn:aws:iam::{account_id}:role/davdeployDiscovery-{connection.id}"
-        )
+        connection.discovery_role_arn = f"arn:aws:iam::{account_id}:role/davdeployDiscovery-{connection.id}"
         connection.execution_role_arn = None
         connection.plan_role_arn = plan_role_arn
         connection.plan_role_setup_state = "SETUP_LINK_GENERATED"
@@ -9774,12 +9466,7 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             "cloud_connection.aws_quick_create_generated",
             "cloud_connection",
             connection.id,
-            {
-                "account_id": account_id,
-                "stack_name": stack_name,
-                "access_mode": "connect",
-                "template_published": True,
-            },
+            {"account_id": account_id, "stack_name": stack_name, "access_mode": "connect", "template_published": True},
         )
         self.db.commit()
         return {
@@ -9793,11 +9480,9 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             "quick_create_url": quick_create_url,
             "customer_steps": [
                 "Open the AWS Quick Create link in the account to connect, signed in with IAM permissions to create roles.",
-                (
-                    "Review the three roles (read-only discovery, bounded planning reads, and the apply role limited "
-                    "to DavDeploy-tagged resources and approved plans), acknowledge IAM resource creation, and create "
-                    "the stack."
-                ),
+                ("Review the three roles (read-only discovery, bounded planning reads, and the apply role limited "
+                 "to DavDeploy-tagged resources and approved plans), acknowledge IAM resource creation, and create "
+                 "the stack."),
                 "Return to DavDeploy to verify the connection; the apply role is checked before each plan is approved.",
             ],
             "boundary": (
@@ -9832,7 +9517,9 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             raise ValueError(
                 "Nova apply-role setup requires a verified discovery-only connection for this account"
             )
-        expected_plan_role_arn = f"arn:aws:iam::{account_id}:role/davdeployPlan-{connection.id}"
+        expected_plan_role_arn = (
+            f"arn:aws:iam::{account_id}:role/davdeployPlan-{connection.id}"
+        )
         if (
             connection.plan_role_arn != expected_plan_role_arn
             or connection.plan_role_setup_state != "PROFILE_VERIFIED"
@@ -9840,7 +9527,9 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             raise ValueError(
                 "verify the exact plan-only role profile before setting up the separate apply role"
             )
-        external_id = self.connection_secrets.get_external_id(connection.external_id_secret_ref)
+        external_id = self.connection_secrets.get_external_id(
+            connection.external_id_secret_ref
+        )
         if not isinstance(external_id, str) or not external_id:
             raise RuntimeError("the verified AWS connection external ID is unavailable")
 
@@ -10280,9 +9969,7 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
         if not repository_url:
             return analysis
         if analysis is None or analysis.repository_url != repository_url:
-            raise ValueError(
-                "Check the selected GitHub repository before creating a deployment plan."
-            )
+            raise ValueError("Check the selected GitHub repository before creating a deployment plan.")
         compatibility = assess_repository_compatibility(analysis.analysis)
         if compatibility["status"] != "SUPPORTED_LAYOUT_FOUND":
             raise ValueError(
@@ -10310,9 +9997,7 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
                 and requested_commit.lower() != approved_commit
                 and not allow_new_commit
             ):
-                raise ValueError(
-                    "requested source commit differs from the approved repository analysis"
-                )
+                raise ValueError("requested source commit differs from the approved repository analysis")
             if requested_commit is None:
                 requested_commit = approved_commit
         if requested_commit is not None:
@@ -11720,9 +11405,7 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
         ):
             raise ValueError("stale serverless certification request: revision digest changed")
         content = revision.content
-        container = (
-            is_container_revision(content) or is_vm_revision(content) or is_eks_revision(content)
-        )
+        container = is_container_revision(content) or is_vm_revision(content) or is_eks_revision(content)
         static_site = is_static_site_revision(content)
         if (content.get("summary") or {}).get("selected_profile") != "aws-lambda-api" and not (
             (container or static_site) and operation == "build-artifact"
@@ -11975,11 +11658,7 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
         self.db.flush()
         if operation == "build-artifact":
             artifact_uri = f"{prefix}artifacts/{content_digest}/{run.id}/" + (
-                IMAGE_ARCHIVE_NAME
-                if container
-                else SITE_ARCHIVE_NAME
-                if static_site
-                else "lambda.zip"
+                IMAGE_ARCHIVE_NAME if container else SITE_ARCHIVE_NAME if static_site else "lambda.zip"
             )
         if operation in {"plan", "destroy-plan"}:
             saved_plan_uri = f"{digest_prefix}{plan_kind}/{run.id}.tfplan"
@@ -12095,12 +11774,7 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
                 expected_region=expected_region,
                 confirmation=confirmation,
             )
-        if (
-            serverless_operation
-            or prior_run_id
-            or source_commit
-            or _source_commit_from_verified_push
-        ):
+        if serverless_operation or prior_run_id or source_commit or _source_commit_from_verified_push:
             raise ValueError("serverless lifecycle fields require certification mode")
         if mode == "AUTHENTICATED_APP_RUNNER_IMAGE_BUILD":
             raise ValueError("use the governed customer-image-build endpoint for image delivery")
@@ -12558,7 +12232,9 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
         source_analysis = application.get("repository_analysis") or {}
         if not isinstance(source_analysis, dict):
             source_analysis = {}
-        source_commit = self._verified_repository_commit(source_analysis, repository_url, branch)
+        source_commit = self._verified_repository_commit(
+            source_analysis, repository_url, branch
+        )
 
         foundation = self.db.scalar(
             select(CloudExecutionRun)
@@ -12766,7 +12442,9 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
         try:
             build = dispatcher.find_build_by_run_id(run.runner_run_id)
             if build is None:
-                build = dispatcher.start_build(run.runner_run_id, run.codebuild_idempotency_token)
+                build = dispatcher.start_build(
+                    run.runner_run_id, run.codebuild_idempotency_token
+                )
         except NovaApplyDispatchError as error:
             self._finish_generated_plan_apply_dispatch(
                 run.id,
@@ -12776,7 +12454,10 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
                 error_summary=f"CodeBuild {error.phase or 'dispatch'} outcome requires reconciliation",
             )
             return True
-        if build.project_name != run.codebuild_project or build.run_id != run.runner_run_id:
+        if (
+            build.project_name != run.codebuild_project
+            or build.run_id != run.runner_run_id
+        ):
             self._finish_generated_plan_apply_dispatch(
                 run.id,
                 lease_token,
@@ -12818,7 +12499,8 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
                 state="DISPATCHING",
                 worker_claim_version=GeneratedPlanApplyRun.worker_claim_version + 1,
                 worker_lease_token=lease_token,
-                worker_lease_expires_at=now + timedelta(seconds=NOVA_APPLY_WORKER_LEASE_SECONDS),
+                worker_lease_expires_at=now
+                + timedelta(seconds=NOVA_APPLY_WORKER_LEASE_SECONDS),
                 updated_at=now,
             )
             .execution_options(synchronize_session=False)
@@ -12947,23 +12629,24 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
         # (arn:...:build/<project>:<uuid>); the dispatcher takes <project>:<uuid>.
         build_id = build_id.rsplit("/", 1)[-1]
         try:
-            dispatcher = (
-                self.nova_apply_dispatcher or NovaExactPlanApplyDispatcher.from_environment()
-            )
+            dispatcher = self.nova_apply_dispatcher or NovaExactPlanApplyDispatcher.from_environment()
             if dispatcher is None:
                 return False
             build = dispatcher.describe_build(build_id)
         except (NovaApplyDispatchError, ValueError):
             return False
         run = self.db.scalar(
-            select(GeneratedPlanApplyRun).where(GeneratedPlanApplyRun.runner_run_id == build.run_id)
+            select(GeneratedPlanApplyRun).where(
+                GeneratedPlanApplyRun.runner_run_id == build.run_id
+            )
         )
         if (
             run is None
             or run.codebuild_project != project
             or (run.codebuild_build_id and run.codebuild_build_id != build.build_id)
             or (run.codebuild_build_arn and run.codebuild_build_arn != build.build_arn)
-            or run.state not in {"DISPATCHING", "BUILD_STARTED", "RECONCILIATION_REQUIRED"}
+            or run.state
+            not in {"DISPATCHING", "BUILD_STARTED", "RECONCILIATION_REQUIRED"}
         ):
             return False
         now = datetime.now(UTC)
@@ -12980,11 +12663,7 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
                 tenant = manifest.get("tenant") if isinstance(manifest, dict) else None
                 remote_state = manifest.get("remote_state") if isinstance(manifest, dict) else None
                 target = manifest.get("target") if isinstance(manifest, dict) else None
-                saved_plan = (
-                    request_document.get("saved_plan")
-                    if isinstance(request_document, dict)
-                    else None
-                )
+                saved_plan = request_document.get("saved_plan") if isinstance(request_document, dict) else None
                 workspace = (
                     request_document.get("execution_workspace")
                     if isinstance(request_document, dict)
@@ -13064,11 +12743,7 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
                     "result_sha256": result_sha256,
                     "manifest_sha256": run.manifest_sha256,
                     "execution_status": result["execution_status"],
-                    **(
-                        {"teardown": result["teardown"]}
-                        if "teardown" in result
-                        else {"health": result["health"]}
-                    ),
+                    **({"teardown": result["teardown"]} if "teardown" in result else {"health": result["health"]}),
                     "state_id": result["state_id"],
                     "state_scope_sha256": result["state_scope_sha256"],
                 }
@@ -13083,7 +12758,9 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             ):
                 state = "RECONCILIATION_REQUIRED"
                 error_code = "APPLY_RESULT_NOT_VERIFIED"
-                error_summary = "The successful build result could not be matched to the approved saved plan; reconcile before any retry."
+                error_summary = (
+                    "The successful build result could not be matched to the approved saved plan; reconcile before any retry."
+                )
                 finished_at = now
         elif build.status in {"FAILED", "FAULT", "STOPPED", "TIMED_OUT"}:
             state = "RECONCILIATION_REQUIRED"
@@ -13092,11 +12769,8 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             finished_at = now
             diagnostics = self._apply_failure_diagnostics(dispatcher, build)
             if diagnostics:
-                result_metadata = {
-                    "codebuild_status": build.status,
-                    "codebuild_build_arn": build.build_arn,
-                    "failure_diagnostics": list(diagnostics),
-                }
+                result_metadata = {"codebuild_status": build.status, "codebuild_build_arn": build.build_arn,
+                                   "failure_diagnostics": list(diagnostics)}
         changed = self.db.execute(
             update(GeneratedPlanApplyRun)
             .where(
@@ -13116,8 +12790,7 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
                 codebuild_build_arn=build.build_arn,
                 worker_lease_token=None,
                 worker_lease_expires_at=None,
-                result_metadata=result_metadata
-                or {
+                result_metadata=result_metadata or {
                     "codebuild_status": build.status,
                     "codebuild_build_arn": build.build_arn,
                 },
@@ -14047,11 +13720,8 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             "destroy_proof": (artifact.get("detail") or {}).get("destroy_proof")
             or (artifact.get("detail") or {}).get("cleanup"),
             "failure_reason": artifact_error
-            or (
-                None
-                if status == "SUCCEEDED"
-                else _packaging_failure(run, build, status) or "Bounded CodeBuild runner failed."
-            ),
+            or (None if status == "SUCCEEDED"
+                else _packaging_failure(run, build, status) or "Bounded CodeBuild runner failed."),
         }
         # A missing result object is the one replayable CodeBuild case. Keep
         # the graph node submitted until the exact same completed build can be
@@ -14383,9 +14053,7 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             if repository_capabilities & _DATABASE_CAPABILITIES:
                 spec_payload["stateful"] = True
             if repository_capabilities:
-                spec_payload["capability_requirements"] = sorted(
-                    requested | repository_capabilities
-                )
+                spec_payload["capability_requirements"] = sorted(requested | repository_capabilities)
         state = LifecycleState.NEEDS_INPUT if spec.unknowns else LifecycleState.PLANNED
         intent = WorkloadIntent(
             organization_id=principal.organization_id,
@@ -14734,7 +14402,9 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
         required_capabilities = sorted(
             {
                 capability
-                for capability in deployment.payload["spec"].get("capability_requirements", [])
+                for capability in deployment.payload["spec"].get(
+                    "capability_requirements", []
+                )
                 if isinstance(capability, str) and capability in capability_allowlist
             }
         )
