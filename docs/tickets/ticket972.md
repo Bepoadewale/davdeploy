@@ -41,12 +41,13 @@ The protected control-plane plan for merged Release 1 code failed while evaluati
 | The runtime config remains below the SSM Standard 4,096-byte limit. | Implemented; measured size with new settings is 1,490 bytes; hosted CI run `52850735167` passed |
 | Regression coverage verifies the setting placement. | Implemented; hosted CI run `52850735167` passed |
 | Hosted CI passes on the final PR head. | Passed: run `52854044535`, head `8e6cc73d341ed7ec9966ca1ccf53afd2006799de` |
-| A same-commit canary and protected plan produce an inspectable result. | Pending |
+| A same-commit canary and protected plan produce an inspectable result. | Met on descendant deployment commit `a9896d0d`; canary passed, plan had 10 updates and 0 adds/destroys. |
+| The exact saved plan applies and the deployed runtime passes its read-only canary. | Met on `a9896d0d`; apply and post-deploy canary passed. |
 | No customer plan is approved or applied by this change. | In scope; verify during execution |
 
 ## Acceptance status
 
-The capacity finding is supported by live configuration and current Terraform source. The two non-secret settings now live in the existing runtime config map; a static regression verifies they are absent from the Lambda environment and present in runtime config. The implementation and regression are complete. The first hosted run found the static test selected both Terraform maps because the runtime-environment range ended after the later size-check local; the test range now ends immediately before runtime_config. Hosted CI run `52854044535` passed all eight jobs on head `8e6cc73d341ed7ec9966ca1ccf53afd2006799de`. No local test suite was run.
+The capacity finding was supported by live configuration and Terraform source. PR #972 moved both non-secret settings into the existing runtime config; hosted CI passed on the final PR head. Descendant deployment commit `a9896d0df0f3ad25a74d6172cb2c18c96480651c` then passed the protected plan (`52891661191`), exact saved-plan apply (`52892170534`), and post-deploy canary (`52894830050`). The Lambda environment-cap issue is resolved and deployed. The subsequent customer smoke was blocked separately by the expired trial; see [test977](../test/test977.md). No customer workload was approved or applied. No local test suite was run.
 
 ## Tests / validation performed
 
@@ -75,4 +76,4 @@ The capacity finding is supported by live configuration and current Terraform so
 
 ## Follow-up work
 
-After hosted CI and merge, run one read-only canary and one protected plan for the exact merged commit. If the plan saves successfully, review its exact changes before considering the protected apply; then run the single hosted review-only plan smoke.
+Do not repeat the protected plan for this resolved capacity issue. After the owner workspace has an active entitlement, follow [test977](../test/test977.md) for one fresh review-only hosted customer smoke.
