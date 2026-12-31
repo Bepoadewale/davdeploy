@@ -1124,6 +1124,10 @@ def test_ecs_express_pilot_prices_its_hidden_resources_and_variable_usage():
     )
     assert alarm_line.quantity == 2
     assert alarm_line.monthly_cost_minor == 20
+    # 256 ECS CPU units are 0.25 vCPU: the live go-app service billed 6.000 vCPU-hours a day,
+    # where counting units as millicores had estimated 6.144.
+    vcpu = next(line for line in result.lines if line.description == "AWS Fargate Linux/x86 vCPU")
+    assert (vcpu.quantity, vcpu.quantity_max) == (10 * 120 * 250, 20 * 600 * 250)
     assert result.ecs_express_usage_assumptions == assumptions
     assert not any("unpriced" in item.code for item in result.findings)
     assert {call["ServiceCode"] for call in client.calls} >= {
