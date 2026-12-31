@@ -23,6 +23,7 @@ from davdeploy.generated_plan_inspection import TerraformPlanSummary
 from davdeploy.generated_plan_ownership import PlanOwnershipScope
 from davdeploy.generated_plan_policy import (
     GeneratedPlanPolicyResult,
+    PlanPolicyFinding,
     PlanPolicyVerdict,
 )
 from davdeploy.generated_plan_pricing import evaluate_generated_plan_pricing
@@ -373,8 +374,9 @@ class FakeSession:
 
 
 class FakePlanRunner:
-    def __init__(self, *, verdict=PlanPolicyVerdict.ELIGIBLE_FOR_HUMAN_REVIEW):
+    def __init__(self, *, verdict=PlanPolicyVerdict.ELIGIBLE_FOR_HUMAN_REVIEW, findings=()):
         self.verdict = verdict
+        self.findings = findings
         self.calls = []
 
     def plan(
@@ -421,7 +423,7 @@ class FakePlanRunner:
         policy = GeneratedPlanPolicyResult(
             verdict=self.verdict,
             policy_version="fixture-policy-v1",
-            findings=(),
+            findings=self.findings,
         )
         summary = TerraformPlanSummary(
             format_version="1.2",
@@ -995,10 +997,21 @@ def test_unsupported_proposal_fails_before_customer_role_assumption(monkeypatch,
     assert s3.put_calls == []
 
 
-def test_denied_plan_policy_stores_no_plan_or_result(monkeypatch, tmp_path):
+def test_denied_plan_policy_stores_only_bound_safe_failure_result(monkeypatch, tmp_path):
     s3 = FakeS3()
     sts = FakeSTS({f"arn:aws:iam::{ACCOUNT_A}:role/davdeployPlan-{CONNECTION_A}": EXTERNAL_A})
-    runner = FakePlanRunner(verdict=PlanPolicyVerdict.DENY)
+    runner = FakePlanRunner(
+        verdict=PlanPolicyVerdict.DENY,
+        findings=(
+            PlanPolicyFinding(
+                "ecs_express_inventory_unsupported",
+                "deny",
+                "aws_ecs_express_gateway_service.customer_named_service",
+                "Customer supplied resource name must not appear in the failure result.",
+            ),
+            PlanPolicyFinding("review_only_notice", "review", None, "Not a denial."),
+        ),
+    )
     monkeypatch.setattr(codebuild_runner.boto3, "Session", FakeSession)
 
     with pytest.raises(codebuild_runner.NovaPlanBuildError, match="policy denied"):
@@ -1006,7 +1019,30 @@ def test_denied_plan_policy_stores_no_plan_or_result(monkeypatch, tmp_path):
 
     assert len(sts.calls) == 1
     assert len(runner.calls) == 1
-    assert s3.put_calls == []
+    assert len(s3.put_calls) == 1
+    call, body = s3.put_calls[0]
+    assert call["Key"] == f"plans/nova-generated/builds/{build_arn_for()}/result.json"
+    assert call["ServerSideEncryption"] == "aws:kms"
+    assert call["SSEKMSKeyId"] == KMS_KEY
+    assert call["BucketKeyEnabled"] is True
+    assert call["ExpectedBucketOwner"] == ACCOUNT_A
+    result = json.loads(body)
+    assert result == {
+        "contract": "davdeploy.nova-plan-result.v5",
+        "result_type": "policy_denial",
+        "run_id": RUN_ID,
+        "codebuild_project": PROJECT,
+        "codebuild_build_id": f"{PROJECT}:{RUN_ID}",
+        "codebuild_build_arn": build_arn_for(),
+        "failure": {
+            "code": "PLAN_POLICY_DENIED",
+            "policy_finding_codes": ["ecs_express_inventory_unsupported"],
+        },
+    }
+    assert EXTERNAL_A not in body.decode()
+    assert "fixture-secret-credential" not in body.decode()
+    assert "customer_named_service" not in body.decode()
+    assert "Customer supplied resource name" not in body.decode()
 
 
 def test_tampered_saved_plan_is_rejected_before_s3_write(tmp_path):

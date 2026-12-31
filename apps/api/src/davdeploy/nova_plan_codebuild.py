@@ -82,6 +82,8 @@ RESULT_CONTRACT = "davdeploy.nova-plan-result.v5"
 MAX_INPUT_BYTES = 1_000_000
 MAX_RESULT_BYTES = 1_000_000
 MAX_PLAN_BYTES = 128 * 1024 * 1024
+MAX_POLICY_DENIAL_CODES = 20
+_SAFE_POLICY_DENIAL_CODE = re.compile(r"[a-z][a-z0-9_]{1,79}")
 
 
 _SAFE_FAILURE_MESSAGE_CODES = {
@@ -112,6 +114,10 @@ _SAFE_FAILURE_MESSAGE_CODES = {
     "trusted state bootstrap returned the wrong tenant scope": "STATE_BOOTSTRAP_FAILED",
     "the fixed Terraform plan pipeline rejected this request": "TERRAFORM_PLAN_REJECTED",
     "the strict Terraform plan policy denied this request": "PLAN_POLICY_DENIED",
+    "policy denial diagnostics are invalid": "RUNNER_VALIDATION_FAILED",
+    "policy denial diagnostics exceed the result size limit": "RUNNER_VALIDATION_FAILED",
+    "policy denial diagnostics could not be stored safely": "RUNNER_VALIDATION_FAILED",
+    "policy denial diagnostics were not stored as an immutable version": "RUNNER_VALIDATION_FAILED",
     "Terraform plan output did not match the durable request": "PLAN_BINDING_MISMATCH",
     "the immutable proposal failed schema validation": "PROPOSAL_INVALID",
     "trusted customer pricing context is invalid": "PRICING_CONTEXT_INVALID",
@@ -428,6 +434,17 @@ def run_nova_plan_build(
     except (TerraformPlanExecutionError, OSError, TypeError, ValueError):
         raise NovaPlanBuildError("the fixed Terraform plan pipeline rejected this request") from None
     if generated_plan.policy.verdict.value == "DENY":
+        _put_policy_denial_result(
+            s3,
+            bucket=bucket,
+            bucket_owner=bucket_owner,
+            kms_key_arn=kms_key_arn,
+            run_id=run_id,
+            project_name=project_name,
+            build_id=build_id,
+            build_arn=build_arn,
+            finding_codes=_safe_policy_denial_codes(generated_plan.policy.findings),
+        )
         raise NovaPlanBuildError("the strict Terraform plan policy denied this request")
     if (
         generated_plan.target_account_id != binding["account_id"]
@@ -584,6 +601,84 @@ def run_nova_plan_build(
         "saved_plan": stored_plan,
         "manifest_sha256": canonical_json_digest(manifest),
     }
+
+
+def _safe_policy_denial_codes(findings: Any) -> list[str]:
+    """Keep only bounded, code-shaped denial identifiers from trusted policy code."""
+    if not isinstance(findings, (list, tuple)):
+        return ["policy_denied"]
+    codes = {
+        finding.code
+        for finding in findings
+        if getattr(finding, "severity", None) == "deny"
+        and isinstance(getattr(finding, "code", None), str)
+        and _SAFE_POLICY_DENIAL_CODE.fullmatch(finding.code)
+    }
+    return sorted(codes)[:MAX_POLICY_DENIAL_CODES] or ["policy_denied"]
+
+
+def _put_policy_denial_result(
+    s3: Any,
+    *,
+    bucket: str,
+    bucket_owner: str,
+    kms_key_arn: str,
+    run_id: str,
+    project_name: str,
+    build_id: str,
+    build_arn: str,
+    finding_codes: list[str],
+) -> None:
+    """Persist only a run-bound policy denial, never plan values or proposal data."""
+    if (
+        not 1 <= len(finding_codes) <= MAX_POLICY_DENIAL_CODES
+        or finding_codes != sorted(set(finding_codes))
+        or any(not _SAFE_POLICY_DENIAL_CODE.fullmatch(code) for code in finding_codes)
+    ):
+        raise NovaPlanBuildError("policy denial diagnostics are invalid")
+    document = {
+        "contract": RESULT_CONTRACT,
+        "result_type": "policy_denial",
+        "run_id": run_id,
+        "codebuild_project": project_name,
+        "codebuild_build_id": build_id,
+        "codebuild_build_arn": build_arn,
+        "failure": {
+            "code": "PLAN_POLICY_DENIED",
+            "policy_finding_codes": finding_codes,
+        },
+    }
+    raw = _canonical_json(document)
+    if len(raw) > MAX_RESULT_BYTES:
+        raise NovaPlanBuildError("policy denial diagnostics exceed the result size limit")
+    digest = hashlib.sha256(raw).hexdigest()
+    try:
+        response = s3.put_object(
+            Bucket=bucket,
+            Key=_build_object_key(build_arn, "result.json"),
+            Body=raw,
+            ContentLength=len(raw),
+            ContentType="application/json",
+            ServerSideEncryption="aws:kms",
+            SSEKMSKeyId=kms_key_arn,
+            BucketKeyEnabled=True,
+            IfNoneMatch="*",
+            ExpectedBucketOwner=bucket_owner,
+            Metadata={
+                "davdeploy-run-id": run_id,
+                "davdeploy-build-id": build_id,
+                "davdeploy-result-sha256": digest,
+            },
+        )
+    except (BotoCoreError, ClientError, OSError, ValueError, TypeError):
+        raise NovaPlanBuildError("policy denial diagnostics could not be stored safely") from None
+    version_id = _version_id(response)
+    if (
+        not isinstance(response, dict)
+        or not version_id
+        or response.get("BucketKeyEnabled") is not True
+    ):
+        raise NovaPlanBuildError("policy denial diagnostics were not stored as an immutable version")
 
 
 def _read_exact_input(
