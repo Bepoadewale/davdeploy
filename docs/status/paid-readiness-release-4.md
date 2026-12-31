@@ -24,8 +24,13 @@ Release 4 covers backend recovery, monitoring, data lifecycle and offboarding (B
 - Isolated Aurora restore drill completed under PR #978. The source and restored
   database integrity fingerprints matched. Measured recovery-point lag was 193
   seconds; end-to-end restore and verification took 1,409 seconds. See
-  [test978](../test/test978.md). The tagged restore target remains in AWS for
-  review and cleanup approval.
+  [test978](../test/test978.md). Its tagged restore cluster and instance were
+  deleted in the cleanup follow-up, with independent absence checks recorded in
+  [test983](../test/test983.md).
+- The read-only hosted environment canary passed in run
+  [52920701453](https://github.com/Bepoadewale/davdeploy/actions/runs/52920701453).
+  The owner workspace billing API still reports an expired beta trial; no fresh
+  customer planning request was made.
 - No customer workload, customer export/deletion request, customer access
   revocation, or incident-routing drill was run.
 

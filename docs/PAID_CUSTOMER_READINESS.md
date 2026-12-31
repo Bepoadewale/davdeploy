@@ -185,6 +185,10 @@ DavDeploy will group paid-customer readiness work into eight coordinated release
   by `subscription_entitlement_denied` for `plans_created`. Read-only billing
   status shows the owner workspace trial ended on 2026-11-15. Release 1 remains
   unaccepted until an active entitlement permits one fresh review-only request.
+- A read-only hosted environment canary passed on main in run
+  [52920701453](https://github.com/Bepoadewale/davdeploy/actions/runs/52920701453).
+  A fresh read-only billing query still reports the beta trial as expired; no
+  customer planning request was retried.
 - No customer plan artifact, CodeBuild build, approval, apply, or customer AWS
   resource was created by that smoke attempt.
 - Release 2 implementation is merged in backend #956 and #968 and frontend
@@ -203,9 +207,11 @@ DavDeploy will group paid-customer readiness work into eight coordinated release
   control-plane Aurora restore passed integrity
   verification. The observed restore and verification time was 1,409 seconds,
   and the selected recovery point lagged the request by 193 seconds. The exact
-  tagged restore cluster and instance remain in AWS pending explicit cleanup
-  approval. No customer export/deletion, access revocation or incident-routing
-  drill has been run.
+  tagged restore cluster and instance were cleaned up after the owner authorized
+  cleanup; independent AWS checks found no cluster, instance, snapshots,
+  automated backups or tagged restore-drill secret. See [test983](test/test983.md).
+  No customer export/deletion, access revocation or incident-routing drill has
+  been run.
 - Release 5 frontend implementation and browser/accessibility checks passed in
   #140. A first-time user has not yet completed a live supported deployment
   journey.
@@ -225,4 +231,5 @@ DavDeploy will group paid-customer readiness work into eight coordinated release
 
 See [test977](test/test977.md) for the hosted entitlement denial,
 [test978](test/test978.md) for measured restore evidence, and
-[test981](test/test981.md) for this cross-release status reconciliation.
+[test981](test/test981.md) for the cross-release status reconciliation, and
+[test983](test/test983.md) for restore-target cleanup and the current canary.
