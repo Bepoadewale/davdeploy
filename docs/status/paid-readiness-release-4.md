@@ -33,7 +33,6 @@ Release 4 covers backend recovery, monitoring, data lifecycle and offboarding (B
 
 Release 4's code checks pass. Keep the release open until the following are demonstrated with authorized hosted evidence:
 
-- Recovery from interrupted deployment and partial cloud changes.
 - Recovery from an interrupted deployment and partial cloud changes.
 - Customer data export/deletion completion, including the exact retained-resource inventory.
 - Revocation of customer AWS and source-control access.
