@@ -72,12 +72,34 @@ jq -e --arg cluster "$source_cluster" \
   exit 1
 }
 
-fingerprint() {
+fingerprint_once() {
   local resource_arn="$1" secret_arn="$2"
   aws rds-data execute-statement "${aws_args[@]}" --region "$AWS_REGION" \
     --resource-arn "$resource_arn" --secret-arn "$secret_arn" --database davdeploy \
     --sql "SELECT concat_ws('|', 'schema=' || COALESCE((SELECT max(version)::text FROM schema_migrations), '0'), 'orgs=' || (SELECT count(*) FROM organizations)::text || ':' || md5(COALESCE((SELECT string_agg(id, ',' ORDER BY id) FROM organizations), '')), 'users=' || (SELECT count(*) FROM users)::text || ':' || md5(COALESCE((SELECT string_agg(id, ',' ORDER BY id) FROM users), '')), 'projects=' || (SELECT count(*) FROM projects)::text || ':' || md5(COALESCE((SELECT string_agg(id, ',' ORDER BY id) FROM projects), '')), 'plans=' || (SELECT count(*) FROM infrastructure_plans)::text || ':' || md5(COALESCE((SELECT string_agg(id, ',' ORDER BY id) FROM infrastructure_plans), '')), 'runs=' || (SELECT count(*) FROM generated_plan_runs)::text || ':' || md5(COALESCE((SELECT string_agg(id, ',' ORDER BY id) FROM generated_plan_runs), '')), 'audits=' || (SELECT count(*) FROM audit_events)::text || ':' || md5(COALESCE((SELECT string_agg(id, ',' ORDER BY id) FROM audit_events), '')), 'support=' || (SELECT count(*) FROM support_tickets)::text || ':' || md5(COALESCE((SELECT string_agg(id, ',' ORDER BY id) FROM support_tickets), '')), 'requests=' || (SELECT count(*) FROM data_lifecycle_requests)::text || ':' || md5(COALESCE((SELECT string_agg(id, ',' ORDER BY id) FROM data_lifecycle_requests), '')))" \
     --query 'records[0][0].stringValue' --output text
+}
+
+fingerprint() {
+  local resource_arn="$1" secret_arn="$2" output attempt status
+  for ((attempt = 1; attempt <= 18; attempt++)); do
+    if output="$(fingerprint_once "$resource_arn" "$secret_arn" 2>&1)"; then
+      printf '%s\n' "$output"
+      return 0
+    else
+      status=$?
+    fi
+    if [[ "$output" != *DatabaseResumingException* ]]; then
+      printf '%s\n' "$output" >&2
+      return "$status"
+    fi
+    if (( attempt == 18 )); then
+      printf 'Aurora remained paused while resuming after %s attempts; aborting the restore drill.\n' "$attempt" >&2
+      printf '%s\n' "$output" >&2
+      return "$status"
+    fi
+    sleep 10
+  done
 }
 
 verify_restore_tags() {
@@ -90,6 +112,28 @@ verify_restore_tags() {
 case "$operation" in
   preflight)
     echo "Aurora restore preflight passed: source available, encrypted, private, Serverless v2 and Data API enabled"
+    ;;
+  verify-existing)
+    restored_cluster_json="$(cluster_json "$restore_cluster")"
+    restored_instance_json="$(aws rds describe-db-instances "${aws_args[@]}" --region "$AWS_REGION" \
+      --db-instance-identifier "$restore_instance" --output json)"
+    restored_status="$(jq -r '.DBClusters[0].Status' <<<"$restored_cluster_json")"
+    restored_arn="$(jq -r '.DBClusters[0].DBClusterArn' <<<"$restored_cluster_json")"
+    restored_secret_arn="$(jq -r '.DBClusters[0].MasterUserSecret.SecretArn // empty' <<<"$restored_cluster_json")"
+    [[ "$restored_status" == "available" && -n "$restored_secret_arn" && \
+       "$(jq -r '.DBClusters[0].StorageEncrypted' <<<"$restored_cluster_json")" == "true" && \
+       "$(jq -r '.DBClusters[0].HttpEndpointEnabled' <<<"$restored_cluster_json")" == "true" && \
+       "$(jq -r '.DBInstances[0].PubliclyAccessible' <<<"$restored_instance_json")" == "false" ]] || {
+      echo "Existing restore target is not ready for read-only integrity verification" >&2
+      exit 1
+    }
+    source_fingerprint="$(fingerprint "$source_arn" "$source_secret_arn")"
+    restored_fingerprint="$(fingerprint "$restored_arn" "$restored_secret_arn")"
+    [[ "$source_fingerprint" == "$restored_fingerprint" ]] || {
+      echo "Restore integrity fingerprints differ; preserve target and investigate" >&2
+      exit 1
+    }
+    echo "Existing isolated restore passed the read-only integrity fingerprint; no database values or credentials were returned"
     ;;
   restore-drill)
     [[ "${CONFIRM_CONTROL_PLANE_RESTORE:-}" == "RESTORE_DAVDEPLOY_CONTROL_PLANE_PITR" ]] || {
@@ -109,33 +153,53 @@ case "$operation" in
       echo "Fixed restore target already exists; inspect it before proceeding" >&2
       exit 3
     }
+    source_fingerprint="$(fingerprint "$source_arn" "$source_secret_arn")"
+    source_cluster_json="$(cluster_json "$source_cluster")"
+    latest_restorable_time="$(jq -r '.DBClusters[0].LatestRestorableTime // empty' <<<"$source_cluster_json")"
+    [[ -n "$latest_restorable_time" && "$latest_restorable_time" != "null" ]] || {
+      echo "Source point-in-time recovery time is unavailable after the source database resumed" >&2
+      exit 1
+    }
     drill_started="$(date -u +%s)"
     restore_point_epoch="$(python3 -c 'from datetime import datetime; import sys; print(int(datetime.fromisoformat(sys.argv[1].replace("Z", "+00:00")).timestamp()))' "$latest_restorable_time")"
     rpo_seconds=$((drill_started - restore_point_epoch))
     [[ "$rpo_seconds" -ge 0 ]] || { echo "Latest restorable time is later than drill start" >&2; exit 1; }
-    source_fingerprint="$(fingerprint "$source_arn" "$source_secret_arn")"
     scaling="MinCapacity=${minimum_capacity},MaxCapacity=${maximum_capacity}"
     [[ -z "$pause_seconds" || "$pause_seconds" == "null" ]] || scaling+=",SecondsUntilAutoPause=${pause_seconds}"
     aws rds restore-db-cluster-to-point-in-time "${aws_args[@]}" --region "$AWS_REGION" \
       --source-db-cluster-identifier "$source_cluster" --db-cluster-identifier "$restore_cluster" \
       --use-latest-restorable-time --db-subnet-group-name "$subnet_group" \
-      --vpc-security-group-ids "${security_group_ids[@]}" --no-publicly-accessible \
+      --vpc-security-group-ids "${security_group_ids[@]}" \
       --serverless-v2-scaling-configuration "$scaling" \
       --tags Key=Project,Value=davdeploy Key=Scope,Value=control-plane Key=Purpose,Value=restore-drill >/dev/null
     aws rds wait db-cluster-available "${aws_args[@]}" --region "$AWS_REGION" \
       --db-cluster-identifier "$restore_cluster"
-    aws rds modify-db-cluster "${aws_args[@]}" --region "$AWS_REGION" \
-      --db-cluster-identifier "$restore_cluster" --enable-http-endpoint \
-      --no-deletion-protection >/dev/null
-    aws rds wait db-cluster-available "${aws_args[@]}" --region "$AWS_REGION" \
-      --db-cluster-identifier "$restore_cluster"
     aws rds create-db-instance "${aws_args[@]}" --region "$AWS_REGION" \
       --db-instance-identifier "$restore_instance" --db-cluster-identifier "$restore_cluster" \
-      --engine "$engine" --db-instance-class db.serverless \
+      --engine "$engine" --db-instance-class db.serverless --no-publicly-accessible \
       --tags Key=Project,Value=davdeploy Key=Scope,Value=control-plane Key=Purpose,Value=restore-drill >/dev/null
     aws rds wait db-instance-available "${aws_args[@]}" --region "$AWS_REGION" \
       --db-instance-identifier "$restore_instance"
-    restored_json="$(cluster_json "$restore_cluster")"
+    aws rds modify-db-cluster "${aws_args[@]}" --region "$AWS_REGION" \
+      --db-cluster-identifier "$restore_cluster" --manage-master-user-password \
+      --no-deletion-protection --apply-immediately >/dev/null
+    restored_arn="$(aws rds describe-db-clusters "${aws_args[@]}" --region "$AWS_REGION" \
+      --db-cluster-identifier "$restore_cluster" --query 'DBClusters[0].DBClusterArn' --output text)"
+    aws rds enable-http-endpoint "${aws_args[@]}" --resource-arn "$restored_arn" >/dev/null
+    for ((attempt = 1; attempt <= 40; attempt++)); do
+      restored_json="$(cluster_json "$restore_cluster")"
+      restored_status="$(jq -r '.DBClusters[0].Status' <<<"$restored_json")"
+      restored_http_endpoint="$(jq -r '.DBClusters[0].HttpEndpointEnabled' <<<"$restored_json")"
+      restored_secret_arn="$(jq -r '.DBClusters[0].MasterUserSecret.SecretArn // empty' <<<"$restored_json")"
+      if [[ "$restored_status" == "available" && "$restored_http_endpoint" == "true" && -n "$restored_secret_arn" ]]; then
+        break
+      fi
+      if (( attempt == 40 )); then
+        echo "Restored cluster did not enable Data API and managed credentials within the bounded wait; preserve it for investigation" >&2
+        exit 1
+      fi
+      sleep 15
+    done
     restored_instance_json="$(aws rds describe-db-instances "${aws_args[@]}" --region "$AWS_REGION" \
       --db-instance-identifier "$restore_instance" --output json)"
     restored_arn="$(jq -r '.DBClusters[0].DBClusterArn' <<<"$restored_json")"
@@ -193,7 +257,7 @@ case "$operation" in
     echo "Exact Aurora restore target removed and verified absent"
     ;;
   *)
-    echo "usage: $0 {preflight|restore-drill|cleanup}" >&2
+    echo "usage: $0 {preflight|restore-drill|verify-existing|cleanup}" >&2
     exit 2
     ;;
 esac
