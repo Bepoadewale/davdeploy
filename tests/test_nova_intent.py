@@ -176,6 +176,16 @@ def test_explicit_polly_speech_request_stays_narrow_when_nova_says_media():
     assert result.spec.multi_service is False
 
 
+def test_generic_video_request_keeps_the_unsupported_media_capability():
+    intent_provider, _ = provider(proposal(capability_requirements=["media"]))
+
+    result = intent_provider.interpret(
+        "Deploy this API for video transcoding.", "example/video-api", scope()
+    )
+
+    assert result.spec.capability_requirements == ["media"]
+
+
 def test_nova_intent_rejects_unrelated_requests_before_creating_a_workload_spec():
     intent_provider, gateway = provider(proposal(request_scope="OUT_OF_SCOPE"))
 

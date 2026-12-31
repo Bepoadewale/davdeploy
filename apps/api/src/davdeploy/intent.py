@@ -245,7 +245,7 @@ class NovaIntentProvider:
                 "Nova response omitted required workload classification fields"
             )
         prompt_text = prompt.lower()
-        model_capabilities = _safe_capabilities(proposal.capability_requirements)
+        model_capabilities = set(_safe_capabilities(proposal.capability_requirements))
         explicit_prompt_capabilities = _capabilities_from_prompt(prompt_text)
         specific_speech = any(
             _capability_mention_signals(prompt_text, term)[0]
