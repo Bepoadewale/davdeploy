@@ -373,6 +373,22 @@ def test_serverless_stack_keeps_customer_result_access_decrypt_only():
     assert "kms:GenerateDataKey" not in customer_result_access
 
 
+def test_customer_data_lifecycle_grants_use_the_bootstrapped_managed_policy():
+    terraform = (ROOT / "infrastructure/terraform/serverless-control-plane/main.tf").read_text()
+    api_policy = terraform.split('resource "aws_iam_role_policy" "api"', 1)[1].split(
+        'resource "aws_iam_role" "customer_executor"', 1
+    )[0]
+    managed_policy = terraform.split('data "aws_iam_policy" "api_customer_data_lifecycle"', 1)[1].split(
+        'data "aws_iam_policy" "api_nova_exact_plan_apply_codebuild"', 1
+    )[0]
+
+    assert 'policy/davdeploy-api-customer-data-lifecycle' in managed_policy
+    assert 'policy_arn = data.aws_iam_policy.api_customer_data_lifecycle.arn' in managed_policy
+    assert 'secretsmanager:DeleteSecret' not in api_policy
+    assert 's3:ListBucketVersions' not in api_policy
+    assert 's3:DeleteObjectVersion' not in api_policy
+
+
 def test_serverless_stack_scopes_invitation_email_to_the_verified_sender_or_resend_parameter():
     terraform = (ROOT / "infrastructure/terraform/serverless-control-plane/main.tf").read_text()
     assert 'Action   = ["ses:SendEmail"]' in terraform

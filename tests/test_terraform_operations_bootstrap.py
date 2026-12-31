@@ -228,6 +228,26 @@ def test_apply_customer_exports_bucket_managed_policy_is_narrowly_scoped() -> No
     assert 'policy_arn = aws_iam_policy.apply_customer_exports_bucket.arn' in attachment
 
 
+def test_api_customer_data_lifecycle_managed_policy_is_prefix_scoped() -> None:
+    source = bootstrap_source()
+    policy = source.split(
+        'resource "aws_iam_policy" "api_customer_data_lifecycle"', 1
+    )[1].split('\nresource "aws_iam_policy"', 1)[0]
+
+    assert 'name        = "davdeploy-api-customer-data-lifecycle"' in policy
+    assert '"s3:GetObject", "s3:PutObject"' in policy
+    assert '"s3:ListBucketVersions"' in policy
+    assert '"s3:DeleteObjectVersion"' in policy
+    assert '"secretsmanager:DeleteSecret"' in policy
+    assert 'davdeploy-customer-exports-${data.aws_caller_identity.current.account_id}-${var.region}/workspace-exports/*' in policy
+    assert '"s3:prefix" = ["davdeploy/customer/*"]' in policy
+    assert '"s3:prefix" = ["plans/nova-generated/*"]' in policy
+    assert '"s3:prefix" = ["terraform-state/*"]' in policy
+    assert 'arn:${data.aws_partition.current.partition}:s3:::${var.state_bucket_name}/davdeploy/customer/*' in policy
+    assert 'secret:davdeploy/customer-connections/*' in policy
+    assert 'Resource = "*"' not in policy
+
+
 def test_apply_role_can_manage_only_davdeploy_aurora_cluster_parameter_groups() -> None:
     source = bootstrap_source()
     statement = source.split('sid    = "DavDeployClusterParameterGroups"', 1)[1].split(
