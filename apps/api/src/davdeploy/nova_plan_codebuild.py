@@ -114,6 +114,8 @@ _SAFE_FAILURE_MESSAGE_CODES = {
     "trusted state bootstrap returned the wrong tenant scope": "STATE_BOOTSTRAP_FAILED",
     "the fixed Terraform plan pipeline rejected this request": "TERRAFORM_PLAN_REJECTED",
     "the strict Terraform plan policy denied this request": "PLAN_POLICY_DENIED",
+    "policy denial diagnostics are invalid": "RUNNER_VALIDATION_FAILED",
+    "policy denial diagnostics exceed the result size limit": "RUNNER_VALIDATION_FAILED",
     "Terraform plan output did not match the durable request": "PLAN_BINDING_MISMATCH",
     "the immutable proposal failed schema validation": "PROPOSAL_INVALID",
     "trusted customer pricing context is invalid": "PRICING_CONTEXT_INVALID",

@@ -7327,41 +7327,16 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             error_summary = "Nova plan generation did not complete successfully."
             audit_state = state
             if build.status == "FAILED":
-                try:
-                    denial, denial_version_id, denial_sha256 = dispatcher.read_policy_denial_result(
-                        run.runner_run_id or run.id,
-                        run.result_key,
-                        normalized_build_id,
-                        build.build_arn,
-                    )
-                except (
-                    BotoCoreError,
-                    ClientError,
-                    NovaPlanDispatchError,
-                    ValueError,
-                    TypeError,
-                    KeyError,
-                ):
-                    denial = None
-                if denial is not None:
-                    failure = denial["failure"]
-                    error_code = failure["code"]
+                denial_metadata = self._verified_policy_denial_metadata(
+                    dispatcher, run, build, normalized_build_id
+                )
+                if denial_metadata is not None:
+                    error_code = "PLAN_POLICY_DENIED"
                     error_summary = (
                         "The proposed infrastructure plan did not meet DavDeploy's safety policy. "
                         "Review the listed policy checks before changing the request."
                     )
-                    result_metadata = {
-                        **(
-                            run.result_metadata
-                            if isinstance(run.result_metadata, dict)
-                            else {}
-                        ),
-                        "codebuild_build_arn": build.build_arn,
-                        "policy_denial_result_key": run.result_key,
-                        "policy_denial_result_version_id": denial_version_id,
-                        "policy_denial_result_sha256": denial_sha256,
-                        "policy_finding_codes": failure["policy_finding_codes"],
-                    }
+                    result_metadata = denial_metadata
 
         allowed_errors = (
             "BUILD_START_RECONCILIATION_REQUIRED",
@@ -7423,6 +7398,40 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
         if state == "PLAN_READY_REVIEW_ONLY" and artifact_id:
             self._auto_permission_preflight(run.organization_id, artifact_id)
         return True
+
+    @staticmethod
+    def _verified_policy_denial_metadata(
+        dispatcher: NovaPlanOnlyDispatcher,
+        run: GeneratedPlanRun,
+        build: NovaPlanBuild,
+        normalized_build_id: str,
+    ) -> dict[str, Any] | None:
+        """Return diagnostics only when the dispatcher verifies the exact encrypted result."""
+        try:
+            denial, version_id, digest = dispatcher.read_policy_denial_result(
+                run.runner_run_id or run.id,
+                run.result_key,
+                normalized_build_id,
+                build.build_arn,
+            )
+        except (
+            BotoCoreError,
+            ClientError,
+            NovaPlanDispatchError,
+            ValueError,
+            TypeError,
+            KeyError,
+        ):
+            return None
+        failure = denial["failure"]
+        return {
+            **(run.result_metadata if isinstance(run.result_metadata, dict) else {}),
+            "codebuild_build_arn": build.build_arn,
+            "policy_denial_result_key": run.result_key,
+            "policy_denial_result_version_id": version_id,
+            "policy_denial_result_sha256": digest,
+            "policy_finding_codes": failure["policy_finding_codes"],
+        }
 
     def _auto_permission_preflight(self, organization_id: str, artifact_id: str) -> None:
         """Check the customer role as soon as a plan is ready, so the result is waiting at review.

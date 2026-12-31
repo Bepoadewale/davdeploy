@@ -1,6 +1,9 @@
 # ticket976 — expose safe hosted plan policy denial diagnostics
 
-## PR goal
+PR: https://github.com/Bepoadewale/davdeploy/pull/976
+Branch: `fix/nova-policy-denial-diagnostics`
+
+## Problem / goal
 
 Make a hosted Nova plan-policy denial explainable without exposing customer
 proposal contents, Terraform values, credentials, or unrestricted runner logs.
@@ -18,7 +21,7 @@ Keep denied plans fail-closed and non-approvable.
 - The submitted candidate is not being retried. No customer plan was saved,
   approved, or applied, and no customer infrastructure was created.
 
-## Research and references
+## Research / references used
 
 - `apps/api/src/davdeploy/nova_plan_codebuild.py` — policy verdict and runner
   failure handling.
@@ -31,7 +34,7 @@ Keep denied plans fail-closed and non-approvable.
 - `docs/DEVELOPMENT_WORKFLOW.md` and `AGENTS.md` — hosted-only validation,
   one watcher, and no retry of the same candidate.
 
-## Work to be done
+## Work planned for the PR
 
 - Store a bounded denial result using the existing encrypted/versioned result
   path and the exact run/build binding.
@@ -55,7 +58,18 @@ Keep denied plans fail-closed and non-approvable.
 | Hosted GitHub CI passes on the final PR head. | Pending |
 | The existing submitted revision is not retried. | Met; no further run will be started against it. |
 
-## Validation performed
+## Acceptance status
+
+Implemented with hosted CI pending. The denial result is stored under the
+existing encrypted/versioned result path and validated against its run/build
+identity and bounded schema before adding the safe codes to the failed run
+detail. The first hosted CI run on an earlier PR head found three stale test
+expectations and a complexity-ratchet failure; the expectations are updated
+and the reconciliation branch is split into a helper. The current PR head still
+needs a full hosted CI run. The existing submitted revision remains excluded
+from retries.
+
+## Tests / validation performed
 
 - Read-only hosted API inspection confirmed the run state is `FAILED` and its
   public code is `CODEBUILD_FAILED`.
@@ -64,9 +78,9 @@ Keep denied plans fail-closed and non-approvable.
 - `git diff --check` — passed.
 - No local test suite will be run for the active Nova workload goal; validation
   will use required hosted GitHub Actions checks. The new regression cases have
-  not yet run.
+  not yet passed hosted CI; the first run exposed the issues listed above.
 
-## Evidence files
+## Evidence files produced
 
 - `docs/test/test976.md` — PR verification and any hosted deployment evidence.
 - Baseline request `94f1f995-0250-45d7-be0b-8570e567a874`.

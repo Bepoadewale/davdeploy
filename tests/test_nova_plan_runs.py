@@ -2025,11 +2025,13 @@ def test_plan_history_is_stable_paginated_and_uses_safe_status_projection():
         "finished_at",
         "error_code",
         "error_summary",
+        "policy_finding_codes",
         "generation_diagnostics",
         "source_artifact",
         "execution_boundary",
     }
     assert set(first["items"][0]) == expected_fields
+    assert first["items"][0]["policy_finding_codes"] == []
     plan = db.get(InfrastructurePlan, revision.infrastructure_plan_id)
     assert first["items"][0]["plan_title"] == plan.title
     assert first["items"][0]["revision_number"] == revision.revision_number
