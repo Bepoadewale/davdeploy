@@ -66,6 +66,44 @@ class FakeSecretsManager:
         return {}
 
 
+class FakePrefixS3:
+    """Versions as (key, version_id, kind); lists by prefix as S3 does."""
+
+    def __init__(self, items: list[tuple[str, str, str]], keep: frozenset[str] = frozenset()):
+        self.items, self.keep, self.deleted = list(items), keep, []
+
+    def list_object_versions(self, *, Bucket, ExpectedBucketOwner, Prefix, **_kwargs):
+        assert ExpectedBucketOwner == "123456789012"
+        matching = [item for item in self.items if item[0].startswith(Prefix)]
+        return {"Versions": [{"Key": k, "VersionId": v} for k, v, kind in matching if kind == "version"],
+                "DeleteMarkers": [{"Key": k, "VersionId": v} for k, v, kind in matching if kind == "marker"],
+                "IsTruncated": False}
+
+    def delete_object(self, *, Bucket, ExpectedBucketOwner, Key, VersionId):
+        self.deleted.append((Key, VersionId))
+        if VersionId not in self.keep:
+            self.items = [item for item in self.items if (item[0], item[1]) != (Key, VersionId)]
+        return {}
+
+
+class FakeListingSecrets(FakeSecretsManager):
+    """Secrets that exist, by name; describe_secret raises ResourceNotFound for any other."""
+
+    def __init__(self, names: list[str]):
+        super().__init__()
+        self.names, self.described = names, []
+
+    def describe_secret(self, *, SecretId):
+        from botocore.exceptions import ClientError
+
+        self.described.append(SecretId)
+        if SecretId.startswith("arn:"):
+            return {}
+        if SecretId not in self.names:
+            raise ClientError({"Error": {"Code": "ResourceNotFoundException"}}, "DescribeSecret")
+        return {"Name": SecretId, "ARN": f"arn:aws:secretsmanager:us-east-1:123456789012:secret:{SecretId}-AbCdEf"}
+
+
 def test_delete_workspace_removes_rows_and_keeps_only_anonymized_tombstone(monkeypatch):
     engine = make_engine("sqlite+pysqlite:///:memory:")
     run_migrations(engine)
@@ -136,6 +174,8 @@ def test_delete_workspace_removes_rows_and_keeps_only_anonymized_tombstone(monke
         organization_id="org-delete",
         lifecycle_request_id=request_id,
         claim_token="worker-claim",
+        s3_client=FakePrefixS3([]),
+        secrets_client=FakeListingSecrets([]),
     )
 
     assert deleted == {
@@ -226,3 +266,54 @@ def test_secret_cleanup_is_limited_to_references_owned_by_the_workspace():
     assert references == (reference,)
     assert delete_organization_secret_references(references, secrets_client=secrets) == 1
     assert secrets.deleted == [reference]
+
+
+def test_the_export_sweep_removes_unrecorded_versions_under_the_tenant_prefix_only(monkeypatch):
+    """Live drill: three versions from a failed export stayed after a COMPLETED deletion."""
+    from davdeploy.customer_data_deletion import _sweep_tenant_exports
+    from davdeploy.customer_data_exports import export_tenant_prefix
+
+    mine, other = export_tenant_prefix("org-delete"), export_tenant_prefix("org-keep")
+    s3 = FakePrefixS3([(f"{mine}failed/workspace-export-v1.json", "v1", "version"),
+                       (f"{mine}failed/workspace-export-v1.json", "v2", "version"),
+                       (f"{mine}failed/workspace-export-v1.json", "m1", "marker"),
+                       (f"{other}kept/workspace-export-v1.json", "v9", "version")])
+    removed = _sweep_tenant_exports(s3, bucket="customer-exports", owner="123456789012", prefix=mine)
+    assert removed == 3
+    assert s3.items == [(f"{other}kept/workspace-export-v1.json", "v9", "version")]
+
+
+def test_the_export_sweep_fails_closed_when_a_version_survives():
+    import pytest
+    from davdeploy.customer_data_deletion import DeletionInventoryIncomplete, _sweep_tenant_exports
+    from davdeploy.customer_data_exports import export_tenant_prefix
+
+    prefix = export_tenant_prefix("org-delete")
+    s3 = FakePrefixS3([(f"{prefix}x/workspace-export-v1.json", "v1", "version")], keep=frozenset({"v1"}))
+    with pytest.raises(DeletionInventoryIncomplete):
+        _sweep_tenant_exports(s3, bucket="customer-exports", owner="123456789012", prefix=prefix)
+
+
+def test_the_secret_sweep_finds_unrecorded_secrets_of_this_workspace_only():
+    """Live drill: a connection disconnected before #985 left its ExternalId with no row pointing at it."""
+    from davdeploy.customer_data_deletion import swept_organization_secret_references
+
+    collector = _DeletionCollector(rows_by_table={}, primary_keys={})
+    collector.rows_by_table["audit_events"] = {
+        ("a1",): {"entity_type": "cloud_connection", "entity_id": "conn-gone"},
+        ("a2",): {"entity_type": "cloud_connection", "entity_id": "conn-never-had-a-secret"},
+        ("a3",): {"entity_type": "project", "entity_id": "p-1"},
+        ("a4",): {"entity_type": "cloud_connection", "entity_id": "../org-keep/conn-4"},
+        ("a5",): {"entity_type": "workspace", "entity_id": "org-delete"},
+    }
+    secrets = FakeListingSecrets([
+        "davdeploy/customer-connections/org-delete/conn-gone/external-id",
+        "davdeploy/customer-connections/org-delete/projects/p-1/push-webhook",
+        "davdeploy/customer-connections/org-keep/conn-4/external-id",
+    ])
+    found = swept_organization_secret_references(collector, organization_id="org-delete", secrets_client=secrets)
+    assert [arn.split(":secret:")[1] for arn in found] == [
+        "davdeploy/customer-connections/org-delete/conn-gone/external-id-AbCdEf",
+        "davdeploy/customer-connections/org-delete/projects/p-1/push-webhook-AbCdEf",
+    ]
+    assert all(name.startswith("davdeploy/customer-connections/org-delete/") for name in secrets.described)
