@@ -10,8 +10,11 @@ def test_control_plane_restore_uses_the_deployed_aurora_serverless_shape():
     assert "--db-instance-class db.serverless" in SCRIPT
     restore_call = SCRIPT.split("aws rds restore-db-cluster-to-point-in-time", 1)[1].split(">/dev/null", 1)[0]
     instance_call = SCRIPT.split("aws rds create-db-instance", 1)[1].split(">/dev/null", 1)[0]
+    modify_call = SCRIPT.split("aws rds modify-db-cluster", 1)[1].split(">/dev/null", 1)[0]
     assert "--no-publicly-accessible" not in restore_call
     assert "--no-publicly-accessible" in instance_call
+    assert "--manage-master-user-password" in modify_call
+    assert "--apply-immediately" in modify_call
     assert "--enable-http-endpoint" in SCRIPT
     assert "--no-deletion-protection" in SCRIPT
     assert "ServerlessV2ScalingConfiguration" in SCRIPT
@@ -28,8 +31,13 @@ def test_restore_checks_core_data_and_records_measured_recovery_fields():
         restore_start.index('source_cluster_json="$(cluster_json "$source_cluster")'),
         restore_start.index('latest_restorable_time="$(jq'),
         restore_start.index('drill_started="$(date -u +%s)"'),
+        restore_start.index('aws rds create-db-instance'),
+        restore_start.index('aws rds wait db-instance-available'),
+        restore_start.index('aws rds modify-db-cluster'),
     ]
     assert positions == sorted(positions)
+    assert 'restored_status" == "available"' in SCRIPT
+    assert 'restored_http_endpoint" == "true"' in SCRIPT
     for table in (
         "schema_migrations",
         "organizations",

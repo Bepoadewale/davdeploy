@@ -152,18 +152,29 @@ case "$operation" in
       --tags Key=Project,Value=davdeploy Key=Scope,Value=control-plane Key=Purpose,Value=restore-drill >/dev/null
     aws rds wait db-cluster-available "${aws_args[@]}" --region "$AWS_REGION" \
       --db-cluster-identifier "$restore_cluster"
-    aws rds modify-db-cluster "${aws_args[@]}" --region "$AWS_REGION" \
-      --db-cluster-identifier "$restore_cluster" --enable-http-endpoint \
-      --no-deletion-protection >/dev/null
-    aws rds wait db-cluster-available "${aws_args[@]}" --region "$AWS_REGION" \
-      --db-cluster-identifier "$restore_cluster"
     aws rds create-db-instance "${aws_args[@]}" --region "$AWS_REGION" \
       --db-instance-identifier "$restore_instance" --db-cluster-identifier "$restore_cluster" \
       --engine "$engine" --db-instance-class db.serverless --no-publicly-accessible \
       --tags Key=Project,Value=davdeploy Key=Scope,Value=control-plane Key=Purpose,Value=restore-drill >/dev/null
     aws rds wait db-instance-available "${aws_args[@]}" --region "$AWS_REGION" \
       --db-instance-identifier "$restore_instance"
-    restored_json="$(cluster_json "$restore_cluster")"
+    aws rds modify-db-cluster "${aws_args[@]}" --region "$AWS_REGION" \
+      --db-cluster-identifier "$restore_cluster" --enable-http-endpoint \
+      --manage-master-user-password --no-deletion-protection --apply-immediately >/dev/null
+    for ((attempt = 1; attempt <= 40; attempt++)); do
+      restored_json="$(cluster_json "$restore_cluster")"
+      restored_status="$(jq -r '.DBClusters[0].Status' <<<"$restored_json")"
+      restored_http_endpoint="$(jq -r '.DBClusters[0].HttpEndpointEnabled' <<<"$restored_json")"
+      restored_secret_arn="$(jq -r '.DBClusters[0].MasterUserSecret.SecretArn // empty' <<<"$restored_json")"
+      if [[ "$restored_status" == "available" && "$restored_http_endpoint" == "true" && -n "$restored_secret_arn" ]]; then
+        break
+      fi
+      if (( attempt == 40 )); then
+        echo "Restored cluster did not enable Data API and managed credentials within the bounded wait; preserve it for investigation" >&2
+        exit 1
+      fi
+      sleep 15
+    done
     restored_instance_json="$(aws rds describe-db-instances "${aws_args[@]}" --region "$AWS_REGION" \
       --db-instance-identifier "$restore_instance" --output json)"
     restored_arn="$(jq -r '.DBClusters[0].DBClusterArn' <<<"$restored_json")"
