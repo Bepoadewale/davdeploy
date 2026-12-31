@@ -43,7 +43,7 @@ array failure under macOS Bash with nounset enabled.
 - Initialize the AWS CLI argument array with a harmless global option so an
   unset `AWS_PROFILE` does not trigger Bash's `set -u` empty-array failure.
 - Add regression coverage that keeps the cleanup flag and nonempty argument
-  array contract visible to CI.
+  array contract and optional profile propagation visible to CI.
 - Record the fresh canary and still-expired entitlement, without retrying
   customer planning.
 

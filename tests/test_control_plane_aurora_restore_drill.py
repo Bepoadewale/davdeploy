@@ -72,6 +72,7 @@ def test_restore_target_and_cleanup_are_explicitly_guarded():
 
 def test_aws_cli_args_are_nonempty_under_bash_nounset():
     assert "aws_args=(--no-cli-pager)" in SCRIPT
+    assert 'if [[ -n "${AWS_PROFILE:-}" ]]; then aws_args+=(--profile "$AWS_PROFILE"); fi' in SCRIPT
 
 
 def test_existing_restore_verification_is_read_only_and_withholds_fingerprints():
