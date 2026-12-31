@@ -235,7 +235,8 @@ def test_api_customer_data_lifecycle_managed_policy_is_prefix_scoped() -> None:
     )[1].split('\nresource "aws_iam_policy"', 1)[0]
 
     assert 'name        = "davdeploy-api-customer-data-lifecycle"' in policy
-    assert '"s3:GetObject", "s3:PutObject"' in policy
+    # Verification and the download link both read the exact version written.
+    assert '"s3:GetObject", "s3:GetObjectVersion", "s3:PutObject"' in policy
     assert '"s3:ListBucketVersions"' in policy
     assert '"s3:DeleteObjectVersion"' in policy
     assert '"secretsmanager:DeleteSecret"' in policy

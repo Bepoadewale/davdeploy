@@ -23,6 +23,8 @@ class ConnectionSecretStore(Protocol):
 
     def put_push_webhook_secret(self, organization_id: str, project_id: str, value: str) -> str: ...
 
+    def delete_external_id(self, reference: str) -> None: ...
+
 
 class LocalEncryptedConnectionSecretStore:
     """Deterministic local-only substitute for a managed secret store."""
@@ -43,6 +45,10 @@ class LocalEncryptedConnectionSecretStore:
     def put_push_webhook_secret(self, organization_id: str, project_id: str, value: str) -> str:
         return self.put_external_id(organization_id, project_id, value)
 
+    def delete_external_id(self, reference: str) -> None:
+        """The value lives in the reference itself; removing the reference removes it."""
+        del reference
+
 
 class AwsSecretsManagerConnectionSecretStore:
     """Production contract: only the control-plane runtime role may read this secret."""
@@ -61,6 +67,13 @@ class AwsSecretsManagerConnectionSecretStore:
 
     def get_external_id(self, reference: str) -> str:
         return str(self.client.get_secret_value(SecretId=reference)["SecretString"])
+
+    def delete_external_id(self, reference: str) -> None:
+        """Remove the secret now, with no recovery window; one already gone is removed."""
+        try:
+            self.client.delete_secret(SecretId=reference, ForceDeleteWithoutRecovery=True)
+        except self.client.exceptions.ResourceNotFoundException:
+            return
 
     def put_push_webhook_secret(self, organization_id: str, project_id: str, value: str) -> str:
         """A project's deploy-on-push webhook secret; read back with ``get_external_id``."""
