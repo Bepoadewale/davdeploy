@@ -3,11 +3,11 @@
 PR: https://github.com/Bepoadewale/davdeploy/pull/978
 Branch: `docs/r4-restore-drill-evidence`
 
-## Goal
+## Problem / goal
 
 Complete Release 4 task B9 by running the documented isolated Aurora point-in-time restore drill, recording measured recovery results, and updating the shared readiness status without claiming broader recovery coverage.
 
-## Current repository and service state
+## Current repo state
 
 - Release 4 implementation is merged in backend PR #958 and frontend PR #139.
 - `docs/status/paid-readiness-release-4.md` says no restore drill has been run.
@@ -17,14 +17,14 @@ Complete Release 4 task B9 by running the documented isolated Aurora point-in-ti
 - The drill script now retries only that transient resume error for a bounded period; other Data API failures still stop immediately.
 - A fresh restore attempt is pending the PR CI check for this retry fix. No customer workload or customer AWS account is involved.
 
-## Research and references
+## Research / references used
 
 - `docs/PAID_CUSTOMER_READINESS.md` — Release 4 scope and exit evidence.
 - `docs/status/paid-readiness-release-4.md` — current Release 4 evidence and remaining gates.
 - `scripts/control-plane-aurora-restore-drill.sh` — guarded restore procedure and measured report format.
 - `tests/test_control_plane_aurora_restore_drill.py` — script contract coverage.
 
-## Work planned
+## Work planned for the PR
 
 - Record source scope, exact AWS operation, restore point, measured RTO/RPO, integrity result, and artifact location in `docs/test/test978.md`.
 - Update the Release 4 evidence summary with only the B9 result established by the drill.
@@ -36,23 +36,29 @@ Complete Release 4 task B9 by running the documented isolated Aurora point-in-ti
 | Criterion | Status |
 |---|---|
 | Read-only preflight confirms the source is eligible. | Met |
-| The script retries an Aurora auto-resume response with a bounded wait and fails other errors immediately. | Implemented; hosted CI pending on updated ready-for-review commit |
+| The script retries Aurora auto-resume with a bounded wait, fails other errors immediately, and refreshes the RPO basis after resume. | Implemented; final hosted CI pending |
 | A separate restore target is created from the latest available recovery point. | Pending |
 | Restored database integrity fingerprint matches the source. | Pending |
 | Measured recovery time and recovery-point lag are recorded without overstating guarantees. | Pending |
 | Exact AWS scope and any retained restore resources are documented. | Pending |
 | The Release 4 summary keeps unrelated recovery/offboarding gates open. | Pending |
 
-## Validation
+## Acceptance status
+
+The read-only preflight passed. The restore attempt currently stops before resource creation on Aurora's auto-resume error. The script has a bounded retry fix; hosted validation and a successful measured restore remain pending.
+
+## Tests / validation performed
 
 - Read-only AWS restore preflight — passed on 2026-12-31.
 - Initial restore operation — stopped before resource creation on `DatabaseResumingException`; both fixed target names were verified absent.
 - `bash -n scripts/control-plane-aurora-restore-drill.sh` — passed.
 - `git diff --check` — passed.
 - Restore operation after retry fix — pending CI and rerun.
-- GitHub Actions required checks — pending; the initial draft checks skipped the full matrix. A branch update after marking ready will trigger the required checks.
+- GitHub Actions run `52901494048` — cloud-contracts, policy, Terraform security, secrets and supply-chain passed. Python, local-e2e and docs-conventions failed because the ticket/evidence files lacked required headings; corrected headings are in the final candidate.
+- `bash -n scripts/control-plane-aurora-restore-drill.sh` and `git diff --check` — passed.
+- No local test suite was run, following the owner preference. Final GitHub Actions required checks — pending after the corrected evidence files are pushed.
 
-## Evidence files
+## Evidence files produced
 
 - `docs/test/test978.md` — restore drill evidence (to be completed after the operation).
 - `docs/status/paid-readiness-release4-restore.md` — focused Release 4 B9 summary.
