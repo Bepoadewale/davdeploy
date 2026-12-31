@@ -13,7 +13,7 @@ hosted evidence without treating merged code or CI as customer certification.
 ## Current repo state
 
 - Backend implementation PRs #956–#961 are merged; follow-up workload and
-  hosted-gate fixes through #980 are merged.
+  hosted-gate fixes through #982 are merged.
 - Frontend implementation PRs #136–#144 are merged, including Release 2 and
   Releases 4–8.
 - The hosted fitness-backend request remains blocked by the expired owner
@@ -23,7 +23,7 @@ hosted evidence without treating merged code or CI as customer certification.
 
 ## Research / references used
 
-- GitHub merge state for backend PRs #956–#961 and #976–#980.
+- GitHub merge state for backend PRs #956–#961 and #976–#982.
 - GitHub merge state for frontend PRs #136, #137, and #139–#144.
 - `docs/test/test977.md` — expired entitlement and hosted smoke result.
 - `docs/test/test978.md` and `docs/status/paid-readiness-release-4.md` — restore
@@ -32,7 +32,8 @@ hosted evidence without treating merged code or CI as customer certification.
   4 implementation boundaries.
 - `docs/tickets/ticket959.md`, `ticket960.md`, and `ticket961.md` — Release 6,
   7 and 8 implementation/evidence boundaries.
-- Backend #980 — bounded verified Polly speech capability.
+- Backend #980 and #982 — bounded verified Polly speech capability and its
+  full-suite regression fix.
 
 ## Work planned for the PR
 
@@ -42,6 +43,8 @@ hosted evidence without treating merged code or CI as customer certification.
   evidence.
 - Correct the stale claim that no profile supports Polly and retain the
   unverified status for the complete pinned customer workload.
+- Include #982's CI-verified normalization fix in the merged implementation
+  record.
 - Record the expired entitlement, lack of customer workload, and retained
   restore target accurately.
 

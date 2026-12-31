@@ -14,7 +14,7 @@ resource was created or changed.
 
 ## Commands executed
 
-- GitHub metadata review confirmed backend PRs #956–#961 and #976–#980 are
+- GitHub metadata review confirmed backend PRs #956–#961 and #976–#982 are
   merged.
 - GitHub metadata review confirmed frontend PRs #136, #137, and #139–#144 are
   merged.
@@ -33,9 +33,10 @@ integrity fingerprints, 193-second recovery-point lag, and 1,409-second
 restore/verification time. Its tagged restore target remains retained pending
 explicit cleanup approval.
 
-The earlier full-composition request predates #980. #980 adds planning support
-for verified Polly speech synthesis on ECS, but a fresh hosted plan and build
-for the complete pinned customer repository remain unverified.
+The earlier full-composition request predates #980. #980 added planning support
+for verified Polly speech synthesis on ECS; #982 fixed the intent-normalization
+regression found by full CI. A fresh hosted plan and build for the complete
+pinned customer repository remain unverified.
 
 ## Teardown
 

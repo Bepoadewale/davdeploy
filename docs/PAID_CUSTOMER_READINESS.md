@@ -188,7 +188,8 @@ DavDeploy will group paid-customer readiness work into eight coordinated release
 - No customer plan artifact, CodeBuild build, approval, apply, or customer AWS
   resource was created by that smoke attempt.
 - Release 2 implementation is merged in backend #956 and #968 and frontend
-  #137. #980 adds Polly text-to-speech to the verified ECS capability. The
+  #137. #980 adds Polly text-to-speech to the verified ECS capability, and
+  #982 fixes its full-suite intent regression. The
   earlier full-composition request was rejected before #980; no fresh hosted
   request has established that the pinned fitness-backend revision now plans
   and builds successfully. Do not claim the full workload is certified.
