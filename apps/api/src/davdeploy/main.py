@@ -378,11 +378,9 @@ def _reclaim_expired_terraform_lock(
         expiry = expiry.replace(tzinfo=UTC)
     expired = expiry <= datetime.now(UTC)
     run = db.get(GeneratedPlanRun, lock.run_id)
-    if (
-        run is None
-        or run.codebuild_project != os.getenv("DAVDEPLOY_NOVA_PLAN_PROJECT")
-        or run.codebuild_build_id != lock.codebuild_build_id
-    ):
+    # A plan run retried in place records its new build, so the lock's holder is the
+    # lock's own build id, checked below against CodeBuild for the plan project.
+    if run is None or run.codebuild_project != os.getenv("DAVDEPLOY_NOVA_PLAN_PROJECT"):
         if not expired:
             return
         raise HTTPException(409, "Expired Terraform lock has no matching durable build record")

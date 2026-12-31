@@ -31,7 +31,7 @@ class _CodeBuild:
         ]}
 
 
-def _held_lock(monkeypatch, *, apply_state, statuses, expired=False):
+def _held_lock(monkeypatch, *, apply_state, statuses, expired=False, retried_build=None):
     monkeypatch.setenv("DAVDEPLOY_NOVA_PLAN_PROJECT", "fixed-plan")
     _engine, db, state, storage = _state_storage(_FakeS3())
     db.add(GeneratedPlanRun(
@@ -55,6 +55,10 @@ def _held_lock(monkeypatch, *, apply_state, statuses, expired=False):
     # The apply build's state credential is bound to the plan run, so its lock names the plan build.
     storage.lock(state_id=state.id, run_id="plan-run", build_id=PLAN_BUILD, raw=_lock_bytes(),
                  expires_at=datetime.now(UTC) + timedelta(hours=1))
+    if retried_build:
+        # The recovery plan retries the same plan run, which records its new build.
+        db.get(GeneratedPlanRun, "plan-run").codebuild_build_id = retried_build
+        db.commit()
     if expired:
         db.get(TerraformStateLock, state.id).expires_at = datetime.now(UTC) - timedelta(seconds=1)
         db.commit()
@@ -66,6 +70,16 @@ def _held_lock(monkeypatch, *, apply_state, statuses, expired=False):
 def test_lock_of_a_stopped_apply_is_released_before_it_expires(monkeypatch):
     db, state, storage, codebuild = _held_lock(
         monkeypatch, apply_state="RECONCILIATION_REQUIRED",
+        statuses={PLAN_BUILD: "SUCCEEDED", APPLY_BUILD: "STOPPED"},
+    )
+    main._reclaim_expired_terraform_lock(state.id, db, storage)
+    assert db.get(TerraformStateLock, state.id) is None
+    assert codebuild.calls == [sorted([PLAN_BUILD, APPLY_BUILD])]
+
+
+def test_lock_is_released_when_the_plan_run_was_retried_in_place(monkeypatch):
+    db, state, storage, codebuild = _held_lock(
+        monkeypatch, apply_state="RECONCILIATION_REQUIRED", retried_build="fixed-plan:retry-build",
         statuses={PLAN_BUILD: "SUCCEEDED", APPLY_BUILD: "STOPPED"},
     )
     main._reclaim_expired_terraform_lock(state.id, db, storage)
@@ -96,3 +110,12 @@ def test_expired_lock_keeps_its_exact_owner_rules(monkeypatch):
         main._reclaim_expired_terraform_lock(state.id, db, storage)
     assert refused.value.status_code == 409
     assert db.get(TerraformStateLock, state.id) is not None
+
+
+def test_expired_lock_of_a_retried_plan_run_is_released(monkeypatch):
+    db, state, storage, _ = _held_lock(
+        monkeypatch, apply_state=None, retried_build="fixed-plan:retry-build",
+        statuses={PLAN_BUILD: "SUCCEEDED"}, expired=True,
+    )
+    main._reclaim_expired_terraform_lock(state.id, db, storage)
+    assert db.get(TerraformStateLock, state.id) is None
