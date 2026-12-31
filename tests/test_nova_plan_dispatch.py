@@ -231,6 +231,68 @@ def test_read_result_binds_exact_run_build_build_arn_and_object_version():
     assert result_sha256 == digest
 
 
+def test_read_policy_denial_result_accepts_only_bounded_safe_codes():
+    build_id = f"{PROJECT}:{RUN_ID}"
+    build_arn = f"arn:aws:codebuild:us-east-1:{OWNER}:build/{build_id}"
+    result = {
+        "contract": "davdeploy.nova-plan-result.v5",
+        "result_type": "policy_denial",
+        "run_id": RUN_ID,
+        "codebuild_project": PROJECT,
+        "codebuild_build_id": build_id,
+        "codebuild_build_arn": build_arn,
+        "failure": {
+            "code": "PLAN_POLICY_DENIED",
+            "policy_finding_codes": ["container_inventory_unsupported", "unsafe_public_access"],
+        },
+    }
+    configured, build_id, build_arn, digest = result_object_s3(result)
+
+    document, version_id, result_sha256 = configured.read_policy_denial_result(
+        RUN_ID,
+        configured.build_result_key(build_arn),
+        build_id,
+        build_arn,
+    )
+
+    assert document == result
+    assert version_id == "result-version-1"
+    assert result_sha256 == digest
+
+
+@pytest.mark.parametrize(
+    "failure,extra",
+    [
+        ({"code": "CODEBUILD_FAILED", "policy_finding_codes": ["unsafe_public_access"]}, None),
+        ({"code": "PLAN_POLICY_DENIED", "policy_finding_codes": ["Unsafe public access"]}, None),
+        ({"code": "PLAN_POLICY_DENIED", "policy_finding_codes": ["unsafe_public_access"]}, "proposal"),
+    ],
+)
+def test_read_policy_denial_result_rejects_unbounded_or_unbound_details(failure, extra):
+    build_id = f"{PROJECT}:{RUN_ID}"
+    build_arn = f"arn:aws:codebuild:us-east-1:{OWNER}:build/{build_id}"
+    result = {
+        "contract": "davdeploy.nova-plan-result.v5",
+        "result_type": "policy_denial",
+        "run_id": RUN_ID,
+        "codebuild_project": PROJECT,
+        "codebuild_build_id": build_id,
+        "codebuild_build_arn": build_arn,
+        "failure": failure,
+    }
+    if extra:
+        result[extra] = "must not cross the API boundary"
+    configured, build_id, build_arn, _digest = result_object_s3(result)
+
+    with pytest.raises(NovaPlanDispatchError, match="safe contract"):
+        configured.read_policy_denial_result(
+            RUN_ID,
+            configured.build_result_key(build_arn),
+            build_id,
+            build_arn,
+        )
+
+
 @pytest.mark.parametrize("tamper", ["run_id", "build_arn", "metadata_digest", "version"])
 def test_read_result_rejects_tampered_identity_digest_or_missing_version(tamper):
     build_id = f"{PROJECT}:{RUN_ID}"

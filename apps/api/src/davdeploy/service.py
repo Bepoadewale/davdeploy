@@ -7134,6 +7134,20 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
         generation_diagnostics = result_metadata.get("generation_diagnostics")
         if not isinstance(generation_diagnostics, dict):
             generation_diagnostics = None
+        raw_policy_codes = result_metadata.get("policy_finding_codes")
+        policy_finding_codes = (
+            sorted(
+                {
+                    code
+                    for code in raw_policy_codes
+                    if isinstance(code, str) and re.fullmatch(r"[a-z][a-z0-9_]{1,79}", code)
+                }
+            )[:20]
+            if run.state == "FAILED"
+            and run.error_code == "PLAN_POLICY_DENIED"
+            and isinstance(raw_policy_codes, list)
+            else []
+        )
         source_artifact = result_metadata.get("source_artifact")
         if not isinstance(source_artifact, dict):
             source_artifact = None
@@ -7158,6 +7172,7 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             "finished_at": run.finished_at.isoformat() if run.finished_at else None,
             "error_code": run.error_code,
             "error_summary": run.error_summary,
+            "policy_finding_codes": policy_finding_codes,
             "generation_diagnostics": generation_diagnostics,
             "source_artifact": source_artifact,
             "execution_boundary": (
@@ -7311,6 +7326,42 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             error_code = f"CODEBUILD_{build.status}"
             error_summary = "Nova plan generation did not complete successfully."
             audit_state = state
+            if build.status == "FAILED":
+                try:
+                    denial, denial_version_id, denial_sha256 = dispatcher.read_policy_denial_result(
+                        run.runner_run_id or run.id,
+                        run.result_key,
+                        normalized_build_id,
+                        build.build_arn,
+                    )
+                except (
+                    BotoCoreError,
+                    ClientError,
+                    NovaPlanDispatchError,
+                    ValueError,
+                    TypeError,
+                    KeyError,
+                ):
+                    denial = None
+                if denial is not None:
+                    failure = denial["failure"]
+                    error_code = failure["code"]
+                    error_summary = (
+                        "The proposed infrastructure plan did not meet DavDeploy's safety policy. "
+                        "Review the listed policy checks before changing the request."
+                    )
+                    result_metadata = {
+                        **(
+                            run.result_metadata
+                            if isinstance(run.result_metadata, dict)
+                            else {}
+                        ),
+                        "codebuild_build_arn": build.build_arn,
+                        "policy_denial_result_key": run.result_key,
+                        "policy_denial_result_version_id": denial_version_id,
+                        "policy_denial_result_sha256": denial_sha256,
+                        "policy_finding_codes": failure["policy_finding_codes"],
+                    }
 
         allowed_errors = (
             "BUILD_START_RECONCILIATION_REQUIRED",

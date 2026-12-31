@@ -246,6 +246,9 @@ class FakeDispatcher:
     def read_result(self, _run_id, _key, _build_id):
         raise NovaPlanDispatchError("fixture has no immutable result envelope")
 
+    def read_policy_denial_result(self, _run_id, _key, _build_id, _build_arn):
+        raise NovaPlanDispatchError("fixture has no verified policy denial envelope")
+
 
 def service_with_dispatcher(status="IN_PROGRESS"):
     generator = StaticGenerator()
@@ -392,6 +395,35 @@ def test_successful_codebuild_is_not_promoted_to_a_verified_plan():
     assert updated["error_code"] == "PLAN_RESULT_RECONCILIATION_REQUIRED"
     assert updated["artifact_id"] is None
     assert "No plan is approvable" in updated["error_summary"]
+    db.close()
+
+
+def test_verified_policy_denial_codes_are_exposed_without_creating_an_artifact():
+    service, db, _, dispatcher = service_with_dispatcher(status="FAILED")
+    _, _, revision = make_submitted_revision(service)
+    service._wake_worker = lambda *_args: None
+    request = service.request_generated_plan_run(
+        founder(), revision.id, revision.content_digest, "nova-plan-policy-denial-fixture-0001"
+    )
+    assert service.run_next_generated_plan_run() is True
+    run = db.get(GeneratedPlanRun, request["id"])
+    codes = ["ecs_express_inventory_unsupported"]
+    dispatcher.read_policy_denial_result = lambda *_args: (
+        {"failure": {"code": "PLAN_POLICY_DENIED", "policy_finding_codes": codes}},
+        "fixture-denial-version",
+        "a" * 64,
+    )
+
+    assert service.reconcile_generated_plan_build(run.codebuild_build_id) is True
+    db.refresh(run)
+    detail = service.generated_plan_run_detail(founder(), run.id)
+
+    assert run.state == "FAILED"
+    assert run.error_code == "PLAN_POLICY_DENIED"
+    assert run.result_metadata["policy_finding_codes"] == codes
+    assert detail["policy_finding_codes"] == codes
+    assert detail["artifact_id"] is None
+    assert "did not meet DavDeploy's safety policy" in detail["error_summary"]
     db.close()
 
 
