@@ -2466,7 +2466,9 @@ def container_simulation_targets(
          {"iam:PassedToService": ECS_SERVICE_NAME}),
         (ecs_service_linked_role_arn(account), frozenset({CREATE_SERVICE_LINKED_ROLE}),
          {"iam:AWSServiceName": ECS_SERVICE_NAME}),
-        ("*", EC2_READ_ACTIONS | EC2_PUBLIC_READ_ACTIONS | {"logs:DescribeLogGroups", "sts:GetCallerIdentity"}, {}),
+        # No sts:GetCallerIdentity: AWS answers it for every caller, whatever a policy says, so the
+        # container session does not grant it and a probe for it can only report a false gap.
+        ("*", EC2_READ_ACTIONS | EC2_PUBLIC_READ_ACTIONS | {"logs:DescribeLogGroups"}, {}),
     ]
     if worker:
         boundary = workload_boundary_arn(account, connection)
