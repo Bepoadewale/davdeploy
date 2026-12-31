@@ -1,6 +1,6 @@
 # Paid readiness Release 4 evidence
 
-Updated: 2026-12-30
+Updated: 2026-12-31
 
 Release 4 covers backend recovery, monitoring, data lifecycle and offboarding (B8–B12, BD5, BD6, BD9) with frontend teardown and request-status work (F10, F15).
 
@@ -21,14 +21,20 @@ Release 4 covers backend recovery, monitoring, data lifecycle and offboarding (B
 - Full hosted CI run [52681887499](https://github.com/Bepoadewale/davdeploy/actions/runs/52681887499) passed all checks for evidence candidate `504e94e9`.
 - Earlier run `52675454307` exposed an order-dependent lifecycle assertion when two requests shared a timestamp. The test now checks membership and descending timestamps, allowing ties.
 - Frontend full CI run [52675921939](https://github.com/Bepoadewale/davdeploy-frontend/actions/runs/52675921939) passed all checks for candidate `e76b8d5`.
-- No local test suite, AWS mutation, customer workload, restore drill, offboarding action or incident drill was run.
+- Isolated Aurora restore drill completed under PR #978. The source and restored
+  database integrity fingerprints matched. Measured recovery-point lag was 193
+  seconds; end-to-end restore and verification took 1,409 seconds. See
+  [test978](../test/test978.md). The tagged restore target remains in AWS for
+  review and cleanup approval.
+- No customer workload, customer export/deletion request, customer access
+  revocation, or incident-routing drill was run.
 
 ## Remaining exit evidence
 
 Release 4's code checks pass. Keep the release open until the following are demonstrated with authorized hosted evidence:
 
 - Recovery from interrupted deployment and partial cloud changes.
-- An isolated database restore with measured recovery results.
+- Recovery from an interrupted deployment and partial cloud changes.
 - Customer data export/deletion completion, including the exact retained-resource inventory.
 - Revocation of customer AWS and source-control access.
 - Actionable incident routing and secret-safe operator evidence.

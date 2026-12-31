@@ -182,6 +182,11 @@ DavDeploy will group paid-customer readiness work into eight coordinated release
   composition because no current deployment profile supports it. Track a
   supported-profile decision under Releases 2 and 5 before claiming that full
   composition is available.
+- Release 4 B9's isolated control-plane Aurora restore passed integrity
+  verification. The observed restore and verification time was 1,409 seconds,
+  and the selected recovery point lagged the request by 193 seconds. The exact
+  tagged restore target remains in AWS pending owner-approved cleanup; other
+  Release 4 recovery and customer offboarding evidence is still outstanding.
 - B15 entitlement admission correctly blocked the expired trial. The remaining
   Release 6 cost-comparison and frontend evidence are still outstanding.
 

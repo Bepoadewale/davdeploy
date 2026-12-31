@@ -113,6 +113,28 @@ case "$operation" in
   preflight)
     echo "Aurora restore preflight passed: source available, encrypted, private, Serverless v2 and Data API enabled"
     ;;
+  verify-existing)
+    restored_cluster_json="$(cluster_json "$restore_cluster")"
+    restored_instance_json="$(aws rds describe-db-instances "${aws_args[@]}" --region "$AWS_REGION" \
+      --db-instance-identifier "$restore_instance" --output json)"
+    restored_status="$(jq -r '.DBClusters[0].Status' <<<"$restored_cluster_json")"
+    restored_arn="$(jq -r '.DBClusters[0].DBClusterArn' <<<"$restored_cluster_json")"
+    restored_secret_arn="$(jq -r '.DBClusters[0].MasterUserSecret.SecretArn // empty' <<<"$restored_cluster_json")"
+    [[ "$restored_status" == "available" && -n "$restored_secret_arn" && \
+       "$(jq -r '.DBClusters[0].StorageEncrypted' <<<"$restored_cluster_json")" == "true" && \
+       "$(jq -r '.DBClusters[0].HttpEndpointEnabled' <<<"$restored_cluster_json")" == "true" && \
+       "$(jq -r '.DBInstances[0].PubliclyAccessible' <<<"$restored_instance_json")" == "false" ]] || {
+      echo "Existing restore target is not ready for read-only integrity verification" >&2
+      exit 1
+    }
+    source_fingerprint="$(fingerprint "$source_arn" "$source_secret_arn")"
+    restored_fingerprint="$(fingerprint "$restored_arn" "$restored_secret_arn")"
+    [[ "$source_fingerprint" == "$restored_fingerprint" ]] || {
+      echo "Restore integrity fingerprints differ; preserve target and investigate" >&2
+      exit 1
+    }
+    echo "Existing isolated restore passed the read-only integrity fingerprint; no database values or credentials were returned"
+    ;;
   restore-drill)
     [[ "${CONFIRM_CONTROL_PLANE_RESTORE:-}" == "RESTORE_DAVDEPLOY_CONTROL_PLANE_PITR" ]] || {
       echo "Set CONFIRM_CONTROL_PLANE_RESTORE=RESTORE_DAVDEPLOY_CONTROL_PLANE_PITR after reviewing the cost-bearing target" >&2
@@ -159,8 +181,11 @@ case "$operation" in
     aws rds wait db-instance-available "${aws_args[@]}" --region "$AWS_REGION" \
       --db-instance-identifier "$restore_instance"
     aws rds modify-db-cluster "${aws_args[@]}" --region "$AWS_REGION" \
-      --db-cluster-identifier "$restore_cluster" --enable-http-endpoint \
-      --manage-master-user-password --no-deletion-protection --apply-immediately >/dev/null
+      --db-cluster-identifier "$restore_cluster" --manage-master-user-password \
+      --no-deletion-protection --apply-immediately >/dev/null
+    restored_arn="$(aws rds describe-db-clusters "${aws_args[@]}" --region "$AWS_REGION" \
+      --db-cluster-identifier "$restore_cluster" --query 'DBClusters[0].DBClusterArn' --output text)"
+    aws rds enable-http-endpoint "${aws_args[@]}" --resource-arn "$restored_arn" >/dev/null
     for ((attempt = 1; attempt <= 40; attempt++)); do
       restored_json="$(cluster_json "$restore_cluster")"
       restored_status="$(jq -r '.DBClusters[0].Status' <<<"$restored_json")"
@@ -232,7 +257,7 @@ case "$operation" in
     echo "Exact Aurora restore target removed and verified absent"
     ;;
   *)
-    echo "usage: $0 {preflight|restore-drill|cleanup}" >&2
+    echo "usage: $0 {preflight|restore-drill|verify-existing|cleanup}" >&2
     exit 2
     ;;
 esac

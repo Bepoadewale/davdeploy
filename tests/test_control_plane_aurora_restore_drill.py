@@ -11,11 +11,12 @@ def test_control_plane_restore_uses_the_deployed_aurora_serverless_shape():
     restore_call = SCRIPT.split("aws rds restore-db-cluster-to-point-in-time", 1)[1].split(">/dev/null", 1)[0]
     instance_call = SCRIPT.split("aws rds create-db-instance", 1)[1].split(">/dev/null", 1)[0]
     modify_call = SCRIPT.split("aws rds modify-db-cluster", 1)[1].split(">/dev/null", 1)[0]
+    endpoint_call = SCRIPT.split("aws rds enable-http-endpoint", 1)[1].split(">/dev/null", 1)[0]
     assert "--no-publicly-accessible" not in restore_call
     assert "--no-publicly-accessible" in instance_call
     assert "--manage-master-user-password" in modify_call
     assert "--apply-immediately" in modify_call
-    assert "--enable-http-endpoint" in SCRIPT
+    assert "--resource-arn \"$restored_arn\"" in endpoint_call
     assert "--no-deletion-protection" in SCRIPT
     assert "ServerlessV2ScalingConfiguration" in SCRIPT
 
@@ -34,6 +35,7 @@ def test_restore_checks_core_data_and_records_measured_recovery_fields():
         restore_start.index('aws rds create-db-instance'),
         restore_start.index('aws rds wait db-instance-available'),
         restore_start.index('aws rds modify-db-cluster'),
+        restore_start.index('aws rds enable-http-endpoint'),
     ]
     assert positions == sorted(positions)
     assert 'restored_status" == "available"' in SCRIPT
@@ -65,3 +67,15 @@ def test_restore_target_and_cleanup_are_explicitly_guarded():
     assert "list-tags-for-resource" in SCRIPT
     assert "Evidence path already exists" in SCRIPT
     assert "--skip-final-snapshot" in SCRIPT
+
+
+def test_existing_restore_verification_is_read_only_and_withholds_fingerprints():
+    verify_existing = SCRIPT.split('  verify-existing)\n', 1)[1].split('  restore-drill)\n', 1)[0]
+    assert 'cluster_json "$restore_cluster"' in verify_existing
+    assert 'describe-db-instances' in verify_existing
+    assert 'fingerprint "$source_arn" "$source_secret_arn"' in verify_existing
+    assert 'fingerprint "$restored_arn" "$restored_secret_arn"' in verify_existing
+    assert '[[ "$source_fingerprint" == "$restored_fingerprint" ]]' in verify_existing
+    assert 'no database values or credentials were returned' in verify_existing
+    assert 'echo "$source_fingerprint"' not in verify_existing
+    assert 'get-secret-value' not in verify_existing

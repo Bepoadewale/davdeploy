@@ -5,74 +5,72 @@ Branch: `docs/r4-restore-drill-evidence`
 
 ## Problem / goal
 
-Complete Release 4 task B9 by running the documented isolated Aurora point-in-time restore drill, recording measured recovery results, and updating the shared readiness status without claiming broader recovery coverage.
+Complete Release 4 task B9 by running the isolated Aurora point-in-time restore drill, recording measured recovery results, and updating readiness status without claiming broader recovery coverage.
 
 ## Current repo state
 
 - Release 4 implementation is merged in backend PR #958 and frontend PR #139.
-- `docs/status/paid-readiness-release-4.md` says no restore drill has been run.
-- `scripts/control-plane-aurora-restore-drill.sh` provides read-only preflight, restore, fingerprint comparison, and separately gated cleanup operations.
-- Read-only preflight passed on 2026-12-31 using the configured `ai-platform-pilot-key` AWS CLI profile in `us-east-1`.
-- The first restore attempt stopped before creating any restore resources when Aurora returned `DatabaseResumingException` for the auto-paused source cluster.
-- The retry passed the source fingerprint after bounded auto-resume retries, then AWS rejected `--no-publicly-accessible` on the cluster-restore API. Read-only checks confirmed neither fixed restore target exists.
-- The script now applies the private-access flag to DB instance creation, where the Aurora API supports it. Final CI and a fresh restore attempt remain pending. No customer workload or customer AWS account is involved.
+- Read-only preflight passed on 2026-12-31 using the configured AWS CLI profile in `us-east-1`.
+- The first attempt stopped before resource creation on Aurora's `DatabaseResumingException`; a later attempt exposed an unsupported placement for the private-access flag. Both failures were corrected before a successful restore.
+- The tagged restore cluster and private instance are available, encrypted, and Data API enabled. The source and restored integrity fingerprints match.
+- CloudTrail records the restore request at `2026-12-31T05:05:00Z`; the restore event records the selected recovery point at `05:01:46.166Z`. Matching integrity was verified at `05:28:29Z` (RPO lag 193 seconds; end-to-end RTO 1,409 seconds).
+- The exact restore cluster and instance remain in AWS pending owner-approved cleanup. No customer workload or customer AWS account is involved.
 
 ## Research / references used
 
 - `docs/PAID_CUSTOMER_READINESS.md` — Release 4 scope and exit evidence.
 - `docs/status/paid-readiness-release-4.md` — current Release 4 evidence and remaining gates.
-- `scripts/control-plane-aurora-restore-drill.sh` — guarded restore procedure and measured report format.
+- `scripts/control-plane-aurora-restore-drill.sh` — guarded restore and read-only integrity verification.
 - `tests/test_control_plane_aurora_restore_drill.py` — script contract coverage.
 
 ## Work planned for the PR
 
-- Record source scope, exact AWS operation, restore point, measured RTO/RPO, integrity result, and artifact location in `docs/test/test978.md`.
+- Record the source scope, AWS operation, measured RTO/RPO, integrity result, and retained-resource status in `docs/test/test978.md`.
 - Update the Release 4 evidence summary with only the B9 result established by the drill.
-- Keep recovery from interrupted deployments, customer export/deletion, customer access revocation, and actionable incident routing open until separately demonstrated.
-- Keep the restored target until its exact cleanup is reviewed and explicitly approved by the owner.
+- Keep interrupted deployment recovery, customer export/deletion, customer access revocation, and actionable incident routing open until separately demonstrated.
+- Keep the restored target pending owner-approved cleanup.
 
 ## Acceptance criteria
 
 | Criterion | Status |
 |---|---|
 | Read-only preflight confirms the source is eligible. | Met |
-| The script retries Aurora auto-resume with a bounded wait, refreshes the RPO basis after resume, and uses the private-access flag on DB instance creation. | Implemented; final hosted CI pending |
-| A separate restore target is created from the latest available recovery point. | Pending |
-| Restored database integrity fingerprint matches the source. | Pending |
-| Measured recovery time and recovery-point lag are recorded without overstating guarantees. | Pending |
-| Exact AWS scope and any retained restore resources are documented. | Pending |
-| The Release 4 summary keeps unrelated recovery/offboarding gates open. | Pending |
+| Aurora auto-resume retry is bounded and private access is configured on instance creation. | Met |
+| Separate restore target is created from the latest available recovery point. | Met; target retained |
+| Restored integrity fingerprint matches source. | Met |
+| Measured recovery time and recovery-point lag are recorded without overstating guarantees. | Met; 1,409-second RTO and 193-second RPO |
+| AWS scope and retained restore resources are documented. | Met |
+| Release 4 summary keeps unrelated recovery/offboarding gates open. | Met |
+| Final GitHub Actions checks pass on the final candidate. | Pending |
 
 ## Acceptance status
 
-The read-only preflight passed. The restore attempt currently stops before resource creation on Aurora's auto-resume error. The script has a bounded retry fix; hosted validation and a successful measured restore remain pending.
+The B9 restore experiment passed with a matching fingerprint and measured RTO/RPO. The final evidence and read-only verification changes still require GitHub Actions checks. The retained target needs owner-approved cleanup. Other Release 4 exits remain open.
 
 ## Tests / validation performed
 
-- Read-only AWS restore preflight — passed on 2026-12-31.
-- Initial restore operation — stopped before resource creation on `DatabaseResumingException`; both fixed target names were verified absent.
-- Retry after the bounded-resume fix — the source fingerprint completed; AWS rejected `PubliclyAccessible` on cluster restore before creating a target. Both fixed target names were again verified absent.
-- The private-access flag now belongs to `create-db-instance`; a new real restore attempt awaits final CI.
+- Read-only AWS restore preflight — passed.
+- Two failed attempts stopped safely before creating a target; the successful attempt created the tagged isolated restore target.
+- `scripts/control-plane-aurora-restore-drill.sh verify-existing` — passed twice; fingerprints matched without returning database values, credential values, secret identifiers, or digests.
+- Read-only AWS resource checks — cluster and instance available, encrypted, and private; Data API and RDS-managed credentials active.
+- AWS CloudTrail and RDS restore events — successful request and selected restore point confirmed.
 - `bash -n scripts/control-plane-aurora-restore-drill.sh` — passed.
-- `git diff --check` — passed.
-- GitHub Actions run `52903485832` — all checks passed on the retry and RPO-refresh candidate before the API-flag adjustment.
-- Final GitHub Actions checks and restore operation — pending after the API-flag adjustment is committed.
-- GitHub Actions run `52901494048` — cloud-contracts, policy, Terraform security, secrets and supply-chain passed. Python, local-e2e and docs-conventions failed because the ticket/evidence files lacked required headings; corrected headings are in the final candidate.
-- `bash -n scripts/control-plane-aurora-restore-drill.sh` and `git diff --check` — passed.
-- No local test suite was run, following the owner preference. Final GitHub Actions required checks — pending after the corrected evidence files are pushed.
-- GitHub Actions run `52902641916` — Python, local-e2e, cloud-contracts, policy, Terraform security, secrets, and supply-chain passed. Docs-conventions failed because that synchronize event carried the earlier PR body without the required verification-report heading. The PR body now has the required report sections; a new branch update will trigger the final gate.
+- `git diff --check` — passed before the final evidence edits.
+- GitHub Actions run `52904949625` — all required checks passed for the preceding script candidate. Final evidence changes require a fresh CI run.
+- Earlier runs `52901494048` and `52902641916` exposed missing ticket/evidence headings and a missing PR verification-report section; those documentation issues were corrected and the later full run passed.
+- No local test suite was run, following the owner preference.
 
 ## Evidence files produced
 
-- `docs/test/test978.md` — restore drill evidence (to be completed after the operation).
-- `docs/status/paid-readiness-release4-restore.md` — focused Release 4 B9 summary.
-- `docs/status/paid-readiness-release-4.md` — Release 4 exit status.
+- `docs/test/test978.md` — measured restore evidence.
+- `docs/status/paid-readiness-release4-restore.md` — focused B9 summary.
+- `docs/status/paid-readiness-release-4.md` — Release 4 status and remaining gates.
 
 ## Boundaries
 
-- This is a control-plane database recovery drill, not a customer workload deployment.
-- Do not change the source cluster, customer accounts, workspace subscription, or customer data.
-- The restore target is intentionally retained after verification. Do not delete it without explicit approval for these exact AWS resource names in the current conversation.
+- This is control-plane database recovery evidence, not customer workload recovery.
+- No customer account, subscription, customer data, or customer workload was changed.
+- The restore target remains. Do not delete it without approval for these exact AWS resources in the current conversation.
 - RTO/RPO observed in one drill are measurements, not service guarantees.
 
 ## Follow-up work
