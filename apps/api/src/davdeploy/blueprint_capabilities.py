@@ -28,7 +28,9 @@ _KIND_BY_PROFILE = {
 }
 # A self-hosted model is what these profiles are for: "ai" is theirs.
 _SELF_HOSTED_MODEL = frozenset({"aws-cpu-inference", "aws-gpu-inference"})
-_CONTAINER_ADD_ONS = frozenset({"relational_data", "backup_recovery", "jobs", "identity", "file_storage"})
+_CONTAINER_ADD_ONS = frozenset(
+    {"relational_data", "backup_recovery", "jobs", "identity", "file_storage", "speech_synthesis"}
+)
 _SERVERLESS_CAPABILITIES = frozenset(
     {"backup_recovery", "file_storage", "nosql_data", "relational_data", "jobs", "events"}
 )
@@ -39,7 +41,8 @@ _NAMES = {
     "file_storage": "file storage", "jobs": "background jobs", "events": "events", "realtime": "real-time "
     "connections", "cache": "a cache", "search": "search", "payments": "payments", "ai": "AI model access",
     "machine_learning": "machine learning", "analytics": "analytics", "streaming": "streaming", "media": "media "
-    "processing", "private_connectivity": "private connectivity", "backup_recovery": "backups",
+    "processing", "speech_synthesis": "Amazon Polly speech synthesis",
+    "private_connectivity": "private connectivity", "backup_recovery": "backups",
 }
 
 
@@ -85,6 +88,8 @@ def profile_capability_gap(profile: str, capabilities: Iterable[str]) -> str | N
     if kind is None:
         return "DavDeploy has no blueprint for this profile"
     required = set(capabilities)
+    if "speech_synthesis" in required and profile != "aws-ecs-fargate":
+        return "Amazon Polly speech synthesis is supported only by the verified ECS container runtime"
     if profile in _SELF_HOSTED_MODEL:
         required.discard("ai")
     return capability_gap(kind, required)

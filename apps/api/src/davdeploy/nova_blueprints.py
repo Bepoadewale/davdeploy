@@ -139,6 +139,11 @@ def _validate_container_context(context: BlueprintContext, required: set[str]) -
         raise ValueError("workload requirements are not supported by this blueprint")
     if "jobs" in required and not context.container_image.worker_command:
         raise ValueError("a container with background jobs needs the image's worker-command label")
+    if (
+        "speech_synthesis" in required
+        and "polly-synthesize-speech" not in context.container_image.runtime_capabilities
+    ):
+        raise ValueError("speech synthesis needs the verified image's polly-synthesize-speech capability")
     if "backup_recovery" in required:
         _require_recovery_objectives(context)
 

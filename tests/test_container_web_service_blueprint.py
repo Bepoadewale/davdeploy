@@ -133,6 +133,11 @@ def test_a_container_blueprint_needs_its_verified_image():
         compile_blueprint(SELECTION, context(container_image=None))
 
 
+def test_polly_speech_requires_the_verified_image_capability():
+    with pytest.raises(ValueError, match="verified image's polly-synthesize-speech capability"):
+        compile_blueprint(SELECTION, context(required_capabilities=("speech_synthesis",)))
+
+
 def test_the_planned_inventory_is_the_blueprint_shape_and_nothing_else():
     document = plan()
     assert container_blueprint_shape_valid(document, resources(document), region="us-east-1")

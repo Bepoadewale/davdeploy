@@ -46,7 +46,7 @@ NOVA_INTENT_PROPOSAL_VERSION = "nova-intent-proposal-v1"
 
 
 # Capabilities a container blueprint adds beside its one service.
-SINGLE_SERVICE_ADD_ONS = frozenset({"cache", "jobs", "relational_data"})
+SINGLE_SERVICE_ADD_ONS = frozenset({"cache", "jobs", "relational_data", "speech_synthesis"})
 
 class IntentOutOfScopeError(Exception):
     """The request is not asking DavDeploy to plan infrastructure for a workload."""
@@ -247,6 +247,18 @@ class NovaIntentProvider:
         prompt_text = prompt.lower()
         model_capabilities = _safe_capabilities(proposal.capability_requirements)
         explicit_prompt_capabilities = _capabilities_from_prompt(prompt_text)
+        specific_speech = any(
+            _capability_mention_signals(prompt_text, term)[0]
+            for term in ("polly", "text-to-speech", "text to speech", "speech synthesis")
+        )
+        generic_media = any(
+            _capability_mention_signals(prompt_text, term)[0]
+            for term in ("media", "video", "transcode", "live stream")
+        )
+        if specific_speech and not generic_media:
+            # Nova sometimes labels a Polly text-to-speech request as generic media.
+            # Keep the narrower, locally resolved capability and leave video/media unsupported.
+            model_capabilities.discard("media")
         capability_requirements = sorted(
             set(model_capabilities) | set(explicit_prompt_capabilities)
         )
@@ -511,6 +523,7 @@ def _capabilities_from_prompt(prompt: str) -> list[str]:
         "machine_learning": ("machine learning", "training", "ml model"),
         "analytics": ("analytics", "warehouse", "reporting"),
         "streaming": ("streaming", "stream processing", "kinesis", "kafka"),
+        "speech_synthesis": ("polly", "text-to-speech", "text to speech", "speech synthesis"),
         "media": ("video", "media", "transcode", "live stream"),
         "private_connectivity": ("private network", "private connectivity", "vpn", "hybrid"),
         "backup_recovery": ("backup", "recovery", "disaster recovery"),

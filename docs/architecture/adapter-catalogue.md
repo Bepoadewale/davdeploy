@@ -70,6 +70,14 @@ the adapter acceptance gate below. The typed, non-executable registry in
 `apps/api/src/davdeploy/adapter_catalogue.py` is the product source of truth
 for the broader catalogue and carries the same lifecycle labels.
 
+The managed-container planning profile can include Amazon Polly text-to-speech
+only when the pinned customer image declares the verified
+`polly-synthesize-speech` runtime capability. That capability grants only
+`polly:SynthesizeSpeech`; Polly usage charges are metered separately and are
+not included in DavDeploy's infrastructure estimate. This does not enable
+generic media processing, video conversion, or other Polly operations, and it
+does not claim a live deployment pilot.
+
 ## Composition rules
 
 One plan may combine compatible families, for example a static frontend plus

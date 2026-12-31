@@ -35,7 +35,13 @@ _CONTRACTS: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...], b
     ),
     "aws-container-service": (
         ("aws_ecs_service", "aws_ecs_task_definition", "aws_lb", "aws_iam_role"),
-        ("immutable_image", "private_subnets", "least_privilege_role"),
+        (
+            "immutable_image",
+            "private_subnets",
+            "least_privilege_role",
+            "verified_runtime_capability_allowlist",
+            "polly_synthesize_speech_only",
+        ),
         ("task_health", "target_health"),
         False,
     ),

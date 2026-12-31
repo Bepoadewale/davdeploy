@@ -163,6 +163,19 @@ def test_nova_intent_is_typed_tenant_scoped_and_non_authoritative():
     assert "approval" not in result.spec.model_dump()
 
 
+def test_explicit_polly_speech_request_stays_narrow_when_nova_says_media():
+    intent_provider, _ = provider(proposal(capability_requirements=["media"]))
+
+    result = intent_provider.interpret(
+        "Deploy this Flask API and use Amazon Polly text-to-speech for spoken workout encouragement.",
+        "example/fitness-backend",
+        scope(),
+    )
+
+    assert result.spec.capability_requirements == ["speech_synthesis"]
+    assert result.spec.multi_service is False
+
+
 def test_nova_intent_rejects_unrelated_requests_before_creating_a_workload_spec():
     intent_provider, gateway = provider(proposal(request_scope="OUT_OF_SCOPE"))
 
