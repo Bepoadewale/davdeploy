@@ -4,6 +4,8 @@ Date: 2026-12-31
 Execution type: documentation and GitHub metadata review; no AWS mutation or local test suite.
 Customer repository: Not applicable; no customer workload was run.
 Commit: final PR #979 head recorded after CI.
+AWS account: Not applicable; no AWS call was made.
+AWS region: Not applicable.
 
 ## Resources created
 
