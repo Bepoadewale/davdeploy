@@ -13,9 +13,9 @@ Complete Release 4 task B9 by running the documented isolated Aurora point-in-ti
 - `docs/status/paid-readiness-release-4.md` says no restore drill has been run.
 - `scripts/control-plane-aurora-restore-drill.sh` provides read-only preflight, restore, fingerprint comparison, and separately gated cleanup operations.
 - Read-only preflight passed on 2026-12-31 using the configured `ai-platform-pilot-key` AWS CLI profile in `us-east-1`.
-- The first restore attempt stopped before creating any restore resources when Aurora returned `DatabaseResumingException` for the auto-paused source cluster. A read-only check confirmed neither fixed restore target exists.
-- The drill script now retries only that transient resume error for a bounded period; other Data API failures still stop immediately.
-- A fresh restore attempt is pending the PR CI check for this retry fix. No customer workload or customer AWS account is involved.
+- The first restore attempt stopped before creating any restore resources when Aurora returned `DatabaseResumingException` for the auto-paused source cluster.
+- The retry passed the source fingerprint after bounded auto-resume retries, then AWS rejected `--no-publicly-accessible` on the cluster-restore API. Read-only checks confirmed neither fixed restore target exists.
+- The script now applies the private-access flag to DB instance creation, where the Aurora API supports it. Final CI and a fresh restore attempt remain pending. No customer workload or customer AWS account is involved.
 
 ## Research / references used
 
@@ -36,7 +36,7 @@ Complete Release 4 task B9 by running the documented isolated Aurora point-in-ti
 | Criterion | Status |
 |---|---|
 | Read-only preflight confirms the source is eligible. | Met |
-| The script retries Aurora auto-resume with a bounded wait, fails other errors immediately, and refreshes the RPO basis after resume. | Implemented; final hosted CI pending |
+| The script retries Aurora auto-resume with a bounded wait, refreshes the RPO basis after resume, and uses the private-access flag on DB instance creation. | Implemented; final hosted CI pending |
 | A separate restore target is created from the latest available recovery point. | Pending |
 | Restored database integrity fingerprint matches the source. | Pending |
 | Measured recovery time and recovery-point lag are recorded without overstating guarantees. | Pending |
@@ -51,9 +51,12 @@ The read-only preflight passed. The restore attempt currently stops before resou
 
 - Read-only AWS restore preflight — passed on 2026-12-31.
 - Initial restore operation — stopped before resource creation on `DatabaseResumingException`; both fixed target names were verified absent.
+- Retry after the bounded-resume fix — the source fingerprint completed; AWS rejected `PubliclyAccessible` on cluster restore before creating a target. Both fixed target names were again verified absent.
+- The private-access flag now belongs to `create-db-instance`; a new real restore attempt awaits final CI.
 - `bash -n scripts/control-plane-aurora-restore-drill.sh` — passed.
 - `git diff --check` — passed.
-- Restore operation after retry fix — pending CI and rerun.
+- GitHub Actions run `52903485832` — all checks passed on the retry and RPO-refresh candidate before the API-flag adjustment.
+- Final GitHub Actions checks and restore operation — pending after the API-flag adjustment is committed.
 - GitHub Actions run `52901494048` — cloud-contracts, policy, Terraform security, secrets and supply-chain passed. Python, local-e2e and docs-conventions failed because the ticket/evidence files lacked required headings; corrected headings are in the final candidate.
 - `bash -n scripts/control-plane-aurora-restore-drill.sh` and `git diff --check` — passed.
 - No local test suite was run, following the owner preference. Final GitHub Actions required checks — pending after the corrected evidence files are pushed.
