@@ -1,6 +1,6 @@
 # ticket977 — record the post-release hosted entitlement gate
 
-PR: pending
+PR: https://github.com/Bepoadewale/davdeploy/pull/977
 Branch: `docs/r1-entitlement-blocker-evidence`
 
 ## Problem / goal
@@ -54,15 +54,15 @@ generation.
 
 | Criterion | Status |
 |---|---|
-| The hosted smoke is recorded as blocked by entitlement before generated-run creation. | Pending |
-| The expired trial state and date are recorded without exposing account identifiers. | Pending |
-| The Release 1 smoke is not misreported as a Terraform or Nova failure. | Pending |
-| The unsupported composition finding is recorded for a future supported-profile decision. | Pending |
+| The hosted smoke is recorded as blocked by entitlement before generated-run creation. | Recorded; hosted CI pending |
+| The expired trial state and date are recorded without exposing account identifiers. | Recorded; hosted CI pending |
+| The Release 1 smoke is not misreported as a Terraform or Nova failure. | Recorded; hosted CI pending |
+| The unsupported composition finding is recorded for a future supported-profile decision. | Recorded; hosted CI pending |
 | No customer infrastructure mutation or billing bypass is performed. | Met |
 
 ## Acceptance status
 
-Documentation update in progress. The owner workspace must have an active
+Documentation drafted and `git diff --check` passed. Hosted CI is pending. The owner workspace must have an active
 entitlement before another hosted plan request can be made. The submitted
 revision must not be retried while the entitlement remains expired.
 
@@ -71,7 +71,7 @@ revision must not be retried while the entitlement remains expired.
 - Read-only subscription status check confirmed plan `beta` and expired `TRIAL`
   state.
 - The hosted smoke returned HTTP 403 before a generated-plan run was created.
-- `git diff --check` — pending.
+- `git diff --check` — passed.
 - Local test suites are not applicable; hosted docs-conventions CI will validate
   this documentation-only PR.
 
