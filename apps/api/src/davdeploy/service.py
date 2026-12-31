@@ -7410,8 +7410,10 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             if denial_metadata is not None:
                 return (
                     "PLAN_POLICY_DENIED",
-                    "The proposed infrastructure plan did not meet DavDeploy's safety policy. "
-                    "Review the listed policy checks before changing the request.",
+                    (
+                        "The proposed infrastructure plan did not meet DavDeploy's safety policy. "
+                        "Review the listed policy checks before changing the request."
+                    ),
                     denial_metadata,
                 )
         return (
