@@ -167,3 +167,22 @@ DavDeploy will group paid-customer readiness work into eight coordinated release
 - Mark tasks complete only with current code, hosted evidence or published customer documentation as appropriate.
 - Use the canonical PR ticket and evidence requirements in each repository's AGENTS.md.
 - The four capabilities already awaiting live certification remain tracked by their existing evidence records and are excluded from these 58 tasks.
+
+## Current hosted gate snapshot — 2026-12-31
+
+- Release 1 diagnostics are merged in #976. Main CI, the protected Terraform
+  apply, and the post-deploy read-only canary passed.
+- The first fresh post-deploy customer smoke was blocked before plan generation
+  by `subscription_entitlement_denied` for `plans_created`. Read-only billing
+  status shows the owner workspace trial ended on 2026-11-15. Release 1 remains
+  unaccepted until an active entitlement permits one fresh review-only request.
+- No customer plan artifact, CodeBuild build, approval, apply, or customer AWS
+  resource was created by that smoke attempt.
+- The alternate architecture intake path rejected the requested full integration
+  composition because no current deployment profile supports it. Track a
+  supported-profile decision under Releases 2 and 5 before claiming that full
+  composition is available.
+- B15 entitlement admission correctly blocked the expired trial. The remaining
+  Release 6 cost-comparison and frontend evidence are still outstanding.
+
+See [test977](test/test977.md) for run IDs and the exact safe outcomes.
