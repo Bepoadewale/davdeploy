@@ -51,6 +51,8 @@ AWS confirms the inline-policy size ceiling is the immediate blocker. The failed
 
 - Read-only AWS IAM inspection confirmed no export-bucket statement was applied to the inline policy.
 - The monitored apply record `paidreadiness-exportbucket-permission-20261231` records the `LimitExceeded` failure and its log path.
+- `git diff --check` — passed on implementation commit `5f12a3cb`.
+- This PR is marked ready for review; its required hosted CI run on the final head is pending.
 - No local test suite will be run; hosted CI is the validation gate for this Nova work.
 
 ## Evidence files produced
