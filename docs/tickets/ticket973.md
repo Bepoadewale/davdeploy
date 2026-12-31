@@ -34,16 +34,16 @@ The first protected apply of the merged paid-readiness releases failed before th
 
 | Criterion | Status |
 |---|---|
-| Apply role can create and configure only the named customer export bucket. | Implemented; hosted CI pending |
-| Permission does not include bucket deletion or object access. | Implemented; regression assertion added |
-| Regression coverage checks resource scope and forbidden actions. | Implemented; hosted CI pending |
-| Required hosted PR checks pass on final PR head. | Pending |
+| Apply role can create and configure only the named customer export bucket. | Implemented; cloud-contracts CI passed in run `52866563880` |
+| Permission does not include bucket deletion or object access. | Implemented; Python regression passed in run `52866563880` |
+| Regression coverage checks resource scope and forbidden actions. | Implemented; Python regression passed in run `52866563880` |
+| Required hosted PR checks pass on final implementation head. | Passed: run `52866563880`, commit `ad33b347da9d4fe513970c4dcedb9622938d0416` |
 | Fresh post-merge protected plan succeeds and is fully reviewed before any apply retry. | Pending |
 | No customer workload plan is approved or applied. | In scope |
 
 ## Acceptance status
 
-The narrowly scoped grant and source-level regression are implemented. Hosted infrastructure, Python, secrets, policy and Terraform security checks passed on the current candidate; hosted Python and local end-to-end checks need a rerun after correcting the ticket headings. The root cause is confirmed by the failed protected apply. The failed apply partially changed control-plane resources, so the next protected plan must reconcile actual state before any retry.
+The narrowly scoped grant and source-level regression are implemented. The final hosted CI run passed all eight jobs; the root cause is confirmed by the failed protected apply. The failed apply partially changed control-plane resources, so the next protected plan must reconcile actual state before any retry.
 
 ## Tests / validation performed
 
@@ -53,7 +53,8 @@ The narrowly scoped grant and source-level regression are implemented. Hosted in
 - Hosted CI run `52863666404` found that the ticket heading must be exactly `## Current repo state`; the Python and local end-to-end jobs failed only because the repository ticket checker could not find that required heading. The heading is corrected.
 - Hosted CI run `52864606646` found that the research heading must be exactly `## Research / references used`; Python and local end-to-end also failed on that documentation requirement. This ticket now uses all required headings.
 - Hosted CI run `52865646773` found the required heading `## Work planned for the PR`; it is corrected now.
-- Final GitHub Actions CI and the subsequent hosted canary/protected-plan evidence will be recorded here.
+- Hosted CI run `52866563880` passed all eight jobs on implementation commit `ad33b347da9d4fe513970c4dcedb9622938d0416`.
+- A final docs-only ticket update now records that result; no local test suite was run.
 
 ## Evidence files produced
 
