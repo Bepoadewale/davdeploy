@@ -131,7 +131,10 @@ def _build_matches_generated_plan_apply_run(
     apply_run: GeneratedPlanApplyRun,
     project: str,
     expected_service_role: str | None,
+    *,
+    stopping: bool = False,
 ) -> bool:
+    """``stopping``: the build was stopped and may still save its state (see apply_build_may_still_save_state)."""
     environment = build.get("environment")
     environment_values = (
         environment.get("environmentVariables", []) if isinstance(environment, dict) else []
@@ -145,14 +148,14 @@ def _build_matches_generated_plan_apply_run(
         None,
     )
     return bool(
-        apply_run.state == "BUILD_STARTED"
+        (apply_run.state == "BUILD_STARTED" or stopping)
         and apply_run.codebuild_project == project
         and apply_run.codebuild_build_id == build.get("id")
         and isinstance(expected_service_role, str)
         and build.get("serviceRole") == expected_service_role
         and apply_run.runner_run_id
         and build.get("projectName") == project
-        and build.get("buildStatus") == "IN_PROGRESS"
+        and build.get("buildStatus") in ({"IN_PROGRESS", "STOPPED"} if stopping else {"IN_PROGRESS"})
         and run_id == apply_run.runner_run_id
         and isinstance(build.get("arn"), str)
         and build.get("arn") == apply_run.codebuild_build_arn
@@ -1277,6 +1280,28 @@ def get_nova_apply_input(
     )
 
 
+APPLY_STOP_STATE_GRACE = timedelta(minutes=5)
+
+
+def apply_build_may_still_save_state(apply_run: GeneratedPlanApplyRun, now: datetime | None = None) -> bool:
+    """A stopped apply build is still shutting down and may save the state it changed.
+
+    CodeBuild reports STOPPED at once, and the worker records the failure, while
+    Terraform is still writing what it created and releasing its lock. Refusing
+    that last write left the created resources outside the state, so the recovery
+    plan tried to create them again. The build keeps its own exact credential for
+    a short window after the failure is recorded.
+    """
+    if apply_run.state != "RECONCILIATION_REQUIRED" or apply_run.error_code != "APPLY_BUILD_FAILED":
+        return False
+    finished = apply_run.finished_at
+    if finished is None:
+        return False
+    if finished.tzinfo is None:
+        finished = finished.replace(tzinfo=UTC)
+    return (now or datetime.now(UTC)) - finished <= APPLY_STOP_STATE_GRACE
+
+
 def terraform_state_authorization(
     state_id: str,
     credentials: HTTPBasicCredentials | None,
@@ -1322,12 +1347,14 @@ def terraform_state_authorization(
         ):
             raise HTTPException(401, "Terraform apply state credentials are no longer active")
         self_run, _ = _require_current_approved_apply_run(db, apply_run)
-        if run is None or self_run.id != run.id or apply_run.state != "BUILD_STARTED":
+        stopping = apply_build_may_still_save_state(apply_run)
+        if run is None or self_run.id != run.id or (apply_run.state != "BUILD_STARTED" and not stopping):
             raise HTTPException(401, "Terraform apply state credentials are no longer active")
         expected_role = os.getenv("DAVDEPLOY_NOVA_EXACT_PLAN_APPLY_ROLE_ARN")
         expected_project = apply_run.codebuild_project
     else:
         apply_run = None
+        stopping = False
         if (
             run is None
             or run.state != "BUILD_STARTED"
@@ -1347,12 +1374,14 @@ def terraform_state_authorization(
         or not isinstance(builds[0], dict)
         or builds[0].get("id") != credential.codebuild_build_id
         or builds[0].get("projectName") != expected_project
-        or builds[0].get("buildStatus") != "IN_PROGRESS"
+        or builds[0].get("buildStatus") not in (
+            {"IN_PROGRESS", "STOPPED"} if apply_run is not None and stopping else {"IN_PROGRESS"}
+        )
     ):
         raise HTTPException(401, "Terraform state credentials are no longer active")
     if apply_run is not None:
         if not _build_matches_generated_plan_apply_run(
-            builds[0], apply_run, expected_project, expected_role
+            builds[0], apply_run, expected_project, expected_role, stopping=stopping
         ):
             raise HTTPException(401, "Terraform apply state credentials are no longer active")
     elif not _build_matches_generated_plan_run(builds[0], run, expected_project):

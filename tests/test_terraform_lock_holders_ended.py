@@ -119,3 +119,19 @@ def test_expired_lock_of_a_retried_plan_run_is_released(monkeypatch):
     )
     main._reclaim_expired_terraform_lock(state.id, db, storage)
     assert db.get(TerraformStateLock, state.id) is None
+
+
+def test_lock_stays_while_a_stopped_apply_may_still_save_its_state(monkeypatch):
+    db, state, storage, _ = _held_lock(
+        monkeypatch, apply_state="RECONCILIATION_REQUIRED",
+        statuses={PLAN_BUILD: "SUCCEEDED", APPLY_BUILD: "STOPPED"},
+    )
+    stopped = db.get(GeneratedPlanApplyRun, "apply-run")
+    stopped.error_code, stopped.finished_at = "APPLY_BUILD_FAILED", datetime.now(UTC)
+    db.commit()
+    main._reclaim_expired_terraform_lock(state.id, db, storage)
+    assert db.get(TerraformStateLock, state.id) is not None
+    stopped.finished_at = datetime.now(UTC) - timedelta(minutes=6)
+    db.commit()
+    main._reclaim_expired_terraform_lock(state.id, db, storage)
+    assert db.get(TerraformStateLock, state.id) is None

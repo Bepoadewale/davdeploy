@@ -775,6 +775,7 @@ def test_state_bootstrap_binds_exact_plan_apply_to_active_approved_build(monkeyp
     class FakeCodeBuild:
         def __init__(self):
             self.calls = []
+            self.status = "IN_PROGRESS"
 
         def batch_get_builds(self, *, ids):
             self.calls.append(ids)
@@ -784,7 +785,7 @@ def test_state_bootstrap_binds_exact_plan_apply_to_active_approved_build(monkeyp
                         "id": build_id,
                         "projectName": "fixed-apply",
                         "serviceRole": apply_role,
-                        "buildStatus": "IN_PROGRESS",
+                        "buildStatus": self.status,
                         "arn": build_arn,
                         "environment": {
                             "environmentVariables": [
@@ -909,6 +910,32 @@ def test_state_bootstrap_binds_exact_plan_apply_to_active_approved_build(monkeyp
         )
         assert state_credential.id == credential.id
         assert authorized_run.id == plan_run_id
+
+        # Stopped: CodeBuild says STOPPED and the worker has recorded the failure while
+        # Terraform is still saving what it created. The build keeps its credential briefly.
+        stopped = db.get(GeneratedPlanApplyRun, apply_run_id)
+        stopped.state, stopped.error_code = "RECONCILIATION_REQUIRED", "APPLY_BUILD_FAILED"
+        stopped.finished_at = datetime.now(UTC)
+        db.commit()
+        codebuild.status = "STOPPED"
+        saved_credential, _ = runner_credentials.terraform_state_authorization(
+            credential.state_id,
+            SimpleNamespace(username=credential_document["username"], password=credential_document["password"]),
+            db,
+        )
+        assert saved_credential.id == credential.id
+        stopped.finished_at = datetime.now(UTC) - timedelta(minutes=6)
+        db.commit()
+        with pytest.raises(HTTPException) as late:
+            runner_credentials.terraform_state_authorization(
+                credential.state_id,
+                SimpleNamespace(username=credential_document["username"], password=credential_document["password"]),
+                db,
+            )
+        assert late.value.status_code == 401
+        stopped.state, stopped.error_code, stopped.finished_at = "BUILD_STARTED", None, None
+        db.commit()
+        codebuild.status = "IN_PROGRESS"
         event = db.scalar(
             select(AuditEvent).where(AuditEvent.action == "terraform_state_credentials.issued")
         )
