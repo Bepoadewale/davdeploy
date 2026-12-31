@@ -2408,8 +2408,8 @@ def _price_ecs_express_services(
                 service = ecs_express_services[0]
                 address = service["address"]
                 usage = ecs_usage
-                # The shape check admitted only whole-number Fargate sizes.
-                cpu_units = int(service["values"].get("cpu") or 256)
+                # The shape check admitted only whole-number Fargate sizes, in ECS CPU units.
+                cpu_millicores = _ecs_cpu_millicores(int(service["values"].get("cpu") or 256))
                 memory_mib = int(service["values"].get("memory") or 512)
                 try:
                     if pricing_catalog is None:
@@ -2417,8 +2417,8 @@ def _price_ecs_express_services(
                     rates = [
                         (
                             "AWS Fargate Linux/x86 vCPU",
-                            usage.monthly_task_starts.minimum * max(60, usage.average_billed_task_runtime_seconds.minimum) * cpu_units,
-                            usage.monthly_task_starts.maximum * max(60, usage.average_billed_task_runtime_seconds.maximum) * cpu_units,
+                            usage.monthly_task_starts.minimum * max(60, usage.average_billed_task_runtime_seconds.minimum) * cpu_millicores,
+                            usage.monthly_task_starts.maximum * max(60, usage.average_billed_task_runtime_seconds.maximum) * cpu_millicores,
                             "milli-vCPU-seconds",
                             pricing_catalog.fargate_linux_x86_rate(region, dimension="vcpu"),
                             3_600_000,
@@ -2586,6 +2586,13 @@ def _cache_rates(caches: list[dict[str, Any]], catalog: Any, region: str) -> lis
     ]
 
 
+def _ecs_cpu_millicores(cpu_units: int) -> int:
+    """ECS sizes CPU in units of 1/1024 vCPU: 256 units is 0.25 vCPU, 250 millicores, not 256."""
+    if cpu_units <= 0 or cpu_units * 1000 % 1024:
+        raise ValueError("ECS CPU units must be a whole number of millicores")
+    return cpu_units * 1000 // 1024
+
+
 def _worker_rates(workers: list[dict[str, Any]], usage: Any, catalog: Any, region: str) -> list[tuple]:
     """One always-on worker task of the blueprint's fixed size, running as long as the web task."""
     if not workers:
@@ -2595,7 +2602,8 @@ def _worker_rates(workers: list[dict[str, Any]], usage: Any, catalog: Any, regio
     runtime_low = usage.monthly_task_starts.minimum * max(60, usage.average_billed_task_runtime_seconds.minimum)
     runtime_high = usage.monthly_task_starts.maximum * max(60, usage.average_billed_task_runtime_seconds.maximum)
     return [
-        (f"{_WORKER_LINE_PREFIX} Linux/x86 vCPU", runtime_low * WORKER_CPU, runtime_high * WORKER_CPU,
+        (f"{_WORKER_LINE_PREFIX} Linux/x86 vCPU", runtime_low * _ecs_cpu_millicores(WORKER_CPU),
+         runtime_high * _ecs_cpu_millicores(WORKER_CPU),
          "milli-vCPU-seconds", catalog.fargate_linux_x86_rate(region, dimension="vcpu"), 3_600_000),
         (f"{_WORKER_LINE_PREFIX} Linux/x86 memory", runtime_low * WORKER_MEMORY_MB,
          runtime_high * WORKER_MEMORY_MB, "MiB-seconds",
