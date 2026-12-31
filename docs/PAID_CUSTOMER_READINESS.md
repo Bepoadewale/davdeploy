@@ -170,6 +170,11 @@ DavDeploy will group paid-customer readiness work into eight coordinated release
 
 ## Current hosted gate snapshot — 2026-12-31
 
+- The coordinated implementation/documentation PRs for Releases 1–8 are merged
+  across the API and frontend repositories. This means the planned code and
+  customer-facing documentation have shipped; it does **not** mean the eight
+  customer acceptance gates are complete. The release-specific evidence below
+  distinguishes merged implementation from live certification.
 - Release 1 diagnostics are merged in #976. Main CI, the protected Terraform
   apply, and the post-deploy read-only canary passed.
 - The Lambda environment capacity issue found after #971 was fixed by #972 and
@@ -182,16 +187,42 @@ DavDeploy will group paid-customer readiness work into eight coordinated release
   unaccepted until an active entitlement permits one fresh review-only request.
 - No customer plan artifact, CodeBuild build, approval, apply, or customer AWS
   resource was created by that smoke attempt.
-- The alternate architecture intake path rejected the requested full integration
-  composition because no current deployment profile supports it. Track a
-  supported-profile decision under Releases 2 and 5 before claiming that full
-  composition is available.
-- Release 4 B9's isolated control-plane Aurora restore passed integrity
+- Release 2 implementation is merged in backend #956 and #968 and frontend
+  #137. #980 adds Polly text-to-speech to the verified ECS capability, and
+  #982 fixes its full-suite intent regression. The
+  earlier full-composition request was rejected before #980; no fresh hosted
+  request has established that the pinned fitness-backend revision now plans
+  and builds successfully. Do not claim the full workload is certified.
+- Release 3 implementation is merged in backend #957 and frontend #144. The
+  hosted cross-tenant isolation and shared organization-limit evidence remains
+  outstanding.
+- Release 4 implementation is merged in backend #958 and frontend #139. B8
+  interrupted-run recovery, B10 export/deletion, B11 offboarding procedures,
+  and B12 incident correlation have code or documented procedures, but their
+  live customer/operator demonstrations remain open. B9's isolated
+  control-plane Aurora restore passed integrity
   verification. The observed restore and verification time was 1,409 seconds,
   and the selected recovery point lagged the request by 193 seconds. The exact
-  tagged restore target remains in AWS pending owner-approved cleanup; other
-  Release 4 recovery and customer offboarding evidence is still outstanding.
-- B15 entitlement admission correctly blocked the expired trial. The remaining
-  Release 6 cost-comparison and frontend evidence are still outstanding.
+  tagged restore cluster and instance remain in AWS pending explicit cleanup
+  approval. No customer export/deletion, access revocation or incident-routing
+  drill has been run.
+- Release 5 frontend implementation and browser/accessibility checks passed in
+  #140. A first-time user has not yet completed a live supported deployment
+  journey.
+- Release 6 implementation is merged in backend #959 and frontend #141. B15
+  entitlement admission correctly blocked the expired trial. Actual-versus-
+  estimated cost evidence from a representative live workload remains open.
+- Release 7 documentation and positioning are merged in backend #960 and
+  frontend #142. Continue to keep public claims within the verified support
+  boundary above.
+- Release 8 support workflow and pilot documentation are merged in backend
+  #961 and frontend #143. No paid customer pilot, measured customer onboarding,
+  or real end-to-end walkthrough has occurred.
+- The owner workspace's expired trial and the absence of a participating
+  customer prevent the remaining customer-facing hosted gates. Do not retry
+  plan generation until entitlement is active; do not present code/CI evidence
+  as a customer deployment.
 
-See [test977](test/test977.md) for run IDs and the exact safe outcomes.
+See [test977](test/test977.md) for the hosted entitlement denial,
+[test978](test/test978.md) for measured restore evidence, and
+[test981](test/test981.md) for this cross-release status reconciliation.
