@@ -48,10 +48,10 @@ Keep denied plans fail-closed and non-approvable.
 
 | Criterion | Status |
 |---|---|
-| A policy-denied build reports its safe finding codes in the authenticated run detail. | Pending |
-| Failure evidence is bound to the exact run and CodeBuild build and verified with existing encryption and object-integrity checks. | Pending |
-| No proposal values, secret values, customer account IDs, or raw runner logs are returned. | Pending |
-| A policy-denied run remains failed and cannot produce an approvable artifact. | Pending |
+| A policy-denied build reports its safe finding codes in the authenticated run detail. | Implemented; hosted CI pending |
+| Failure evidence is bound to the exact run and CodeBuild build and verified with existing encryption and object-integrity checks. | Implemented; hosted CI pending |
+| No proposal values, secret values, customer account IDs, or raw runner logs are returned. | Regression coverage added; hosted CI pending |
+| A policy-denied run remains failed and cannot produce an approvable artifact. | Preserved in implementation; regression coverage added; hosted CI pending |
 | Hosted GitHub CI passes on the final PR head. | Pending |
 | The existing submitted revision is not retried. | Met; no further run will be started against it. |
 
@@ -61,8 +61,10 @@ Keep denied plans fail-closed and non-approvable.
   public code is `CODEBUILD_FAILED`.
 - Read-only CodeBuild/CloudWatch inspection confirmed the runner's bounded
   failure code is `PLAN_POLICY_DENIED` and no result artifact was produced.
+- `git diff --check` — passed.
 - No local test suite will be run for the active Nova workload goal; validation
-  will use required hosted GitHub Actions checks.
+  will use required hosted GitHub Actions checks. The new regression cases have
+  not yet run.
 
 ## Evidence files
 

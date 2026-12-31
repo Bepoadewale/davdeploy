@@ -23,6 +23,7 @@ from davdeploy.generated_plan_inspection import TerraformPlanSummary
 from davdeploy.generated_plan_ownership import PlanOwnershipScope
 from davdeploy.generated_plan_policy import (
     GeneratedPlanPolicyResult,
+    PlanPolicyFinding,
     PlanPolicyVerdict,
 )
 from davdeploy.generated_plan_pricing import evaluate_generated_plan_pricing
@@ -373,8 +374,9 @@ class FakeSession:
 
 
 class FakePlanRunner:
-    def __init__(self, *, verdict=PlanPolicyVerdict.ELIGIBLE_FOR_HUMAN_REVIEW):
+    def __init__(self, *, verdict=PlanPolicyVerdict.ELIGIBLE_FOR_HUMAN_REVIEW, findings=()):
         self.verdict = verdict
+        self.findings = findings
         self.calls = []
 
     def plan(
@@ -421,7 +423,7 @@ class FakePlanRunner:
         policy = GeneratedPlanPolicyResult(
             verdict=self.verdict,
             policy_version="fixture-policy-v1",
-            findings=(),
+            findings=self.findings,
         )
         summary = TerraformPlanSummary(
             format_version="1.2",
@@ -469,7 +471,10 @@ class FakePlanRunner:
                     {
                         "address": "aws_s3_bucket.app_data",
                         "type": "aws_s3_bucket",
-                        "change": {"actions": ["create"], "after": {"bucket": "fixture-app-storage"}},
+                        "change": {
+                            "actions": ["create"],
+                            "after": {"bucket": "fixture-app-storage"},
+                        },
                     },
                     {
                         "address": "terraform_data.account_guard",
@@ -542,13 +547,14 @@ def run_build(
 def test_build_reads_exact_build_input_and_writes_encrypted_versioned_artifacts(
     monkeypatch, tmp_path
 ):
-    result, document, input_key, input_version, s3, sts, runner = run_build(
-        monkeypatch, tmp_path
-    )
+    result, document, input_key, input_version, s3, sts, runner = run_build(monkeypatch, tmp_path)
 
     assert s3.head_calls == [(BUCKET, input_key, ACCOUNT_A)]
     assert s3.get_calls == [(BUCKET, input_key, input_version, ACCOUNT_A)]
-    assert sts.calls[0]["expected_role_arn"] == f"arn:aws:iam::{ACCOUNT_A}:role/davdeployPlan-{CONNECTION_A}"
+    assert (
+        sts.calls[0]["expected_role_arn"]
+        == f"arn:aws:iam::{ACCOUNT_A}:role/davdeployPlan-{CONNECTION_A}"
+    )
     assert sts.calls[0]["expected_account_id"] == ACCOUNT_A
     assert sts.calls[0]["expected_policy_sha256"] == runner.calls[0]["plan_access_policy_sha256"]
     assert "external_id" not in document["plan_role"]
@@ -567,7 +573,9 @@ def test_build_reads_exact_build_input_and_writes_encrypted_versioned_artifacts(
         assert call["IfNoneMatch"] == "*"
         assert call["ExpectedBucketOwner"] == ACCOUNT_A
 
-    result_put = next(call for call, _payload in s3.put_calls if call["Key"].endswith("result.json"))
+    result_put = next(
+        call for call, _payload in s3.put_calls if call["Key"].endswith("result.json")
+    )
     result_bytes = next(payload for call, payload in s3.put_calls if call is result_put)
     result_document = json.loads(result_bytes)
     assert result["result_key"] == result_put["Key"]
@@ -606,9 +614,7 @@ def test_retry_attempt_can_bind_a_distinct_control_plane_request_id(monkeypatch,
 
     _, _, _, _, s3, _, runner = run_build(monkeypatch, tmp_path, document=document)
     result_document = next(
-        json.loads(payload)
-        for call, payload in s3.put_calls
-        if call["Key"].endswith("result.json")
+        json.loads(payload) for call, payload in s3.put_calls if call["Key"].endswith("result.json")
     )
 
     assert result_document["run_id"] == RUN_ID
@@ -730,9 +736,7 @@ def test_remote_state_scope_mismatch_fails_before_terraform_plan(monkeypatch, tm
     sts = FakeSTS({f"arn:aws:iam::{ACCOUNT_A}:role/davdeployPlan-{CONNECTION_A}": EXTERNAL_A})
     runner = FakePlanRunner()
 
-    with pytest.raises(
-        codebuild_runner.NovaPlanBuildError, match="wrong tenant scope"
-    ):
+    with pytest.raises(codebuild_runner.NovaPlanBuildError, match="wrong tenant scope"):
         run_build(
             monkeypatch,
             tmp_path,
@@ -752,9 +756,7 @@ def test_enabled_remote_state_fails_closed_without_trusted_bootstrap_configurati
     monkeypatch, tmp_path
 ):
     env = {**build_env(), "DAVDEPLOY_TERRAFORM_STATE_ENABLED": "true"}
-    document = make_input_document(
-        control_plane_run_id="87654321-4321-4321-4321-210987654321"
-    )
+    document = make_input_document(control_plane_run_id="87654321-4321-4321-4321-210987654321")
     s3 = FakeS3()
     s3.seed_input(build_arn_for(), document)
     sts = FakeSTS({f"arn:aws:iam::{ACCOUNT_A}:role/davdeployPlan-{CONNECTION_A}": EXTERNAL_A})
@@ -785,9 +787,7 @@ def test_enabled_remote_state_does_not_fall_back_when_bootstrap_fails(monkeypatc
         "DAVDEPLOY_TERRAFORM_STATE_BOOTSTRAP_URL": "https://api-id.execute-api.us-east-1.amazonaws.com/api/v1/terraform-state/credentials",
         "DAVDEPLOY_TERRAFORM_STATE_API_URL": "https://api.davdeploy.tech",
     }
-    document = make_input_document(
-        control_plane_run_id="87654321-4321-4321-4321-210987654321"
-    )
+    document = make_input_document(control_plane_run_id="87654321-4321-4321-4321-210987654321")
     s3 = FakeS3()
     s3.seed_input(build_arn_for(), document)
     sts = FakeSTS({f"arn:aws:iam::{ACCOUNT_A}:role/davdeployPlan-{CONNECTION_A}": EXTERNAL_A})
@@ -995,10 +995,21 @@ def test_unsupported_proposal_fails_before_customer_role_assumption(monkeypatch,
     assert s3.put_calls == []
 
 
-def test_denied_plan_policy_stores_no_plan_or_result(monkeypatch, tmp_path):
+def test_denied_plan_policy_stores_only_bound_safe_failure_result(monkeypatch, tmp_path):
     s3 = FakeS3()
     sts = FakeSTS({f"arn:aws:iam::{ACCOUNT_A}:role/davdeployPlan-{CONNECTION_A}": EXTERNAL_A})
-    runner = FakePlanRunner(verdict=PlanPolicyVerdict.DENY)
+    runner = FakePlanRunner(
+        verdict=PlanPolicyVerdict.DENY,
+        findings=(
+            PlanPolicyFinding(
+                "ecs_express_inventory_unsupported",
+                "deny",
+                "aws_ecs_express_gateway_service.customer_named_service",
+                "Customer supplied resource name must not appear in the failure result.",
+            ),
+            PlanPolicyFinding("review_only_notice", "review", None, "Not a denial."),
+        ),
+    )
     monkeypatch.setattr(codebuild_runner.boto3, "Session", FakeSession)
 
     with pytest.raises(codebuild_runner.NovaPlanBuildError, match="policy denied"):
@@ -1006,7 +1017,30 @@ def test_denied_plan_policy_stores_no_plan_or_result(monkeypatch, tmp_path):
 
     assert len(sts.calls) == 1
     assert len(runner.calls) == 1
-    assert s3.put_calls == []
+    assert len(s3.put_calls) == 1
+    call, body = s3.put_calls[0]
+    assert call["Key"] == f"plans/nova-generated/builds/{build_arn_for()}/result.json"
+    assert call["ServerSideEncryption"] == "aws:kms"
+    assert call["SSEKMSKeyId"] == KMS_KEY
+    assert call["BucketKeyEnabled"] is True
+    assert call["ExpectedBucketOwner"] == ACCOUNT_A
+    result = json.loads(body)
+    assert result == {
+        "contract": "davdeploy.nova-plan-result.v5",
+        "result_type": "policy_denial",
+        "run_id": RUN_ID,
+        "codebuild_project": PROJECT,
+        "codebuild_build_id": f"{PROJECT}:{RUN_ID}",
+        "codebuild_build_arn": build_arn_for(),
+        "failure": {
+            "code": "PLAN_POLICY_DENIED",
+            "policy_finding_codes": ["ecs_express_inventory_unsupported"],
+        },
+    }
+    assert EXTERNAL_A not in body.decode()
+    assert "fixture-secret-credential" not in body.decode()
+    assert "customer_named_service" not in body.decode()
+    assert "Customer supplied resource name" not in body.decode()
 
 
 def test_tampered_saved_plan_is_rejected_before_s3_write(tmp_path):
@@ -1164,9 +1198,7 @@ def test_main_logs_only_allowlisted_code_for_known_runner_failure(monkeypatch, c
 
     assert codebuild_runner.main() == 1
     output = capsys.readouterr().out
-    assert output == (
-        "Nova plan runner failed closed; failure_code=PLAN_ROLE_UNVERIFIED.\n"
-    )
+    assert output == ("Nova plan runner failed closed; failure_code=PLAN_ROLE_UNVERIFIED.\n")
     assert message not in output
 
 
@@ -1180,10 +1212,7 @@ def test_main_logs_generic_code_without_unexpected_exception_text(monkeypatch, c
 
     assert codebuild_runner.main() == 1
     output = capsys.readouterr().out
-    assert output == (
-        "Nova plan runner failed closed; "
-        "failure_code=RUNNER_UNEXPECTED_FAILURE.\n"
-    )
+    assert output == ("Nova plan runner failed closed; failure_code=RUNNER_UNEXPECTED_FAILURE.\n")
     assert secret_like_detail not in output
 
 
@@ -1275,18 +1304,30 @@ def test_plan_runner_accepts_only_the_current_apply_scope_version():
     def with_version(version):
         document = make_lambda_input_document()
         request = dict(document["request_document"], apply_access_policy_version=version)
-        document.update(request_document=request, request_sha256=canonical_json_digest(request),
-                        apply_access_policy_version=version)
+        document.update(
+            request_document=request,
+            request_sha256=canonical_json_digest(request),
+            apply_access_policy_version=version,
+        )
         return document
 
     codebuild_runner._validate_input_document(
-        with_version(NOVA_APPLY_ACCESS_POLICY_VERSION), RUN_ID, PROJECT, build_arn, environment=environment
+        with_version(NOVA_APPLY_ACCESS_POLICY_VERSION),
+        RUN_ID,
+        PROJECT,
+        build_arn,
+        environment=environment,
     )
-    with pytest.raises(codebuild_runner.NovaPlanBuildError, match="different apply permission scope"):
+    with pytest.raises(
+        codebuild_runner.NovaPlanBuildError, match="different apply permission scope"
+    ):
         codebuild_runner._validate_input_document(
-            with_version("nova-apply-plan-scope.v3"), RUN_ID, PROJECT, build_arn, environment=environment
+            with_version("nova-apply-plan-scope.v3"),
+            RUN_ID,
+            PROJECT,
+            build_arn,
+            environment=environment,
         )
-
 
 
 def test_plan_runner_accepts_only_the_current_role_profile_version():
@@ -1301,16 +1342,29 @@ def test_plan_runner_accepts_only_the_current_role_profile_version():
     def with_profile(version):
         document = make_lambda_input_document()
         request = dict(document["request_document"], apply_role_profile_version=version)
-        document.update(request_document=request, request_sha256=canonical_json_digest(request),
-                        apply_role_profile_version=version)
+        document.update(
+            request_document=request,
+            request_sha256=canonical_json_digest(request),
+            apply_role_profile_version=version,
+        )
         return document
 
     codebuild_runner._validate_input_document(
-        with_profile(NOVA_APPLY_ROLE_PROFILE_VERSION), RUN_ID, PROJECT, build_arn, environment=environment
+        with_profile(NOVA_APPLY_ROLE_PROFILE_VERSION),
+        RUN_ID,
+        PROJECT,
+        build_arn,
+        environment=environment,
     )
-    with pytest.raises(codebuild_runner.NovaPlanBuildError, match="different apply permission scope"):
+    with pytest.raises(
+        codebuild_runner.NovaPlanBuildError, match="different apply permission scope"
+    ):
         codebuild_runner._validate_input_document(
-            with_profile("nova-apply-role-profile.v5"), RUN_ID, PROJECT, build_arn, environment=environment
+            with_profile("nova-apply-role-profile.v5"),
+            RUN_ID,
+            PROJECT,
+            build_arn,
+            environment=environment,
         )
 
 
@@ -1319,8 +1373,10 @@ def test_plan_runner_refuses_a_request_bound_to_another_plan_permission_version(
     from davdeploy.nova_plan_access import PLAN_ROLE_ACCESS_POLICY_VERSION
     from davdeploy.nova_plan_role_profile import NOVA_PLAN_ROLE_PROFILE_VERSION
 
-    current = {"plan_access_policy_version": PLAN_ROLE_ACCESS_POLICY_VERSION,
-               "plan_role_profile_version": NOVA_PLAN_ROLE_PROFILE_VERSION}[field]
+    current = {
+        "plan_access_policy_version": PLAN_ROLE_ACCESS_POLICY_VERSION,
+        "plan_role_profile_version": NOVA_PLAN_ROLE_PROFILE_VERSION,
+    }[field]
     build_arn = build_arn_for()
     environment = {
         **build_env(build_arn=build_arn),
@@ -1330,12 +1386,22 @@ def test_plan_runner_refuses_a_request_bound_to_another_plan_permission_version(
     def bound(version):
         document = make_lambda_input_document()
         request = dict(document["request_document"], **{field: version})
-        document.update(request_document=request, request_sha256=canonical_json_digest(request), **{field: version})
+        document.update(
+            request_document=request,
+            request_sha256=canonical_json_digest(request),
+            **{field: version},
+        )
         return document
 
-    codebuild_runner._validate_input_document(bound(current), RUN_ID, PROJECT, build_arn, environment=environment)
-    with pytest.raises(codebuild_runner.NovaPlanBuildError, match="different apply permission scope"):
-        codebuild_runner._validate_input_document(bound("old"), RUN_ID, PROJECT, build_arn, environment=environment)
+    codebuild_runner._validate_input_document(
+        bound(current), RUN_ID, PROJECT, build_arn, environment=environment
+    )
+    with pytest.raises(
+        codebuild_runner.NovaPlanBuildError, match="different apply permission scope"
+    ):
+        codebuild_runner._validate_input_document(
+            bound("old"), RUN_ID, PROJECT, build_arn, environment=environment
+        )
 
 
 def test_destroy_plan_mode_is_bound_and_reaches_terraform_as_destroy():
@@ -1355,7 +1421,10 @@ def test_destroy_plan_mode_is_bound_and_reaches_terraform_as_destroy():
         document = make_lambda_input_document()
         request = dict(document["request_document"], plan_mode=mode, **extra)
         document.update(
-            request_document=request, request_sha256=canonical_json_digest(request), plan_mode=mode, **extra
+            request_document=request,
+            request_sha256=canonical_json_digest(request),
+            plan_mode=mode,
+            **extra,
         )
         return document
 
@@ -1394,8 +1463,11 @@ def test_a_plan_request_may_bind_only_a_well_formed_custom_domain_decision():
     def bound(value):
         document = make_lambda_input_document()
         request = dict(document["request_document"], custom_domain=value)
-        document.update(request_document=request, request_sha256=canonical_json_digest(request),
-                        custom_domain=value)
+        document.update(
+            request_document=request,
+            request_sha256=canonical_json_digest(request),
+            custom_domain=value,
+        )
         return document
 
     def validate(document):
@@ -1404,7 +1476,11 @@ def test_a_plan_request_may_bind_only_a_well_formed_custom_domain_decision():
         )
 
     validate(bound({"hostname": "calc.davdeploy.tech", "attach": True}))
-    for invalid in ({"hostname": "*.example.com", "attach": False}, {"hostname": "calc.davdeploy.tech"},
-                    {"hostname": "calc.davdeploy.tech", "attach": "yes"}, "calc.davdeploy.tech"):
+    for invalid in (
+        {"hostname": "*.example.com", "attach": False},
+        {"hostname": "calc.davdeploy.tech"},
+        {"hostname": "calc.davdeploy.tech", "attach": "yes"},
+        "calc.davdeploy.tech",
+    ):
         with pytest.raises(codebuild_runner.NovaPlanBuildError, match="binding is invalid"):
             validate(bound(invalid))

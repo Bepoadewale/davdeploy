@@ -51,6 +51,8 @@ class NovaPlanOnlyDispatcher:
 
     _RUN_ID_ENVIRONMENT_VARIABLE = "DAVDEPLOY_NOVA_PLAN_RUN_ID"
     _BUILD_LOOKUP_PAGE_LIMIT = 10
+    _MAX_POLICY_DENIAL_CODES = 20
+    _SAFE_POLICY_DENIAL_CODE = re.compile(r"[a-z][a-z0-9_]{1,79}")
 
     def __init__(
         self,
@@ -552,7 +554,15 @@ class NovaPlanOnlyDispatcher:
                 seen_tokens.add(next_token)
         except NovaPlanDispatchError:
             raise
-        except (BotoCoreError, ClientError, OSError, TimeoutError, ValueError, TypeError, AttributeError):
+        except (
+            BotoCoreError,
+            ClientError,
+            OSError,
+            TimeoutError,
+            ValueError,
+            TypeError,
+            AttributeError,
+        ):
             raise NovaPlanDispatchError(
                 "Nova plan build search could not be confirmed",
                 outcome_uncertain=True,
@@ -689,7 +699,15 @@ class NovaPlanOnlyDispatcher:
             raise NovaPlanDispatchError("Nova plan build identity is invalid")
         try:
             response = self.codebuild.batch_get_builds(ids=[build_id])
-        except (BotoCoreError, ClientError, OSError, TimeoutError, ValueError, TypeError, AttributeError):
+        except (
+            BotoCoreError,
+            ClientError,
+            OSError,
+            TimeoutError,
+            ValueError,
+            TypeError,
+            AttributeError,
+        ):
             raise NovaPlanDispatchError(
                 "Nova plan build status could not be checked", outcome_uncertain=True
             ) from None
@@ -699,7 +717,9 @@ class NovaPlanOnlyDispatcher:
             )
         builds = response.get("builds")
         if not isinstance(builds, list) or len(builds) != 1:
-            raise NovaPlanDispatchError("Nova plan build status is unavailable", outcome_uncertain=True)
+            raise NovaPlanDispatchError(
+                "Nova plan build status is unavailable", outcome_uncertain=True
+            )
         build = builds[0]
         if not isinstance(build, dict):
             raise NovaPlanDispatchError(
@@ -721,7 +741,9 @@ class NovaPlanOnlyDispatcher:
                 "Nova plan build returned an unrecognized status", outcome_uncertain=True
             )
         environment = build.get("environment")
-        variables = environment.get("environmentVariables") if isinstance(environment, dict) else None
+        variables = (
+            environment.get("environmentVariables") if isinstance(environment, dict) else None
+        )
         if not isinstance(variables, list) or any(not isinstance(item, dict) for item in variables):
             raise NovaPlanDispatchError(
                 "Nova plan build run ID could not be confirmed", outcome_uncertain=True
@@ -812,6 +834,44 @@ class NovaPlanOnlyDispatcher:
         ):
             raise NovaPlanDispatchError(
                 "Nova plan result did not match its exact run and build", outcome_uncertain=True
+            )
+        return result, version_id, digest
+
+    def read_policy_denial_result(
+        self, run_id: str, key: str, expected_build_id: str, expected_build_arn: str
+    ) -> tuple[dict[str, Any], str, str]:
+        """Read an exact, encrypted runner denial containing only safe policy codes."""
+        result, version_id, digest = self.read_result(
+            run_id, key, expected_build_id, expected_build_arn
+        )
+        expected_keys = {
+            "contract",
+            "result_type",
+            "run_id",
+            "codebuild_project",
+            "codebuild_build_id",
+            "codebuild_build_arn",
+            "failure",
+        }
+        failure = result.get("failure")
+        codes = failure.get("policy_finding_codes") if isinstance(failure, dict) else None
+        if (
+            set(result) != expected_keys
+            or result.get("result_type") != "policy_denial"
+            or not isinstance(failure, dict)
+            or set(failure) != {"code", "policy_finding_codes"}
+            or failure.get("code") != "PLAN_POLICY_DENIED"
+            or not isinstance(codes, list)
+            or not 1 <= len(codes) <= self._MAX_POLICY_DENIAL_CODES
+            or any(
+                not isinstance(code, str) or not self._SAFE_POLICY_DENIAL_CODE.fullmatch(code)
+                for code in codes
+            )
+            or codes != sorted(set(codes))
+        ):
+            raise NovaPlanDispatchError(
+                "Nova plan policy denial result did not match its safe contract",
+                outcome_uncertain=True,
             )
         return result, version_id, digest
 

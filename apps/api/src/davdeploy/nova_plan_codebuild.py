@@ -82,6 +82,8 @@ RESULT_CONTRACT = "davdeploy.nova-plan-result.v5"
 MAX_INPUT_BYTES = 1_000_000
 MAX_RESULT_BYTES = 1_000_000
 MAX_PLAN_BYTES = 128 * 1024 * 1024
+MAX_POLICY_DENIAL_CODES = 20
+_SAFE_POLICY_DENIAL_CODE = re.compile(r"[a-z][a-z0-9_]{1,79}")
 
 
 _SAFE_FAILURE_MESSAGE_CODES = {
@@ -200,7 +202,10 @@ def _read_staged_source_artifact_if_bound(
     run_id: str,
     build_arn: str,
 ) -> Any | None:
-    if binding.get("source_artifact_binding") is None or binding.get("staged_source_artifact") is None:
+    if (
+        binding.get("source_artifact_binding") is None
+        or binding.get("staged_source_artifact") is None
+    ):
         return None
     try:
         return read_staged_source_artifact(
@@ -238,7 +243,11 @@ def _container_image_argument(binding: dict[str, Any]) -> dict[str, Any]:
     if binding.get("source_artifact_binding") is None or not is_static_site_receipt(receipt):
         return {}
     try:
-        return {"static_site_artifact": static_site_evidence(binding["source_artifact_binding"], receipt)}
+        return {
+            "static_site_artifact": static_site_evidence(
+                binding["source_artifact_binding"], receipt
+            )
+        }
     except (TypeError, ValueError):
         raise NovaPlanBuildError("verified static site evidence is invalid") from None
 
@@ -381,10 +390,19 @@ def run_nova_plan_build(
                     region=region,
                     credentials=boto3.Session().get_credentials(),
                 )
-        except (TerraformStateBootstrapError, BotoCoreError, ClientError, OSError, TypeError, ValueError):
+        except (
+            TerraformStateBootstrapError,
+            BotoCoreError,
+            ClientError,
+            OSError,
+            TypeError,
+            ValueError,
+        ):
             raise NovaPlanBuildError("trusted Terraform state bootstrap failed") from None
         if not isinstance(remote_state, TerraformHTTPBackend):
-            raise NovaPlanBuildError("trusted Terraform state bootstrap returned an invalid contract")
+            raise NovaPlanBuildError(
+                "trusted Terraform state bootstrap returned an invalid contract"
+            )
         try:
             expected_state_scope = terraform_state_scope_digest(
                 organization_id=binding["organization_id"],
@@ -426,8 +444,21 @@ def run_nova_plan_build(
             **({"destroy": True} if binding["plan_mode"] == "destroy" else {}),
         )
     except (TerraformPlanExecutionError, OSError, TypeError, ValueError):
-        raise NovaPlanBuildError("the fixed Terraform plan pipeline rejected this request") from None
+        raise NovaPlanBuildError(
+            "the fixed Terraform plan pipeline rejected this request"
+        ) from None
     if generated_plan.policy.verdict.value == "DENY":
+        _put_policy_denial_result(
+            s3,
+            bucket=bucket,
+            bucket_owner=bucket_owner,
+            kms_key_arn=kms_key_arn,
+            run_id=run_id,
+            project_name=project_name,
+            build_id=build_id,
+            build_arn=build_arn,
+            finding_codes=_safe_policy_denial_codes(generated_plan.policy.findings),
+        )
         raise NovaPlanBuildError("the strict Terraform plan policy denied this request")
     if (
         generated_plan.target_account_id != binding["account_id"]
@@ -528,7 +559,9 @@ def run_nova_plan_build(
         "manifest": manifest,
         "manifest_sha256": canonical_json_digest(manifest),
         "planning_boundary": (
-            "TENANT_ISOLATED_HTTP_STATE" if remote_state is not None else "INITIAL_PLAN_NO_REMOTE_STATE"
+            "TENANT_ISOLATED_HTTP_STATE"
+            if remote_state is not None
+            else "INITIAL_PLAN_NO_REMOTE_STATE"
         ),
     }
     if remote_state is not None:
@@ -586,6 +619,86 @@ def run_nova_plan_build(
     }
 
 
+def _safe_policy_denial_codes(findings: Any) -> list[str]:
+    """Keep only bounded, code-shaped denial identifiers from trusted policy code."""
+    if not isinstance(findings, (list, tuple)):
+        return ["policy_denied"]
+    codes = {
+        finding.code
+        for finding in findings
+        if getattr(finding, "severity", None) == "deny"
+        and isinstance(getattr(finding, "code", None), str)
+        and _SAFE_POLICY_DENIAL_CODE.fullmatch(finding.code)
+    }
+    return sorted(codes)[:MAX_POLICY_DENIAL_CODES] or ["policy_denied"]
+
+
+def _put_policy_denial_result(
+    s3: Any,
+    *,
+    bucket: str,
+    bucket_owner: str,
+    kms_key_arn: str,
+    run_id: str,
+    project_name: str,
+    build_id: str,
+    build_arn: str,
+    finding_codes: list[str],
+) -> None:
+    """Persist only a run-bound policy denial, never plan values or proposal data."""
+    if (
+        not 1 <= len(finding_codes) <= MAX_POLICY_DENIAL_CODES
+        or finding_codes != sorted(set(finding_codes))
+        or any(not _SAFE_POLICY_DENIAL_CODE.fullmatch(code) for code in finding_codes)
+    ):
+        raise NovaPlanBuildError("policy denial diagnostics are invalid")
+    document = {
+        "contract": RESULT_CONTRACT,
+        "result_type": "policy_denial",
+        "run_id": run_id,
+        "codebuild_project": project_name,
+        "codebuild_build_id": build_id,
+        "codebuild_build_arn": build_arn,
+        "failure": {
+            "code": "PLAN_POLICY_DENIED",
+            "policy_finding_codes": finding_codes,
+        },
+    }
+    raw = _canonical_json(document)
+    if len(raw) > MAX_RESULT_BYTES:
+        raise NovaPlanBuildError("policy denial diagnostics exceed the result size limit")
+    digest = hashlib.sha256(raw).hexdigest()
+    try:
+        response = s3.put_object(
+            Bucket=bucket,
+            Key=_build_object_key(build_arn, "result.json"),
+            Body=raw,
+            ContentLength=len(raw),
+            ContentType="application/json",
+            ServerSideEncryption="aws:kms",
+            SSEKMSKeyId=kms_key_arn,
+            BucketKeyEnabled=True,
+            IfNoneMatch="*",
+            ExpectedBucketOwner=bucket_owner,
+            Metadata={
+                "davdeploy-run-id": run_id,
+                "davdeploy-build-id": build_id,
+                "davdeploy-result-sha256": digest,
+            },
+        )
+    except (BotoCoreError, ClientError, OSError, ValueError, TypeError):
+        raise NovaPlanBuildError("policy denial diagnostics could not be stored safely") from None
+    version_id = _version_id(response)
+    if (
+        not isinstance(response, dict)
+        or not version_id
+        or response.get("BucketKeyEnabled") is not True
+    ):
+        raise NovaPlanBuildError(
+            "policy denial diagnostics were not stored as an immutable version"
+        )
+
+
 def _read_exact_input(
     s3: Any,
     bucket: str,
@@ -616,10 +729,16 @@ def _read_exact_input(
             detail = detail if isinstance(detail, dict) else {}
             code = detail.get("Code")
             status = (error.response.get("ResponseMetadata") or {}).get("HTTPStatusCode")
-            if code == "NoSuchBucket" or (code not in {"AccessDenied", "403", "404", "NoSuchKey", "NotFound"} and status != 403 and status != 404):
+            if code == "NoSuchBucket" or (
+                code not in {"AccessDenied", "403", "404", "NoSuchKey", "NotFound"}
+                and status != 403
+                and status != 404
+            ):
                 raise NovaPlanBuildError("the exact staged input could not be inspected") from None
             if attempt + 1 == poll_attempts:
-                raise NovaPlanBuildError("the exact staged input did not become available") from None
+                raise NovaPlanBuildError(
+                    "the exact staged input did not become available"
+                ) from None
             sleeper(poll_interval_seconds)
         except (BotoCoreError, OSError, TimeoutError, TypeError, ValueError, AttributeError):
             if attempt + 1 == poll_attempts:
@@ -697,10 +816,18 @@ def _validate_source_artifact_input(
     if runs_container or publishes_site:
         # Only the package's identity is planned; no bytes are staged for the build.
         receipt = (source_artifact_document_parts(source_document) or ({}, {}))[1]
-        packaged = is_container_receipt(receipt) if runs_container else is_static_site_receipt(receipt)
-        if "staged_source_artifact" in document or not packaged or has_lambda or (runs_container and publishes_site):
+        packaged = (
+            is_container_receipt(receipt) if runs_container else is_static_site_receipt(receipt)
+        )
+        if (
+            "staged_source_artifact" in document
+            or not packaged
+            or has_lambda
+            or (runs_container and publishes_site)
+        ):
             raise NovaPlanBuildError(
-                "verified container image evidence is missing" if runs_container
+                "verified container image evidence is missing"
+                if runs_container
                 else "verified static site evidence is missing"
             )
     elif not has_lambda:
@@ -709,7 +836,9 @@ def _validate_source_artifact_input(
         return None, None
     source_parts = source_artifact_document_parts(source_document)
     staged_object = document.get("staged_source_artifact")
-    if source_parts is None or (not (runs_container or publishes_site) and not isinstance(staged_object, dict)):
+    if source_parts is None or (
+        not (runs_container or publishes_site) and not isinstance(staged_object, dict)
+    ):
         raise NovaPlanBuildError("verified Lambda source artifact evidence is missing")
     binding_document, _receipt = source_parts
     try:
@@ -725,16 +854,18 @@ def _validate_source_artifact_input(
     source_bucket_owner = _required_account_id(
         trusted_environment.get("DAVDEPLOY_NOVA_PLAN_BUCKET_OWNER")
     )
-    if not all((
-        binding.organization_id == organization_id,
-        binding.project_id == project_id,
-        binding.connection_id == connection_id,
-        binding.revision_id == revision_id,
-        binding.revision_sha256 == revision_sha256,
-        binding.bucket == source_bucket,
-        binding.bucket_owner == source_bucket_owner,
-        binding.repository == repository,
-    )):
+    if not all(
+        (
+            binding.organization_id == organization_id,
+            binding.project_id == project_id,
+            binding.connection_id == connection_id,
+            binding.revision_id == revision_id,
+            binding.revision_sha256 == revision_sha256,
+            binding.bucket == source_bucket,
+            binding.bucket_owner == source_bucket_owner,
+            binding.repository == repository,
+        )
+    ):
         raise NovaPlanBuildError("source artifact does not match the approved tenant revision")
     return binding, staged_object
 
@@ -867,13 +998,15 @@ def _validate_input_document(
         "generator_model",
         "runner_project",
     }
-    expected_request_fields = expected_request_fields | _bound_permission_versions(
-        document.get("request_document")
-    ) | _bound_plan_mode(document.get("request_document")) | _bound_source_build(
-        document.get("request_document")
-    ) | _bound_custom_domain(document.get("request_document")) | _bound_app_settings(
-        document.get("request_document")
-    ) | _bound_rollback(document.get("request_document"))
+    expected_request_fields = (
+        expected_request_fields
+        | _bound_permission_versions(document.get("request_document"))
+        | _bound_plan_mode(document.get("request_document"))
+        | _bound_source_build(document.get("request_document"))
+        | _bound_custom_domain(document.get("request_document"))
+        | _bound_app_settings(document.get("request_document"))
+        | _bound_rollback(document.get("request_document"))
+    )
     request_document = document.get("request_document")
     request_sha256 = document.get("request_sha256")
     control_plane_run_id = document.get("control_plane_run_id")
@@ -882,10 +1015,18 @@ def _validate_input_document(
     except (AttributeError, TypeError, ValueError):
         raise NovaPlanBuildError("durable control-plane request ID is invalid") from None
     has_source_artifact = "source_artifact" in document
-    expected_root_fields = expected_fields | expected_request_fields | (
-        ({"source_artifact", "staged_source_artifact"} if "staged_source_artifact" in document
-         else {"source_artifact"})
-        if has_source_artifact else set()
+    expected_root_fields = (
+        expected_fields
+        | expected_request_fields
+        | (
+            (
+                {"source_artifact", "staged_source_artifact"}
+                if "staged_source_artifact" in document
+                else {"source_artifact"}
+            )
+            if has_source_artifact
+            else set()
+        )
     )
     if (
         set(document) != expected_root_fields
@@ -923,9 +1064,17 @@ def _validate_input_document(
     connection_id = request_document.get("connection_id")
     source_plan_id = request_document.get("source_deployment_plan_id")
     if (
-        not all(isinstance(value, str) and value for value in (
-            revision_id, organization_id, project_id, plan_id, connection_id, source_plan_id
-        ))
+        not all(
+            isinstance(value, str) and value
+            for value in (
+                revision_id,
+                organization_id,
+                project_id,
+                plan_id,
+                connection_id,
+                source_plan_id,
+            )
+        )
         or not _is_digest(revision_sha256)
         or not isinstance(account_id, str)
         or not re.fullmatch(r"\d{12}", account_id)
@@ -933,9 +1082,8 @@ def _validate_input_document(
         or not re.fullmatch(r"[a-z]{2}(?:-[a-z0-9]+)+-\d", region)
         or document.get("revision_sha256") != revision_sha256
         or document.get("revision_id") != revision_id
-        or document.get("proposal_sha256") != canonical_json_digest(
-            proposal.model_dump(mode="json")
-        )
+        or document.get("proposal_sha256")
+        != canonical_json_digest(proposal.model_dump(mode="json"))
         or proposal.source_revision != revision_id
         or proposal.requirements.region != region
         or proposal.context_digest != generation_context_digest(revision, revision_id)
@@ -964,7 +1112,9 @@ def _validate_input_document(
         environment=environment,
     )
     bound_build = document.get("source_artifact_run_id")
-    if bound_build is not None and (source_artifact_binding is None or source_artifact_binding.run_id != bound_build):
+    if bound_build is not None and (
+        source_artifact_binding is None or source_artifact_binding.run_id != bound_build
+    ):
         raise NovaPlanBuildError("source artifact does not match the approved tenant revision")
     try:
         pricing_context = TrustedPlanPricingContext.from_persisted_revision(
@@ -1016,7 +1166,9 @@ def _validate_input_document(
         "context_sha256": proposal.context_digest,
         "ownership_scope": ownership_scope,
         "source_artifact_binding": source_artifact_binding,
-        "source_artifact_receipt": source_artifact_document["receipt"] if source_artifact_document else None,
+        "source_artifact_receipt": source_artifact_document["receipt"]
+        if source_artifact_document
+        else None,
         "staged_source_artifact": staged_source_artifact,
         "plan_mode": "destroy" if request_document.get("plan_mode") == "destroy" else "apply",
     }
@@ -1109,7 +1261,9 @@ def _put_execution_workspace(
     with workspace_path.open("rb") as workspace_file:
         digest = hashlib.file_digest(workspace_file, "sha256").hexdigest()
     if digest != expected_sha256:
-        raise NovaPlanBuildError("Terraform execution workspace bundle failed integrity verification")
+        raise NovaPlanBuildError(
+            "Terraform execution workspace bundle failed integrity verification"
+        )
     checksum = base64.b64encode(bytes.fromhex(digest)).decode("ascii")
     try:
         with workspace_path.open("rb") as body:
@@ -1131,7 +1285,9 @@ def _put_execution_workspace(
                 },
             )
     except (BotoCoreError, ClientError, OSError, ValueError, TypeError):
-        raise NovaPlanBuildError("Terraform execution workspace could not be stored safely") from None
+        raise NovaPlanBuildError(
+            "Terraform execution workspace could not be stored safely"
+        ) from None
     version_id = _version_id(response)
     if (
         not isinstance(response, dict)
