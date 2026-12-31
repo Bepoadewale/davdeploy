@@ -3,7 +3,7 @@
 Date: 2026-12-31
 Execution type: Read-only GitHub evidence review and documentation change; no customer API request or AWS mutation.
 Customer repository: `fitness-backend` appears only as a pending hosted-certification target.
-Commit: PR #981 candidate; final SHA pending.
+Commit: Candidate `6815c62b` (full CI passed); this evidence update follows that candidate.
 AWS account: Not applicable; no AWS call was made.
 AWS region: Not applicable.
 
@@ -21,6 +21,8 @@ resource was created or changed.
 - Read-only review of `test977.md`, `test978.md`, Release 4 status, and the
   Release 4 PR records confirmed the entitlement denial and restore evidence.
 - `git diff --check` — passed.
+- Full GitHub Actions run [52918883695](https://github.com/Bepoadewale/davdeploy/actions/runs/52918883695)
+  — all eight checks passed on the snapshot after #982 merged.
 - No local test suite or hosted customer request was run.
 
 ## Observed result

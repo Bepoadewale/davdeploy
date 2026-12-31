@@ -52,16 +52,17 @@ hosted evidence without treating merged code or CI as customer certification.
 
 | Criterion | Status |
 |---|---|
-| Release implementation and documentation merge state reflects GitHub. | Implemented; CI pending |
-| Remaining acceptance evidence is stated separately from code/CI completion. | Implemented; CI pending |
-| The pre-#980 unsupported-profile result is not presented as current behavior. | Implemented; CI pending |
-| The expired-trial gate and retained restore resources are stated accurately. | Implemented; CI pending |
-| Required GitHub Actions checks pass. | Pending |
+| Release implementation and documentation merge state reflects GitHub. | Met; run 52918883695 |
+| Remaining acceptance evidence is stated separately from code/CI completion. | Met; run 52918883695 |
+| The pre-#980 unsupported-profile result is not presented as current behavior. | Met; run 52918883695 |
+| The expired-trial gate and retained restore resources are stated accurately. | Met; run 52918883695 |
+| Required GitHub Actions checks pass. | Met; all eight checks passed in run 52918883695 |
 
 ## Acceptance status
 
-The status snapshot and evidence record are updated. This PR makes no product,
-entitlement, hosted-customer or AWS resource change. Documentation CI is pending.
+The status snapshot and evidence record are updated. All eight required checks
+passed in run [52918883695](https://github.com/Bepoadewale/davdeploy/actions/runs/52918883695).
+This PR makes no product, entitlement, hosted-customer or AWS resource change.
 
 ## Tests / validation performed
 
@@ -70,6 +71,9 @@ entitlement, hosted-customer or AWS resource change. Documentation CI is pending
 - Cross-checked the hosted denial and restore measurements against
   `test977.md`, `test978.md` and the Release 4 status record.
 - `git diff --check` — passed.
+- GitHub Actions run [52918883695](https://github.com/Bepoadewale/davdeploy/actions/runs/52918883695)
+  — all eight checks passed on the readiness snapshot candidate after #982
+  merged.
 - No local test suite, hosted customer request or AWS mutation was run.
 
 ## Evidence files produced
