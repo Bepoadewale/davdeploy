@@ -1,5 +1,35 @@
 # Implementation Status
 
+## 31 December 2026 — live acceptance of Releases 1–4 and 6, deploy on push, sign-in, two databases
+
+All results below ran on the hosted control plane against real AWS in eu-west-1, and every workload was destroyed afterwards. The evidence is in test993.
+
+### Certified live
+
+- **Deploy on push (#944):** a push whose plan changes only the image deployed with no person involved, and the new page was served. A push made after DavDeploy's own permissions changed waited for approval and then deployed.
+- **Two databases (#947):** PostgreSQL beside DynamoDB, 28 resources, healthy, destroyed. It first needed #984, which keys the DynamoDB usage to the planned table.
+- **User sign-in (#949):** a container with its own Cognito pool. The deployed app signed a user up, and sign-in before email confirmation was refused with `UserNotConfirmedException`. It first needed #986, which stops the permission check probing `sts:GetCallerIdentity`.
+- **Release 3:** tenant isolation (92 ID routes and 22 list routes, 0 differences) and shared limits (15 admitted, 5 refused with 429 at the workspace's 25).
+- **Release 4:**
+  - Access revocation; since #985, disconnect also deletes the ExternalId.
+  - Export and deletion. #985 adds `s3:GetObjectVersion`; since #987, deletion sweeps the workspace's export prefix and its secrets.
+  - Incident routing: 4 real alarms delivered, and a request ID correlated to one log line.
+- **Release 6:** the estimate matched the bill line by line, except vCPU, which was priced 2.4% high (fixed in #988). It also omits about $0.30 a month of alarms.
+
+### Interrupted-run recovery (B8): partly fixed, still open
+
+Stopping an apply build mid-run correctly ends in `RECONCILIATION_REQUIRED`. Recovery then met three problems:
+
+- **Fixed:** the stopped build's state lock stayed for an hour, and a retried plan run stranded it for good (#989, #990).
+- **Fixed:** the build's own final state write on shutdown was refused (#991, #992).
+- **Open:** when CodeBuild ends the build without a shutdown window, resources created in its last seconds are outside the state. The recovery apply then fails with AlreadyExists, and a person has to delete them. Recovery needs a step that adopts or removes what a stopped build created.
+
+### Not certified
+
+- **The full pinned fitness-backend composition** (sign-in, PostgreSQL, Valkey, S3, SQS worker): plan generation is refused by 12 policy checks. Its review summary also showed App Runner with none of the requested data services, without saying they were dropped.
+- **Container custom domains:** not applied with a real hostname.
+- **Releases 5 and 8:** need an unfamiliar first-time user and a paying pilot customer.
+
 ## 28 December 2026 (night) — deploy on push, sign-in, two databases, container domains
 
 ### Built and merged
