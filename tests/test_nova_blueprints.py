@@ -484,3 +484,24 @@ def test_a_postgres_service_can_have_a_dynamodb_table_beside_its_database():
     assert any(target.startswith(f"arn:aws:sqs:eu-west-1:654654474502:{prefix}-") for target in probed)
     with pytest.raises(ValueError):
         BlueprintApplyScope(name_suffix="c" * 20, project_tag="sha256:" + "d" * 64, relational_table=True)
+
+
+@pytest.mark.parametrize("blueprint,capabilities", [
+    ("serverless-api-data-async-v1", ("file_storage", "nosql_data", "jobs")),
+    ("serverless-api-postgres-async-v1", ("file_storage", "relational_data", "nosql_data", "jobs")),
+])
+def test_default_dynamodb_bounds_cover_exactly_the_planned_tables(blueprint, capabilities):
+    """Pricing refuses bounds that miss a planned table; the default must name the one the blueprint makes."""
+    from davdeploy.generated_plan_serverless_defaults import (
+        SERVERLESS_PROFILE,
+        serverless_usage_or_defaults,
+    )
+
+    proposal = compile_blueprint(BlueprintSelection(blueprint=blueprint, rationale="Tables."),
+                                 replace(context(), required_capabilities=capabilities))
+    tables = {f"aws_dynamodb_table.{resource.resource_id.replace('-', '_')}" for resource in proposal.resources
+              if resource.resource_type == "aws_dynamodb_table"}
+    revision = {"summary": {"selected_profile": SERVERLESS_PROFILE},
+                "architecture": {"required_capabilities": list(capabilities)}}
+    *_, dynamodb = serverless_usage_or_defaults(revision, s3=None, sqs=None, rds=None, serverless=None, dynamodb=None)
+    assert set(dynamodb["tables"]) == tables
