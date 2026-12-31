@@ -172,6 +172,10 @@ DavDeploy will group paid-customer readiness work into eight coordinated release
 
 - Release 1 diagnostics are merged in #976. Main CI, the protected Terraform
   apply, and the post-deploy read-only canary passed.
+- The Lambda environment capacity issue found after #971 was fixed by #972 and
+  deployed in descendant commit `a9896d0d`; its protected plan, exact apply, and
+  post-deploy canary all passed. A new customer request remains blocked by the
+  separate expired-trial entitlement described below.
 - The first fresh post-deploy customer smoke was blocked before plan generation
   by `subscription_entitlement_denied` for `plans_created`. Read-only billing
   status shows the owner workspace trial ended on 2026-11-15. Release 1 remains
