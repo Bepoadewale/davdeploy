@@ -281,6 +281,7 @@ _CAPABILITY_MODULE = {
     "machine_learning": "aws-managed-ml",
     "analytics": "aws-data-analytics",
     "streaming": "aws-stream-processing",
+    "speech_synthesis": "aws-container-service",
     "media": "aws-media",
     "private_connectivity": "aws-private-connectivity",
     "backup_recovery": "aws-backup-recovery",

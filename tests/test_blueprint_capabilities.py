@@ -19,7 +19,7 @@ from davdeploy.service import ProductService
 from test_planner_decisions import spec
 
 UNIVERSE = ("backup_recovery", "file_storage", "nosql_data", "relational_data", "jobs", "events", "cache", "ai",
-            "identity")
+            "identity", "speech_synthesis")
 
 
 def _subsets():
@@ -33,7 +33,7 @@ def _previous_rule(kind: str, required: set[str]) -> bool:
         return not required
     if kind == CONTAINER:
         rest = required - {"cache"}
-        allowed = {"relational_data", "backup_recovery", "jobs", "identity", "file_storage"}
+        allowed = {"relational_data", "backup_recovery", "jobs", "identity", "file_storage", "speech_synthesis"}
         if rest - allowed:
             return False
         if "backup_recovery" in rest and "relational_data" not in rest:
@@ -61,6 +61,9 @@ def test_each_profile_uses_its_blueprints_rule():
     assert profile_capability_gap("aws-lambda-api",
                                   {"file_storage", "events", "nosql_data", "relational_data"}) is None
     assert profile_capability_gap("aws-unknown", set()) == "DavDeploy has no blueprint for this profile"
+    assert profile_capability_gap("aws-ecs-fargate", {"speech_synthesis"}) is None
+    assert "verified ECS container runtime" in profile_capability_gap("aws-app-runner", {"speech_synthesis"})
+    assert "verified ECS container runtime" in profile_capability_gap("aws-lambda-api", {"speech_synthesis"})
 
 
 def test_hosted_planning_never_offers_an_architecture_no_blueprint_builds():
@@ -77,6 +80,12 @@ def test_hosted_planning_offers_a_container_for_user_sign_in():
     hosted = AwsV1Planner(blueprints_only=True).plan(request)
     assert profile_capability_gap(hosted.selected_candidate_id, ["identity", "relational_data", "cache"]) is None
     assert profile_capability_gap("aws-app-runner", ["identity", "jobs", "relational_data", "cache"]) is None
+
+
+def test_hosted_planning_selects_ecs_for_a_polly_container_add_on():
+    request = spec(workload_type="api", containerized=True, capability_requirements=["speech_synthesis"])
+    hosted = AwsV1Planner(blueprints_only=True).plan(request)
+    assert hosted.selected_candidate_id == "aws-ecs-fargate"
 
 
 def test_hosted_planning_passes_over_a_cheaper_candidate_it_cannot_build():
