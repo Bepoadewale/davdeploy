@@ -18,6 +18,7 @@ from fastapi.responses import JSONResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 from prometheus_client import Counter, generate_latest
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
@@ -77,6 +78,7 @@ from davdeploy.intent import IntentOutOfScopeError
 from davdeploy.invitation_email import InvitationDeliveryUnavailable
 from davdeploy.model_gateway import ModelGatewayUnavailable
 from davdeploy.models import (
+    GeneratedPlanApplyRun,
     GeneratedPlanRun,
     TerraformStateLock,
 )
@@ -354,32 +356,75 @@ def _terraform_state_storage(db: Session) -> TerraformStateStorage:
         raise HTTPException(503, str(error)) from error
 
 
+_TERMINAL_BUILD_STATUSES = frozenset({"SUCCEEDED", "FAILED", "FAULT", "STOPPED", "TIMED_OUT"})
+
+
 def _reclaim_expired_terraform_lock(
     state_id: str, db: Session, storage: TerraformStateStorage
 ) -> None:
+    """Release a lock whose holder has verifiably ended.
+
+    An expired lock is released once its plan build is terminal, as before. A lock
+    that has not expired is released only when CodeBuild reports that its plan
+    build and every apply build of that plan have ended: an apply build that was
+    stopped holds its plan's lock, and the recovery plan otherwise waits out the
+    credential's hour-long expiry.
+    """
     lock = db.get(TerraformStateLock, state_id)
     if lock is None:
         return
     expiry = lock.expires_at
     if expiry.tzinfo is None:
         expiry = expiry.replace(tzinfo=UTC)
-    if expiry > datetime.now(UTC):
-        return
+    expired = expiry <= datetime.now(UTC)
     run = db.get(GeneratedPlanRun, lock.run_id)
     if (
         run is None
         or run.codebuild_project != os.getenv("DAVDEPLOY_NOVA_PLAN_PROJECT")
         or run.codebuild_build_id != lock.codebuild_build_id
     ):
+        if not expired:
+            return
         raise HTTPException(409, "Expired Terraform lock has no matching durable build record")
+    holders = {lock.codebuild_build_id: run.codebuild_project}
+    if not expired:
+        applies = db.scalars(
+            select(GeneratedPlanApplyRun).where(
+                GeneratedPlanApplyRun.organization_id == run.organization_id,
+                GeneratedPlanApplyRun.source_plan_run_id.in_(
+                    [value for value in (run.id, run.runner_run_id) if value]
+                ),
+            )
+        ).all()
+        if any(apply.codebuild_build_id is None and apply.state == "DISPATCHING" for apply in applies):
+            return
+        holders.update({
+            apply.codebuild_build_id: apply.codebuild_project
+            for apply in applies if apply.codebuild_build_id
+        })
     try:
-        response = boto3.client("codebuild").batch_get_builds(ids=[lock.codebuild_build_id])
+        response = boto3.client("codebuild").batch_get_builds(ids=sorted(holders))
     except (BotoCoreError, ClientError, TypeError, ValueError):
+        if not expired:
+            return
         raise HTTPException(503, "Could not verify the expired lock owner") from None
     builds = response.get("builds", []) if isinstance(response, dict) else []
-    if len(builds) != 1 or not isinstance(builds[0], dict):
-        raise HTTPException(409, "Expired Terraform lock owner could not be verified")
-    build = builds[0]
+    observed = {
+        build.get("id"): build for build in builds
+        if isinstance(build, dict) and build.get("id") in holders
+    }
+    if expired:
+        if len(builds) != 1 or not isinstance(builds[0], dict):
+            raise HTTPException(409, "Expired Terraform lock owner could not be verified")
+        build = builds[0]
+    else:
+        if set(observed) != set(holders) or any(
+            held.get("projectName") != holders[build_id]
+            or held.get("buildStatus") not in _TERMINAL_BUILD_STATUSES
+            for build_id, held in observed.items()
+        ):
+            return
+        build = observed[lock.codebuild_build_id]
     if (
         build.get("id") != lock.codebuild_build_id
         or build.get("projectName") != run.codebuild_project
@@ -392,6 +437,7 @@ def _reclaim_expired_terraform_lock(
             expected_run_id=lock.run_id,
             expected_build_id=lock.codebuild_build_id,
             observed_build_status=build.get("buildStatus", ""),
+            holders_ended=not expired,
         )
     except TerraformStateError as error:
         raise HTTPException(409, str(error)) from error

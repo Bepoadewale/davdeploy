@@ -780,8 +780,13 @@ class TerraformStateStorage:
         expected_run_id: str,
         expected_build_id: str,
         observed_build_status: str,
+        holders_ended: bool = False,
     ) -> bool:
-        """Release an expired lock only after its exact CodeBuild run is terminal."""
+        """Release an expired lock only after its exact CodeBuild run is terminal.
+
+        ``holders_ended`` releases a lock before its expiry: the caller has seen
+        every build that could hold it, the plan's and its applies', terminal.
+        """
         terminal_statuses = {"SUCCEEDED", "FAILED", "FAULT", "STOPPED", "TIMED_OUT"}
         current = self.db.get(TerraformStateLock, state_id)
         expiry = (
@@ -791,7 +796,7 @@ class TerraformStateStorage:
             if current
             else None
         )
-        if current is None or expiry is None or expiry > datetime.now(UTC):
+        if current is None or expiry is None or (not holders_ended and expiry > datetime.now(UTC)):
             return False
         if (
             observed_build_status not in terminal_statuses
