@@ -170,7 +170,7 @@ DavDeploy will group paid-customer readiness work into eight coordinated release
 
 ## Current hosted gate snapshot — 2026-12-31 (evening)
 
-This supersedes the morning snapshot below. Evidence: [testEVIDENCE](test/testEVIDENCE.md).
+This supersedes the morning snapshot below. Evidence: [test993](test/test993.md).
 
 - **Entitlement:** with the owner's approval, the owner workspace's subscription is ACTIVE (`pilot-operator`). This unblocked hosted planning.
 - **Release 1 — accepted.**

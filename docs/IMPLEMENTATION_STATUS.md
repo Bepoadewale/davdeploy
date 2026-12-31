@@ -2,7 +2,7 @@
 
 ## 31 December 2026 — live acceptance of Releases 1–4 and 6, deploy on push, sign-in, two databases
 
-All results below ran on the hosted control plane against real AWS in eu-west-1, and every workload was destroyed afterwards. The evidence is in testEVIDENCE.
+All results below ran on the hosted control plane against real AWS in eu-west-1, and every workload was destroyed afterwards. The evidence is in test993.
 
 ### Certified live
 
