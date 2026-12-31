@@ -63,11 +63,10 @@ Keep denied plans fail-closed and non-approvable.
 Implemented with hosted CI pending. The denial result is stored under the
 existing encrypted/versioned result path and validated against its run/build
 identity and bounded schema before adding the safe codes to the failed run
-detail. The first hosted CI run on an earlier PR head found three stale test
-expectations and a complexity-ratchet failure; the expectations are updated
-and the reconciliation branch is split into a helper. The current PR head still
-needs a full hosted CI run. The existing submitted revision remains excluded
-from retries.
+detail. Hosted CI found stale test expectations, missing failure-code allowlist
+entries, a missing type import, and a complexity-ratchet failure; these have
+been corrected. The current PR head still needs a full hosted CI run. The
+existing submitted revision remains excluded from retries.
 
 ## Tests / validation performed
 
@@ -78,7 +77,7 @@ from retries.
 - `git diff --check` — passed.
 - No local test suite will be run for the active Nova workload goal; validation
   will use required hosted GitHub Actions checks. The new regression cases have
-  not yet passed hosted CI; the first run exposed the issues listed above.
+  not yet passed hosted CI; earlier runs exposed the issues listed above.
 
 ## Evidence files produced
 

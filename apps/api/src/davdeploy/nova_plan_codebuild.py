@@ -116,6 +116,8 @@ _SAFE_FAILURE_MESSAGE_CODES = {
     "the strict Terraform plan policy denied this request": "PLAN_POLICY_DENIED",
     "policy denial diagnostics are invalid": "RUNNER_VALIDATION_FAILED",
     "policy denial diagnostics exceed the result size limit": "RUNNER_VALIDATION_FAILED",
+    "policy denial diagnostics could not be stored safely": "RUNNER_VALIDATION_FAILED",
+    "policy denial diagnostics were not stored as an immutable version": "RUNNER_VALIDATION_FAILED",
     "Terraform plan output did not match the durable request": "PLAN_BINDING_MISMATCH",
     "the immutable proposal failed schema validation": "PROPOSAL_INVALID",
     "trusted customer pricing context is invalid": "PRICING_CONTEXT_INVALID",

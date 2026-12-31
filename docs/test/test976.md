@@ -25,6 +25,7 @@ None. The customer plan did not produce a reviewable saved-plan artifact. No cus
 - The hosted input described the composed container workload, including PostgreSQL, Valkey, Cognito, private S3 uploads, an SQS queue, a worker and Polly. The exact policy finding was not persisted or exposed by the current runner, so the specific denial cause remains unverified.
 - PR #976 adds an encrypted, versioned and run-bound denial result containing only bounded policy finding codes. CI and production verification are pending.
 - The first hosted PR check on an earlier head found three outdated assertions (diagnostic-code allowlist, safe payload shape, and encrypted-write count) plus one function-complexity ratchet failure. The implementation and assertions were updated; a full hosted run on the corrected head is pending.
+- Hosted CI on the next head found two additional fixed-error allowlist omissions and a missing type import; those are corrected in the latest changes.
 
 ## Teardown
 
