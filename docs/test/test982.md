@@ -25,7 +25,8 @@ The failing full CI run proved the earlier Nova-contract-only check was
 insufficient for this change. The code candidate converts model capabilities
 to a set before narrowing generic media, and the existing contract test now
 includes speech synthesis as a container add-on. Candidate validation remains
-pending.
+pending. A regression test also checks that a generic video request keeps the
+unsupported `media` capability instead of being classified as Polly speech.
 
 ## Teardown
 

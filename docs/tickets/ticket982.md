@@ -34,6 +34,7 @@ capability. Fix both without broadening supported Polly operations.
 - Convert model-derived capabilities to a set before locally removing the broad
   `media` capability.
 - Update the add-on contract expectation to include `speech_synthesis`.
+- Verify a generic video request retains `media` and is not narrowed to Polly.
 - Run the complete required GitHub CI matrix; do not use local test suites.
 
 ## Acceptance criteria
