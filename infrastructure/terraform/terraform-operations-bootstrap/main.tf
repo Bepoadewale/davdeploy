@@ -234,6 +234,92 @@ resource "aws_iam_policy" "api_packaging_logs" {
   })
 }
 
+# Customer export and deletion permissions stay out of davdeploy-api's inline
+# policies, which are already at AWS's aggregate 10,240-byte role limit. The
+# control-plane root attaches this managed policy to the API role.
+resource "aws_iam_policy" "api_customer_data_lifecycle" {
+  name        = "davdeploy-api-customer-data-lifecycle"
+  description = "Allow DavDeploy API to export and remove only DavDeploy customer data"
+  tags        = merge(local.common_tags, { Purpose = "customer-data-lifecycle" })
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid      = "ExportCustomerDataObjects"
+        Effect   = "Allow"
+        Action   = ["s3:GetObject", "s3:PutObject"]
+        Resource = "arn:${data.aws_partition.current.partition}:s3:::davdeploy-customer-exports-${data.aws_caller_identity.current.account_id}-${var.region}/workspace-exports/*"
+      },
+      {
+        Sid    = "ListExportVersions"
+        Effect = "Allow"
+        Action = ["s3:ListBucketVersions"]
+        Resource = "arn:${data.aws_partition.current.partition}:s3:::davdeploy-customer-exports-${data.aws_caller_identity.current.account_id}-${var.region}"
+        Condition = {
+          StringLike = { "s3:prefix" = ["workspace-exports/*"] }
+        }
+      },
+      {
+        Sid      = "DeleteExportVersions"
+        Effect   = "Allow"
+        Action   = ["s3:DeleteObjectVersion"]
+        Resource = "arn:${data.aws_partition.current.partition}:s3:::davdeploy-customer-exports-${data.aws_caller_identity.current.account_id}-${var.region}/workspace-exports/*"
+      },
+      {
+        Sid    = "ListCustomerExecutionStateVersions"
+        Effect = "Allow"
+        Action = ["s3:ListBucketVersions"]
+        Resource = "arn:${data.aws_partition.current.partition}:s3:::${var.state_bucket_name}"
+        Condition = {
+          StringLike = { "s3:prefix" = ["davdeploy/customer/*"] }
+        }
+      },
+      {
+        Sid      = "DeleteCustomerExecutionStateVersions"
+        Effect   = "Allow"
+        Action   = ["s3:DeleteObjectVersion"]
+        Resource = "arn:${data.aws_partition.current.partition}:s3:::${var.state_bucket_name}/davdeploy/customer/*"
+      },
+      {
+        Sid    = "ListNovaPlanArtifactVersions"
+        Effect = "Allow"
+        Action = ["s3:ListBucketVersions"]
+        Resource = aws_s3_bucket.plans.arn
+        Condition = {
+          StringLike = { "s3:prefix" = ["plans/nova-generated/*"] }
+        }
+      },
+      {
+        Sid      = "DeleteNovaPlanArtifactVersions"
+        Effect   = "Allow"
+        Action   = ["s3:DeleteObjectVersion"]
+        Resource = "${aws_s3_bucket.plans.arn}/plans/nova-generated/*"
+      },
+      {
+        Sid    = "ListNovaTerraformStateVersions"
+        Effect = "Allow"
+        Action = ["s3:ListBucketVersions"]
+        Resource = "arn:${data.aws_partition.current.partition}:s3:::davdeploy-tfstate-${data.aws_caller_identity.current.account_id}-${var.region}"
+        Condition = {
+          StringLike = { "s3:prefix" = ["terraform-state/*"] }
+        }
+      },
+      {
+        Sid      = "DeleteNovaTerraformStateVersions"
+        Effect   = "Allow"
+        Action   = ["s3:DeleteObjectVersion"]
+        Resource = "arn:${data.aws_partition.current.partition}:s3:::davdeploy-tfstate-${data.aws_caller_identity.current.account_id}-${var.region}/terraform-state/*"
+      },
+      {
+        Sid      = "DeleteCustomerConnectionSecrets"
+        Effect   = "Allow"
+        Action   = ["secretsmanager:DeleteSecret"]
+        Resource = "arn:${data.aws_partition.current.partition}:secretsmanager:${var.region}:${data.aws_caller_identity.current.account_id}:secret:davdeploy/customer-connections/*"
+      },
+    ]
+  })
+}
+
 resource "aws_iam_policy" "nova_exact_plan_apply_codebuild" {
   name        = "nova-exact-plan-apply-codebuild"
   description = "Allow only the DavDeploy API to start the fixed Nova exact-plan apply project with its durable run ID"
