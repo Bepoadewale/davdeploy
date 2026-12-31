@@ -911,6 +911,24 @@ def test_state_bootstrap_binds_exact_plan_apply_to_active_approved_build(monkeyp
         assert state_credential.id == credential.id
         assert authorized_run.id == plan_run_id
 
+        # Stopping: CodeBuild already says STOPPED while the worker has not yet recorded
+        # the failure; Terraform's final write comes in this order on a live stop.
+        codebuild.status = "STOPPED"
+        early_credential, _ = runner_credentials.terraform_state_authorization(
+            credential.state_id,
+            SimpleNamespace(username=credential_document["username"], password=credential_document["password"]),
+            db,
+        )
+        assert early_credential.id == credential.id
+        codebuild.status = "FAILED"
+        with pytest.raises(HTTPException):
+            runner_credentials.terraform_state_authorization(
+                credential.state_id,
+                SimpleNamespace(username=credential_document["username"], password=credential_document["password"]),
+                db,
+            )
+        codebuild.status = "IN_PROGRESS"
+
         # Stopped: CodeBuild says STOPPED and the worker has recorded the failure while
         # Terraform is still saving what it created. The build keeps its credential briefly.
         stopped = db.get(GeneratedPlanApplyRun, apply_run_id)
