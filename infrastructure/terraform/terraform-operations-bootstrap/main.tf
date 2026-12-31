@@ -597,6 +597,41 @@ resource "aws_iam_role_policy_attachment" "apply_runtime_config" {
   policy_arn = aws_iam_policy.apply_runtime_config.arn
 }
 
+resource "aws_iam_policy" "apply_customer_exports_bucket" {
+  name        = "davdeploy-terraform-apply-customer-exports-bucket"
+  description = "Let the DavDeploy apply role provision the customer export bucket and its guardrails"
+  tags        = local.common_tags
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Sid    = "ProvisionCustomerExportsBucket"
+      Effect = "Allow"
+      Action = [
+        "s3:CreateBucket",
+        "s3:PutBucketTagging",
+        "s3:TagResource",
+        "s3:PutBucketVersioning",
+        "s3:PutBucketOwnershipControls",
+        "s3:PutBucketPublicAccessBlock",
+        "s3:PutEncryptionConfiguration",
+        "s3:PutBucketPolicy",
+        "s3:PutLifecycleConfiguration",
+      ]
+      Resource = "arn:${data.aws_partition.current.partition}:s3:::davdeploy-customer-exports-${data.aws_caller_identity.current.account_id}-${var.region}"
+      Condition = {
+        StringEqualsIfExists = {
+          "s3:LocationConstraint" = var.region
+        }
+      }
+    }]
+  })
+}
+
+resource "aws_iam_role_policy_attachment" "apply_customer_exports_bucket" {
+  role       = aws_iam_role.apply.name
+  policy_arn = aws_iam_policy.apply_customer_exports_bucket.arn
+}
+
 resource "aws_iam_role" "apply" {
   name                 = "davdeploy-terraform-apply-github"
   description          = "GitHub OIDC role for applying only reviewed davdeploy saved plans"
@@ -634,31 +669,6 @@ data "aws_iam_policy_document" "apply_backend" {
       "s3:PutBucketPolicy",
     ]
     resources = ["arn:${data.aws_partition.current.partition}:s3:::davdeploy-tfstate-${data.aws_caller_identity.current.account_id}-${var.region}"]
-    condition {
-      test     = "StringEqualsIfExists"
-      variable = "s3:LocationConstraint"
-      values   = [var.region]
-    }
-  }
-  # The serverless-control-plane root owns this bucket's data-path resources,
-  # but the reviewed GitHub apply role provisions the bucket and its guardrails.
-  # Keep setup scoped to the exact account/region name and never allow deletion
-  # or object access through this bootstrap policy.
-  statement {
-    sid    = "ProvisionCustomerExportsBucket"
-    effect = "Allow"
-    actions = [
-      "s3:CreateBucket",
-      "s3:PutBucketTagging",
-      "s3:TagResource",
-      "s3:PutBucketVersioning",
-      "s3:PutBucketOwnershipControls",
-      "s3:PutBucketPublicAccessBlock",
-      "s3:PutEncryptionConfiguration",
-      "s3:PutBucketPolicy",
-      "s3:PutLifecycleConfiguration",
-    ]
-    resources = ["arn:${data.aws_partition.current.partition}:s3:::davdeploy-customer-exports-${data.aws_caller_identity.current.account_id}-${var.region}"]
     condition {
       test     = "StringEqualsIfExists"
       variable = "s3:LocationConstraint"
