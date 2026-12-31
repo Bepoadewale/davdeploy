@@ -36,7 +36,7 @@ Complete Release 4 task B9 by running the documented isolated Aurora point-in-ti
 | Criterion | Status |
 |---|---|
 | Read-only preflight confirms the source is eligible. | Met |
-| The script retries an Aurora auto-resume response with a bounded wait and fails other errors immediately. | Implemented; hosted CI pending |
+| The script retries an Aurora auto-resume response with a bounded wait and fails other errors immediately. | Implemented; hosted CI pending on updated ready-for-review commit |
 | A separate restore target is created from the latest available recovery point. | Pending |
 | Restored database integrity fingerprint matches the source. | Pending |
 | Measured recovery time and recovery-point lag are recorded without overstating guarantees. | Pending |
@@ -47,9 +47,10 @@ Complete Release 4 task B9 by running the documented isolated Aurora point-in-ti
 
 - Read-only AWS restore preflight — passed on 2026-12-31.
 - Initial restore operation — stopped before resource creation on `DatabaseResumingException`; both fixed target names were verified absent.
-- `git diff --check` and `bash -n scripts/control-plane-aurora-restore-drill.sh` — pending before push.
+- `bash -n scripts/control-plane-aurora-restore-drill.sh` — passed.
+- `git diff --check` — passed.
 - Restore operation after retry fix — pending CI and rerun.
-- GitHub Actions required checks — pending until evidence is complete and this PR is marked ready.
+- GitHub Actions required checks — pending; the initial draft checks skipped the full matrix. A branch update after marking ready will trigger the required checks.
 
 ## Evidence files
 
