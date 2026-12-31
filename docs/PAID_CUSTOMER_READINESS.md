@@ -168,7 +168,31 @@ DavDeploy will group paid-customer readiness work into eight coordinated release
 - Use the canonical PR ticket and evidence requirements in each repository's AGENTS.md.
 - The four capabilities already awaiting live certification remain tracked by their existing evidence records and are excluded from these 58 tasks.
 
-## Current hosted gate snapshot — 2026-12-31
+## Current hosted gate snapshot — 2026-12-31 (evening)
+
+This supersedes the morning snapshot below. Evidence: [testEVIDENCE](test/testEVIDENCE.md).
+
+- **Entitlement:** with the owner's approval, the owner workspace's subscription is ACTIVE (`pilot-operator`). This unblocked hosted planning.
+- **Release 1 — accepted.**
+  - Fresh hosted plans were created, priced, permission-checked, applied and destroyed in eu-west-1.
+  - Every deploy of #984–#992 passed the protected canary, plan and exact apply.
+- **Release 2 — partly accepted.**
+  - A fitness-backend fixture with PostgreSQL and DynamoDB deployed healthy and was destroyed.
+  - The full pinned composition (sign-in, PostgreSQL, Valkey, S3, SQS worker) is refused at plan generation by 12 policy checks. It is **not** certified.
+- **Release 3 — accepted.**
+  - Isolation: 92 ID routes and 22 list routes, 0 cross-tenant differences.
+  - Shared limits: 15 admitted and 5 refused with 429 at the workspace limit; the other workspace was unaffected.
+- **Release 4 — B10, B11 and B12 accepted; B8 open.**
+  - B10 export and deletion. B11 revocation: the stack and role are removed, and since #985 the ExternalId too. B12: 4 real alarms delivered, plus request-ID correlation.
+  - B8: interruption is detected and reported correctly. #989–#992 fixed the stranded lock and the refused final state write. A build ended without a shutdown window still leaves resources outside the state, which a person must delete before recovery succeeds.
+- **Release 5 — open.** Needs an unfamiliar first-time user.
+- **Release 6 — accepted for one workload.**
+  - A container service's billed usage matched its estimate line by line for two days.
+  - vCPU was 2.4% high, fixed in #988. About $0.30 a month of alarms is unestimated.
+- **Release 7:** claims are limited to the results above. Do not claim the full fitness-backend workload, recovery from every interruption, or container custom domains.
+- **Release 8 — open.** Needs a paying pilot customer.
+
+## Earlier hosted gate snapshot — 2026-12-31 (morning)
 
 - The coordinated implementation/documentation PRs for Releases 1–8 are merged
   across the API and frontend repositories. This means the planned code and
