@@ -7327,20 +7327,12 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             audit_state = state
         else:
             state = "FAILED"
-            error_code = f"CODEBUILD_{build.status}"
-            error_summary = "Nova plan generation did not complete successfully."
             audit_state = state
-            if build.status == "FAILED":
-                denial_metadata = self._verified_policy_denial_metadata(
+            error_code, error_summary, result_metadata = (
+                self._generated_plan_build_failure_details(
                     dispatcher, run, build, normalized_build_id
                 )
-                if denial_metadata is not None:
-                    error_code = "PLAN_POLICY_DENIED"
-                    error_summary = (
-                        "The proposed infrastructure plan did not meet DavDeploy's safety policy. "
-                        "Review the listed policy checks before changing the request."
-                    )
-                    result_metadata = denial_metadata
+            )
 
         allowed_errors = (
             "BUILD_START_RECONCILIATION_REQUIRED",
@@ -7402,6 +7394,31 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
         if state == "PLAN_READY_REVIEW_ONLY" and artifact_id:
             self._auto_permission_preflight(run.organization_id, artifact_id)
         return True
+
+    @staticmethod
+    def _generated_plan_build_failure_details(
+        dispatcher: NovaPlanOnlyDispatcher,
+        run: GeneratedPlanRun,
+        build: NovaPlanBuild,
+        normalized_build_id: str,
+    ) -> tuple[str, str, dict[str, Any] | None]:
+        """Return safe customer failure details, enriching only verified policy denials."""
+        if build.status == "FAILED":
+            denial_metadata = ProductService._verified_policy_denial_metadata(
+                dispatcher, run, build, normalized_build_id
+            )
+            if denial_metadata is not None:
+                return (
+                    "PLAN_POLICY_DENIED",
+                    "The proposed infrastructure plan did not meet DavDeploy's safety policy. "
+                    "Review the listed policy checks before changing the request.",
+                    denial_metadata,
+                )
+        return (
+            f"CODEBUILD_{build.status}",
+            "Nova plan generation did not complete successfully.",
+            None,
+        )
 
     @staticmethod
     def _verified_policy_denial_metadata(

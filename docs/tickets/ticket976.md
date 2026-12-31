@@ -66,7 +66,10 @@ identity and bounded schema before adding the safe codes to the failed run
 detail. Hosted CI found stale test expectations, missing failure-code allowlist
 entries, a missing type import, and a complexity-ratchet failure; these have
 been corrected. CI run `52886868368` also found the PR report missing required
-subsections; the report has been corrected. The current PR head still needs a
+subsections; the report has been corrected. CI run `52887215396` then passed
+policy, documentation, supply-chain, security, and cloud-contract checks, but
+found the reconciliation function one complexity point over its limit. That
+branch has been split into a second helper. The current PR head still needs a
 full hosted CI run. The existing submitted revision remains excluded from
 retries.
 
