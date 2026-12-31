@@ -26,6 +26,7 @@ None. The customer plan did not produce a reviewable saved-plan artifact. No cus
 - PR #976 adds an encrypted, versioned and run-bound denial result containing only bounded policy finding codes. CI and production verification are pending.
 - The first hosted PR check on an earlier head found three outdated assertions (diagnostic-code allowlist, safe payload shape, and encrypted-write count) plus one function-complexity ratchet failure. The implementation and assertions were updated; a full hosted run on the corrected head is pending.
 - Hosted CI on the next head found two additional fixed-error allowlist omissions and a missing type import; those are corrected in the latest changes.
+- Hosted CI run `52886868368` passed the policy check but failed the PR-description convention because the verification report lacked its required subsections. The PR report now includes commands and outcomes, relevant logs, and unverified behavior. A fresh full CI run is pending.
 
 ## Teardown
 

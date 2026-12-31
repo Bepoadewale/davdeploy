@@ -65,8 +65,10 @@ existing encrypted/versioned result path and validated against its run/build
 identity and bounded schema before adding the safe codes to the failed run
 detail. Hosted CI found stale test expectations, missing failure-code allowlist
 entries, a missing type import, and a complexity-ratchet failure; these have
-been corrected. The current PR head still needs a full hosted CI run. The
-existing submitted revision remains excluded from retries.
+been corrected. CI run `52886868368` also found the PR report missing required
+subsections; the report has been corrected. The current PR head still needs a
+full hosted CI run. The existing submitted revision remains excluded from
+retries.
 
 ## Tests / validation performed
 
