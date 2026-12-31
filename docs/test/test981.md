@@ -1,0 +1,48 @@
+# test981 — eight-release readiness snapshot
+
+Date: 2026-12-31
+Execution type: Read-only GitHub evidence review and documentation change; no customer API request or AWS mutation.
+Customer repository: `fitness-backend` appears only as a pending hosted-certification target.
+Commit: PR #981 candidate; final SHA pending.
+AWS account: Not applicable; no AWS call was made.
+AWS region: Not applicable.
+
+## Resources created
+
+None. No customer plan, build, approval, workload, entitlement, or cloud
+resource was created or changed.
+
+## Commands executed
+
+- GitHub metadata review confirmed backend PRs #956–#961 and #976–#980 are
+  merged.
+- GitHub metadata review confirmed frontend PRs #136, #137, and #139–#144 are
+  merged.
+- Read-only review of `test977.md`, `test978.md`, Release 4 status, and the
+  Release 4 PR records confirmed the entitlement denial and restore evidence.
+- `git diff --check` — passed.
+- No local test suite or hosted customer request was run.
+
+## Observed result
+
+The eight-release implementation/documentation PRs are merged, but their live
+customer acceptance gates are not all complete. The latest recorded hosted
+customer planning attempt was denied before plan generation because the owner
+workspace trial had expired. The Release 4 restore drill passed with matching
+integrity fingerprints, 193-second recovery-point lag, and 1,409-second
+restore/verification time. Its tagged restore target remains retained pending
+explicit cleanup approval.
+
+The earlier full-composition request predates #980. #980 adds planning support
+for verified Polly speech synthesis on ECS, but a fresh hosted plan and build
+for the complete pinned customer repository remain unverified.
+
+## Teardown
+
+None required.
+
+## Final boundary
+
+This PR reconciles documentation with merged code and current evidence. It does
+not activate billing, retry planning, process customer data, revoke customer
+access, or claim a customer workload deployment.
