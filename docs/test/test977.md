@@ -26,6 +26,7 @@ or CodeBuild build was created.
 - Hosted plan smoke with idempotency key `paid-readiness-r1-976-8836ca48-20261231` — HTTP 403 `subscription_entitlement_denied`, metric `plans_created`.
 - Read-only `GET /api/v1/billing/subscription` — plan `beta`, state `TRIAL`, trial end `2026-11-15T15:30:22.928Z`.
 - A separate full-composition architecture request returned HTTP 409 because the available deployment profiles do not support all requested integrations together; no deployment plan was created.
+- Initial CI runs while PR #977 was a draft skipped all jobs. This evidence update is being pushed after marking the PR ready so required hosted checks run.
 
 ## Observed result
 

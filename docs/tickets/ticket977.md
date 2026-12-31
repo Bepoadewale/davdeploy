@@ -73,7 +73,8 @@ revision must not be retried while the entitlement remains expired.
 - The hosted smoke returned HTTP 403 before a generated-plan run was created.
 - `git diff --check` — passed.
 - Local test suites are not applicable; hosted docs-conventions CI will validate
-  this documentation-only PR.
+  this documentation-only PR. Initial checks while the PR was a draft were
+  skipped; this follow-up commit on the ready PR triggers required CI.
 
 ## Evidence files produced
 
