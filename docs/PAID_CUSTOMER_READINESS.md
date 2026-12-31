@@ -222,4 +222,6 @@ DavDeploy will group paid-customer readiness work into eight coordinated release
   plan generation until entitlement is active; do not present code/CI evidence
   as a customer deployment.
 
-See [test977](test/test977.md) for run IDs and the exact safe outcomes.
+See [test977](test/test977.md) for the hosted entitlement denial,
+[test978](test/test978.md) for measured restore evidence, and
+[test981](test/test981.md) for this cross-release status reconciliation.
