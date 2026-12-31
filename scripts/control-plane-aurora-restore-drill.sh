@@ -72,12 +72,34 @@ jq -e --arg cluster "$source_cluster" \
   exit 1
 }
 
-fingerprint() {
+fingerprint_once() {
   local resource_arn="$1" secret_arn="$2"
   aws rds-data execute-statement "${aws_args[@]}" --region "$AWS_REGION" \
     --resource-arn "$resource_arn" --secret-arn "$secret_arn" --database davdeploy \
     --sql "SELECT concat_ws('|', 'schema=' || COALESCE((SELECT max(version)::text FROM schema_migrations), '0'), 'orgs=' || (SELECT count(*) FROM organizations)::text || ':' || md5(COALESCE((SELECT string_agg(id, ',' ORDER BY id) FROM organizations), '')), 'users=' || (SELECT count(*) FROM users)::text || ':' || md5(COALESCE((SELECT string_agg(id, ',' ORDER BY id) FROM users), '')), 'projects=' || (SELECT count(*) FROM projects)::text || ':' || md5(COALESCE((SELECT string_agg(id, ',' ORDER BY id) FROM projects), '')), 'plans=' || (SELECT count(*) FROM infrastructure_plans)::text || ':' || md5(COALESCE((SELECT string_agg(id, ',' ORDER BY id) FROM infrastructure_plans), '')), 'runs=' || (SELECT count(*) FROM generated_plan_runs)::text || ':' || md5(COALESCE((SELECT string_agg(id, ',' ORDER BY id) FROM generated_plan_runs), '')), 'audits=' || (SELECT count(*) FROM audit_events)::text || ':' || md5(COALESCE((SELECT string_agg(id, ',' ORDER BY id) FROM audit_events), '')), 'support=' || (SELECT count(*) FROM support_tickets)::text || ':' || md5(COALESCE((SELECT string_agg(id, ',' ORDER BY id) FROM support_tickets), '')), 'requests=' || (SELECT count(*) FROM data_lifecycle_requests)::text || ':' || md5(COALESCE((SELECT string_agg(id, ',' ORDER BY id) FROM data_lifecycle_requests), '')))" \
     --query 'records[0][0].stringValue' --output text
+}
+
+fingerprint() {
+  local resource_arn="$1" secret_arn="$2" output attempt status
+  for ((attempt = 1; attempt <= 18; attempt++)); do
+    if output="$(fingerprint_once "$resource_arn" "$secret_arn" 2>&1)"; then
+      printf '%s\n' "$output"
+      return 0
+    else
+      status=$?
+    fi
+    if [[ "$output" != *DatabaseResumingException* ]]; then
+      printf '%s\n' "$output" >&2
+      return "$status"
+    fi
+    if (( attempt == 18 )); then
+      printf 'Aurora remained paused while resuming after %s attempts; aborting the restore drill.\n' "$attempt" >&2
+      printf '%s\n' "$output" >&2
+      return "$status"
+    fi
+    sleep 10
+  done
 }
 
 verify_restore_tags() {

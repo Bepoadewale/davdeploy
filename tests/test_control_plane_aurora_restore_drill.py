@@ -16,6 +16,9 @@ def test_control_plane_restore_uses_the_deployed_aurora_serverless_shape():
 
 def test_restore_checks_core_data_and_records_measured_recovery_fields():
     assert "rds-data execute-statement" in SCRIPT
+    assert "DatabaseResumingException" in SCRIPT
+    assert "attempt <= 18" in SCRIPT
+    assert "sleep 10" in SCRIPT
     for table in (
         "schema_migrations",
         "organizations",
