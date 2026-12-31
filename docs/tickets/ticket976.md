@@ -51,26 +51,24 @@ Keep denied plans fail-closed and non-approvable.
 
 | Criterion | Status |
 |---|---|
-| A policy-denied build reports its safe finding codes in the authenticated run detail. | Implemented; hosted CI pending |
-| Failure evidence is bound to the exact run and CodeBuild build and verified with existing encryption and object-integrity checks. | Implemented; hosted CI pending |
-| No proposal values, secret values, customer account IDs, or raw runner logs are returned. | Regression coverage added; hosted CI pending |
-| A policy-denied run remains failed and cannot produce an approvable artifact. | Preserved in implementation; regression coverage added; hosted CI pending |
-| Hosted GitHub CI passes on the final PR head. | Pending |
+| A policy-denied build reports its safe finding codes in the authenticated run detail. | Implemented; hosted CI passed |
+| Failure evidence is bound to the exact run and CodeBuild build and verified with existing encryption and object-integrity checks. | Implemented; hosted CI passed |
+| No proposal values, secret values, customer account IDs, or raw runner logs are returned. | Regression coverage passed hosted CI |
+| A policy-denied run remains failed and cannot produce an approvable artifact. | Preserved; regression coverage passed hosted CI |
+| Hosted GitHub CI passes on the implementation. | Passed on code commit `be57d75a` |
 | The existing submitted revision is not retried. | Met; no further run will be started against it. |
 
 ## Acceptance status
 
-Implemented with hosted CI pending. The denial result is stored under the
-existing encrypted/versioned result path and validated against its run/build
-identity and bounded schema before adding the safe codes to the failed run
-detail. Hosted CI found stale test expectations, missing failure-code allowlist
-entries, a missing type import, and a complexity-ratchet failure; these have
-been corrected. CI run `52886868368` also found the PR report missing required
-subsections; the report has been corrected. CI run `52887215396` then passed
-policy, documentation, supply-chain, security, and cloud-contract checks, but
-found a Ruff string-concatenation style error in the new helper; the message is
-now explicitly parenthesized. The current PR head still needs a full hosted CI
-run. The existing submitted revision remains excluded from retries.
+Implemented and validated by hosted CI run
+[52889014993](https://github.com/Bepoadewale/davdeploy/actions/runs/52889014993)
+on code commit `be57d75a`. All required checks passed. The denial result is
+stored under the existing encrypted/versioned result path and validated
+against its run/build identity and bounded schema before adding safe codes to
+the failed run detail. A documentation-only evidence update is now receiving
+its own hosted checks. Production deployment and a fresh customer request
+remain outstanding. This ticket update records the CI run above; the existing
+submitted revision remains excluded from retries.
 
 ## Tests / validation performed
 
