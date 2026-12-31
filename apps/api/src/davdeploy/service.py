@@ -9325,6 +9325,11 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
 
     def disconnect_cloud_connection(self, principal: Principal, connection_id: str) -> None:
         connection = self._cloud_connection(principal, connection_id)
+        # Offboarding leaves DavDeploy holding nothing for the account: the ExternalId goes
+        # first, so a failure keeps the connection and the disconnect can be repeated.
+        secret_deleted = bool(connection.external_id_secret_ref)
+        if connection.external_id_secret_ref:
+            self.connection_secrets.delete_external_id(connection.external_id_secret_ref)
         self.db.query(CloudDiscoveryJob).filter(
             CloudDiscoveryJob.cloud_connection_id == connection.id
         ).delete(synchronize_session=False)
@@ -9337,7 +9342,7 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             "cloud_connection.disconnected",
             "cloud_connection",
             connection_id,
-            {"credentials_stored": False},
+            {"credentials_stored": False, "external_id_deleted": secret_deleted},
         )
         self.db.commit()
 

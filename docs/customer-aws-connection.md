@@ -52,8 +52,9 @@ Spend limits use the deploy role's spend policy, so you don't create anything ex
 Tear down every deployment in DavDeploy first and wait for `DESTROYED_VERIFIED`. Resolve any
 survivor listed in the teardown result before removing access. Then:
 
-1. In **Connections**, disconnect the AWS account. This removes the stored connection metadata so
-   DavDeploy stops using its role ARNs.
+1. In **Connections**, disconnect the AWS account. This deletes the connection's stored ExternalId
+   from Secrets Manager and then its connection metadata, so DavDeploy stops using its role ARNs.
+   If the ExternalId cannot be deleted, the connection stays and the disconnect can be repeated.
 2. In the customer's AWS account, delete the CloudFormation stack
    `davdeploy-Connect-<connection>`. For older connections, delete all three stacks:
    `davdeploy-Discovery-<connection>`, `davdeploy-Plan-<connection>` and
@@ -66,8 +67,8 @@ survivor listed in the teardown result before removing access. Then:
 4. In the customer's GitHub organization, uninstall DavDeploy from **Settings → GitHub Apps →
    Installed GitHub Apps** if the app is no longer used by another workspace.
 5. To export or delete DavDeploy workspace data, submit the request in **Settings → Workspace
-   data** and contact support. The current product records the request but does not process it
-   automatically; see [`customer-data-lifecycle.md`](customer-data-lifecycle.md).
+   data**. The worker processes it; a deletion needs the typed confirmation first. See
+   [`customer-data-lifecycle.md`](customer-data-lifecycle.md).
 
 Removing the connection record is not proof that CloudFormation roles or the GitHub App were
 removed. Verify them in the accounts that own them.

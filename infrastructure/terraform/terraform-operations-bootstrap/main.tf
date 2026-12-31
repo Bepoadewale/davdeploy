@@ -245,9 +245,10 @@ resource "aws_iam_policy" "api_customer_data_lifecycle" {
     Version = "2012-10-17"
     Statement = [
       {
-        Sid      = "ExportCustomerDataObjects"
-        Effect   = "Allow"
-        Action   = ["s3:GetObject", "s3:PutObject"]
+        Sid    = "ExportCustomerDataObjects"
+        Effect = "Allow"
+        # The worker verifies, and the download link names, the exact version it wrote.
+        Action   = ["s3:GetObject", "s3:GetObjectVersion", "s3:PutObject"]
         Resource = "arn:${data.aws_partition.current.partition}:s3:::davdeploy-customer-exports-${data.aws_caller_identity.current.account_id}-${var.region}/workspace-exports/*"
       },
       {
