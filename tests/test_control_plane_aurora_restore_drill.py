@@ -19,6 +19,14 @@ def test_restore_checks_core_data_and_records_measured_recovery_fields():
     assert "DatabaseResumingException" in SCRIPT
     assert "attempt <= 18" in SCRIPT
     assert "sleep 10" in SCRIPT
+    restore_start = SCRIPT.split('  restore-drill)\n', 1)[1]
+    positions = [
+        restore_start.index('source_fingerprint="$(fingerprint'),
+        restore_start.index('source_cluster_json="$(cluster_json "$source_cluster")'),
+        restore_start.index('latest_restorable_time="$(jq'),
+        restore_start.index('drill_started="$(date -u +%s)"'),
+    ]
+    assert positions == sorted(positions)
     for table in (
         "schema_migrations",
         "organizations",

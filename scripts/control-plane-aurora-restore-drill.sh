@@ -131,11 +131,17 @@ case "$operation" in
       echo "Fixed restore target already exists; inspect it before proceeding" >&2
       exit 3
     }
+    source_fingerprint="$(fingerprint "$source_arn" "$source_secret_arn")"
+    source_cluster_json="$(cluster_json "$source_cluster")"
+    latest_restorable_time="$(jq -r '.DBClusters[0].LatestRestorableTime // empty' <<<"$source_cluster_json")"
+    [[ -n "$latest_restorable_time" && "$latest_restorable_time" != "null" ]] || {
+      echo "Source point-in-time recovery time is unavailable after the source database resumed" >&2
+      exit 1
+    }
     drill_started="$(date -u +%s)"
     restore_point_epoch="$(python3 -c 'from datetime import datetime; import sys; print(int(datetime.fromisoformat(sys.argv[1].replace("Z", "+00:00")).timestamp()))' "$latest_restorable_time")"
     rpo_seconds=$((drill_started - restore_point_epoch))
     [[ "$rpo_seconds" -ge 0 ]] || { echo "Latest restorable time is later than drill start" >&2; exit 1; }
-    source_fingerprint="$(fingerprint "$source_arn" "$source_secret_arn")"
     scaling="MinCapacity=${minimum_capacity},MaxCapacity=${maximum_capacity}"
     [[ -z "$pause_seconds" || "$pause_seconds" == "null" ]] || scaling+=",SecondsUntilAutoPause=${pause_seconds}"
     aws rds restore-db-cluster-to-point-in-time "${aws_args[@]}" --region "$AWS_REGION" \
