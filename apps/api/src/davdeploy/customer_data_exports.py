@@ -293,8 +293,12 @@ def export_object_key(organization_id: str, request_id: str) -> str:
         parsed_request_id = None
     if parsed_request_id is None or str(parsed_request_id) != request_id.lower():
         raise ValueError("workspace export request identifier is invalid")
-    tenant_digest = hashlib.sha256(organization_id.encode("utf-8")).hexdigest()
-    return f"workspace-exports/{tenant_digest}/{request_id}/workspace-export-v{EXPORT_FORMAT_VERSION}.json"
+    return f"{export_tenant_prefix(organization_id)}{request_id}/workspace-export-v{EXPORT_FORMAT_VERSION}.json"
+
+
+def export_tenant_prefix(organization_id: str) -> str:
+    """Every export object of one workspace, including any whose request failed, is under this prefix."""
+    return f"workspace-exports/{hashlib.sha256(organization_id.encode('utf-8')).hexdigest()}/"
 
 
 def upload_organization_export(

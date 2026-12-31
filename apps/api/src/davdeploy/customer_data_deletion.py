@@ -19,6 +19,7 @@ from davdeploy.customer_data_exports import (
     _collect_foreign_key_children,
     _references_by_parent,
     export_object_key,
+    export_tenant_prefix,
 )
 from davdeploy.generated_plan_artifacts import (
     GeneratedPlanArtifactError,
@@ -419,9 +420,50 @@ def delete_verified_organization_objects(
         organization_id=organization_id,
         include_lifecycle_request_id=include_lifecycle_request_id,
     )
-    if not scopes:
+    export_bucket = os.getenv("DAVDEPLOY_CUSTOMER_DATA_EXPORT_BUCKET", "").strip()
+    if not scopes and not export_bucket:
         return 0
     client = s3_client or boto3.client("s3")
+    return _delete_scoped_versions(client, scopes) + _sweep_tenant_exports(
+        client,
+        bucket=export_bucket,
+        owner=os.getenv("DAVDEPLOY_CUSTOMER_DATA_EXPORT_BUCKET_OWNER", "").strip(),
+        prefix=export_tenant_prefix(organization_id),
+    )
+
+
+def _sweep_tenant_exports(client, *, bucket: str, owner: str, prefix: str) -> int:
+    """Remove every version and delete marker under the workspace's own export prefix.
+
+    A failed export can leave uploaded versions that no request records; the prefix is derived
+    from the organization alone, so nothing outside the workspace can match it.
+    """
+    if not bucket:
+        return 0
+    found = _list_prefix_versions(client, bucket=bucket, owner=owner, prefix=prefix)
+    for key, version_id in found:
+        client.delete_object(Bucket=bucket, ExpectedBucketOwner=owner, Key=key, VersionId=version_id)
+    if _list_prefix_versions(client, bucket=bucket, owner=owner, prefix=prefix):
+        raise DeletionInventoryIncomplete("a workspace export version remains after deletion")
+    return len(found)
+
+
+def _list_prefix_versions(client, *, bucket: str, owner: str, prefix: str) -> list[tuple[str, str]]:
+    found: list[tuple[str, str]] = []
+    request: dict[str, Any] = {"Bucket": bucket, "ExpectedBucketOwner": owner, "Prefix": prefix}
+    while True:
+        response = client.list_object_versions(**request)
+        for item in [*response.get("Versions", []), *response.get("DeleteMarkers", [])]:
+            if str(item.get("Key", "")).startswith(prefix):
+                found.append((item["Key"], item["VersionId"]))
+        if not response.get("IsTruncated"):
+            return found
+        request["KeyMarker"] = response["NextKeyMarker"]
+        if response.get("NextVersionIdMarker"):
+            request["VersionIdMarker"] = response["NextVersionIdMarker"]
+
+
+def _delete_scoped_versions(client, scopes: tuple[ObjectKeyScope, ...]) -> int:
     planned: list[tuple[ObjectKeyScope, tuple[tuple[str, str], ...]]] = []
     for scope in scopes:
         found = _list_exact_versions(client, scope)
@@ -500,6 +542,45 @@ def organization_secret_references(
     return tuple(sorted(references))
 
 
+def swept_organization_secret_references(
+    collector: _DeletionCollector, *, organization_id: str, secrets_client=None
+) -> tuple[str, ...]:
+    """Managed secrets of connections and projects the workspace ever had, recorded by a row or not.
+
+    A connection disconnected before its ExternalId was deleted on disconnect left a secret no
+    row points at. The workspace's own audit events still name every connection and project, and
+    each secret's name is derived from that ID, so the lookup never leaves the workspace's prefix.
+    """
+    prefix = os.getenv(
+        "DAVDEPLOY_CONNECTION_SECRET_PREFIX", "davdeploy/customer-connections"
+    ).strip("/")
+    if not prefix or ".." in prefix.split("/") or not organization_id or "/" in organization_id:
+        raise DeletionInventoryIncomplete("workspace secret storage prefix is invalid")
+    names: set[str] = set()
+    for row in collector.rows_by_table.get("audit_events", {}).values():
+        entity_id = row.get("entity_id")
+        if not isinstance(entity_id, str) or not entity_id or "/" in entity_id or ".." in entity_id:
+            continue
+        if row.get("entity_type") == "cloud_connection":
+            names.add(f"{prefix}/{organization_id}/{entity_id}/external-id")
+        elif row.get("entity_type") == "project":
+            names.add(f"{prefix}/{organization_id}/projects/{entity_id}/push-webhook")
+    if not names:
+        return ()
+    client = secrets_client or boto3.client("secretsmanager")
+    found: list[str] = []
+    for name in sorted(names):
+        try:
+            secret = client.describe_secret(SecretId=name)
+        except ClientError as error:
+            if error.response.get("Error", {}).get("Code") == "ResourceNotFoundException":
+                continue
+            raise
+        if secret.get("Name") == name and not secret.get("DeletedDate"):
+            found.append(str(secret["ARN"]))
+    return tuple(found)
+
+
 def delete_organization_secret_references(
     references: tuple[str, ...], *, secrets_client=None
 ) -> int:
@@ -539,6 +620,8 @@ def delete_organization_rows(
     organization_id: str,
     lifecycle_request_id: str,
     claim_token: str,
+    s3_client=None,
+    secrets_client=None,
 ) -> dict[str, int]:
     """Delete the inventoried tenant rows in FK-safe order, retaining one redacted tombstone."""
     from davdeploy.models import DataLifecycleRequest, Organization
@@ -560,12 +643,16 @@ def delete_organization_rows(
         organization_id=organization_id,
         include_lifecycle_request_id=lifecycle_request_id,
     )
+    secrets = secrets_client or boto3.client("secretsmanager")
+    secret_references = tuple(sorted({*secret_references, *swept_organization_secret_references(
+        collector, organization_id=organization_id, secrets_client=secrets)}))
     deleted_object_versions = delete_verified_organization_objects(
         collector,
         organization_id=organization_id,
         include_lifecycle_request_id=lifecycle_request_id,
+        s3_client=s3_client,
     )
-    deleted_secrets = delete_organization_secret_references(secret_references)
+    deleted_secrets = delete_organization_secret_references(secret_references, secrets_client=secrets)
     request_row = db.scalar(
         select(DataLifecycleRequest)
         .where(

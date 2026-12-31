@@ -25,8 +25,9 @@ and customer-owned AWS resources are not included.
 Deletion moves through `AWAITING_CONFIRMATION`, `CONFIRMED`, `PROCESSING`, then `COMPLETED` or
 `FAILED`. The worker ignores legacy `REQUESTED` deletion rows, and it never starts from the initial
 button click alone. It removes the inventoried tenant database rows, exact versioned S3 objects under
-validated tenant/run prefixes, and DavDeploy-managed Secrets Manager values with tenant-validated
-references. It lists and verifies all versions and delete markers for each exact key; an incomplete
+validated tenant/run prefixes, every version under the workspace's own export prefix (including
+those of a failed export), and DavDeploy-managed Secrets Manager values: those rows reference, and
+the ExternalId or webhook secret of any connection or project its audit history names. It lists and verifies all versions and delete markers for each exact key; an incomplete
 or conflicting inventory fails closed and requires support review. After successful verification,
 only an anonymised organization row and a minimal completion record remain. The record lists
 database-row, S3-version and managed-secret counts plus retention exceptions, but no requester
