@@ -35,24 +35,24 @@ PR #973 added exact-bucket setup permissions to the Terraform apply role's inlin
 
 | Criterion | Status |
 |---|---|
-| Export bucket setup permissions are in a dedicated managed policy. | Implemented; hosted CI pending |
-| Managed policy is attached to the existing Terraform apply role. | Implemented; hosted CI pending |
-| Permissions remain exact-bucket scoped and exclude deletion/object access. | Implemented; regression added |
-| Regression coverage validates policy contents and attachment. | Implemented; hosted CI pending |
-| All required hosted PR checks pass on final head. | Pending |
+| Export bucket setup permissions are in a dedicated managed policy. | Implemented; cloud-contract validation passed in run `52871419926` |
+| Managed policy is attached to the existing Terraform apply role. | Implemented; cloud-contract validation passed in run `52871419926` |
+| Permissions remain exact-bucket scoped and exclude deletion/object access. | Implemented; Python regression passed in run `52871419926` |
+| Regression coverage validates policy contents and attachment. | Implemented; Python regression passed in run `52871419926` |
+| All required hosted PR checks pass on final implementation head. | Passed: run `52871419926`, commit `0450b8f7` |
 | Fresh post-merge plan is reviewed before a new apply. | Pending |
 | No customer workload plan is approved or applied. | In scope |
 
 ## Acceptance status
 
-AWS confirms the inline-policy size ceiling is the immediate blocker. The failed permission update did not alter the live role policy. The export-bucket grant is now in a dedicated managed policy, preserving the exact S3 scope and avoiding any customer permissions change. Hosted CI remains the validation gate.
+AWS confirms the inline-policy size ceiling is the immediate blocker. The failed permission update did not alter the live role policy. The export-bucket grant is now in a dedicated managed policy, preserving the exact S3 scope and avoiding any customer permissions change. Hosted CI passed all eight jobs on implementation head `0450b8f7`.
 
 ## Tests / validation performed
 
 - Read-only AWS IAM inspection confirmed no export-bucket statement was applied to the inline policy.
 - The monitored apply record `paidreadiness-exportbucket-permission-20261231` records the `LimitExceeded` failure and its log path.
 - `git diff --check` — passed on implementation commit `5f12a3cb`.
-- This PR is marked ready for review; its required hosted CI run on the final head is pending.
+- Hosted CI run `52871419926` passed all eight jobs on implementation commit `0450b8f7`.
 - No local test suite will be run; hosted CI is the validation gate for this Nova work.
 
 ## Evidence files produced
