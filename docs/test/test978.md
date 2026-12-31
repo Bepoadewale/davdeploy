@@ -20,8 +20,9 @@ No restore target currently exists. The first attempt stopped before calling the
 - AWS identity was verified through the configured `ai-platform-pilot-key` profile. Account identifiers and source fingerprints are omitted from this public evidence.
 - `bash -n scripts/control-plane-aurora-restore-drill.sh` — passed.
 - `git diff --check` — passed.
-- GitHub Actions run `52901494048` — cloud-contracts, policy, Terraform security, secrets and supply-chain passed. Python, local-e2e and docs-conventions failed because the ticket/evidence files lacked required headings; those headings are now corrected in this candidate.
-- Final GitHub Actions checks — pending after the corrected evidence files are pushed.
+- GitHub Actions run `52901494048` — cloud-contracts, policy, Terraform security, secrets, and supply-chain passed. Python, local-e2e, and docs-conventions failed because the ticket/evidence files lacked required headings; the headings are corrected.
+- GitHub Actions run `52902641916` — Python, local-e2e, cloud-contracts, policy, Terraform security, secrets, and supply-chain passed. Docs-conventions failed because the synchronize event carried a PR description without its required verification-report section; the current description includes it.
+- Final GitHub Actions checks — pending on the next synchronize event.
 
 ## Observed result
 

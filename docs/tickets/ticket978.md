@@ -57,6 +57,7 @@ The read-only preflight passed. The restore attempt currently stops before resou
 - GitHub Actions run `52901494048` — cloud-contracts, policy, Terraform security, secrets and supply-chain passed. Python, local-e2e and docs-conventions failed because the ticket/evidence files lacked required headings; corrected headings are in the final candidate.
 - `bash -n scripts/control-plane-aurora-restore-drill.sh` and `git diff --check` — passed.
 - No local test suite was run, following the owner preference. Final GitHub Actions required checks — pending after the corrected evidence files are pushed.
+- GitHub Actions run `52902641916` — Python, local-e2e, cloud-contracts, policy, Terraform security, secrets, and supply-chain passed. Docs-conventions failed because that synchronize event carried the earlier PR body without the required verification-report heading. The PR body now has the required report sections; a new branch update will trigger the final gate.
 
 ## Evidence files produced
 
