@@ -168,9 +168,26 @@ DavDeploy will group paid-customer readiness work into eight coordinated release
 - Use the canonical PR ticket and evidence requirements in each repository's AGENTS.md.
 - The four capabilities already awaiting live certification remain tracked by their existing evidence records and are excluded from these 58 tasks.
 
-## Current hosted gate snapshot — 2026-12-31 (evening)
+## Current hosted gate snapshot — 2027-01-01
 
-This supersedes the morning snapshot below. Evidence: [test993](test/test993.md).
+This supersedes the 2026-12-31 snapshots below. Evidence: [test1004](test/test1004.md) and [test993](test/test993.md).
+
+- **Release 1 — accepted.** #994–#1003 each passed the protected canary, plan and exact apply.
+- **Release 2 — accepted.**
+  - The full pinned fitness-backend composition deployed healthy in us-east-1 and was destroyed: PostgreSQL, Valkey, sign-in, private S3 uploads, an SQS worker and Polly, 43 resources.
+  - Its estimate ($55.00–$343.21 a month) exceeds a $250 budget, which DavDeploy refuses.
+- **Release 3 — accepted** (test993).
+- **Release 4 — accepted.**
+  - B8: a graceful stop recovers (test993). Tagged resources left outside the state by an abrupt stop are adopted by a fresh plan, then deployed and torn down with no manual cleanup.
+  - B10, B11 and B12 as in test993.
+- **Release 5 — open.** Needs an unfamiliar first-time user.
+- **Release 6 — accepted for one workload.** The container service's alarms are now in the estimate (#997).
+- **Release 7:** the full fitness-backend workload, container custom domains and recovery from resources outside the state may now be claimed. Do not claim Polly usage in estimates, or Prometheus metrics.
+- **Release 8 — open.** Needs a paying pilot customer.
+
+## Earlier hosted gate snapshot — 2026-12-31 (evening)
+
+This superseded the morning snapshot below. Evidence: [test993](test/test993.md).
 
 - **Entitlement:** with the owner's approval, the owner workspace's subscription is ACTIVE (`pilot-operator`). This unblocked hosted planning.
 - **Release 1 — accepted.**
