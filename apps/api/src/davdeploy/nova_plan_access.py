@@ -1086,7 +1086,8 @@ def build_nova_plan_access_policy(
     scoped_resources = sorted(
         {resource for values in resources_by_service.values() for resource in values}
         | (
-            {f"arn:{partition}:apigateway:{region}::/apis/*"}
+            # Listing /apis is how a plan finds an API an interrupted apply made but never recorded.
+            {f"arn:{partition}:apigateway:{region}::/apis", f"arn:{partition}:apigateway:{region}::/apis/*"}
             if any(
                 resource.resource_type.startswith("aws_apigatewayv2_")
                 for resource in proposal.resources

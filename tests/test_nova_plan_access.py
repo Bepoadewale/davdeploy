@@ -384,6 +384,8 @@ def test_composed_api_storage_database_async_profile_fits_sts_policy_limit():
     assert "arn:aws:sqs:us-east-1:123456789012:app-jobs" in scope["NotResource"]
     assert "arn:aws:lambda:us-east-1:123456789012:event-source-mapping:*" in scope["NotResource"]
     assert "arn:aws:apigateway:us-east-1::/apis/*" in scope["NotResource"]
+    # Listing APIs is how a recovery plan finds one an interrupted apply never recorded.
+    assert "arn:aws:apigateway:us-east-1::/apis" in scope["NotResource"]
     network_allow = next(
         item for item in policy.document["Statement"]
         if item.get("Resource") == "*" and item.get("Effect") == "Allow" and "Condition" in item
