@@ -60,6 +60,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ steps.plan_run.outputs.sha }}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
       - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         with:
           terraform_version: '1.14.7'
@@ -94,6 +97,7 @@ jobs:
           echo "$(jq -r '.sha256' tfplan-manifest.json)  tfplan" | sha256sum --check --strict
 
       - name: Initialize the recorded state and apply only the saved plan
+        id: apply
         working-directory: infrastructure/terraform/serverless-control-plane
         shell: bash
         run: |
@@ -104,6 +108,11 @@ jobs:
             -backend-config="region=${AWS_REGION}" \
             -backend-config="dynamodb_table=${TF_STATE_LOCK_TABLE}" \
             -backend-config="encrypt=true"
+          # Record the running code and settings first, so a deploy that fails
+          # its health gate can be rolled back. The state is piped, never saved.
+          terraform show -json | python ../../../scripts/ops/post_deploy_gate.py snapshot \
+            --state-json /dev/stdin --out "${RUNNER_TEMP}/rollback"
+          echo "snapshot=ready" >>"${GITHUB_OUTPUT}"
           terraform apply -input=false tfplan
 
       - name: Refresh the short-lived apply session
@@ -153,6 +162,31 @@ jobs:
             echo "Migration attempt ${attempt} found Aurora resuming; waiting 15 seconds" >&2
             sleep 15
           done
+
+      # /healthz stayed green through the 1 January 2027 outage. This gate uses the
+      # endpoint that runs a real query and reads every secret, and restores the
+      # previous code and settings if it fails, even after a half-finished apply.
+      - name: Check deep health, and roll back the Lambdas if it fails
+        if: always() && steps.apply.outputs.snapshot == 'ready'
+        shell: bash
+        env:
+          DEEP_HEALTH_URL: ${{ vars.DAVDEPLOY_DEEP_HEALTH_URL || 'https://api.davdeploy.tech/healthz/deep' }}
+        run: |
+          set -euo pipefail
+          gate=scripts/ops/post_deploy_gate.py
+          if python "${gate}" check --url "${DEEP_HEALTH_URL}" --deadline-seconds 300; then
+            rm -rf "${RUNNER_TEMP}/rollback"
+            exit 0
+          fi
+          echo "::error::Deep health failed after the deploy; rolling the Lambdas back"
+          python "${gate}" rollback --snapshot "${RUNNER_TEMP}/rollback"
+          rm -rf "${RUNNER_TEMP}/rollback"
+          if python "${gate}" check --url "${DEEP_HEALTH_URL}" --deadline-seconds 300; then
+            echo "::error::Rolled back; the previous code is healthy. The next plan will show the drift."
+          else
+            echo "::error::Rolled back, but deep health still fails. Investigate now."
+          fi
+          exit 1
 
       - name: Record result
         if: always()
