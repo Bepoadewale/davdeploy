@@ -2790,7 +2790,7 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             raise ValueError("submitted plan needs a selected repository")
         observability = content.get("observability") or {}
         if not observability.get("metrics_backend") or not observability.get("dashboard"):
-            raise ValueError("submitted plan needs Prometheus-compatible metrics and Grafana")
+            raise ValueError("submitted plan needs its monitoring")
         policy = content.get("policy_findings") or {}
         if policy.get("result") == PolicyResult.DENY:
             raise ValueError("policy denied this infrastructure plan")

@@ -89,11 +89,11 @@ def test_no_gpu_requirement_does_not_select_gpu_profile():
 
 def test_existing_approved_resource_is_reused_before_duplicate_creation():
     inventory = CloudInventorySnapshot(
-        approved_resources=["app_runner"], discovered_at=datetime.now(UTC)
+        approved_resources=["ecs_express"], discovered_at=datetime.now(UTC)
     )
     result = AwsV1Planner().plan(spec(), inventory)
     assert result.profile == "aws-app-runner"
-    assert result.existing_resources_reused == ["App Runner"]
+    assert result.existing_resources_reused == ["ECS Express Mode"]
 
 
 def test_hard_budget_rejects_all_profiles_when_no_candidate_fits():

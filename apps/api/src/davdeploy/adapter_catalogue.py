@@ -27,7 +27,7 @@ class AdapterCatalogueEntry:
 _CATALOGUE: tuple[AdapterCatalogueEntry, ...] = (
     AdapterCatalogueEntry("aws-static-edge", "static-web", "planning", ("S3", "CloudFront"), "Static web and edge delivery"),
     AdapterCatalogueEntry("aws-serverless-api", "serverless-api", "planning", ("Lambda", "API Gateway"), "Variable-traffic HTTP APIs"),
-    AdapterCatalogueEntry("aws-app-runner", "managed-application", "pilot", ("App Runner", "ECR"), "Single container web or API service"),
+    AdapterCatalogueEntry("aws-app-runner", "managed-application", "pilot", ("ECS Express Mode", "ECR"), "Single container web or API service"),
     AdapterCatalogueEntry("aws-ecs-fargate", "managed-containers", "planning", ("ECS Fargate", "ECR"), "Multi-container and API-worker services"),
     AdapterCatalogueEntry("aws-ec2-managed", "managed-vm", "planning", ("EC2", "Auto Scaling"), "OS-level or legacy workloads"),
     AdapterCatalogueEntry("aws-eks-governed", "kubernetes", "planning", ("EKS", "ECR"), "Kubernetes-specific workloads"),

@@ -745,8 +745,9 @@ class CostComponent(BaseModel):
 
 
 class MonitoringSpecification(BaseModel):
-    metrics_backend: str = "Prometheus-compatible Amazon Managed Service for Prometheus"
-    dashboard: str = "Amazon Managed Grafana"
+    # What every blueprint deploys: CloudWatch, and DavDeploy's own operations view.
+    metrics_backend: str = "Amazon CloudWatch metrics, logs and alarms"
+    dashboard: str = "DavDeploy operations view"
     scrape_targets: list[str]
     baseline_dashboard: str
     access_boundary: str
