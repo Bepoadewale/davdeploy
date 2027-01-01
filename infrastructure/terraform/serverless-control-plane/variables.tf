@@ -458,3 +458,9 @@ variable "public_api_url" {
     error_message = "public_api_url must be an https origin without a path."
   }
 }
+
+variable "turnstile_secret_parameter_name" {
+  type        = string
+  description = "SSM SecureString parameter holding the Cloudflare Turnstile secret key. When set, self sign-up must pass the Turnstile check; empty leaves sign-up unchecked."
+  default     = ""
+}

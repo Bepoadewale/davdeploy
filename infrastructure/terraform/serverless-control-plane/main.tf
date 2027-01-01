@@ -1809,11 +1809,15 @@ resource "aws_iam_role_policy" "cognito_link" {
   role = aws_iam_role.cognito_link.id
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [{
+    Statement = concat([{
       Effect   = "Allow"
       Action   = ["cognito-idp:ListUsers", "cognito-idp:AdminLinkProviderForUser"]
       Resource = aws_cognito_user_pool.identity.arn
-    }]
+      }], var.turnstile_secret_parameter_name == "" ? [] : [{
+      Effect   = "Allow"
+      Action   = ["ssm:GetParameter"]
+      Resource = "arn:${data.aws_partition.current.partition}:ssm:${var.region}:${data.aws_caller_identity.current.account_id}:parameter/${trimprefix(var.turnstile_secret_parameter_name, "/")}"
+    }])
   })
 }
 
@@ -1865,7 +1869,12 @@ resource "aws_lambda_function" "cognito_link" {
   timeout           = 10
   memory_size       = 256
   tags              = local.common_tags
-  depends_on        = [aws_cloudwatch_log_group.lambda]
+  environment {
+    variables = {
+      DAVDEPLOY_TURNSTILE_SECRET_PARAMETER = var.turnstile_secret_parameter_name
+    }
+  }
+  depends_on = [aws_cloudwatch_log_group.lambda]
 }
 
 resource "aws_lambda_function" "cognito_email_sender" {
