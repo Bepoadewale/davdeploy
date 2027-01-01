@@ -80,6 +80,8 @@ class BlueprintResources:
     target_groups: tuple[str, ...] = ()
     # The sign-in add-on's user pool, recorded by ID; its app client goes with it.
     user_pools: tuple[str, ...] = ()
+    # Planned names the state does not record, looked for after the destroy (teardown_sweep).
+    unrecorded: tuple[Any, ...] = ()
 
 
 def blueprint_resources(

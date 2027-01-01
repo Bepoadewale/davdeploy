@@ -566,7 +566,10 @@ def _valid_teardown_item(item: object, codes: frozenset[str]) -> bool:
     if kind in _TEARDOWN_ID_PREFIXES:
         return re.fullmatch(rf"{_TEARDOWN_ID_PREFIXES[kind]}-[0-9a-f]{{8,17}}", name) is not None
     if kind == "log_group":
-        return re.fullmatch(r"/aws/ecs/davdeploy-[a-f0-9]{20}", name) is not None
+        return re.fullmatch(r"/aws/(?:ecs|lambda)/davdeploy-[a-z0-9-]{1,80}", name) is not None
+    if kind == "http_api":
+        # An HTTP API is recorded by its AWS-assigned ID.
+        return re.fullmatch(r"[a-z0-9]{10}", name) is not None
     return kind in _TEARDOWN_NAMED_KINDS and re.fullmatch(r"davdeploy-[a-z0-9-]{1,80}", name) is not None
 
 
@@ -576,15 +579,18 @@ def _valid_teardown_outcome(status: object, teardown: object) -> bool:
     ``retained`` lists the final snapshots teardown kept on purpose; a missing
     one is a ``NOT_RETAINED`` survivor, so it never reads as destroyed.
     ``discarded`` lists those the customer chose not to keep, confirmed absent.
+    ``removed`` lists the unrecorded HTTP APIs the teardown deleted (teardown_sweep);
+    another unrecorded resource is a ``NOT_IN_STATE`` survivor.
     """
     if not isinstance(teardown, dict) or not (
         {"status", "checked", "survivors"} <= set(teardown)
-        <= {"status", "checked", "survivors", "retained", "discarded"}
+        <= {"status", "checked", "survivors", "retained", "discarded", "removed"}
     ):
         return False
     survivors = teardown.get("survivors")
     retained = teardown.get("retained", [])
     discarded = teardown.get("discarded", [])
+    removed = teardown.get("removed", [])
     checked = teardown.get("checked")
     if (
         not isinstance(survivors, list)
@@ -592,13 +598,18 @@ def _valid_teardown_outcome(status: object, teardown: object) -> bool:
         or not isinstance(discarded, list)
         or ("retained" in teardown and not retained)
         or ("discarded" in teardown and not discarded)
+        or not isinstance(removed, list)
+        or ("removed" in teardown and not removed)
+        or not all(_valid_teardown_item(item, frozenset({"REMOVED"})) and item.get("kind") == "http_api"
+                   for item in removed)
         or not all(_valid_teardown_item(item, frozenset({"DISCARDED"})) and item.get("kind") == "final_snapshot"
                    for item in discarded)
         or not isinstance(checked, int)
         or isinstance(checked, bool)
         or not 0 < checked <= 64
-        or len(survivors) + len(retained) + len(discarded) > 2 * checked
-        or not all(_valid_teardown_item(item, frozenset({"STILL_PRESENT", "UNVERIFIED", "NOT_RETAINED"}))
+        or len(survivors) + len(retained) + len(discarded) + len(removed) > 2 * checked
+        or not all(_valid_teardown_item(item, frozenset({"STILL_PRESENT", "UNVERIFIED", "NOT_RETAINED",
+                                                          "NOT_IN_STATE"}))
                    for item in survivors)
         or any(item.get("code") == "NOT_RETAINED" and item.get("kind") != "final_snapshot"
                for item in survivors if isinstance(item, dict))
@@ -620,4 +631,5 @@ def customer_teardown_outcome(status: object, teardown: object) -> dict[str, Any
         "survivors": [dict(item) for item in teardown.get("survivors", [])],
         "retained": [dict(item) for item in teardown.get("retained", [])],
         "discarded": [dict(item) for item in teardown.get("discarded", [])],
+        "removed": [dict(item) for item in teardown.get("removed", [])],
     }
