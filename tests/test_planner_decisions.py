@@ -425,3 +425,19 @@ def test_a_repository_without_index_py_is_not_planned_serverless():
     assert result.selected_candidate_id != "aws-lambda-api"
     lambda_candidate = next(item for item in result.candidates if item.candidate_id == "aws-lambda-api")
     assert "the repository has no root index.py handler for a serverless function" in lambda_candidate.rejected_reasons
+
+
+def test_the_review_lists_every_add_on_the_plan_will_build():
+    """The fitness-backend review listed only the app, secrets and monitoring, although the plan
+    would build its database, cache, sign-in, uploads and worker queue."""
+    result = AwsV1Planner(blueprints_only=True).plan(spec(
+        capability_requirements=["relational_data", "cache", "identity", "file_storage", "jobs"]))
+    assert result.selected_candidate_id == "aws-app-runner"
+    services = {component.service for component in result.components}
+    assert {"Aurora PostgreSQL", "ElastiCache Serverless for Valkey", "Amazon Cognito", "Amazon S3",
+            "Amazon SQS"} <= services
+
+
+def test_a_plan_without_add_ons_lists_none():
+    services = {component.service for component in plan().components}
+    assert not services & {"Aurora PostgreSQL", "Amazon Cognito", "Amazon SQS"}

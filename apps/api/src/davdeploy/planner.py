@@ -118,6 +118,32 @@ def _runs_container_jobs(spec: WorkloadSpec) -> bool:
     return bool(spec.containerized and "jobs" in (spec.capability_requirements or []))
 
 
+
+# What each requested add-on adds to the plan, so the review lists everything that will be built.
+# A profile is offered only when its blueprint builds every requested add-on.
+_ADD_ON_COMPONENTS = {
+    "relational_data": ("database", "Keep the application's records in a private PostgreSQL database.",
+                        "Aurora PostgreSQL"),
+    "nosql_data": ("table", "Keep the application's records in a private key-value table.", "DynamoDB"),
+    "cache": ("cache", "Hold sessions, rate limits and hot data in a private cache.",
+              "ElastiCache Serverless for Valkey"),
+    "identity": ("user sign-in", "Let the application's users sign up and sign in.", "Amazon Cognito"),
+    "file_storage": ("file storage", "Keep uploaded files in a private, encrypted bucket.", "Amazon S3"),
+    "jobs": ("background jobs", "Queue work for a background worker, with a dead-letter queue.", "Amazon SQS"),
+    "events": ("events", "Deliver events to the application's handlers.", "Amazon SQS"),
+    "speech_synthesis": ("speech synthesis", "Turn text into speech for the application.", "Amazon Polly"),
+    "backup_recovery": ("backups", "Keep point-in-time backups of the database.", "Automated backups"),
+}
+
+
+def _add_on_components(capabilities: list[str]) -> list[ArchitectureComponent]:
+    return [
+        ArchitectureComponent(name=name, purpose=purpose, service=service, private=True)
+        for capability, (name, purpose, service) in _ADD_ON_COMPONENTS.items()
+        if capability in capabilities
+    ]
+
+
 class AwsV1Planner:
     """A small, deterministic AWS decision catalogue.
 
@@ -224,6 +250,7 @@ class AwsV1Planner:
             region=region,
             components=[
                 *selected.components,
+                *_add_on_components(spec.capability_requirements),
                 ArchitectureComponent(
                     name="Prometheus-compatible metrics",
                     purpose="Collect and retain required workload and deployment metrics.",
