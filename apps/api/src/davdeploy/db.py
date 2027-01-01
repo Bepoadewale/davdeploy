@@ -11,9 +11,11 @@ from typing import Any, ClassVar
 import boto3
 from botocore.exceptions import ClientError
 from sqlalchemy import Engine, create_engine, event, inspect, text
+from sqlalchemy.engine import make_url
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
+from davdeploy.data_api_connection import LazyTransactionConnection
 from davdeploy.models import Base
 
 
@@ -106,17 +108,24 @@ def _make_engine(url: str | None = None) -> Engine:
     if resolved.startswith("sqlite"):
         connect_args = {"check_same_thread": False}
     elif resolved.startswith("postgresql+auroradataapi"):
-        connect_args = {
-            "aurora_cluster_arn": os.environ["DAVDEPLOY_AURORA_CLUSTER_ARN"],
-            "secret_arn": os.environ["DAVDEPLOY_DATABASE_SECRET_ARN"],
-        }
+        database = make_url(resolved).database
+        cluster_arn = os.environ["DAVDEPLOY_AURORA_CLUSTER_ARN"]
+        secret_arn = os.environ["DAVDEPLOY_DATABASE_SECRET_ARN"]
+        return create_engine(
+            resolved,
+            future=True,
+            creator=lambda: LazyTransactionConnection(
+                dbname=database, aurora_cluster_arn=cluster_arn, secret_arn=secret_arn
+            ),
+            pool_pre_ping=False,
+        )
     else:
         connect_args = {}
     return create_engine(
         resolved,
         future=True,
         connect_args=connect_args,
-        pool_pre_ping=not resolved.startswith("postgresql+auroradataapi"),
+        pool_pre_ping=True,
     )
 
 

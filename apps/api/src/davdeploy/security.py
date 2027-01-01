@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from functools import lru_cache
 from typing import Protocol
 from urllib.parse import urlsplit
 
@@ -183,6 +184,17 @@ class JwksIdentityVerifier:
         return payload
 
 
+@lru_cache(maxsize=8)
+def _shared_verifier(
+    verifier: type[JwksIdentityVerifier], jwks_url: str, issuer: str, audience: str
+) -> JwksIdentityVerifier:
+    """Reuse one verifier so its key set is cached instead of downloaded on every request.
+
+    PyJWKClient refreshes the key set after five minutes, and at once for an unknown key ID.
+    """
+    return verifier(jwks_url, issuer, audience)
+
+
 def configured_verifier() -> IdentityVerifier:
     jwks_url = os.getenv("DAVDEPLOY_JWKS_URL")
     issuer = os.getenv("DAVDEPLOY_OIDC_ISSUER", "")
@@ -200,7 +212,7 @@ def configured_verifier() -> IdentityVerifier:
             jwks_url = f"{issuer.rstrip('/')}/.well-known/jwks.json"
     if jwks_url:
         audience = os.environ["DAVDEPLOY_OIDC_AUDIENCE"]
-        return JwksIdentityVerifier(jwks_url, issuer, audience)
+        return _shared_verifier(JwksIdentityVerifier, jwks_url, issuer, audience)
     if os.getenv("DAVDEPLOY_HOSTED_MODE", "false").lower() == "true":
         raise HTTPException(503, "hosted identity is not configured; JWKS/OIDC settings are required")
     if not local_fixture_auth_enabled():
