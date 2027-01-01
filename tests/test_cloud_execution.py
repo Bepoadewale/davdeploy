@@ -84,8 +84,8 @@ def test_runner_work_validation_preserves_instance_identity_and_module_type():
 
 
 def allow_serverless_certification(monkeypatch, workspace_id):
+    del workspace_id  # Any workspace may package; kept so callers read naturally.
     monkeypatch.setenv("DAVDEPLOY_ENABLE_SERVERLESS_API_HOSTED_CERTIFICATION", "true")
-    monkeypatch.setenv("DAVDEPLOY_SERVERLESS_CERTIFICATION_WORKSPACE_IDS", workspace_id)
     monkeypatch.setenv("DAVDEPLOY_CUSTOMER_EXECUTION_STATE_BUCKET", "customer-state")
     monkeypatch.setenv("DAVDEPLOY_CUSTOMER_EXECUTION_LOCK_TABLE", "customer-locks")
     monkeypatch.setenv("DAVDEPLOY_CUSTOMER_EXECUTION_ARTIFACT_S3_URI", "s3://releases/runner.zip")
@@ -818,7 +818,13 @@ def test_worker_resolves_successful_typed_output_for_selected_api_module(
     service.db.add(run)
     service.db.flush()
     for instance_id, module_id, state, dependencies, outputs in (
-        (source_instance_id, source_module_id, "SUCCEEDED_AWAITING_OBSERVATION", [], {source_output: value}),
+        (
+            source_instance_id,
+            source_module_id,
+            "SUCCEEDED_AWAITING_OBSERVATION",
+            [],
+            {source_output: value},
+        ),
         ("api", "aws-serverless-api", "NOT_DISPATCHED", ["uploads"], {}),
     ):
         service.db.add(
@@ -1239,7 +1245,6 @@ def test_serverless_certification_run_chains_pinned_artifact_and_saved_plan(monk
     )
     assert wakeups == [artifact["id"]]
 
-
     artifact_run = db.get(CloudExecutionRun, artifact["id"])
     assert artifact_run is not None
     artifact_environment = dict(artifact_run.evidence["execution_environment"])
@@ -1595,13 +1600,66 @@ def test_incompatible_legacy_revision_is_rejected_before_codebuild(monkeypatch):
     assert db.scalars(select(CloudExecutionRun)).all() == []
 
 
-def test_serverless_certification_requires_an_explicit_workspace_allowlist(monkeypatch):
+def test_any_workspace_can_package_and_starting_claims_its_entitlement(monkeypatch):
+    """No workspace allowlist: any administrator may package; the trial limit gates starts."""
+    from datetime import UTC, datetime, timedelta
+
+    from davdeploy.models import WorkspaceSubscription
+
     service, db = make_service()
     revision, connection = approved_serverless_customer_review(service, db)
-    monkeypatch.setenv("DAVDEPLOY_ENABLE_SERVERLESS_API_HOSTED_CERTIFICATION", "true")
+    allow_serverless_certification(monkeypatch, founder().organization_id)
     monkeypatch.setenv("DAVDEPLOY_SERVERLESS_CERTIFICATION_WORKSPACE_IDS", "another-workspace")
+    source_commit = "b" * 40
 
-    with pytest.raises(PermissionError, match="not allowlisted"):
+    class GitHubResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"sha": source_commit}
+
+    monkeypatch.setattr("davdeploy.service.httpx.get", lambda *args, **kwargs: GitHubResponse())
+    monkeypatch.setattr(service, "_wake_worker", lambda kind, run_id: None)
+    arguments = {
+        "content_digest": revision.content_digest,
+        "terraform_render_id": None,
+        "preflight_id": None,
+        "terraform_plan_review_id": None,
+        "expected_account_id": connection.account_id,
+        "expected_region": "us-east-1",
+        "mode": "AUTHENTICATED_SERVERLESS_CERTIFICATION",
+        "confirmation": None,
+        "serverless_operation": "build-artifact",
+        "source_commit": source_commit,
+    }
+    first = service.create_cloud_execution_run_for_revision(operator(), revision.id, **arguments)
+    assert first["state"] == "READY_FOR_OPERATOR_SERVERLESS_CERTIFICATION"
+
+    service.subscription(operator())
+    subscription = db.query(WorkspaceSubscription).one()
+    subscription.trial_ends_at = datetime.now(UTC) - timedelta(days=1)
+    db.commit()
+    with pytest.raises(Exception, match="trial has expired"):
+        service.queue_cloud_execution_run(
+            operator(), first["id"], revision.content_digest, "RUN_SERVERLESS_CERTIFICATION_PHASE"
+        )
+
+    subscription.trial_ends_at = datetime.now(UTC) + timedelta(days=1)
+    db.commit()
+    assert (
+        service.queue_cloud_execution_run(
+            operator(), first["id"], revision.content_digest, "RUN_SERVERLESS_CERTIFICATION_PHASE"
+        )["state"]
+        == "QUEUED"
+    )
+
+
+def test_hosted_packaging_still_has_an_environment_kill_switch(monkeypatch):
+    service, db = make_service()
+    revision, connection = approved_serverless_customer_review(service, db)
+    monkeypatch.setenv("DAVDEPLOY_ENABLE_SERVERLESS_API_HOSTED_CERTIFICATION", "false")
+    with pytest.raises(ValueError, match="disabled"):
         service.create_cloud_execution_run_for_revision(
             operator(),
             revision.id,
@@ -2940,8 +2998,11 @@ def test_blueprint_revision_can_build_its_artifact_but_not_run_certification_pha
         "confirmation": None,
     }
     artifact = service.create_cloud_execution_run_for_revision(
-        operator(), revision.id, serverless_operation="build-artifact",
-        source_commit=source_commit, **request,
+        operator(),
+        revision.id,
+        serverless_operation="build-artifact",
+        source_commit=source_commit,
+        **request,
     )
     assert artifact["state"] == "READY_FOR_OPERATOR_SERVERLESS_CERTIFICATION"
     artifact_run = db.get(CloudExecutionRun, artifact["id"])
@@ -2950,8 +3011,11 @@ def test_blueprint_revision_can_build_its_artifact_but_not_run_certification_pha
     db.commit()
     with pytest.raises(ValueError, match="exactly one Lambda API module"):
         service.create_cloud_execution_run_for_revision(
-            operator(), revision.id, serverless_operation="plan",
-            prior_run_id=artifact["id"], **request,
+            operator(),
+            revision.id,
+            serverless_operation="plan",
+            prior_run_id=artifact["id"],
+            **request,
         )
 
 
@@ -2976,11 +3040,18 @@ def test_artifact_build_still_requires_a_lambda_api_module(monkeypatch):
     allow_serverless_certification(monkeypatch, founder().organization_id)
     with pytest.raises(ValueError, match="requires a Lambda API module"):
         service.create_cloud_execution_run_for_revision(
-            operator(), revision.id, content_digest=revision.content_digest,
-            terraform_render_id=None, preflight_id=None, terraform_plan_review_id=None,
-            expected_account_id=connection.account_id, expected_region="us-east-1",
-            mode="AUTHENTICATED_SERVERLESS_CERTIFICATION", confirmation=None,
-            serverless_operation="build-artifact", source_commit="d" * 40,
+            operator(),
+            revision.id,
+            content_digest=revision.content_digest,
+            terraform_render_id=None,
+            preflight_id=None,
+            terraform_plan_review_id=None,
+            expected_account_id=connection.account_id,
+            expected_region="us-east-1",
+            mode="AUTHENTICATED_SERVERLESS_CERTIFICATION",
+            confirmation=None,
+            serverless_operation="build-artifact",
+            source_commit="d" * 40,
         )
 
 
@@ -3014,8 +3085,11 @@ def test_plan_only_connection_builds_artifact_but_not_infrastructure_phases(monk
         "confirmation": None,
     }
     artifact = service.create_cloud_execution_run_for_revision(
-        operator(), revision.id, serverless_operation="build-artifact",
-        source_commit=source_commit, **request,
+        operator(),
+        revision.id,
+        serverless_operation="build-artifact",
+        source_commit=source_commit,
+        **request,
     )
     environment = artifact["evidence"]["execution_environment"]
     assert environment["DAVDEPLOY_CUSTOMER_EXECUTION_ROLE_ARN"] == ""
@@ -3027,8 +3101,11 @@ def test_plan_only_connection_builds_artifact_but_not_infrastructure_phases(monk
     db.commit()
     with pytest.raises(ValueError, match="not verified for bounded execution"):
         service.create_cloud_execution_run_for_revision(
-            operator(), revision.id, serverless_operation="plan",
-            prior_run_id=artifact["id"], **request,
+            operator(),
+            revision.id,
+            serverless_operation="plan",
+            prior_run_id=artifact["id"],
+            **request,
         )
 
 
@@ -3040,11 +3117,18 @@ def test_unverified_connection_still_cannot_build_an_artifact(monkeypatch):
     allow_serverless_certification(monkeypatch, founder().organization_id)
     with pytest.raises(ValueError, match="not verified for bounded execution"):
         service.create_cloud_execution_run_for_revision(
-            operator(), revision.id, content_digest=revision.content_digest,
-            terraform_render_id=None, preflight_id=None, terraform_plan_review_id=None,
-            expected_account_id=connection.account_id, expected_region="us-east-1",
-            mode="AUTHENTICATED_SERVERLESS_CERTIFICATION", confirmation=None,
-            serverless_operation="build-artifact", source_commit="f" * 40,
+            operator(),
+            revision.id,
+            content_digest=revision.content_digest,
+            terraform_render_id=None,
+            preflight_id=None,
+            terraform_plan_review_id=None,
+            expected_account_id=connection.account_id,
+            expected_region="us-east-1",
+            mode="AUTHENTICATED_SERVERLESS_CERTIFICATION",
+            confirmation=None,
+            serverless_operation="build-artifact",
+            source_commit="f" * 40,
         )
 
 
@@ -3064,11 +3148,18 @@ def test_serverless_certification_result_uri_matches_the_artifact_builder_scope(
 
     monkeypatch.setattr("davdeploy.service.httpx.get", lambda *args, **kwargs: GitHubResponse())
     run = service.create_cloud_execution_run_for_revision(
-        operator(), revision.id, content_digest=revision.content_digest,
-        terraform_render_id=None, preflight_id=None, terraform_plan_review_id=None,
-        expected_account_id=connection.account_id, expected_region="us-east-1",
-        mode="AUTHENTICATED_SERVERLESS_CERTIFICATION", confirmation=None,
-        serverless_operation="build-artifact", source_commit=source_commit,
+        operator(),
+        revision.id,
+        content_digest=revision.content_digest,
+        terraform_render_id=None,
+        preflight_id=None,
+        terraform_plan_review_id=None,
+        expected_account_id=connection.account_id,
+        expected_region="us-east-1",
+        mode="AUTHENTICATED_SERVERLESS_CERTIFICATION",
+        confirmation=None,
+        serverless_operation="build-artifact",
+        source_commit=source_commit,
     )
     environment = run["evidence"]["execution_environment"]
     scope = (
@@ -3161,12 +3252,21 @@ def test_container_revision_packages_its_image_through_the_isolated_builder(monk
 
     monkeypatch.setattr("davdeploy.service.httpx.get", lambda *args, **kwargs: GitHubResponse())
     request = {
-        "content_digest": revision.content_digest, "terraform_render_id": None, "preflight_id": None,
-        "terraform_plan_review_id": None, "expected_account_id": connection.account_id,
-        "expected_region": "us-east-1", "mode": "AUTHENTICATED_SERVERLESS_CERTIFICATION", "confirmation": None,
+        "content_digest": revision.content_digest,
+        "terraform_render_id": None,
+        "preflight_id": None,
+        "terraform_plan_review_id": None,
+        "expected_account_id": connection.account_id,
+        "expected_region": "us-east-1",
+        "mode": "AUTHENTICATED_SERVERLESS_CERTIFICATION",
+        "confirmation": None,
     }
     created = service.create_cloud_execution_run_for_revision(
-        operator(), revision.id, serverless_operation="build-artifact", source_commit=source_commit, **request,
+        operator(),
+        revision.id,
+        serverless_operation="build-artifact",
+        source_commit=source_commit,
+        **request,
     )
     run = db.get(CloudExecutionRun, created["id"])
     assert run is not None
@@ -3178,7 +3278,11 @@ def test_container_revision_packages_its_image_through_the_isolated_builder(monk
     db.commit()
     with pytest.raises(ValueError, match="requires a Lambda API plan"):
         service.create_cloud_execution_run_for_revision(
-            operator(), revision.id, serverless_operation="plan", prior_run_id=run.id, **request,
+            operator(),
+            revision.id,
+            serverless_operation="plan",
+            prior_run_id=run.id,
+            **request,
         )
 
 
@@ -3213,12 +3317,21 @@ def test_static_site_revision_packages_its_site_through_the_isolated_builder(mon
 
     monkeypatch.setattr("davdeploy.service.httpx.get", lambda *args, **kwargs: GitHubResponse())
     request = {
-        "content_digest": revision.content_digest, "terraform_render_id": None, "preflight_id": None,
-        "terraform_plan_review_id": None, "expected_account_id": connection.account_id,
-        "expected_region": "us-east-1", "mode": "AUTHENTICATED_SERVERLESS_CERTIFICATION", "confirmation": None,
+        "content_digest": revision.content_digest,
+        "terraform_render_id": None,
+        "preflight_id": None,
+        "terraform_plan_review_id": None,
+        "expected_account_id": connection.account_id,
+        "expected_region": "us-east-1",
+        "mode": "AUTHENTICATED_SERVERLESS_CERTIFICATION",
+        "confirmation": None,
     }
     created = service.create_cloud_execution_run_for_revision(
-        operator(), revision.id, serverless_operation="build-artifact", source_commit=source_commit, **request,
+        operator(),
+        revision.id,
+        serverless_operation="build-artifact",
+        source_commit=source_commit,
+        **request,
     )
     run = db.get(CloudExecutionRun, created["id"])
     assert run is not None
