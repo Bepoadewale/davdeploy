@@ -30,6 +30,10 @@ python3.12 -m pip install --quiet --disable-pip-version-check --no-deps \
 # Lambda handlers never use console scripts; the two installs above would otherwise collide on bin/.
 rm -rf -- "${build_root}/package/bin"
 find "${build_root}/package" -type d -name '__pycache__' -prune -exec rm -rf -- {} +
+# /var/task is read-only, so without compiled files every cold start compiles each module again.
+# unchecked-hash: the files are immutable, and zip timestamps would make Python reject them.
+python3.12 -m compileall -q -j 0 --invalidation-mode unchecked-hash \
+  -s "${build_root}/package" -p /var/task "${build_root}/package"
 (
   cd "${build_root}/package"
   zip -qr "${output_dir}/davdeploy-control-plane.zip" .

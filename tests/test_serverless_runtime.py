@@ -35,7 +35,9 @@ def test_data_api_engine_uses_arn_connect_arguments(monkeypatch):
     monkeypatch.setattr(db, "create_engine", fake_create_engine)
     db._make_engine()
     assert captured["url"] == "postgresql+auroradataapi://:@/controlplane"
-    assert captured["connect_args"] == {
+    monkeypatch.setattr(db, "LazyTransactionConnection", lambda **arguments: arguments)
+    assert captured["creator"]() == {
+        "dbname": "controlplane",
         "aurora_cluster_arn": "arn:cluster",
         "secret_arn": "arn:secret",
     }
@@ -209,6 +211,16 @@ def test_cognito_access_token_client_id_is_accepted_as_audience(monkeypatch):
     claims = verifier.verify_claims("token")
     assert claims.email == "person@example.com"
     assert claims.email_verified is True
+
+
+def test_hosted_requests_share_one_verifier_so_keys_are_not_downloaded_each_time(monkeypatch):
+    monkeypatch.setenv("DAVDEPLOY_JWKS_URL", "https://example.test/shared/jwks")
+    monkeypatch.setenv("DAVDEPLOY_OIDC_ISSUER", "issuer")
+    monkeypatch.setenv("DAVDEPLOY_OIDC_AUDIENCE", "client")
+    first = security.configured_verifier()
+    assert security.configured_verifier() is first
+    monkeypatch.setenv("DAVDEPLOY_OIDC_AUDIENCE", "other-client")
+    assert security.configured_verifier() is not first
 
 
 def test_hosted_principal_retains_verified_cognito_email(monkeypatch):

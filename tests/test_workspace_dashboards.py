@@ -5,7 +5,9 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from davdeploy.domain import InfrastructurePlanDecision, InfrastructurePlanState
 from davdeploy.main import list_customer_plan_revisions
+from davdeploy.models import Organization, ProductUser, Project
 from davdeploy.security import LOCAL_USERS, Principal, issue_local_token, verify_token
+from sqlalchemy import select
 from test_infrastructure_plan_lifecycle import plan_content
 from test_product import founder, make_service
 
@@ -245,3 +247,58 @@ def test_review_queue_loads_in_batches_and_keeps_newest_first(monkeypatch):
     pending = service.pending_infrastructure_plan_revisions(administrator())
     assert [item["id"] for item in pending] == [revision.id for revision in reversed(revisions)]
     assert len(statements) == 3  # 5 rows in batches of 2
+
+
+def test_workspace_plan_history_pages_projects_and_keeps_visibility_rules():
+    service, _ = make_service()
+    admin = Principal(administrator().subject, founder().organization_id, "administrator")
+    before = service.workspace_plan_history(admin)["total_projects"]
+    created = []
+    base = datetime(2030, 1, 1, tzinfo=UTC)
+    for index in range(3):
+        submitted_plan(service, f"history-{index}")
+        project = service.db.scalars(
+            select(Project).where(Project.name == f"history-{index}")
+        ).one()
+        project.created_at = base + timedelta(minutes=index)
+        created.append(project)
+    service.db.commit()
+
+    first = service.workspace_plan_history(founder(), limit=2)
+    assert first["total_projects"] == before + 3
+    assert [item["project"]["name"] for item in first["projects"]] == ["history-2", "history-1"]
+    newest = first["projects"][0]
+    project = created[2]
+    assert newest["revisions"] == service.customer_plan_revision_history(founder(), project.id)
+    assert newest["plan_runs"]["items"] == [] and newest["apply_runs"]["items"] == []
+    second = service.workspace_plan_history(founder(), offset=2, limit=1)
+    assert [item["project"]["name"] for item in second["projects"]] == ["history-0"]
+
+    # Another developer sees the shared projects but not the founder's plans.
+    member = ProductUser(
+        subject="history-member", organization_id=founder().organization_id, role="developer"
+    )
+    service.db.add(member)
+    service.db.commit()
+    seen = service.workspace_plan_history(
+        Principal(member.subject, member.organization_id, "developer"), limit=3
+    )
+    assert all(item["revisions"]["items"] == [] for item in seen["projects"])
+
+
+def test_workspace_plan_history_is_tenant_scoped_and_bounded():
+    service, _ = make_service()
+    submitted_plan(service)
+    with pytest.raises(PermissionError):
+        service.workspace_plan_history(Principal("stranger", founder().organization_id, "developer"))
+    service.db.add(Organization(id="other-organization", name="Other"))
+    service.db.add(
+        ProductUser(subject="other-user", organization_id="other-organization", role="administrator")
+    )
+    service.db.commit()
+    assert service.workspace_plan_history(
+        Principal("other-user", "other-organization", "administrator")
+    ) == {"total_projects": 0, "projects": []}
+    for arguments in ({"limit": 0}, {"limit": 11}, {"offset": -1}):
+        with pytest.raises(ValueError):
+            service.workspace_plan_history(founder(), **arguments)
