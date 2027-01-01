@@ -891,7 +891,13 @@ def _trusted_blueprint_flags(proposal: GeneratedDeploymentProposal) -> dict[str,
 
 # A finished apply that failed for good; its plan can be made again from the current state.
 _FAILED_APPLY_STATES = frozenset({"RECONCILIATION_REQUIRED", "FAILED"})
-_REPLANNABLE_APPLY_ERRORS = frozenset({"APPLY_BUILD_FAILED"})
+# A build that failed, or one whose result DavDeploy could not match to its saved plan
+# (a teardown that verified nothing, for instance): either way only a fresh plan can follow.
+_REPLANNABLE_APPLY_ERRORS = frozenset({"APPLY_BUILD_FAILED", "APPLY_RESULT_NOT_VERIFIED"})
+
+
+def _failed_for_good(apply_run: Any) -> bool:
+    return apply_run.state in _FAILED_APPLY_STATES and apply_run.error_code in _REPLANNABLE_APPLY_ERRORS
 
 _RETRYABLE_APPLY_DISPATCH_ERRORS = frozenset({"APPLY_BUILD_OUTCOME_UNCERTAIN", "APPLY_DISPATCH_LEASE_EXPIRED"})
 
@@ -3862,12 +3868,14 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             # Pricing runs once, when the plan is saved; without complete cost evidence
             # the plan is never approvable. Once that is put right, only a fresh plan prices.
             return "COST_EVIDENCE_INCOMPLETE"
-        if applied is not None and applied.state in _FAILED_APPLY_STATES and applied.error_code in (
-            _REPLANNABLE_APPLY_ERRORS
-        ) and self._newest_apply_for_revision(run.organization_id, revision.id) is applied:
+        newest = self._newest_apply_for_revision(run.organization_id, revision.id)
+        if applied is not None and _failed_for_good(applied) and newest is not None and _failed_for_good(newest):
             # A saved plan applies once. After its apply failed, the account
             # holds whatever that apply created; only a fresh plan of the
-            # current state (reviewed and approved again) can continue.
+            # current state (reviewed and approved again) can continue. That
+            # holds while the revision's newest operation failed too: a deploy
+            # that failed and then a teardown that did, for instance, leave
+            # both plans to be made again.
             return "APPLY_FAILED"
         if self._plan_mode_fields(run)["plan_mode"] != "apply":
             return None
