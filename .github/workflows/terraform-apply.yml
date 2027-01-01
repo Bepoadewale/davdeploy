@@ -170,7 +170,7 @@ jobs:
         if: always() && steps.apply.outputs.snapshot == 'ready'
         shell: bash
         env:
-          DEEP_HEALTH_URL: ${{ vars.DAVDEPLOY_DEEP_HEALTH_URL || 'https://api.davdeploy.tech/healthz/deep' }}
+          DEEP_HEALTH_URL: https://api.davdeploy.tech/healthz/deep
         run: |
           set -euo pipefail
           gate=scripts/ops/post_deploy_gate.py
