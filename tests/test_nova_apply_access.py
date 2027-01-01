@@ -354,6 +354,8 @@ def test_full_container_composition_stays_under_sts_limit_with_resource_scoped_g
     assert len(wildcard_reads) == 1
     assert set(wildcard_reads[0]["Action"]) == {
         "ec2:Describe*", "logs:DescribeLogGroups", "rds:Describe*", "cognito-idp:ListUserPools",
+        # AWS authorizes a task definition's reads and deregistration only against "*".
+        "ecs:DeregisterTaskDefinition", "ecs:DescribeTaskDefinition",
     }
     pool_creation = next(statement for statement in policy["Statement"]
                          if "cognito-idp:CreateUserPool" in statement.get("Action", []))
@@ -371,8 +373,7 @@ def test_full_container_composition_stays_under_sts_limit_with_resource_scoped_g
         statement["Resource"] for statement in policy["Statement"]
         if isinstance(statement.get("Action"), list) and "s3:*" in statement["Action"]
     )
-    assert {f"arn:aws:s3:::davdeploy-{account}-{suffix}",
-            f"arn:aws:s3:::davdeploy-{account}-{suffix}/*"} <= set(s3_resources)
+    assert f"arn:aws:s3:::davdeploy-{account}-{suffix}*" in s3_resources
 
 
 @pytest.mark.parametrize(

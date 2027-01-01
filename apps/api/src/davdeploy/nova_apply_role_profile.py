@@ -77,6 +77,8 @@ class NovaApplyPermissionGapError(NovaApplyRoleProfileError):
 _SIMULATION_WORKERS = 6
 # Resources with the same context share one simulation, up to this many.
 _SIMULATION_BATCH = 20
+# SimulatePrincipalPolicy's limit on ActionNames times ResourceArns.
+_SIMULATION_PAIRS = 1000
 
 def _policy_actions(document: dict[str, Any]) -> set[str]:
     statements = document.get("Statement") if isinstance(document, dict) else None
@@ -376,11 +378,21 @@ def _simulation_batches(
         entries = _context_entries(resource, context_by_resource.get(resource, {}), account_id)
         key = resource if resource == "*" else json.dumps(entries, sort_keys=True)
         groups.setdefault(key, ([], entries))[0].append(resource)
-    return [
-        (resources[start:start + _SIMULATION_BATCH], entries)
-        for resources, entries in groups.values()
-        for start in range(0, len(resources), _SIMULATION_BATCH)
-    ]
+    batches: list[tuple[list[str], list[dict[str, Any]]]] = []
+    for resources, entries in groups.values():
+        batch: list[str] = []
+        actions: set[str] = set()
+        for resource in resources:
+            wanted = actions | actions_by_resource[resource]
+            # IAM refuses a simulation whose actions times resources exceed 1,000.
+            if batch and (len(batch) >= _SIMULATION_BATCH or len(wanted) * (len(batch) + 1) > _SIMULATION_PAIRS):
+                batches.append((batch, entries))
+                batch, wanted = [], set(actions_by_resource[resource])
+            batch.append(resource)
+            actions = wanted
+        if batch:
+            batches.append((batch, entries))
+    return batches
 
 
 def _seed_container_targets(

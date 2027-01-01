@@ -799,3 +799,15 @@ def test_the_volume_key_and_the_certificate_key_keep_their_own_contexts():
             if ":kms:" in resource:
                 services.setdefault(resource, set()).update(via)
     assert sorted(map(sorted, services.values())) == [["acm.us-east-1.amazonaws.com"], ["ec2.us-east-1.amazonaws.com"]]
+
+
+def test_simulation_batches_stay_within_iams_limit_on_actions_times_resources():
+    from davdeploy.nova_apply_role_profile import _simulation_batches
+
+    # 87 actions on each of 30 resources in one context: one request would be 2,610 pairs.
+    actions = {f"arn:aws:ecs:us-east-1:111122223333:service/default/r{index}": {f"ecs:A{n}" for n in range(87)}
+               for index in range(30)}
+    batches = _simulation_batches(actions, {}, "111122223333")
+    assert sorted(resource for resources, _ in batches for resource in resources) == sorted(actions)
+    for resources, _ in batches:
+        assert len(set().union(*(actions[resource] for resource in resources))) * len(resources) <= 1000
