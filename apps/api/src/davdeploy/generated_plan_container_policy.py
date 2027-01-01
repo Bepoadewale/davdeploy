@@ -1149,5 +1149,6 @@ def check_container_blueprint(
     ])
     if checker.polly:
         checker.findings.append(("review", "container_polly_usage_review", "aws_iam_role_policy.task_polly_access",
-                                 "The image can synthesize speech with Amazon Polly; AWS usage charges are not in the plan estimate."))
+                                 ("The image can synthesize speech with Amazon Polly. The estimate allows up to 500,000 "
+                                  "characters a month at the costliest voice rate in the region; more use costs more.")))
     return checker.findings, frozenset({repository} if repository else set())
