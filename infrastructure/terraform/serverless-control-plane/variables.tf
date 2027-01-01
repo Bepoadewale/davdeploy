@@ -462,7 +462,7 @@ variable "daily_codebuild_budget_usd" {
 
 variable "monthly_codebuild_budget_usd" {
   type        = number
-  default     = 60
+  default     = 5
   description = "Monthly CodeBuild spend at which AWS Budgets pauses every new DavDeploy build. Budgets actions do not support daily budgets."
   validation {
     condition     = var.monthly_codebuild_budget_usd > 0

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import re
+from pathlib import Path
+
 import pytest
 from botocore.exceptions import ClientError
 from davdeploy.build_capacity import (
@@ -195,3 +198,9 @@ def test_a_paused_workspace_can_still_tear_down(monkeypatch):
     with pytest.raises(SubscriptionEntitlementExceeded, match="paused new builds"):
         service._require_build_capacity(founder())
     service._require_build_capacity(founder(), teardown=True)
+
+
+def test_the_monthly_pause_defaults_to_five_dollars() -> None:
+    variables = (Path(__file__).parents[1] / "infrastructure/terraform/serverless-control-plane/variables.tf").read_text()
+    block = variables.split('variable "monthly_codebuild_budget_usd"', 1)[1].split("\n}\n", 1)[0]
+    assert re.search(r"default\s+= 5\n", block)
