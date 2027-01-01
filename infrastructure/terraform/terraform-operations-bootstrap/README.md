@@ -15,6 +15,10 @@ and apply workflows:
   10,240-byte aggregate limit; put new API grants in managed policies here too.
   Its description is immutable in IAM (changing it replaces the policy), so it
   keeps its original wording.
+- `davdeploy-terraform-apply-runtime-managed-policies`, attached to the apply role: lets the
+  control-plane root create and version its own managed policies named `davdeploy-runtime-*`,
+  so new runtime grants no longer need this root. It adds no power the apply role lacked (it can
+  already put inline policies on `davdeploy-*` roles).
 - `davdeploy-api-packaging-logs`, also attached to `davdeploy-api`: read-only
   `logs:FilterLogEvents` on the three packaging builds' log groups, to explain
   a failed packaging run.
