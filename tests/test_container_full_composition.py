@@ -155,3 +155,54 @@ def test_uploads_without_a_worker_compile_with_the_workload_boundary():
                                                     rationale="uploads"), context)
     role = next(item for item in proposal.resources if item.resource_id == "task-role")
     assert role.arguments["permissions_boundary"].endswith("davdeployNovaWorkloadBoundary-3964addb-9f00-4c87-b829-2c3cd3b0b48c")
+
+
+# Apply access: the live hosted plan of this composition got no apply scope.
+
+def _apply_scope(document: dict):
+    from davdeploy.nova_apply_access import (
+        BlueprintApplyScope,
+        build_nova_apply_access_policy,
+        proposal_blueprint_flags,
+    )
+
+    proposal = GeneratedDeploymentProposal.model_validate_json((FIXTURES / "proposal.json").read_text())
+    service = next(item for item in document["planned_values"]["root_module"]["resources"]
+                   if item["type"] == "aws_ecs_express_gateway_service")
+    return build_nova_apply_access_policy(document, account_id=ACCOUNT, region="us-east-1", blueprint_scope=(
+        BlueprintApplyScope(name_suffix=service["values"]["service_name"].split("-")[1],
+                            project_tag=SCOPE.tags()["DavDeployProject"],
+                            **proposal_blueprint_flags({item.resource_type for item in proposal.resources}))))
+
+
+def test_the_full_composition_gets_an_apply_scope_within_the_sts_limit():
+    policy = _apply_scope(plan())
+    document = policy.session_policy if hasattr(policy, "session_policy") else policy.document
+    assert len(json.dumps(document, separators=(",", ":"))) <= 2048
+    actions = {action for statement in document["Statement"]
+               for action in ([statement["Action"]] if isinstance(statement.get("Action"), str)
+                              else statement.get("Action") or [])}
+    assert {"iam:*", "ssm:*", "s3:*", "rds:*", "sqs:*"} <= actions
+
+
+def test_a_parameter_outside_the_workers_names_gets_no_apply_scope():
+    from davdeploy.nova_apply_access import NovaApplyAccessPolicyError
+
+    document = plan()
+    name = next(item for item in document["resource_changes"]
+                if item["address"] == "aws_ssm_parameter.database_host")["change"]["after"]["name"]
+    with pytest.raises(NovaApplyAccessPolicyError):
+        _apply_scope(_set(document, "aws_ssm_parameter.database_host", "name", name + "-other"))
+
+
+def test_the_uploads_bucket_is_priced_with_davdeploys_bounds_when_the_customer_set_none():
+    from davdeploy.generated_plan_container_policy import DEFAULT_CONTAINER_UPLOADS_S3_USAGE
+    from davdeploy.generated_plan_pricing import _container_s3_usage_or_default
+
+    revision = {"summary": {"selected_profile": "aws-app-runner"},
+                "architecture": {"required_capabilities": ["relational_data", "identity", "file_storage"]}}
+    assert _container_s3_usage_or_default(revision, None) == DEFAULT_CONTAINER_UPLOADS_S3_USAGE
+    own = {"monthly_storage_gb": {"minimum": 0, "maximum": 1}}
+    assert _container_s3_usage_or_default(revision, own) == own
+    revision["architecture"]["required_capabilities"] = ["relational_data"]
+    assert _container_s3_usage_or_default(revision, None) is None

@@ -40,6 +40,7 @@ from davdeploy.generated_plan_container_policy import (
     DEFAULT_CONTAINER_ECR_USAGE,
     DEFAULT_CONTAINER_RDS_USAGE,
     DEFAULT_CONTAINER_SQS_USAGE,
+    DEFAULT_CONTAINER_UPLOADS_S3_USAGE,
     DEFAULT_CONTAINER_USAGE,
     WORKER_ADDRESS,
     container_blueprint_shape_valid,
@@ -584,6 +585,7 @@ class TrustedPlanPricingContext:
             rds=raw_rds_usage_assumptions, serverless=raw_serverless_usage_assumptions,
             dynamodb=raw_dynamodb_usage_assumptions)
         raw_usage_assumptions = _static_site_usage_or_default(revision_content, raw_usage_assumptions)
+        raw_usage_assumptions = _container_s3_usage_or_default(revision_content, raw_usage_assumptions)
         if raw_usage_assumptions is None:
             usage_assumptions = None
         else:
@@ -1585,6 +1587,13 @@ def _container_rds_usage_or_default(revision_content: dict[str, Any], rds: Any) 
     if rds is not None or not _container_capability(revision_content, "relational_data"):
         return rds
     return DEFAULT_CONTAINER_RDS_USAGE
+
+
+def _container_s3_usage_or_default(revision_content: dict[str, Any], s3: Any) -> Any:
+    """A container revision with private uploads the customer has not sized gets DavDeploy's bucket bounds."""
+    if s3 is not None or not _container_capability(revision_content, "file_storage"):
+        return s3
+    return DEFAULT_CONTAINER_UPLOADS_S3_USAGE
 
 
 def _container_sqs_usage_or_default(revision_content: dict[str, Any], sqs: Any) -> Any:
