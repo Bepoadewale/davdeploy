@@ -719,6 +719,32 @@ resource "aws_iam_role_policy_attachment" "apply_customer_exports_bucket" {
   policy_arn = aws_iam_policy.apply_customer_exports_bucket.arn
 }
 
+# The control-plane root owns managed policies for its runtime roles, named
+# davdeploy-runtime-*. davdeploy-api's inline policies are capped at 10,240 bytes
+# in total, and an apply that overflowed them took the API down (#1015). This adds
+# no new power: the same role may already put any inline policy on davdeploy-* roles.
+resource "aws_iam_policy" "apply_runtime_managed_policies" {
+  name        = "davdeploy-terraform-apply-runtime-managed-policies"
+  description = "Let the control-plane apply manage its davdeploy-runtime-* managed policies"
+  tags        = local.common_tags
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect = "Allow"
+      Action = [
+        "iam:CreatePolicy", "iam:DeletePolicy", "iam:CreatePolicyVersion", "iam:DeletePolicyVersion",
+        "iam:SetDefaultPolicyVersion", "iam:TagPolicy", "iam:UntagPolicy",
+      ]
+      Resource = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:policy/davdeploy-runtime-*"
+    }]
+  })
+}
+
+resource "aws_iam_role_policy_attachment" "apply_runtime_managed_policies" {
+  role       = aws_iam_role.apply.name
+  policy_arn = aws_iam_policy.apply_runtime_managed_policies.arn
+}
+
 resource "aws_iam_role" "apply" {
   name                 = "davdeploy-terraform-apply-github"
   description          = "GitHub OIDC role for applying only reviewed davdeploy saved plans"
