@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -27,6 +28,8 @@ from davdeploy.generated_plan_artifacts import (
 )
 from davdeploy.models import Base
 from davdeploy.nova_plan_dispatch import NovaPlanOnlyDispatcher
+
+_STORAGE_ID = re.compile(r"[A-Za-z0-9_-]{1,80}")
 
 
 class DeletionInventoryIncomplete(RuntimeError):
@@ -283,24 +286,47 @@ def _add_execution_result_scopes(
             continue
         parsed = urlsplit(str(result_uri))
         connection_id = environment.get("DAVDEPLOY_CUSTOMER_CONNECTION_ID")
-        expected_key = (
-            f"davdeploy/customer/{connection_id}/runs/{row.get('id')}/result.json"
-        )
+        object_key = parsed.path.lstrip("/")
+        # Packaging runs write under their project; the older executor runs do not.
+        expected_keys = {
+            f"davdeploy/customer/{connection_id}/runs/{row.get('id')}/result.json",
+            f"davdeploy/customer/{connection_id}/projects/{row.get('project_id')}/runs/{row.get('id')}/result.json",
+        }
         if (
             parsed.scheme != "s3"
             or parsed.netloc != bucket
-            or parsed.path.lstrip("/") != expected_key
+            or object_key not in expected_keys
             or not connection_id
         ):
             raise DeletionInventoryIncomplete("execution result object is outside its run scope")
         _add_object_scope(
             scopes,
             bucket=bucket,
-            key=expected_key,
+            key=object_key,
             owner=bucket_owner,
             version_id=None,
             unique_key=True,
         )
+
+
+def packaged_project_prefixes(collector: _DeletionCollector) -> tuple[str, ...]:
+    """Where packaging stored each project's built artifacts and results.
+
+    The folder is named by a connection ID and a project ID that this workspace's own runs
+    record, so nothing outside the workspace can match it.
+    """
+    prefixes: set[str] = set()
+    for row in collector.rows_by_table.get("cloud_execution_runs", {}).values():
+        evidence = row.get("evidence") if isinstance(row.get("evidence"), dict) else {}
+        environment = evidence.get("execution_environment")
+        connection_id = environment.get("DAVDEPLOY_CUSTOMER_CONNECTION_ID") if isinstance(environment, dict) else None
+        if not connection_id:
+            continue
+        ids = (str(connection_id), str(row.get("project_id") or ""))
+        if not all(_STORAGE_ID.fullmatch(value) for value in ids):
+            raise DeletionInventoryIncomplete("packaged artifact folder has an invalid identity")
+        prefixes.add(f"davdeploy/customer/{ids[0]}/projects/{ids[1]}/")
+    return tuple(sorted(prefixes))
 
 
 def _add_export_scopes(
@@ -421,10 +447,22 @@ def delete_verified_organization_objects(
         include_lifecycle_request_id=include_lifecycle_request_id,
     )
     export_bucket = os.getenv("DAVDEPLOY_CUSTOMER_DATA_EXPORT_BUCKET", "").strip()
-    if not scopes and not export_bucket:
+    package_bucket = os.getenv("DAVDEPLOY_CUSTOMER_EXECUTION_STATE_BUCKET", "").strip()
+    packaged = packaged_project_prefixes(collector)
+    if packaged and not package_bucket:
+        raise DeletionInventoryIncomplete("packaged artifact storage is not configured")
+    if not scopes and not packaged and not export_bucket:
         return 0
     client = s3_client or boto3.client("s3")
-    return _delete_scoped_versions(client, scopes) + _sweep_tenant_exports(
+    removed = _delete_scoped_versions(client, scopes)
+    for prefix in packaged:
+        removed += _sweep_tenant_prefix(
+            client,
+            bucket=package_bucket,
+            owner=os.getenv("DAVDEPLOY_NOVA_PLAN_BUCKET_OWNER", "").strip(),
+            prefix=prefix,
+        )
+    return removed + _sweep_tenant_prefix(
         client,
         bucket=export_bucket,
         owner=os.getenv("DAVDEPLOY_CUSTOMER_DATA_EXPORT_BUCKET_OWNER", "").strip(),
@@ -432,11 +470,11 @@ def delete_verified_organization_objects(
     )
 
 
-def _sweep_tenant_exports(client, *, bucket: str, owner: str, prefix: str) -> int:
-    """Remove every version and delete marker under the workspace's own export prefix.
+def _sweep_tenant_prefix(client, *, bucket: str, owner: str, prefix: str) -> int:
+    """Remove every version and delete marker under one of the workspace's own prefixes.
 
-    A failed export can leave uploaded versions that no request records; the prefix is derived
-    from the organization alone, so nothing outside the workspace can match it.
+    A failed export or build can leave uploaded versions that no row records. Each prefix is
+    derived from the workspace's own IDs, so nothing outside the workspace can match it.
     """
     if not bucket:
         return 0
@@ -444,7 +482,7 @@ def _sweep_tenant_exports(client, *, bucket: str, owner: str, prefix: str) -> in
     for key, version_id in found:
         client.delete_object(Bucket=bucket, ExpectedBucketOwner=owner, Key=key, VersionId=version_id)
     if _list_prefix_versions(client, bucket=bucket, owner=owner, prefix=prefix):
-        raise DeletionInventoryIncomplete("a workspace export version remains after deletion")
+        raise DeletionInventoryIncomplete("a workspace object version remains after deletion")
     return len(found)
 
 
