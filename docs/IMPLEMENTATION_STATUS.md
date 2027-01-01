@@ -25,12 +25,10 @@ All results below ran on the hosted control plane against real AWS, and every wo
 
 ### Follow-ups
 
-- **Replan retries:** a replan request retried while its first attempt is still running gets a 409, though the replan goes ahead.
-- **The review:**
-  - it labels the container service "App Runner"; it is built on ECS Express;
-  - it lists Prometheus metrics, which no blueprint builds.
-- **Pricing:** Polly usage is not in the estimate; the review says so.
-- **A leaked API:** an earlier drill's HTTP API was left outside its state and survived a verified teardown. API Gateway allows duplicate names, and that recovery ran before #998, so it created a second API. It was deleted by hand. A verified teardown does not yet look for tagged resources outside its state.
+- **Replan retries (corrected):** the 409 seen in test1004 was not a product fault. `request_plan` on a plan that must be planned again already replans it; the test script then asked for a second replan of the queued run, which is correctly refused. No change was needed.
+- **The review (fixed, #1005):** it names the container service ECS Express Mode, and monitoring as Amazon CloudWatch metrics, logs and alarms. It no longer lists Prometheus or Grafana, which no blueprint builds.
+- **Pricing (fixed, #1006):** a service granted Polly is priced for up to 500,000 characters a month at the costliest voice rate its region offers (up to $50 a month in us-east-1).
+- **Unrecorded resources (fixed, #1007):** a teardown now looks for the deployment's resources that its state never recorded. It deletes a tagged duplicate HTTP API, and reports any other as a `NOT_IN_STATE` survivor, so the teardown is not verified. Still open: a teardown that changes no checked resource verifies nothing (`checked 0`) and is refused.
 
 ## 31 December 2026 — live acceptance of Releases 1–4 and 6, deploy on push, sign-in, two databases
 

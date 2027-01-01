@@ -182,7 +182,7 @@ This supersedes the 2026-12-31 snapshots below. Evidence: [test1004](test/test10
   - B10, B11 and B12 as in test993.
 - **Release 5 — open.** Needs an unfamiliar first-time user.
 - **Release 6 — accepted for one workload.** The container service's alarms are now in the estimate (#997).
-- **Release 7:** the full fitness-backend workload, container custom domains and recovery from resources outside the state may now be claimed. Do not claim Polly usage in estimates, or Prometheus metrics.
+- **Release 7:** the full fitness-backend workload, container custom domains and recovery from resources outside the state may now be claimed. Polly usage is in estimates (#1006), and teardown removes or reports resources its state never recorded (#1007). Do not claim Prometheus metrics: monitoring is CloudWatch.
 - **Release 8 — open.** Needs a paying pilot customer.
 
 ## Earlier hosted gate snapshot — 2026-12-31 (evening)
