@@ -172,5 +172,7 @@ def test_the_terraform_pauses_only_by_attaching_the_deny_policy_to_the_api_role(
     assert "roles      = [aws_iam_role.api.name]" in action
     role_policy = main.split('resource "aws_iam_role_policy" "budgets_action"', 1)[1].split("\nresource ", 1)[0]
     assert '"iam:PolicyARN" = aws_iam_policy.codebuild_pause.arn' in role_policy
-    budget = main.split('resource "aws_budgets_budget" "codebuild_daily"', 1)[1].split("\nresource ", 1)[0]
-    assert 'time_unit    = "DAILY"' in budget and 'values = ["CodeBuild"]' in budget
+    assert "budget_name        = aws_budgets_budget.codebuild_monthly.name" in action
+    # AWS Budgets actions refuse daily budgets (InvalidParameterException).
+    budget = main.split('resource "aws_budgets_budget" "codebuild_monthly"', 1)[1].split("\nresource ", 1)[0]
+    assert 'time_unit    = "MONTHLY"' in budget and 'values = ["CodeBuild"]' in budget

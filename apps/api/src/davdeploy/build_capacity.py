@@ -7,9 +7,9 @@
 - DavDeploy's own CodeBuild minutes per UTC day are capped by
   ``DAVDEPLOY_DAILY_BUILD_MINUTE_CAP``. CloudWatch's account-level CodeBuild
   ``Duration`` is the measure. An AWS Budgets action also attaches
-  ``DAVDEPLOY_CODEBUILD_PAUSE_POLICY_ARN`` to the API role when the day's CodeBuild
-  spend passes its budget, which denies every new build; the API reports that pause
-  before trying.
+  ``DAVDEPLOY_CODEBUILD_PAUSE_POLICY_ARN`` to the API role when the month's CodeBuild
+  spend passes its budget (Budgets actions do not support daily budgets). That denies
+  every new build, and the API reports the pause before trying.
 
 Customer packaging builds run in the customer's own account (customer_builds.py),
 so only the workspace limits apply to them.
@@ -179,7 +179,7 @@ class DavDeployBuildBudget:
         paused, minutes = self.state()
         if paused:
             raise BuildCapacityError(
-                "DavDeploy has paused new builds because today's build spending reached its limit. "
+                "DavDeploy has paused new builds because this month's build spending reached its limit. "
                 "Builds resume once an operator reviews the spend."
             )
         cap = _daily_cap()

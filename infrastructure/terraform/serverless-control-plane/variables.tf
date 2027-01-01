@@ -453,9 +453,19 @@ variable "daily_build_minute_cap" {
 variable "daily_codebuild_budget_usd" {
   type        = number
   default     = 5
-  description = "Daily CodeBuild spend at which AWS Budgets pauses every new DavDeploy build."
+  description = "Daily CodeBuild spend at which AWS Budgets emails the operator."
   validation {
     condition     = var.daily_codebuild_budget_usd > 0
     error_message = "daily_codebuild_budget_usd must be positive."
+  }
+}
+
+variable "monthly_codebuild_budget_usd" {
+  type        = number
+  default     = 60
+  description = "Monthly CodeBuild spend at which AWS Budgets pauses every new DavDeploy build. Budgets actions do not support daily budgets."
+  validation {
+    condition     = var.monthly_codebuild_budget_usd > 0
+    error_message = "monthly_codebuild_budget_usd must be positive."
   }
 }
