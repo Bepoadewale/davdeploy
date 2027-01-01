@@ -207,7 +207,10 @@ class GitHubAppService:
         configured = getattr(self.github, "oauth_configured", None)
         if client_id and callable(configured) and configured():
             query = {"client_id": client_id, "state": state}
-            callback = os.getenv("DAVDEPLOY_GITHUB_APP_CALLBACK_URL")
+            origin = os.getenv("DAVDEPLOY_FRONTEND_ORIGIN", "").rstrip("/")
+            callback = os.getenv("DAVDEPLOY_GITHUB_APP_CALLBACK_URL") or (
+                f"{origin}/connections/github/callback" if origin else ""
+            )
             if callback:
                 query["redirect_uri"] = callback
             authorize_url = "https://github.com/login/oauth/authorize?" + urlencode(query)
