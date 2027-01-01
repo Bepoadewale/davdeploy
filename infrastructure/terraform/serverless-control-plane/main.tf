@@ -1981,7 +1981,6 @@ locals {
       DAVDEPLOY_SES_FROM_ADDRESS = var.ses_from_address
     } : {},
     var.enable_serverless_api_hosted_certification ? {
-      DAVDEPLOY_SERVERLESS_CERTIFICATION_WORKSPACE_IDS = join(",", var.serverless_certification_workspace_ids)
     } : {},
     # Set only when they differ from the application's defaults, to stay under
     # Lambda's 4 KB environment limit.

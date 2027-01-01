@@ -11464,12 +11464,13 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
         expected_region: str | None,
         confirmation: str | None,
     ) -> dict[str, Any]:
-        """Create one allowlisted hosted-certification phase for Lambda/API.
+        """Create one hosted lifecycle phase (package, plan, apply, ...) for a workspace.
 
-        This narrow path is restricted to an explicitly allowlisted workspace.
-        Each follow-on phase consumes a successful, digest-bound prior run; it
-        cannot select an arbitrary repository, AWS role, Terraform root, or
-        previous plan artifact.
+        Any workspace administrator may request one; starting it claims an
+        ``execution_jobs`` entitlement. Private source is read only through a GitHub
+        installation bound to this workspace. Each follow-on phase consumes a
+        successful, digest-bound prior run; it cannot select an arbitrary repository,
+        AWS role, Terraform root, or previous plan artifact.
         """
         if not self._is_workspace_administrator(principal):
             raise PermissionError("only a workspace administrator can request certification")
@@ -11478,15 +11479,6 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             != "true"
         ):
             raise ValueError("hosted serverless certification is disabled for this environment")
-        allowed_workspaces = {
-            value.strip()
-            for value in os.getenv("DAVDEPLOY_SERVERLESS_CERTIFICATION_WORKSPACE_IDS", "").split(
-                ","
-            )
-            if value.strip()
-        }
-        if not allowed_workspaces or principal.organization_id not in allowed_workspaces:
-            raise PermissionError("workspace is not allowlisted for hosted renderer certification")
         if operation not in {
             "build-artifact",
             "plan",

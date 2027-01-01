@@ -494,18 +494,17 @@ def test_serverless_stack_authorizes_only_the_selected_nova_model_family():
     assert "<= 2" in variables
 
 
-def test_hosted_serverless_certification_is_off_and_workspace_allowlisted_by_default():
+def test_hosted_serverless_certification_is_off_by_default_with_no_workspace_allowlist():
     terraform = (ROOT / "infrastructure/terraform/serverless-control-plane/main.tf").read_text()
     variables = (
         ROOT / "infrastructure/terraform/serverless-control-plane/variables.tf"
     ).read_text()
     assert "DAVDEPLOY_ENABLE_SERVERLESS_API_HOSTED_CERTIFICATION" in terraform
     assert "var.enable_serverless_api_hosted_certification" in terraform
-    assert "DAVDEPLOY_SERVERLESS_CERTIFICATION_WORKSPACE_IDS" in terraform
+    assert "DAVDEPLOY_SERVERLESS_CERTIFICATION_WORKSPACE_IDS" not in terraform
     assert 'variable "enable_serverless_api_hosted_certification"' in variables
-    assert 'variable "serverless_certification_workspace_ids"' in variables
+    assert 'variable "serverless_certification_workspace_ids"' not in variables
     assert "default     = false" in variables
-    assert "default     = []" in variables
 
 
 def test_lambda_environments_leave_room_for_aws_size_limit():
@@ -542,10 +541,7 @@ def test_terraform_plan_workflow_passes_disabled_certification_defaults():
         "TF_VAR_enable_serverless_api_hosted_certification: ${{ vars.SERVERLESS_API_HOSTED_CERTIFICATION_ENABLED || 'false' }}"
         in workflow
     )
-    assert (
-        "TF_VAR_serverless_certification_workspace_ids: ${{ vars.SERVERLESS_CERTIFICATION_WORKSPACE_IDS_JSON || '[]' }}"
-        in workflow
-    )
+    assert "TF_VAR_serverless_certification_workspace_ids" not in workflow
 
 
 def test_serverless_stack_manages_logs_and_actionable_alarms():

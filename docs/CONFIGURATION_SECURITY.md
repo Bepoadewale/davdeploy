@@ -51,11 +51,12 @@ is a valid HTTPS origin. These workflow mappings only pass configuration to the 
 plan. Leaving these Actions variables unset preserves the default-off behavior;
 no hosted variable values are changed by this code update.
 
-The serverless API certification inputs are off by default. Set
-`SERVERLESS_API_HOSTED_CERTIFICATION_ENABLED` to `true` only for a controlled certification and
-set `SERVERLESS_CERTIFICATION_WORKSPACE_IDS_JSON` to a JSON list containing only the test
-workspace ID. An empty list denies all workspaces. Configure them in the protected
-`terraform-plan` environment; Terraform apply consumes the exact immutable saved plan.
+Hosted packaging and lifecycle runs are off by default. With
+`SERVERLESS_API_HOSTED_CERTIFICATION_ENABLED` set to `true`, any workspace administrator may run
+them; each start claims an `execution_jobs` entitlement, and private source is read only through a
+GitHub installation bound to that workspace. There is no workspace allowlist
+(`SERVERLESS_CERTIFICATION_WORKSPACE_IDS_JSON` is no longer read). Configure the switch in the
+protected `terraform-plan` environment; Terraform apply consumes the exact immutable saved plan.
 
 The current encrypted environment values are:
 
