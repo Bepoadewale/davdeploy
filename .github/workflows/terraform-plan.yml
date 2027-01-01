@@ -64,6 +64,8 @@ jobs:
       TF_VAR_github_app_id: ${{ vars.DAVDEPLOY_GITHUB_APP_ID || '' }}
       TF_VAR_github_app_installation_id: ${{ vars.DAVDEPLOY_GITHUB_APP_INSTALLATION_ID || '' }}
       TF_VAR_github_app_credential_secret_arn: ${{ vars.DAVDEPLOY_GITHUB_APP_CREDENTIAL_SECRET_ARN || '' }}
+      TF_VAR_github_app_client_id: ${{ vars.DAVDEPLOY_GITHUB_APP_CLIENT_ID || '' }}
+      TF_VAR_github_app_oauth_secret_arn: ${{ vars.DAVDEPLOY_GITHUB_APP_OAUTH_SECRET_ARN || '' }}
       TF_VAR_aws_connection_template_url: ${{ vars.AWS_CONNECTION_TEMPLATE_URL }}
       TF_VAR_cognito_domain_prefix: ${{ vars.COGNITO_DOMAIN_PREFIX }}
       TF_VAR_google_identity_provider_enabled: ${{ vars.GOOGLE_IDENTITY_PROVIDER_ENABLED || 'false' }}

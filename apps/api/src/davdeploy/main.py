@@ -18,6 +18,7 @@ from fastapi.responses import JSONResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 from prometheus_client import Counter, generate_latest
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
@@ -1078,6 +1079,36 @@ def github_connection_status(
     try:
         return service.github_app.connection_status(principal)
     except ValueError as error:
+        translate(error)
+
+
+class GitHubConnectRequest(BaseModel):
+    code: str = Field(min_length=1, max_length=200)
+    state: str = Field(min_length=1, max_length=600)
+
+
+@app.get("/api/v1/github/connect")
+def github_connect_links(
+    principal: Principal = Depends(verify_token), service: ProductService = Depends(product_service)
+):
+    REQUESTS.labels("github.connect_links").inc()
+    try:
+        return service.github_app.connect_links(principal)
+    except (PermissionError, ValueError) as error:
+        translate(error)
+
+
+@app.post("/api/v1/github/connect")
+def github_connect(
+    request: GitHubConnectRequest,
+    principal: Principal = Depends(verify_token),
+    service: ProductService = Depends(product_service),
+):
+    """Bind the installations the authorizing GitHub user can reach to this workspace."""
+    REQUESTS.labels("github.connect").inc()
+    try:
+        return service.github_app.complete_connection(principal, request.code, request.state)
+    except (PermissionError, ValueError) as error:
         translate(error)
 
 

@@ -362,6 +362,10 @@ class GitHubAppInstallationState(Base):
     repository_selection: Mapped[str] = mapped_column(String(40), default="selected")
     permissions: Mapped[dict] = mapped_column(JSON, default=dict)
     last_event: Mapped[dict] = mapped_column(JSON, default=dict)
+    # Lower-case owner/name of every repository the authorizing GitHub user could reach in
+    # this installation when they connected it. The workspace may use no other repository.
+    authorized_repositories: Mapped[list | None] = mapped_column(JSON, default=list, nullable=True)
+    authorized_by: Mapped[str | None] = mapped_column(String(160), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )

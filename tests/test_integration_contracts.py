@@ -49,7 +49,7 @@ def test_private_repository_access_token_is_scoped_to_one_repository_and_read_on
         "123", "456", "/private/key.pem", private_key="fixture-key"
     )
     monkeypatch.setattr(connection, "_app_jwt", lambda: "app-jwt")
-    connection._repository_id_cache["acme/private-app"] = 42
+    connection._repository_id_cache[("456", "acme/private-app")] = 42
     captured = {}
 
     class Response:
@@ -66,9 +66,10 @@ def test_private_repository_access_token_is_scoped_to_one_repository_and_read_on
 
     monkeypatch.setattr("davdeploy.integrations.httpx.post", fake_post)
 
-    assert connection._installation_token("https://github.com/acme/private-app") == (
-        "short-lived-installation-token"
-    )
+    assert connection._installation_token(
+        "https://github.com/acme/private-app", installation_id="456"
+    ) == ("short-lived-installation-token")
+    assert captured["url"].endswith("/app/installations/456/access_tokens")
     assert captured["json"] == {
         "repository_ids": [42],
         "permissions": {"contents": "read"},
@@ -207,7 +208,7 @@ def test_live_github_adapter_publishes_reviewed_pr_when_explicitly_enabled(monke
 
     connection = GitHubAppReadOnlyConnection("123", "456", "/private/key.pem")
     monkeypatch.setenv("DAVDEPLOY_GITHUB_APP_WRITES_ENABLED", "true")
-    monkeypatch.setattr(connection, "_installation_token", lambda repository=None: "installation-token")
+    monkeypatch.setattr(connection, "_installation_token", lambda repository=None, *, installation_id: "installation-token")
     monkeypatch.setattr("davdeploy.integrations.httpx.get", fake_get)
     monkeypatch.setattr("davdeploy.integrations.httpx.post", fake_post)
     monkeypatch.setattr("davdeploy.integrations.httpx.put", fake_put)

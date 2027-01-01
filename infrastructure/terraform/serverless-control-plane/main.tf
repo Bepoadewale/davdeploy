@@ -349,6 +349,11 @@ resource "aws_iam_role_policy" "api" {
         Action   = ["secretsmanager:GetSecretValue"]
         Resource = var.github_app_credential_secret_arn
       }],
+      var.github_app_oauth_secret_arn == "" ? [] : [{
+        Effect   = "Allow"
+        Action   = ["secretsmanager:GetSecretValue"]
+        Resource = var.github_app_oauth_secret_arn
+      }],
       var.ses_identity_arn == "" ? [] : [{
         Effect   = "Allow"
         Action   = ["ses:SendEmail"]
@@ -1957,6 +1962,9 @@ locals {
       DAVDEPLOY_GITHUB_APP_ID                              = var.github_app_id
       DAVDEPLOY_GITHUB_APP_INSTALLATION_ID                 = var.github_app_installation_id
       DAVDEPLOY_GITHUB_APP_CREDENTIAL_SECRET_ARN           = var.github_app_credential_secret_arn
+      DAVDEPLOY_GITHUB_APP_CLIENT_ID                       = var.github_app_client_id
+      DAVDEPLOY_GITHUB_APP_OAUTH_SECRET_ARN                = var.github_app_oauth_secret_arn
+      DAVDEPLOY_GITHUB_APP_CALLBACK_URL                    = "${trimsuffix(var.frontend_origin, "/")}/connections/github/callback"
     },
     var.resend_invitation_parameter_name != "" ? {
       DAVDEPLOY_RESEND_API_KEY_SSM_PARAMETER = var.resend_invitation_parameter_name
@@ -2296,11 +2304,16 @@ resource "aws_apigatewayv2_route" "health" {
   target    = "integrations/${aws_apigatewayv2_integration.api.id}"
 }
 
-# GitHub's deploy-on-push webhook carries no sign-in: each project's own secret signs
-# every delivery, and the API refuses any delivery whose signature does not match.
+# GitHub's webhooks carry no sign-in. Deploy-on-push deliveries are signed with each
+# project's own secret, and GitHub App deliveries with the App's webhook secret; the API
+# refuses any delivery whose signature does not match.
 locals {
   push_webhook_route_limits = {
     "POST /api/v1/push-webhooks/{hook_id}" = {
+      burst = 10
+      rate  = 5
+    }
+    "POST /api/v1/github/webhooks" = {
       burst = 10
       rate  = 5
     }

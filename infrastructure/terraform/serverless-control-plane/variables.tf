@@ -269,7 +269,7 @@ variable "github_app_id" {
 
 variable "github_app_installation_id" {
   type        = string
-  description = "Non-secret selected GitHub App installation ID used only when read-only App onboarding is enabled."
+  description = "Unused since installations are bound per workspace; kept so existing configuration still applies."
   default     = ""
 }
 
@@ -281,11 +281,22 @@ variable "github_app_credential_secret_arn" {
   validation {
     condition = !var.enable_github_app_read_only || alltrue([
       var.github_app_id != "",
-      var.github_app_installation_id != "",
       var.github_app_credential_secret_arn != "",
     ])
-    error_message = "Enabled GitHub App onboarding requires the App ID, installation ID, and a dedicated private-key secret ARN."
+    error_message = "Enabled GitHub App onboarding requires the App ID and a dedicated private-key secret ARN."
   }
+}
+
+variable "github_app_client_id" {
+  type        = string
+  description = "Non-secret OAuth client ID of the GitHub App. A workspace connects an installation by sending a GitHub user through this OAuth client."
+  default     = ""
+}
+
+variable "github_app_oauth_secret_arn" {
+  type        = string
+  description = "Dedicated Secrets Manager ARN holding JSON client_secret and webhook_secret values for the GitHub App; never place either in Terraform variables or state."
+  default     = ""
 }
 
 variable "aws_connect_template_url" {
