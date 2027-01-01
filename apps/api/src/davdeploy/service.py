@@ -28,6 +28,13 @@ from davdeploy.app_settings import AppSettingsBinding, AppSettingsError, app_set
 from davdeploy.app_settings_service import AppSettingsMixin
 from davdeploy.audit_log import record_audit
 from davdeploy.blog import BlogService
+from davdeploy.build_capacity import (
+    DAVDEPLOY_BUILD_BUDGET,
+    BuildCapacityError,
+    github_owner,
+    require_trial_available,
+    require_workspace_build_slot,
+)
 from davdeploy.cloud_execution import (
     CloudExecutionAdapter,
     CloudExecutionResult,
@@ -1293,6 +1300,26 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             "limits": subscription.limits,
             "trial_ends_at": subscription.trial_ends_at,
         }
+
+    def _require_build_capacity(
+        self, principal: Principal, *, in_davdeploy_account: bool = True, repository: str | None = None,
+        teardown: bool = False,
+    ) -> None:
+        """Refuse a build over its workspace, GitHub-account or DavDeploy-wide limit (build_capacity.py).
+
+        A teardown always runs: it stops spending, whatever the limits.
+        """
+        if teardown:
+            return
+        try:
+            require_workspace_build_slot(self.db, principal.organization_id)
+            owner = github_owner(repository or "")
+            if owner:
+                require_trial_available(self.db, principal.organization_id, {owner})
+            if in_davdeploy_account:
+                DAVDEPLOY_BUILD_BUDGET.require_capacity()
+        except BuildCapacityError as error:
+            raise SubscriptionEntitlementExceeded("build_capacity", str(error), status_code=429) from None
 
     def admit_subscription_operation(
         self,
@@ -3528,6 +3555,7 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             return self._existing_plan_request(
                 principal, existing_request, idempotency_key, idempotency_sha256, request_sha256)
 
+        self._require_build_capacity(principal, teardown=mode == "destroy")
         self.admit_subscription_operation(
             principal,
             "plans_created",
@@ -6687,6 +6715,7 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             self._wake_generated_plan_apply_run(existing)
             return self.generated_plan_apply_run_detail(principal, existing.id)
         self._require_no_apply_in_flight(artifact)
+        self._require_build_capacity(principal, teardown=self._plan_mode_fields(source_run)["plan_mode"] == "destroy")
         self.admit_subscription_operation(
             principal,
             "execution_jobs",
@@ -12475,6 +12504,18 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
         )
         if confirmation != expected_confirmation:
             raise ValueError("explicit confirmation for this cloud execution run is required")
+        environment = (run.evidence or {}).get("execution_environment") or {}
+        operation = str((run.command or {}).get("operation") or environment.get("DAVDEPLOY_EXECUTION_OPERATION") or "")
+        self._require_build_capacity(
+            principal,
+            teardown=operation in {"destroy-plan", "destroy-saved-plan", "verify-cleanup"},
+            # A container or site build runs in the customer's own account (customer_builds.py).
+            in_davdeploy_account=not (
+                operation == "build-artifact"
+                and environment.get("DAVDEPLOY_ARTIFACT_KIND") in {"container-image", "static-site"}
+            ),
+            repository=str(environment.get("DAVDEPLOY_CUSTOMER_SOURCE_REPOSITORY") or ""),
+        )
         self.admit_subscription_operation(
             principal,
             "execution_jobs",

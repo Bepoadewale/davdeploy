@@ -439,3 +439,23 @@ variable "turnstile_secret_parameter_name" {
   description = "SSM SecureString parameter holding the Cloudflare Turnstile secret key. When set, self sign-up must pass the Turnstile check; empty leaves sign-up unchecked."
   default     = ""
 }
+
+variable "daily_build_minute_cap" {
+  type        = number
+  default     = 300
+  description = "DavDeploy-account CodeBuild minutes per UTC day before the API stops starting builds; 0 turns the cap off."
+  validation {
+    condition     = var.daily_build_minute_cap >= 0
+    error_message = "daily_build_minute_cap must not be negative."
+  }
+}
+
+variable "daily_codebuild_budget_usd" {
+  type        = number
+  default     = 5
+  description = "Daily CodeBuild spend at which AWS Budgets pauses every new DavDeploy build."
+  validation {
+    condition     = var.daily_codebuild_budget_usd > 0
+    error_message = "daily_codebuild_budget_usd must be positive."
+  }
+}

@@ -2010,6 +2010,9 @@ locals {
       DAVDEPLOY_GITHUB_APP_ID                              = var.github_app_id
       DAVDEPLOY_GITHUB_APP_CREDENTIAL_SECRET_ARN           = var.github_app_credential_secret_arn
       DAVDEPLOY_GITHUB_APP_OAUTH_SECRET_ARN                = var.github_app_oauth_secret_arn
+      DAVDEPLOY_DAILY_BUILD_MINUTE_CAP                     = tostring(var.daily_build_minute_cap)
+      DAVDEPLOY_CODEBUILD_PAUSE_POLICY_ARN                 = aws_iam_policy.codebuild_pause.arn
+      DAVDEPLOY_API_ROLE_NAME                              = aws_iam_role.api.name
     },
     var.resend_invitation_parameter_name != "" ? {
       DAVDEPLOY_RESEND_API_KEY_SSM_PARAMETER = var.resend_invitation_parameter_name
@@ -2664,6 +2667,130 @@ resource "aws_budgets_budget" "monthly" {
       subscriber_email_addresses = [notification.value]
     }
   }
+}
+
+# Build spending: a daily budget on DavDeploy's own CodeBuild, whose action pauses
+# every new build by attaching a deny policy to the API role (build_capacity.py).
+# The API also caps build minutes per UTC day from CloudWatch, which reacts within
+# a minute; Budgets data lags by hours, so the action is the backstop. An operator
+# reverses the action in the Budgets console (or detaches the policy) to resume.
+resource "aws_iam_policy" "codebuild_pause" {
+  name        = "davdeploy-runtime-codebuild-pause"
+  description = "Attached by the daily CodeBuild budget action: deny new DavDeploy builds"
+  tags        = merge(local.common_tags, { Purpose = "build-spending-cap" })
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Deny"
+      Action   = ["codebuild:StartBuild", "codebuild:StartBuildBatch", "codebuild:RetryBuild", "codebuild:RetryBuildBatch"]
+      Resource = "*"
+    }]
+  })
+}
+
+resource "aws_iam_role" "budgets_action" {
+  name = "${local.name}-budgets-action"
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Principal = { Service = "budgets.amazonaws.com" }
+      Action    = "sts:AssumeRole"
+      Condition = { StringEquals = { "aws:SourceAccount" = data.aws_caller_identity.current.account_id } }
+    }]
+  })
+  tags = merge(local.common_tags, { Purpose = "build-spending-cap" })
+}
+
+resource "aws_iam_role_policy" "budgets_action" {
+  name = "attach-codebuild-pause"
+  role = aws_iam_role.budgets_action.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Action    = ["iam:AttachRolePolicy", "iam:DetachRolePolicy"]
+      Resource  = aws_iam_role.api.arn
+      Condition = { ArnEquals = { "iam:PolicyARN" = aws_iam_policy.codebuild_pause.arn } }
+    }]
+  })
+}
+
+resource "aws_budgets_budget" "codebuild_daily" {
+  name         = "${local.name}-codebuild-daily"
+  budget_type  = "COST"
+  limit_amount = tostring(var.daily_codebuild_budget_usd)
+  limit_unit   = "USD"
+  time_unit    = "DAILY"
+
+  cost_filter {
+    name   = "Service"
+    values = ["CodeBuild"]
+  }
+
+  dynamic "notification" {
+    for_each = var.budget_notification_email == "" ? [] : [var.budget_notification_email]
+    content {
+      comparison_operator        = "GREATER_THAN"
+      threshold                  = 80
+      threshold_type             = "PERCENTAGE"
+      notification_type          = "ACTUAL"
+      subscriber_email_addresses = [notification.value]
+    }
+  }
+}
+
+resource "aws_budgets_budget_action" "codebuild_pause" {
+  # A budget action needs at least one subscriber.
+  count = var.budget_notification_email == "" ? 0 : 1
+
+  budget_name        = aws_budgets_budget.codebuild_daily.name
+  action_type        = "APPLY_IAM_POLICY"
+  approval_model     = "AUTOMATIC"
+  notification_type  = "ACTUAL"
+  execution_role_arn = aws_iam_role.budgets_action.arn
+
+  action_threshold {
+    action_threshold_type  = "PERCENTAGE"
+    action_threshold_value = 100
+  }
+
+  definition {
+    iam_action_definition {
+      policy_arn = aws_iam_policy.codebuild_pause.arn
+      roles      = [aws_iam_role.api.name]
+    }
+  }
+
+  # Email, not the operations topic: Budgets may publish to a topic only through a
+  # topic policy, and replacing that policy risks the alarms that use it.
+  dynamic "subscriber" {
+    for_each = var.budget_notification_email == "" ? [] : [var.budget_notification_email]
+    content {
+      address           = subscriber.value
+      subscription_type = "EMAIL"
+    }
+  }
+}
+
+# The API reads whether the pause is attached, and today's CodeBuild minutes.
+resource "aws_iam_policy" "api_build_capacity" {
+  name        = "davdeploy-runtime-api-build-capacity"
+  description = "Let the DavDeploy API read its build pause and today's CodeBuild minutes"
+  tags        = merge(local.common_tags, { Purpose = "build-spending-cap" })
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      { Effect = "Allow", Action = ["iam:ListAttachedRolePolicies"], Resource = aws_iam_role.api.arn },
+      # CloudWatch metric reads have no resource-level scope.
+      { Effect = "Allow", Action = ["cloudwatch:GetMetricStatistics"], Resource = "*" },
+    ]
+  })
+}
+
+resource "aws_iam_role_policy_attachment" "api_build_capacity" {
+  role       = aws_iam_role.api.name
+  policy_arn = aws_iam_policy.api_build_capacity.arn
 }
 
 resource "aws_sns_topic" "operations" {
