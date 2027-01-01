@@ -86,8 +86,9 @@ def create_review(client: httpx.Client, actor: str, label: str, prompt: str = PR
     assert review["state"] == "DRAFT"
     assert review["content"]["summary"]["selected_profile"] == "aws-app-runner"
     observability = review["content"]["observability"]
-    assert observability["metrics_backend"].startswith("Prometheus")
-    assert observability["dashboard"] == "Amazon Managed Grafana"
+    # The review names what every blueprint deploys: CloudWatch, and the operations view.
+    assert observability["metrics_backend"] == "Amazon CloudWatch metrics, logs and alarms"
+    assert observability["dashboard"] == "DavDeploy operations view"
     return review
 
 

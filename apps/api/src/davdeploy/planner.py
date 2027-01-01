@@ -214,11 +214,12 @@ class AwsV1Planner:
             evidence_limitations.append(
                 "Pricing is an estimate and actual_billing is false; customer billing must be queried separately."
             )
+        # The plan's estimate prices the logs and alarms exactly; this is the review's range.
         monitoring_cost = CostComponent(
             category="monitoring",
-            monthly_low=20,
-            monthly_high=50,
-            reason="Prometheus-compatible metrics storage and private Grafana access estimate.",
+            monthly_low=0,
+            monthly_high=10,
+            reason="CloudWatch logs, and alarms when alert recipients are set.",
         )
         total_cost = CostRange(
             currency=selected.cost_estimate.currency,
@@ -226,23 +227,23 @@ class AwsV1Planner:
             monthly_high=selected.cost_estimate.monthly_high + monitoring_cost.monthly_high,
             assumptions=[
                 *selected.cost_estimate.assumptions,
-                "Monitoring is estimated for Amazon Managed Service for Prometheus and Amazon Managed Grafana; actual usage and retention can change cost.",
+                "Monitoring is estimated for CloudWatch logs and alarms; log volume and retention can change cost.",
             ],
             catalog_version=selected.cost_estimate.catalog_version,
             estimated_at=selected.cost_estimate.estimated_at,
         )
         monitoring = MonitoringSpecification(
             scrape_targets=[
-                "application /metrics endpoint",
-                "selected AWS workload health metrics",
+                "the AWS service metrics CloudWatch records for each deployed resource",
+                "application logs",
             ],
-            baseline_dashboard="davdeploy workload health: availability, request rate, latency, error rate, CPU and memory where exposed.",
-            access_boundary="Grafana is private to the customer workspace; no public unauthenticated dashboard is planned.",
-            coverage=["metrics", "deployment health", "baseline workload capacity"],
+            baseline_dashboard="DavDeploy operations view: health, recent deploys, alarms and logs.",
+            access_boundary="Only members of the customer workspace see the operations view; nothing is public.",
+            coverage=["metrics", "logs", "alarms", "deployment health"],
             limitations=[
-                "Logs and distributed traces are not included in this V1 selected-plan monitoring scope."
+                "Custom application metrics and distributed traces are not collected."
             ],
-            cost_assumption="Estimated as a range, not an AWS bill. Retention, active series and viewer count materially affect cost.",
+            cost_assumption="Estimated as a range, not an AWS bill. Log volume and retention affect cost.",
         )
         modules = compose_modules(spec, selected.candidate_id)
         return ArchitecturePlan(
@@ -252,15 +253,9 @@ class AwsV1Planner:
                 *selected.components,
                 *_add_on_components(spec.capability_requirements),
                 ArchitectureComponent(
-                    name="Prometheus-compatible metrics",
-                    purpose="Collect and retain required workload and deployment metrics.",
-                    service="Amazon Managed Service for Prometheus",
-                    private=True,
-                ),
-                ArchitectureComponent(
-                    name="Grafana dashboard",
-                    purpose="Show the baseline health and capacity dashboard to authorised users.",
-                    service="Amazon Managed Grafana",
+                    name="monitoring",
+                    purpose="Record the service's metrics and logs, and alert the recipients you set.",
+                    service="Amazon CloudWatch",
                     private=True,
                 ),
             ],
@@ -337,7 +332,8 @@ class AwsV1Planner:
                 65,
                 180,
                 1,
-                ["App Runner"],
+                # Built on ECS Express Mode; the profile keeps its original identifier.
+                ["ECS Express Mode"],
                 "Run one containerised web/API service with managed deployment and scaling.",
             ),
             self._candidate(
@@ -598,7 +594,7 @@ class AwsV1Planner:
         service_keys = {
             "EKS": "eks",
             "ECS Fargate": "ecs",
-            "App Runner": "app_runner",
+            "ECS Express Mode": "ecs_express",
             "RDS PostgreSQL": "rds",
             "GPU compute": "gpu",
         }

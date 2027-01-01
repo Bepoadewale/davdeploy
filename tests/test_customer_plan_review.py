@@ -158,8 +158,11 @@ def test_simple_fastapi_customer_review_selects_one_non_eks_aws_plan_with_monito
     assert content["application_analysis"]["branch"] == "main"
     assert content["application_analysis"]["repository_analysis"]["framework_hints"] == ["fastapi"]
     assert content["target"]["connection_id"] == connection.id
-    assert content["observability"]["metrics_backend"].startswith("Prometheus")
-    assert content["observability"]["dashboard"] == "Amazon Managed Grafana"
+    # The review names only what is deployed: nothing builds Prometheus or Grafana.
+    assert content["observability"]["metrics_backend"] == "Amazon CloudWatch metrics, logs and alarms"
+    assert content["observability"]["dashboard"] == "DavDeploy operations view"
+    services = {item["service"] for item in content["architecture"]["components"]}
+    assert not {"Amazon Managed Service for Prometheus", "Amazon Managed Grafana", "App Runner"} & services
     assert any(item["category"] == "monitoring" for item in content["cost_estimate"]["components"])
     assert content["inventory_snapshot"]["pricing_evidence"] == {}
     assert content["evidence"]["pricing"] == {}
