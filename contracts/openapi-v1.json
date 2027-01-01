@@ -8060,6 +8060,23 @@
         "summary": "Healthz"
       }
     },
+    "/healthz/deep": {
+      "get": {
+        "description": "Unauthenticated readiness: a real query plus every configured secret.\n\nReturns 503 when any check fails. It names checks, never values or errors.\nThe uptime check and the post-deploy rollback gate use this, not /healthz.",
+        "operationId": "deep_healthz_healthz_deep_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Deep Healthz"
+      }
+    },
     "/metrics": {
       "get": {
         "operationId": "metrics_metrics_get",

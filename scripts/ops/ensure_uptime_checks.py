@@ -1,7 +1,7 @@
 """Create or update DavDeploy's external uptime checks and their alarms (idempotent).
 
 Route 53 health checkers in several regions request the public site and the API's
-/healthz every 30 seconds. After three failures in a row a check turns unhealthy, and a
+/healthz/deep every 30 seconds. After three failures in a row a check turns unhealthy, and a
 CloudWatch alarm notifies the operations SNS topic (email, and SMS if subscribed).
 
 Run as an operator: python scripts/ops/ensure_uptime_checks.py [--topic-arn ARN]
@@ -22,7 +22,9 @@ CHECKS = {
     },
     "davdeploy-api": {
         "FullyQualifiedDomainName": "api.davdeploy.tech",
-        "ResourcePath": "/healthz",
+        # The deep check runs a real query and reads every secret: /healthz stayed
+        # green through the 1 January 2027 outage while real requests failed.
+        "ResourcePath": "/healthz/deep",
         "SearchString": '"status":"ok"',
     },
 }

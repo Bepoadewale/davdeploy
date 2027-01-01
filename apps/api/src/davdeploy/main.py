@@ -31,6 +31,7 @@ from davdeploy.db import (
     run_migrations,
     session,
 )
+from davdeploy.deep_health import DEEP_HEALTH
 from davdeploy.domain import (
     ApiCredentialRequest,
     AppHealthPathRequest,
@@ -214,7 +215,10 @@ def _is_terraform_state_backend_request(request: Request) -> bool:
     if os.getenv("DAVDEPLOY_TERRAFORM_STATE_ENABLED", "false").lower() != "true":
         return False
     match = _TERRAFORM_STATE_BACKEND_PATH.fullmatch(request.url.path)
-    if match is None or request.method not in _TERRAFORM_STATE_BACKEND_METHODS[match.group("action")]:
+    if (
+        match is None
+        or request.method not in _TERRAFORM_STATE_BACKEND_METHODS[match.group("action")]
+    ):
         return False
     return request.headers.get("authorization", "")[:6].lower() == "basic "
 
@@ -234,10 +238,14 @@ def _log_request_failure(request: Request, request_id: str, status_code: int, ro
 
 
 @app.exception_handler(RequestValidationError)
-async def validation_error_without_input(_request: Request, error: RequestValidationError) -> JSONResponse:
+async def validation_error_without_input(
+    _request: Request, error: RequestValidationError
+) -> JSONResponse:
     """Say what was wrong and where, never echo what was sent: a request body can hold a secret."""
-    detail = [{"type": item.get("type"), "loc": list(item.get("loc", ())), "msg": item.get("msg")}
-              for item in error.errors()]
+    detail = [
+        {"type": item.get("type"), "loc": list(item.get("loc", ())), "msg": item.get("msg")}
+        for item in error.errors()
+    ]
     return JSONResponse(status_code=422, content={"detail": detail})
 
 
@@ -404,10 +412,13 @@ def _reclaim_expired_terraform_lock(
             for apply in applies
         ):
             return
-        holders.update({
-            apply.codebuild_build_id: apply.codebuild_project
-            for apply in applies if apply.codebuild_build_id
-        })
+        holders.update(
+            {
+                apply.codebuild_build_id: apply.codebuild_project
+                for apply in applies
+                if apply.codebuild_build_id
+            }
+        )
     try:
         response = boto3.client("codebuild").batch_get_builds(ids=sorted(holders))
     except (BotoCoreError, ClientError, TypeError, ValueError):
@@ -416,7 +427,8 @@ def _reclaim_expired_terraform_lock(
         raise HTTPException(503, "Could not verify the expired lock owner") from None
     builds = response.get("builds", []) if isinstance(response, dict) else []
     observed = {
-        build.get("id"): build for build in builds
+        build.get("id"): build
+        for build in builds
         if isinstance(build, dict) and build.get("id") in holders
     }
     if expired:
@@ -515,7 +527,11 @@ def _terraform_lock_expiry(credential_expires_at: datetime) -> datetime:
     An apply that deletes an Aurora cluster runs past 20 minutes; a shorter lock
     let its final state write be refused after the resources were gone.
     """
-    expiry = credential_expires_at if credential_expires_at.tzinfo else credential_expires_at.replace(tzinfo=UTC)
+    expiry = (
+        credential_expires_at
+        if credential_expires_at.tzinfo
+        else credential_expires_at.replace(tzinfo=UTC)
+    )
     return max(expiry, datetime.now(UTC) + timedelta(minutes=20))
 
 
@@ -622,6 +638,21 @@ def api_root():
 @app.get("/healthz")
 def healthz():
     return {"status": "ok", "product": "davdeploy"}
+
+
+@app.get("/healthz/deep")
+def deep_healthz():
+    """Unauthenticated readiness: a real query plus every configured secret.
+
+    Returns 503 when any check fails. It names checks, never values or errors.
+    The uptime check and the post-deploy rollback gate use this, not /healthz.
+    """
+    healthy, checks = DEEP_HEALTH.run()
+    return JSONResponse(
+        status_code=200 if healthy else 503,
+        content={"status": "ok" if healthy else "failed", "product": "davdeploy", "checks": checks},
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @app.get("/status")
@@ -932,9 +963,7 @@ def create_support_ticket(
             principal,
             request.subject,
             request.body,
-            request.deployment_reference.model_dump()
-            if request.deployment_reference
-            else None,
+            request.deployment_reference.model_dump() if request.deployment_reference else None,
         )
         return service._support_ticket_response(ticket)
     except (PermissionError, ValueError) as error:
@@ -1396,8 +1425,12 @@ def put_project_push_deploy(
     """Turn deploy on push on, or change it; the webhook secret is returned only when issued."""
     REQUESTS.labels("projects.push_deploy_put").inc()
     try:
-        return service.push_deploys.configure(principal, project_id, auto_apply=request.auto_apply,
-                                              rotate_secret=request.rotate_secret)
+        return service.push_deploys.configure(
+            principal,
+            project_id,
+            auto_apply=request.auto_apply,
+            rotate_secret=request.rotate_secret,
+        )
     except (PermissionError, ValueError, KeyError) as error:
         translate(error)
 
@@ -1483,7 +1516,13 @@ def request_project_rollback(
     REQUESTS.labels("projects.rollback").inc()
     try:
         return service.request_rollback_plan(principal, project_id, idempotency_key)
-    except (PermissionError, ValueError, KeyError, ModelGatewayUnavailable, NovaPlanDispatchError) as error:
+    except (
+        PermissionError,
+        ValueError,
+        KeyError,
+        ModelGatewayUnavailable,
+        NovaPlanDispatchError,
+    ) as error:
         translate(error)
 
 
@@ -1526,7 +1565,9 @@ def put_project_spend_limit(
     """Set the limit and alert emails; AWS Budgets in the customer's account sends every alert."""
     REQUESTS.labels("projects.spend_limit_put").inc()
     try:
-        return service.set_spend_limit(principal, project_id, request.monthly_limit_usd, request.alert_emails)
+        return service.set_spend_limit(
+            principal, project_id, request.monthly_limit_usd, request.alert_emails
+        )
     except (PermissionError, ValueError, KeyError) as error:
         translate(error)
 
