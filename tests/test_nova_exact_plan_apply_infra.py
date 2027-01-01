@@ -47,7 +47,7 @@ def test_apply_boundary_is_disabled_and_requires_plan_and_remote_state_gates() -
         'DAVDEPLOY_NOVA_EXACT_PLAN_APPLY_CREDENTIAL_BROKER_ENABLED = '
         'tostring(var.enable_nova_exact_plan_apply_credential_broker)'
     ) in " ".join(MAIN.split())
-    runtime_env = block(MAIN, "locals {\n  runtime_environment = merge(")
+    runtime_env = block(MAIN, "  runtime_settings = merge(")
     assert "DAVDEPLOY_NOVA_APPLY_BUCKET_OWNER" in runtime_env
     assert "DAVDEPLOY_NOVA_APPLY_KMS_KEY_ARN" in runtime_env
     assert "var.enable_nova_exact_plan_apply_runner ? {" in runtime_env

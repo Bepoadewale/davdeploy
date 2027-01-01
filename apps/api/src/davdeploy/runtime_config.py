@@ -9,12 +9,17 @@ raises, so a cold start never runs with half its configuration.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
 from typing import Any
 
 PARAMETER_ENV = "DAVDEPLOY_RUNTIME_CONFIG_PARAMETER"
+# Terraform sets this to the SHA-256 of the parameter's value, so the environment
+# changes (and instances restart) whenever a setting does, and a Lambda never runs
+# with a parameter that differs from the one it was deployed with.
+FINGERPRINT_ENV = "DAVDEPLOY_RUNTIME_CONFIG_SHA256"
 _SETTING_NAME = re.compile(r"DAVDEPLOY_[A-Z0-9_]{1,80}")
 
 
@@ -32,13 +37,17 @@ def load_runtime_config(client: Any | None = None) -> int:
 
         client = boto3.client("ssm")
     try:
-        document = json.loads(client.get_parameter(Name=name)["Parameter"]["Value"])
+        value = client.get_parameter(Name=name)["Parameter"]["Value"]
+        document = json.loads(value)
     except Exception as error:  # any failure must stop the cold start
         raise RuntimeConfigError("runtime config parameter could not be read") from error
+    expected = os.environ.get(FINGERPRINT_ENV, "")
+    if expected and hashlib.sha256(value.encode("utf-8")).hexdigest() != expected.lower():
+        raise RuntimeConfigError("runtime config parameter does not match this deployment")
     if not isinstance(document, dict) or any(
         not isinstance(key, str)
         or not _SETTING_NAME.fullmatch(key)
-        or key == PARAMETER_ENV
+        or key in (PARAMETER_ENV, FINGERPRINT_ENV)
         or not isinstance(value, str)
         for key, value in document.items()
     ):

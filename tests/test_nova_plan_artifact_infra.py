@@ -12,7 +12,7 @@ def test_nova_plan_storage_access_is_opt_in_and_prefix_scoped() -> None:
         ROOT / "infrastructure/terraform/serverless-control-plane/variables.tf"
     ).read_text()
     policy = terraform.split('resource "aws_iam_role_policy" "api"', 1)[1].split(
-        '\nresource "aws_iam_role_policy" "api_nova_plan_only_codebuild"', 1
+        '\nresource "aws_iam_policy" "api_nova_plan_only_codebuild"', 1
     )[0]
 
     assert 'variable "enable_nova_plan_reviews"' in variables
@@ -35,7 +35,7 @@ def test_nova_plan_storage_access_is_opt_in_and_prefix_scoped() -> None:
 def test_nova_build_reconciliation_is_limited_to_the_plan_project():
     terraform = (ROOT / "infrastructure/terraform/serverless-control-plane/main.tf").read_text()
     policy = terraform.split('resource "aws_iam_role_policy" "api"', 1)[1].split(
-        '\nresource "aws_iam_role_policy" "api_nova_plan_only_codebuild"', 1
+        '\nresource "aws_iam_policy" "api_nova_plan_only_codebuild"', 1
     )[0]
 
     recovery = policy.split("# Recovery can inspect only", 1)[1].split("}],", 1)[0]
@@ -65,7 +65,7 @@ def test_composed_nova_runner_configuration_enables_recovery_and_scoped_start_on
     )
 
     start_policy = terraform.split(
-        'resource "aws_iam_role_policy" "api_nova_plan_only_codebuild"', 1
+        'resource "aws_iam_policy" "api_nova_plan_only_codebuild"', 1
     )[1].split('\nresource "', 1)[0]
     assert "count = var.enable_nova_plan_only_runner ? 1 : 0" in start_policy
     assert start_policy.count(
@@ -87,7 +87,7 @@ def test_composed_nova_runner_configuration_enables_recovery_and_scoped_start_on
     assert "data.aws_iam_policy.api_nova_plan_only_start_build_overrides.arn" in override_attachment
 
     review_policy = terraform.split('resource "aws_iam_role_policy" "api"', 1)[1].split(
-        '\nresource "aws_iam_role_policy" "api_nova_plan_only_codebuild"', 1
+        '\nresource "aws_iam_policy" "api_nova_plan_only_codebuild"', 1
     )[0]
     assert "var.enable_nova_plan_reviews ? [{" in review_policy
     assert re.search(

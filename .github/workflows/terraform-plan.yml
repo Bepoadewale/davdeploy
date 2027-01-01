@@ -248,6 +248,12 @@ jobs:
             echo "Terraform plan summary failed closed; no saved plan was published." >&2
             exit 1
           fi
+          # An apply that overflows an AWS size limit fails halfway, after the Lambdas
+          # have changed (#1015). Refuse such a plan before it is saved.
+          if ! terraform show -json -no-color tfplan 2>/dev/null | python ../../../scripts/check_aws_size_limits.py; then
+            echo "A planned resource exceeds an AWS size limit; no saved plan was published." >&2
+            exit 1
+          fi
           sha256sum tfplan | awk '{print $1}' >tfplan.sha256
           plan_key="plans/serverless-control-plane/${GITHUB_SHA}/${GITHUB_RUN_ID}/${GITHUB_RUN_ATTEMPT}"
           jq -n \
