@@ -1122,12 +1122,16 @@ def _has_configured_value(value: Any) -> bool:
     return True
 
 
-def _validate_s3_bucket_configuration(change: dict[str, Any], actions: list[str]) -> None:
+def _validate_s3_bucket_configuration(
+    change: dict[str, Any], actions: list[str], *, force_deletable: str | None = None,
+) -> None:
+    """``force_deletable`` names the one bucket teardown may empty: a container's private uploads."""
     before = change.get("before")
     after = change.get("after")
     before = before if isinstance(before, dict) else {}
     after = after if isinstance(after, dict) else {}
-    if "delete" in actions and before.get("force_destroy") is True:
+    if "delete" in actions and before.get("force_destroy") is True and (
+            force_deletable is None or before.get("bucket") != force_deletable):
         raise NovaApplyAccessPolicyError(
             "saved plan requires unsupported forced S3 bucket deletion"
         )
@@ -1632,7 +1636,10 @@ def _container_scope_policy(*, account_id: str, region: str, scope: BlueprintApp
         actions.append("elasticache:*")
         ecs_linked_role = f"arn:{partition}:iam::{account_id}:role/aws-service-role/*"
     if scope.container_worker and (scope.container_cache or scope.container_database):
+        # The worker's endpoint parameters carry the tenant prefix; AWS authorizes
+        # listing parameters (which Terraform does to read one back) only against "*".
         actions.append("ssm:*")
+        star_allows = [*star_allows, *sorted(CACHE_PARAMETER_STAR_ACTIONS)]
     if scope.container_database:
         # The cluster, writer, subnet group and final snapshot carry the tenant
         # prefix. The role ceiling binds the managed secret and managed keys to
@@ -1693,10 +1700,10 @@ def _container_scope_policy(*, account_id: str, region: str, scope: BlueprintApp
             {"Effect": "Allow", "Action": CREATE_SERVICE_LINKED_ROLE, "Resource": ecs_linked_role},
             {"Effect": "Allow", "Action": sorted(set(star_allows) - {"kms:*", "secretsmanager:*"}),
              "Resource": "*"},
-            *([{"Effect": "Allow", "Action": "kms:*",
-                "Resource": f"arn:{partition}:kms:{region}:{account_id}:key/*"},
-               {"Effect": "Allow", "Action": "secretsmanager:*",
-                "Resource": f"arn:{partition}:secretsmanager:{region}:{account_id}:secret:rds!cluster-*"}]
+            # The database's managed keys and secret; each action matches only its own service's ARNs.
+            *([{"Effect": "Allow", "Action": ["kms:*", "secretsmanager:*"],
+                "Resource": [f"arn:{partition}:kms:{region}:{account_id}:key/*",
+                             f"arn:{partition}:secretsmanager:{region}:{account_id}:secret:rds!cluster-*"]}]
               if scope.container_database else []),
             {
                 "Effect": "Allow",
@@ -2080,7 +2087,8 @@ def _build_named_blueprint_apply_access_policy(
         if resource_type not in supported:
             raise NovaApplyAccessPolicyError("saved plan contains an unsupported apply resource type")
         if resource_type == "aws_s3_bucket":
-            _validate_s3_bucket_configuration(item["change"], actions)
+            _validate_s3_bucket_configuration(item["change"], actions, force_deletable=(
+                f"davdeploy-{account_id}-{scope.name_suffix}" if container and container_file_storage else None))
         for field in ("before", "after"):
             values = item["change"].get(field)
             if values is None:
@@ -2418,7 +2426,8 @@ def _cache_probes(region: str, account: str, prefix: str, tags: dict[str, str], 
          {"iam:AWSServiceName": ELASTICACHE_SERVICE_NAME}),
     ]
     if worker:
-        probes += [(f"arn:aws:ssm:{region}:{account}:parameter/{prefix}-cache-host", CACHE_PARAMETER_ACTIONS, {})]
+        probes += [(f"arn:aws:ssm:{region}:{account}:parameter/{prefix}-cache-host", CACHE_PARAMETER_ACTIONS, {}),
+                   ("*", CACHE_PARAMETER_STAR_ACTIONS, {})]
     return probes
 
 
@@ -2508,6 +2517,7 @@ def container_simulation_targets(
                 (f"arn:aws:ssm:{region}:{account}:parameter/{prefix}-database-host", CACHE_PARAMETER_ACTIONS, {}),
                 (f"arn:aws:ssm:{region}:{account}:parameter/{prefix}-database-secret-arn",
                  CACHE_PARAMETER_ACTIONS, {}),
+                ("*", CACHE_PARAMETER_STAR_ACTIONS, {}),
             ])
     if cache:
         targets.extend(_cache_probes(region, account, prefix, tags, worker=worker))

@@ -214,8 +214,12 @@ def test_the_worker_can_read_and_deregister_its_task_definition():
     document = policy.session_policy if hasattr(policy, "session_policy") else policy.document
     star = [statement for statement in document["Statement"] if statement.get("Resource") == "*"
             and "Condition" not in statement]
-    assert {"ecs:DeregisterTaskDefinition", "ecs:DescribeTaskDefinition"} <= {
-        action for statement in star for action in statement["Action"]}
+    from fnmatch import fnmatchcase
+
+    granted = [action for statement in star for action in statement["Action"]]
+    for action in ("ecs:DeregisterTaskDefinition", "ecs:DescribeTaskDefinition"):
+        assert any(fnmatchcase(action, pattern) for pattern in granted)
+    assert not any(fnmatchcase("ecs:DeleteTaskDefinitions", pattern) for pattern in granted)
 
 
 def test_the_uploads_bucket_declares_no_object_lock_so_it_can_be_priced():
@@ -223,3 +227,39 @@ def test_the_uploads_bucket_declares_no_object_lock_so_it_can_be_priced():
     bucket = next(item for item in _upload_bucket_resources(account_id="111122223333", name="davdeploy-" + "a" * 20)
                   if item["resource_type"] == "aws_s3_bucket")
     assert bucket["arguments"]["object_lock_enabled"] is False
+
+
+def _teardown(document: dict) -> dict:
+    """The teardown of this composition: every planned resource deleted from its planned values."""
+    import copy
+
+    teardown = copy.deepcopy(document)
+    for item in teardown["resource_changes"]:
+        change = item["change"]
+        change.update(before=change["after"], after=None, actions=["delete"], after_unknown={},
+                      before_sensitive=change.get("after_sensitive") or {}, after_sensitive=False)
+    return teardown
+
+
+def test_the_worker_can_list_its_parameters():
+    # Terraform reads a parameter back through DescribeParameters, which AWS authorizes only against "*".
+    policy = _apply_scope(plan())
+    document = policy.session_policy if hasattr(policy, "session_policy") else policy.document
+    assert len(json.dumps(document, separators=(",", ":"))) <= 2048
+    assert "ssm:DescribeParameters" in {
+        action for statement in document["Statement"] if statement.get("Resource") == "*"
+        and "Condition" not in statement for action in statement["Action"]}
+
+
+def test_the_teardown_may_empty_the_tenants_own_uploads_bucket():
+    assert _apply_scope(_teardown(plan()))
+
+
+def test_the_teardown_may_not_force_delete_another_bucket():
+    from davdeploy.nova_apply_access import NovaApplyAccessPolicyError
+
+    teardown = _teardown(plan())
+    bucket = next(item for item in teardown["resource_changes"] if item["address"] == "aws_s3_bucket.uploads")
+    bucket["change"]["before"]["bucket"] = "someone-elses-bucket"
+    with pytest.raises(NovaApplyAccessPolicyError):
+        _apply_scope(teardown)

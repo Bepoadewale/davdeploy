@@ -355,7 +355,7 @@ def test_full_container_composition_stays_under_sts_limit_with_resource_scoped_g
     assert set(wildcard_reads[0]["Action"]) == {
         "ec2:Describe*", "logs:DescribeLogGroups", "rds:Describe*", "cognito-idp:ListUserPools",
         # AWS authorizes a task definition's reads and deregistration only against "*".
-        "ecs:DeregisterTaskDefinition", "ecs:DescribeTaskDefinition",
+        "ecs:DeregisterTaskDefinition", "ecs:DescribeTaskDefinition", "ssm:DescribeParameters",
     }
     pool_creation = next(statement for statement in policy["Statement"]
                          if "cognito-idp:CreateUserPool" in statement.get("Action", []))
