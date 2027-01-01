@@ -32,6 +32,9 @@ FUNCTIONS = {"aws_lambda_function.api": "api", "aws_lambda_function.worker": "wo
 PARAMETER_ADDRESS = "aws_ssm_parameter.runtime_config"
 
 
+# Cloudflare refuses the default Python-urllib agent with 403.
+USER_AGENT = "davdeploy-post-deploy-gate"
+
 def _state_resources(state: dict[str, Any]) -> dict[str, dict[str, Any]]:
     found: dict[str, dict[str, Any]] = {}
     stack = [state.get("values", {}).get("root_module", {})]
@@ -82,7 +85,7 @@ def check(
         status, checks = 0, {}
         try:
             with opener(
-                urllib.request.Request(url, headers={"Cache-Control": "no-cache"}), timeout=30
+                urllib.request.Request(url, headers={"Cache-Control": "no-cache", "User-Agent": USER_AGENT}), timeout=30
             ) as response:
                 status = response.status
                 body = json.loads(response.read().decode("utf-8"))

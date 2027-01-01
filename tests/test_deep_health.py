@@ -254,3 +254,21 @@ def test_the_apply_workflow_gates_every_apply_even_a_half_finished_one():
     assert "/healthz/deep" in gate_step and "rollback --snapshot" in gate_step
     uptime = (ROOT / "scripts/ops/ensure_uptime_checks.py").read_text()
     assert '"ResourcePath": "/healthz/deep"' in uptime
+
+
+def test_the_gate_names_itself_because_cloudflare_refuses_python_urllib():
+    seen = []
+
+    def opener(request, timeout):
+        seen.append(request.get_header("User-agent"))
+        return Response(200, {"status": "ok", "checks": {}})
+
+    assert gate.check("https://api.example.com/healthz/deep", 60, interval=0, opener=opener)
+    assert seen == ["davdeploy-post-deploy-gate"]
+
+
+def test_the_deep_check_has_a_public_route_like_healthz():
+    main = (ROOT / "infrastructure/terraform/serverless-control-plane/main.tf").read_text()
+    route = main.split('resource "aws_apigatewayv2_route" "deep_health"', 1)[1].split("\n}", 1)[0]
+    assert 'route_key = "GET /healthz/deep"' in route
+    assert "authoriz" not in route
