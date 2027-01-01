@@ -1114,6 +1114,7 @@ def test_ecs_express_pilot_prices_its_hidden_resources_and_variable_usage():
         "AWS ECS Express CloudWatch Logs ingestion",
         "AWS ECS Express CloudWatch Logs storage",
         "AWS ECS Express target-tracking CloudWatch alarms",
+        "DavDeploy operations CloudWatch alarms, when alert recipients are set",
         "AWS ECS Express internet data transfer out",
         "AWS ECS Express cross-AZ data transfer in and out",
     }
@@ -1124,6 +1125,11 @@ def test_ecs_express_pilot_prices_its_hidden_resources_and_variable_usage():
     )
     assert alarm_line.quantity == 2
     assert alarm_line.monthly_cost_minor == 20
+    # The server-error and no-healthy-task alarms each read the service's two target groups,
+    # and exist only once someone is set to receive alerts.
+    operations = next(line for line in result.lines if line.description.startswith("DavDeploy operations"))
+    assert (operations.quantity, operations.quantity_max) == (0, 4)
+    assert (operations.monthly_cost_minor, operations.monthly_cost_max_minor) == (0, 40)
     # 256 ECS CPU units are 0.25 vCPU: the live go-app service billed 6.000 vCPU-hours a day,
     # where counting units as millicores had estimated 6.144.
     vcpu = next(line for line in result.lines if line.description == "AWS Fargate Linux/x86 vCPU")
