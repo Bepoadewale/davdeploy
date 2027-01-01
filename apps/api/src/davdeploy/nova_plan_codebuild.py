@@ -73,6 +73,7 @@ from davdeploy.nova_terraform_state_client import (
     TerraformStateBootstrapError,
     request_terraform_http_backend,
 )
+from davdeploy.plan_adoption import adoption_imports
 from davdeploy.terraform_generation import generation_context_digest
 from davdeploy.terraform_state import terraform_state_scope_digest
 
@@ -412,6 +413,7 @@ def run_nova_plan_build(
         terraform_binary=shutil.which("terraform") or "terraform",
         command_timeout_seconds=300,
         identity_provider=lambda: str(identity.get("Account") or ""),
+        adoption=_adopt_with_plan_session,
     )
     workspace_base = Path(workspace_root) if workspace_root else Path(tempfile.gettempdir())
     workspace = workspace_base / f"davdeploy-nova-plan-{run_id}"
@@ -601,6 +603,23 @@ def run_nova_plan_build(
         "saved_plan": stored_plan,
         "manifest_sha256": canonical_json_digest(manifest),
     }
+
+
+def _adopt_with_plan_session(
+    config: dict[str, Any], *, creates: set[str], aws_credentials: dict[str, str] | None, region: str,
+    account_id: str, project_tag: str,
+) -> list[dict[str, str]]:
+    """Adoption lookups with the customer's read-only plan session, never the build's own role."""
+    if not aws_credentials:
+        return []
+    session = boto3.Session(
+        aws_access_key_id=aws_credentials.get("AccessKeyId"),
+        aws_secret_access_key=aws_credentials.get("SecretAccessKey"),
+        aws_session_token=aws_credentials.get("SessionToken"),
+        region_name=region,
+    )
+    return adoption_imports(config, session=session, region=region, account_id=account_id,
+                            project_tag=project_tag, creates=creates)
 
 
 def _safe_policy_denial_codes(findings: Any) -> list[str]:

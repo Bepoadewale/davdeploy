@@ -67,6 +67,7 @@ from davdeploy.nova_container_image_push import (
 )
 from davdeploy.nova_static_site_blueprint import PUBLISH_RESOURCE, static_site_publish_block
 from davdeploy.nova_terraform_state_client import TerraformHTTPBackend
+from davdeploy.plan_adoption import AdoptionConflict
 from davdeploy.regions import (
     CERTIFICATE_PROVIDER_ALIAS,
     CERTIFICATE_RESOURCE_TYPES,
@@ -221,6 +222,7 @@ class GeneratedTerraformPlanRunner:
         command_timeout_seconds: int = 300,
         identity_provider: Callable[[], str] | None = None,
         pricing_catalog: AwsPriceListCatalog | None = None,
+        adoption: Callable[..., list[dict[str, str]]] | None = None,
     ):
         if not re.fullmatch(r"\d+\.\d+\.\d+", expected_terraform_version):
             raise ValueError("expected Terraform version must be an exact semantic version")
@@ -235,6 +237,8 @@ class GeneratedTerraformPlanRunner:
         self.command_timeout_seconds = command_timeout_seconds
         self.identity_provider = identity_provider or self._aws_account_id
         self.pricing_catalog = pricing_catalog
+        # Looks up planned creates a stopped apply may have left outside the state (plan_adoption).
+        self.adoption = adoption
 
     def plan(
         self,
@@ -381,36 +385,35 @@ class GeneratedTerraformPlanRunner:
         config_digest = hashlib.sha256(config_bytes).hexdigest()
 
         self._run(["validate", "-no-color"], working_root, env=terraform_environment)
-        self._run(
-            _plan_arguments(plan_path, remote_state=remote_state is not None, destroy=destroy),
-            working_root,
-            allowed_exit_codes=frozenset({0, 2}),
-            env=terraform_environment,
+        plan_bytes, document, summary = self._plan_and_show(
+            plan_path, working_root, terraform_environment, remote_state=remote_state is not None, destroy=destroy,
         )
-        if not plan_path.is_file() or plan_path.is_symlink():
-            raise TerraformPlanExecutionError("Terraform did not produce a saved plan")
-        os.chmod(plan_path, stat.S_IRUSR | stat.S_IWUSR)
-        plan_size = plan_path.stat().st_size
-        if plan_size <= 0 or plan_size > 128 * 1024 * 1024:
-            raise TerraformPlanExecutionError("saved Terraform plan is empty or exceeds size limit")
-        plan_bytes = plan_path.read_bytes()
-
-        with tempfile.TemporaryFile(mode="w+b") as json_output:
-            self._run(
-                ["show", "-json", str(plan_path)],
-                working_root,
-                stdout_file=json_output,
-                env=terraform_environment,
-            )
-            json_output.seek(0, os.SEEK_END)
-            if json_output.tell() > 32 * 1024 * 1024:
-                raise TerraformPlanExecutionError("Terraform JSON plan exceeds size limit")
-            json_output.seek(0)
+        if not destroy and self.adoption is not None:
+            # A stopped apply may have created resources it never recorded: adopt the
+            # ones that are provably this deployment's instead of creating them again.
+            creates = {
+                item["address"] for item in document.get("resource_changes") or ()
+                if isinstance(item, dict) and item.get("mode", "managed") == "managed"
+                and isinstance(item.get("address"), str)
+                and isinstance(item.get("change"), dict) and item["change"].get("actions") == ["create"]
+            }
             try:
-                document = json.loads(json_output.read())
-                summary = inspect_terraform_plan(document)
-            except (json.JSONDecodeError, TerraformPlanInspectionError, RecursionError) as error:
-                raise TerraformPlanExecutionError("Terraform JSON plan could not be safely inspected") from error
+                imports = self.adoption(
+                    config, creates=creates, aws_credentials=aws_credentials, region=region,
+                    account_id=expected_account_id, project_tag=ownership_scope.tags()["DavDeployProject"],
+                ) if creates else []
+            except AdoptionConflict as error:
+                raise TerraformPlanExecutionError(str(error)) from None
+            if imports:
+                config["import"] = imports
+                config_bytes = json.dumps(config, sort_keys=True, separators=(",", ":")).encode("utf-8")
+                self._rewrite_private(working_root / "main.tf.json", config_bytes)
+                config_digest = hashlib.sha256(config_bytes).hexdigest()
+                plan_path.unlink()
+                plan_bytes, document, summary = self._plan_and_show(
+                    plan_path, working_root, terraform_environment, remote_state=remote_state is not None,
+                    destroy=destroy,
+                )
         if summary.errored or (not summary.applyable and summary.create_count + summary.update_count + summary.delete_count + summary.replacement_count > 0):
             raise TerraformPlanExecutionError("Terraform produced an errored or non-applyable plan")
         policy = evaluate_generated_plan_policy(
@@ -505,6 +508,41 @@ class GeneratedTerraformPlanRunner:
             container_image=container_image_artifact,
             static_site=static_site_artifact,
         )
+
+    def _plan_and_show(
+        self, plan_path: Path, working_root: Path, terraform_environment: dict[str, str], *,
+        remote_state: bool, destroy: bool,
+    ) -> tuple[bytes, dict[str, Any], Any]:
+        self._run(
+            _plan_arguments(plan_path, remote_state=remote_state, destroy=destroy),
+            working_root,
+            allowed_exit_codes=frozenset({0, 2}),
+            env=terraform_environment,
+        )
+        if not plan_path.is_file() or plan_path.is_symlink():
+            raise TerraformPlanExecutionError("Terraform did not produce a saved plan")
+        os.chmod(plan_path, stat.S_IRUSR | stat.S_IWUSR)
+        plan_size = plan_path.stat().st_size
+        if plan_size <= 0 or plan_size > 128 * 1024 * 1024:
+            raise TerraformPlanExecutionError("saved Terraform plan is empty or exceeds size limit")
+        plan_bytes = plan_path.read_bytes()
+        with tempfile.TemporaryFile(mode="w+b") as json_output:
+            self._run(
+                ["show", "-json", str(plan_path)],
+                working_root,
+                stdout_file=json_output,
+                env=terraform_environment,
+            )
+            json_output.seek(0, os.SEEK_END)
+            if json_output.tell() > 32 * 1024 * 1024:
+                raise TerraformPlanExecutionError("Terraform JSON plan exceeds size limit")
+            json_output.seek(0)
+            try:
+                document = json.loads(json_output.read())
+                summary = inspect_terraform_plan(document)
+            except (json.JSONDecodeError, TerraformPlanInspectionError, RecursionError) as error:
+                raise TerraformPlanExecutionError("Terraform JSON plan could not be safely inspected") from error
+        return plan_bytes, document, summary
 
     def _run(
         self,
