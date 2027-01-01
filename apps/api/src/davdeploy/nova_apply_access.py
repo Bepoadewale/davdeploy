@@ -1605,9 +1605,8 @@ def _container_scope_policy(*, account_id: str, region: str, scope: BlueprintApp
     # tenant's own, and one pattern keeps the session within the STS size limit.
     named = [tenant_named_pattern(partition, region, account_id, prefix)]
     if scope.container_file_storage:
-        upload_bucket = f"arn:{partition}:s3:::davdeploy-{account_id}-{scope.name_suffix}"
-        upload_objects = f"{upload_bucket}/*"
-        named.extend([upload_bucket, upload_objects])
+        # The bucket and its objects: S3 names carry the tenant prefix like every other resource.
+        named.append(f"arn:{partition}:s3:::davdeploy-{account_id}-{scope.name_suffix}*")
         actions.append("s3:*")
     tagged: list[dict[str, Any]] = []
     # Created against "*" only with the tenant tag: a user pool, a distribution, a certificate.
@@ -1616,8 +1615,10 @@ def _container_scope_policy(*, account_id: str, region: str, scope: BlueprintApp
     owned_actions: list[str] = []
     owned_resources: list[str] = []
     if scope.container_worker:
-        # The job queues, task role and task-definition family carry the tenant prefix.
+        # The job queues, task role and task-definition family carry the tenant prefix;
+        # AWS authorizes a task definition's reads and deregistration only against "*".
         actions += ["iam:*", "sqs:*"]
+        star_allows = [*star_allows, *sorted(ECS_TASK_DEFINITION_STAR_ACTIONS)]
     if scope.container_worker or scope.container_file_storage:
         # The task role, the worker's or the one reaching the uploads, carries the tenant prefix.
         if "iam:*" not in actions:
@@ -2497,7 +2498,7 @@ def container_simulation_targets(
             (f"{ecs}:service/default/{prefix}-worker",
              frozenset({"ecs:CreateService", "ecs:DeleteService", "ecs:DescribeServices", "ecs:UpdateService"}), {}),
             (f"{ecs}:task-definition/{prefix}-worker:1", frozenset({"ecs:RegisterTaskDefinition"}), {}),
-            (f"{ecs}:task-definition/{prefix}-worker:1", ECS_TASK_DEFINITION_STAR_ACTIONS, {}),
+            ("*", ECS_TASK_DEFINITION_STAR_ACTIONS, {}),
             (f"arn:aws:ec2:{region}:{account}:security-group/security-group-{_PROBE}",
              frozenset({"ec2:AuthorizeSecurityGroupEgress", "ec2:CreateSecurityGroup", "ec2:DeleteSecurityGroup",
                         "ec2:RevokeSecurityGroupEgress"}), dict(tags)),
@@ -2526,8 +2527,8 @@ def container_simulation_targets(
                 "s3:PutEncryptionConfiguration", "s3:PutBucketOwnershipControls", "s3:PutBucketPolicy",
                 "s3:PutBucketPublicAccessBlock",
             }), {}),
-            (f"{bucket}/{_PROBE}", frozenset({"s3:DeleteObject", "s3:DeleteObjectVersion",
-                                               "s3:GetObject", "s3:PutObject"}), {}),
+            # Emptying the bucket at teardown lists and deletes its objects; it never reads them.
+            (f"{bucket}/{_PROBE}", frozenset({"s3:DeleteObject", "s3:DeleteObjectVersion"}), {}),
         ])
     if domain:
         # The distribution in front of the service, by its tag, and the hostname's certificate.

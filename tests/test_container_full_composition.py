@@ -206,3 +206,20 @@ def test_the_uploads_bucket_is_priced_with_davdeploys_bounds_when_the_customer_s
     assert _container_s3_usage_or_default(revision, own) == own
     revision["architecture"]["required_capabilities"] = ["relational_data"]
     assert _container_s3_usage_or_default(revision, None) is None
+
+
+def test_the_worker_can_read_and_deregister_its_task_definition():
+    # AWS authorizes both only against "*": an ARN-scoped grant fails the apply.
+    policy = _apply_scope(plan())
+    document = policy.session_policy if hasattr(policy, "session_policy") else policy.document
+    star = [statement for statement in document["Statement"] if statement.get("Resource") == "*"
+            and "Condition" not in statement]
+    assert {"ecs:DeregisterTaskDefinition", "ecs:DescribeTaskDefinition"} <= {
+        action for statement in star for action in statement["Action"]}
+
+
+def test_the_uploads_bucket_declares_no_object_lock_so_it_can_be_priced():
+    from davdeploy.nova_container_blueprint import _upload_bucket_resources
+    bucket = next(item for item in _upload_bucket_resources(account_id="111122223333", name="davdeploy-" + "a" * 20)
+                  if item["resource_type"] == "aws_s3_bucket")
+    assert bucket["arguments"]["object_lock_enabled"] is False
