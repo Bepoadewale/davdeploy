@@ -267,12 +267,6 @@ variable "github_app_id" {
   default     = ""
 }
 
-variable "github_app_installation_id" {
-  type        = string
-  description = "Unused since installations are bound per workspace; kept so existing configuration still applies."
-  default     = ""
-}
-
 variable "github_app_credential_secret_arn" {
   type        = string
   description = "Dedicated Secrets Manager ARN holding a JSON private-key.pem value; never place the key in Terraform variables or state."

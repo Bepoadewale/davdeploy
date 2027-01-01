@@ -62,7 +62,6 @@ jobs:
       TF_VAR_serverless_certification_workspace_ids: ${{ vars.SERVERLESS_CERTIFICATION_WORKSPACE_IDS_JSON || '[]' }}
       TF_VAR_enable_github_app_read_only: ${{ vars.ENABLE_GITHUB_APP_READ_ONLY || 'false' }}
       TF_VAR_github_app_id: ${{ vars.DAVDEPLOY_GITHUB_APP_ID || '' }}
-      TF_VAR_github_app_installation_id: ${{ vars.DAVDEPLOY_GITHUB_APP_INSTALLATION_ID || '' }}
       TF_VAR_github_app_credential_secret_arn: ${{ vars.DAVDEPLOY_GITHUB_APP_CREDENTIAL_SECRET_ARN || '' }}
       TF_VAR_github_app_oauth_secret_arn: ${{ vars.DAVDEPLOY_GITHUB_APP_OAUTH_SECRET_ARN || '' }}
       TF_VAR_turnstile_secret_parameter_name: ${{ vars.TURNSTILE_SECRET_PARAMETER_NAME || '' }}
