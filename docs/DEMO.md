@@ -13,7 +13,7 @@ The local product demo has separate signed `founder` developer and `administrato
 
 This demo never creates AWS infrastructure. Real GitHub/AWS modes remain explicit opt-in integrations.
 
-The administrator detail view shows requester, repository/branch, AWS target, policy result, Prometheus/Grafana evidence, estimated cost/risk context, exact digest and a clear **approved, not deployed** boundary. After approval, the local dry-run panel shows observed environment health and destroy state. The audit tab shows actor, role, action, digest and rejection reason in an export-ready structure.
+The administrator detail view shows requester, repository/branch, AWS target, policy result, monitoring (CloudWatch and the operations view), estimated cost/risk context, exact digest and a clear **approved, not deployed** boundary. After approval, the local dry-run panel shows observed environment health and destroy state. The audit tab shows actor, role, action, digest and rejection reason in an export-ready structure.
 
 To pre-populate a fresh local workspace for a fast walkthrough, run:
 

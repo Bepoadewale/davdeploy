@@ -20,8 +20,8 @@ BASE = os.environ.get("DAVDEPLOY_API_BASE_URL", "http://127.0.0.1:8080").rstrip(
 PROMPT = (
     "Deploy this small FastAPI AI application in AWS. It receives about 2 requests per "
     "second and may peak at 10. Keep it private where practical. Keep infrastructure "
-    "below $300/month. Create staging and production. Enable Prometheus and Grafana "
-    "monitoring."
+    "below $300/month. Create staging and production. Enable monitoring "
+    "and alerts."
 )
 
 
