@@ -328,7 +328,8 @@ def _upload_bucket_resources(*, account_id: str, name: str) -> list[dict]:
     policy = json.dumps({"Version": "2012-10-17", "Statement": [{
         "Sid": "DenyInsecureTransport", "Effect": "Deny", "Principal": "*", "Action": "s3:*",
         "Resource": [f"arn:aws:s3:::{bucket}", f"arn:aws:s3:::{bucket}/*"],
-        "Condition": {"Bool": {"aws:SecureTransport": "false"}},
+        # AWS services reaching the bucket on a customer's behalf are not refused.
+        "Condition": {"Bool": {"aws:SecureTransport": "false", "aws:PrincipalIsAWSService": "false"}},
     }]}, sort_keys=True, separators=(",", ":"))
     return [
         _resource("uploads", "aws_s3_bucket", {
@@ -502,13 +503,14 @@ def _worker_resources(*, account_id: str, region: str, connection_id: str, name:
     # References are passed through named SSM parameters because this provider
     # takes container_definitions as JSON text. Sorted for stable plans.
     constant = sorted((item for item in environment if isinstance(item.get("value"), str)), key=lambda item: item["name"])
-    worker_secrets = [
+    # Sorted by name, as the provider reports them back.
+    worker_secrets = sorted([
         *([{"name": "REDIS_HOST", "valueFrom": cache_host_parameter_arn(account_id, region, name)}] if cache else []),
         *([{"name": "DATABASE_HOST", "valueFrom": f"arn:aws:ssm:{region}:{account_id}:parameter/{name}-database-host"},
            {"name": "DATABASE_SECRET_ARN", "valueFrom": f"arn:aws:ssm:{region}:{account_id}:parameter/{name}-database-secret-arn"}]
           if database else []),
         *(secrets or []),
-    ]
+    ], key=lambda item: item["name"])
     definition = json.dumps([{
         "name": "worker", "essential": True,
         "image": f"{image_repository_url(account_id, region, name)}@{image.manifest_digest}",

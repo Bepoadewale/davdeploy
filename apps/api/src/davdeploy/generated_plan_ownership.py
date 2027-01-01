@@ -11,6 +11,14 @@ from uuid import UUID
 
 from davdeploy.regions import CERTIFICATE_PROVIDER_ALIAS
 
+# The only DavDeploy-prefixed tags a proposal may carry: the container compiler's runtime
+# markers on a task role, which the apply role's conditions and the plan policy read.
+# The contract accepts them from trusted compiler output only.
+TRUSTED_RUNTIME_ROLE_TAGS = frozenset({
+    ("DavDeployRuntimeCapability", "polly-synthesize-speech"),
+    ("DavDeployPrivateUploads", "true"),
+})
+
 
 class PlanOwnershipError(ValueError):
     """Ownership cannot be represented or verified safely for this plan."""
@@ -389,6 +397,7 @@ def inject_trusted_ownership_tags(
                 key: value
                 for key, value in current.items()
                 if not key.casefold().startswith("davdeploy")
+                or (resource_type == "aws_iam_role" and (key, value) in TRUSTED_RUNTIME_ROLE_TAGS)
             }
             arguments["tags"] = {**customer_tags, **reserved_tags}
             if resource_type == "aws_launch_template":

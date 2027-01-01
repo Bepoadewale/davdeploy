@@ -11,6 +11,8 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, model_serializer, model_validator
 
+from davdeploy.generated_plan_ownership import TRUSTED_RUNTIME_ROLE_TAGS
+
 GENERATED_OUTPUT_PATH_PATTERN = (
     r"^[a-z][a-z0-9_]{0,62}(?:\[0\])?(?:\.[a-z][a-z0-9_]{0,62}(?:\[0\])?)*$"
 )
@@ -64,14 +66,10 @@ def _validate_generated_resource_tags(
         for key in proposed_tags
     ):
         return
-    allowed_runtime_tags = {
-        ("DavDeployRuntimeCapability", "polly-synthesize-speech"),
-        ("DavDeployPrivateUploads", "true"),
-    }
     allowed_runtime_tag = (
         resource_type == "aws_iam_role"
         and not untrusted_model_output
-        and all((key, value) in allowed_runtime_tags for key, value in proposed_tags.items())
+        and all((key, value) in TRUSTED_RUNTIME_ROLE_TAGS for key, value in proposed_tags.items())
     )
     if not allowed_runtime_tag:
         raise ValueError("generated arguments cannot set reserved DavDeploy ownership tags")

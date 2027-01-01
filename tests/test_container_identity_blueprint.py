@@ -151,7 +151,8 @@ def test_postgres_container_composes_sign_in_private_uploads_and_background_jobs
         f"arn:aws:rds:us-east-1:123456789012:cluster:{by_id['records'].arguments['cluster_identifier']}"
     )
     bucket_policy = json.loads(by_id["uploads-policy"].arguments["policy"])
-    assert bucket_policy["Statement"][0]["Condition"] == {"Bool": {"aws:SecureTransport": "false"}}
+    assert bucket_policy["Statement"][0]["Condition"] == {
+        "Bool": {"aws:SecureTransport": "false", "aws:PrincipalIsAWSService": "false"}}
 
 
 def test_sign_in_with_a_worker_is_supported_with_database_and_cache():
