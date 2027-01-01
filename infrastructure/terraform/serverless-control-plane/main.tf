@@ -1969,11 +1969,8 @@ locals {
       DAVDEPLOY_WORKER_QUEUE_URL                           = aws_sqs_queue.worker.id
       DAVDEPLOY_GITHUB_APP_READ_ONLY                       = tostring(var.enable_github_app_read_only)
       DAVDEPLOY_GITHUB_APP_ID                              = var.github_app_id
-      DAVDEPLOY_GITHUB_APP_INSTALLATION_ID                 = var.github_app_installation_id
       DAVDEPLOY_GITHUB_APP_CREDENTIAL_SECRET_ARN           = var.github_app_credential_secret_arn
-      DAVDEPLOY_GITHUB_APP_CLIENT_ID                       = var.github_app_client_id
       DAVDEPLOY_GITHUB_APP_OAUTH_SECRET_ARN                = var.github_app_oauth_secret_arn
-      DAVDEPLOY_GITHUB_APP_CALLBACK_URL                    = "${trimsuffix(var.frontend_origin, "/")}/connections/github/callback"
     },
     var.resend_invitation_parameter_name != "" ? {
       DAVDEPLOY_RESEND_API_KEY_SSM_PARAMETER = var.resend_invitation_parameter_name

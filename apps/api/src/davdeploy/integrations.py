@@ -990,8 +990,10 @@ def configured_github_connection() -> GitHubConnection:
         raise RuntimeError("live GitHub App mode requires an app ID and private-key configuration")
     if key_path and key_secret_arn:
         raise RuntimeError("configure either a GitHub App private-key path or secret ARN, not both")
-    client_id = os.getenv("DAVDEPLOY_GITHUB_APP_CLIENT_ID") or None
     oauth = _github_app_oauth_secret(os.getenv("DAVDEPLOY_GITHUB_APP_OAUTH_SECRET_ARN"))
+    # The client ID is public, but it lives in the OAuth secret to keep the Lambda
+    # environment under its 4 KB limit.
+    client_id = os.getenv("DAVDEPLOY_GITHUB_APP_CLIENT_ID") or oauth.get("client_id") or None
     client_secret = oauth.get("client_secret") if client_id else None
     webhook_secret = oauth.get("webhook_secret")
     if key_secret_arn:
@@ -1017,14 +1019,18 @@ def configured_github_connection() -> GitHubConnection:
 
 
 def _github_app_oauth_secret(secret_arn: str | None) -> dict[str, str]:
-    """``{"client_secret": ..., "webhook_secret": ...}`` for the App's OAuth and webhooks."""
+    """``{"client_id", "client_secret", "webhook_secret"}`` for the App's OAuth and webhooks."""
     if not secret_arn:
         return {}
     value = boto3.client("secretsmanager").get_secret_value(SecretId=secret_arn)["SecretString"]
     payload = json.loads(value)
     if not isinstance(payload, dict):
         raise TypeError("configured GitHub App OAuth secret must be a JSON object")
-    return {key: str(payload[key]) for key in ("client_secret", "webhook_secret") if payload.get(key)}
+    return {
+        key: str(payload[key])
+        for key in ("client_id", "client_secret", "webhook_secret")
+        if payload.get(key)
+    }
 
 
 class FixtureAwsDiscovery:

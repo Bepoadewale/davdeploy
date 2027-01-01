@@ -287,15 +287,9 @@ variable "github_app_credential_secret_arn" {
   }
 }
 
-variable "github_app_client_id" {
-  type        = string
-  description = "Non-secret OAuth client ID of the GitHub App. A workspace connects an installation by sending a GitHub user through this OAuth client."
-  default     = ""
-}
-
 variable "github_app_oauth_secret_arn" {
   type        = string
-  description = "Dedicated Secrets Manager ARN holding JSON client_secret and webhook_secret values for the GitHub App; never place either in Terraform variables or state."
+  description = "Dedicated Secrets Manager ARN holding JSON client_id, client_secret and webhook_secret values for the GitHub App; never place either in Terraform variables or state."
   default     = ""
 }
 

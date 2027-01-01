@@ -79,7 +79,10 @@ def test_private_repository_access_token_is_scoped_to_one_repository_and_read_on
 def test_configured_github_connection_reads_private_key_from_secret(monkeypatch):
     class SecretsManager:
         def get_secret_value(self, *, SecretId):
-            assert SecretId == "arn:aws:secretsmanager:us-east-1:123456789012:secret:davdeploy/github-app"
+            assert (
+                SecretId
+                == "arn:aws:secretsmanager:us-east-1:123456789012:secret:davdeploy/github-app"
+            )
             return {"SecretString": json.dumps({"private-key.pem": "private-key"})}
 
     monkeypatch.setenv("DAVDEPLOY_GITHUB_APP_READ_ONLY", "true")
@@ -208,7 +211,11 @@ def test_live_github_adapter_publishes_reviewed_pr_when_explicitly_enabled(monke
 
     connection = GitHubAppReadOnlyConnection("123", "456", "/private/key.pem")
     monkeypatch.setenv("DAVDEPLOY_GITHUB_APP_WRITES_ENABLED", "true")
-    monkeypatch.setattr(connection, "_installation_token", lambda repository=None, *, installation_id: "installation-token")
+    monkeypatch.setattr(
+        connection,
+        "_installation_token",
+        lambda repository=None, *, installation_id: "installation-token",
+    )
     monkeypatch.setattr("davdeploy.integrations.httpx.get", fake_get)
     monkeypatch.setattr("davdeploy.integrations.httpx.post", fake_post)
     monkeypatch.setattr("davdeploy.integrations.httpx.put", fake_put)
@@ -290,3 +297,48 @@ def test_discovery_notes_a_missing_index_py_and_never_keeps_its_source(monkeypat
     with_handler = reader_with({"requirements.txt": "flask", "index.py": "SECRET_SOURCE = 'x'"})
     assert NO_LAMBDA_HANDLER_HINT not in with_handler.deployment_hints
     assert "index.py" in with_handler.manifests
+
+
+def test_configured_github_connection_reads_oauth_client_and_webhook_secret_from_one_secret(
+    monkeypatch,
+):
+    class SecretsManager:
+        def get_secret_value(self, *, SecretId):
+            if SecretId == "arn:oauth":
+                return {
+                    "SecretString": json.dumps(
+                        {"client_id": "Iv1.public", "client_secret": "cs", "webhook_secret": "ws"}
+                    )
+                }
+            return {"SecretString": json.dumps({"private-key.pem": "private-key"})}
+
+    monkeypatch.setenv("DAVDEPLOY_GITHUB_APP_READ_ONLY", "true")
+    monkeypatch.setenv("DAVDEPLOY_GITHUB_APP_ID", "5159790")
+    monkeypatch.setenv("DAVDEPLOY_GITHUB_APP_CREDENTIAL_SECRET_ARN", "arn:key")
+    monkeypatch.setenv("DAVDEPLOY_GITHUB_APP_OAUTH_SECRET_ARN", "arn:oauth")
+    monkeypatch.delenv("DAVDEPLOY_GITHUB_APP_CLIENT_ID", raising=False)
+    monkeypatch.delenv("DAVDEPLOY_GITHUB_APP_INSTALLATION_ID", raising=False)
+    monkeypatch.delenv("DAVDEPLOY_GITHUB_APP_PRIVATE_KEY_PATH", raising=False)
+    monkeypatch.setattr("davdeploy.integrations.boto3.client", lambda service: SecretsManager())
+
+    connection = configured_github_connection()
+
+    assert connection.client_id == "Iv1.public"
+    assert connection.oauth_configured()
+    assert connection.webhook_secret == "ws"
+
+
+def test_api_lambda_environment_leaves_room_under_the_4_kb_limit():
+    """Values only known at apply time are long ARNs; keep the static key count bounded."""
+    from pathlib import Path
+
+    main = (
+        Path(__file__).resolve().parents[1]
+        / "infrastructure/terraform/serverless-control-plane/main.tf"
+    ).read_text()
+    for removed in (
+        "DAVDEPLOY_GITHUB_APP_CLIENT_ID",
+        "DAVDEPLOY_GITHUB_APP_CALLBACK_URL",
+        "DAVDEPLOY_GITHUB_APP_INSTALLATION_ID",
+    ):
+        assert removed not in main
