@@ -9,7 +9,8 @@
   ``Duration`` is the measure. An AWS Budgets action also attaches
   ``DAVDEPLOY_CODEBUILD_PAUSE_POLICY_ARN`` to the API role when the month's CodeBuild
   spend passes its budget (Budgets actions do not support daily budgets). That denies
-  every new build, and the API reports the pause before trying.
+  packaging in IAM, and the API refuses new plans and applies while it is attached.
+  The plan and apply runners stay startable, because teardowns run on them.
 
 Customer packaging builds run in the customer's own account (customer_builds.py),
 so only the workspace limits apply to them.

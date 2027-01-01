@@ -176,3 +176,22 @@ def test_the_terraform_pauses_only_by_attaching_the_deny_policy_to_the_api_role(
     # AWS Budgets actions refuse daily budgets (InvalidParameterException).
     budget = main.split('resource "aws_budgets_budget" "codebuild_monthly"', 1)[1].split("\nresource ", 1)[0]
     assert 'time_unit    = "MONTHLY"' in budget and 'values = ["CodeBuild"]' in budget
+
+
+def test_the_pause_leaves_the_runners_that_run_teardowns_startable():
+    from pathlib import Path
+
+    main = (Path(__file__).resolve().parents[1] / "infrastructure/terraform/serverless-control-plane/main.tf").read_text()
+    pause = main.split('resource "aws_iam_policy" "codebuild_pause"', 1)[1].split("\nresource ", 1)[0]
+    assert 'for project in ["nova-plan-only", "nova-saved-plan-apply"]' in pause
+    assert "NotResource" in pause and 'Resource = "*"' not in pause
+
+
+def test_a_paused_workspace_can_still_tear_down(monkeypatch):
+    service, _ = make_service()
+    paused = DavDeployBuildBudget(clock=Clock())
+    monkeypatch.setattr(paused, "state", lambda: (True, 0.0))
+    monkeypatch.setattr("davdeploy.service.DAVDEPLOY_BUILD_BUDGET", paused)
+    with pytest.raises(SubscriptionEntitlementExceeded, match="paused new builds"):
+        service._require_build_capacity(founder())
+    service._require_build_capacity(founder(), teardown=True)

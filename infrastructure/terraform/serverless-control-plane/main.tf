@@ -2419,7 +2419,8 @@ resource "aws_budgets_budget" "monthly" {
 }
 
 # Build spending: a monthly budget on DavDeploy's own CodeBuild, whose action pauses
-# every new build by attaching a deny policy to the API role (build_capacity.py).
+# packaging by attaching a deny policy to the API role; the API then also refuses new
+# plans and applies, but not teardowns (build_capacity.py).
 # The API also caps build minutes per UTC day from CloudWatch, which reacts within
 # a minute; Budgets data lags by hours, so the action is the backstop. An operator
 # reverses the action in the Budgets console (or detaches the policy) to resume.
@@ -2430,9 +2431,15 @@ resource "aws_iam_policy" "codebuild_pause" {
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
-      Effect   = "Deny"
-      Action   = ["codebuild:StartBuild", "codebuild:StartBuildBatch", "codebuild:RetryBuild", "codebuild:RetryBuildBatch"]
-      Resource = "*"
+      Effect = "Deny"
+      Action = ["codebuild:StartBuild", "codebuild:StartBuildBatch", "codebuild:RetryBuild", "codebuild:RetryBuildBatch"]
+      # The plan and apply runners also run teardowns, which must work while paused:
+      # otherwise customers keep paying for what they cannot remove. The API refuses
+      # every other plan and apply on them once this policy is attached.
+      NotResource = [
+        for project in ["nova-plan-only", "nova-saved-plan-apply"] :
+        "arn:${data.aws_partition.current.partition}:codebuild:${var.region}:${data.aws_caller_identity.current.account_id}:project/${local.name}-${project}"
+      ]
     }]
   })
 }
