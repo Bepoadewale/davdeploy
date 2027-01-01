@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import dataclasses
 import hashlib
 import json
 import os
@@ -73,6 +74,7 @@ from davdeploy.nova_terraform_state_client import (
     TerraformStateBootstrapError,
     request_terraform_http_backend,
 )
+from davdeploy.teardown_sweep import merge_sweep, sweep_unrecorded, unrecorded_candidates
 
 RUN_ID_ENV = "DAVDEPLOY_NOVA_APPLY_RUN_ID"
 MAX_RESULT_BYTES = 64 * 1024
@@ -741,9 +743,11 @@ def _prepare_blueprint_teardown(
         shown = runner(terraform_binary, ["show", "-json", "-no-color"], cwd=root, env=env, timeout=timeout)
         if shown.returncode != 0:
             raise ValueError("terraform show failed")
-        resources = blueprint_resources(
-            json.loads(shown.stdout), account_id=request.target_account_id, name_suffix=_teardown_suffix(request)
-        )
+        state, suffix = json.loads(shown.stdout), _teardown_suffix(request)
+        resources = blueprint_resources(state, account_id=request.target_account_id, name_suffix=suffix)
+        config = json.loads((root / "main.tf.json").read_text())
+        resources = dataclasses.replace(
+            resources, unrecorded=unrecorded_candidates(config, state, name_suffix=suffix))
         session = _customer_session(credentials, request.region)
         prepare_blueprint_teardown(
             resources,
@@ -764,7 +768,7 @@ def _verify_blueprint_teardown(
     request: NovaApplyRequest, resources: BlueprintResources, *, credentials: NovaApplyRoleCredentials
 ) -> dict[str, Any]:
     session = _customer_session(credentials, request.region)
-    return verify_blueprint_teardown(
+    teardown = verify_blueprint_teardown(
         resources,
         dynamodb=session.client("dynamodb"),
         s3=session.client("s3"),
@@ -786,6 +790,10 @@ def _verify_blueprint_teardown(
         cognito=session.client("cognito-idp"),
         discard_final_snapshot=request.database_final_snapshot == "DISCARD",
     )
+    # What a stopped apply created but never recorded: the destroy plan cannot see it.
+    sweep = sweep_unrecorded(resources.unrecorded, session=session, region=request.region,
+                             account_id=request.target_account_id)
+    return merge_sweep(teardown, resources.unrecorded, sweep)
 
 
 def _state_holds(state: dict[str, Any], resource_type: str) -> bool:

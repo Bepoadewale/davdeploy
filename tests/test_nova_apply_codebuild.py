@@ -465,6 +465,7 @@ def test_teardown_outcome_must_agree_with_status_and_shape():
         "survivors": partial["survivors"],
         "retained": [],
         "discarded": [],
+        "removed": [],
     }
     assert customer_teardown_outcome("TEARDOWN_INCOMPLETE", {**partial, "debug": "secret"}) is None
 
