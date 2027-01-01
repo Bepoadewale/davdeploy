@@ -11,6 +11,7 @@ from davdeploy.nova_apply_access import (
     APPLY_ROLE_ACCESS_TAG,
     APPLY_ROLE_POLICY_NAME,
     build_nova_apply_access_policy,
+    build_nova_apply_builds_policy,
     build_nova_apply_container_policy,
     build_nova_apply_identity_policy,
     build_nova_apply_kubernetes_policy,
@@ -113,7 +114,8 @@ class FakeIam:
                                      {"PolicyName": f"davdeployNovaApplyKubernetes-{CONNECTION}"},
                                      {"PolicyName": f"davdeployNovaApplySpend-{CONNECTION}"},
                                      {"PolicyName": f"davdeployNovaApplySecrets-{CONNECTION}"},
-                                     {"PolicyName": f"davdeployNovaApplyIdentity-{CONNECTION}"}],
+                                     {"PolicyName": f"davdeployNovaApplyIdentity-{CONNECTION}"},
+                                     {"PolicyName": f"davdeployNovaApplyBuilds-{CONNECTION}"}],
                 "IsTruncated": False}
 
     container_policy = None
@@ -125,7 +127,8 @@ class FakeIam:
                              f"arn:aws:iam::{ACCOUNT}:policy/davdeployNovaApplyKubernetes-{CONNECTION}",
                              f"arn:aws:iam::{ACCOUNT}:policy/davdeployNovaApplySpend-{CONNECTION}",
                              f"arn:aws:iam::{ACCOUNT}:policy/davdeployNovaApplySecrets-{CONNECTION}",
-                             f"arn:aws:iam::{ACCOUNT}:policy/davdeployNovaApplyIdentity-{CONNECTION}"}
+                             f"arn:aws:iam::{ACCOUNT}:policy/davdeployNovaApplyIdentity-{CONNECTION}",
+                             f"arn:aws:iam::{ACCOUNT}:policy/davdeployNovaApplyBuilds-{CONNECTION}"}
         return {"Policy": {"DefaultVersionId": "v3"}}
 
     def get_policy_version(self, *, PolicyArn, VersionId):
@@ -136,6 +139,8 @@ class FakeIam:
             document = build_nova_apply_secrets_policy(ROLE_ARN)
         elif PolicyArn.endswith(f"davdeployNovaApplyIdentity-{CONNECTION}"):
             document = build_nova_apply_identity_policy(ROLE_ARN)
+        elif PolicyArn.endswith(f"davdeployNovaApplyBuilds-{CONNECTION}"):
+            document = build_nova_apply_builds_policy(ROLE_ARN)
         elif PolicyArn.endswith(f"davdeployNovaApplyKubernetes-{CONNECTION}"):
             document = build_nova_apply_kubernetes_policy(ROLE_ARN)
         elif PolicyArn.endswith(f"davdeployNovaApplyVms-{CONNECTION}"):
@@ -179,7 +184,7 @@ def test_apply_role_profile_accepts_exact_trust_tags_and_fixed_permission_ceilin
 
     assert profile.account_id == ACCOUNT
     assert profile.role_arn == ROLE_ARN
-    assert profile.version == "nova-apply-role-profile.v39"
+    assert profile.version == "nova-apply-role-profile.v40"
     assert len(profile.sha256) == 64
     assert profile.simulated_action_resource_pairs == 7  # DynamoDB create reads PITR and TTL
     assert EXTERNAL_ID not in profile.sha256

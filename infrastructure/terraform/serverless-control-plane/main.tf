@@ -889,6 +889,31 @@ resource "aws_codebuild_project" "container_image_build" {
   tags = merge(local.common_tags, { Purpose = "isolated-container-image-build" })
 }
 
+# Customer builds run in the customer's own account, in the builders their DavDeploy
+# connection stack creates (customer_builds.py). The API starts and reads them from
+# a session of the connection's deploy role; the session policy narrows it to those
+# builders and their logs. Cross-account, this identity policy must allow the
+# session name as well as the role's trust.
+resource "aws_iam_policy" "api_customer_builds" {
+  name        = "davdeploy-runtime-api-customer-builds"
+  description = "Let the DavDeploy API run customer builds in customer accounts through their deploy role"
+  tags        = merge(local.common_tags, { Purpose = "customer-account-builds" })
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Action    = ["sts:AssumeRole"]
+      Resource  = "arn:${data.aws_partition.current.partition}:iam::*:role/davdeployNovaApply-*"
+      Condition = { StringLike = { "sts:RoleSessionName" = "davdeploy-build-*" } }
+    }]
+  })
+}
+
+resource "aws_iam_role_policy_attachment" "api_customer_builds" {
+  role       = aws_iam_role.api.name
+  policy_arn = aws_iam_policy.api_customer_builds.arn
+}
+
 # A failed packaging build is explained from its own log (packaging_failures.py).
 # The grant is managed, owned by terraform-operations-bootstrap: davdeploy-api's
 # inline policies are at IAM's 10,240-byte aggregate limit.

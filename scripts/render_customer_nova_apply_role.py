@@ -16,6 +16,17 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "apps/api/src"))
 
+from davdeploy.customer_builds import (
+    BUILD_CONCURRENCY_LIMIT,
+    BUILD_QUEUED_TIMEOUT_MINUTES,
+    BUILD_TIMEOUT_MINUTES,
+    BUILDER_ROLE_PREFIX,
+    BUILDS_POLICY_PREFIX,
+    CONTAINER_IMAGE_BUILDSPEC,
+    IMAGE_PROJECT_PREFIX,
+    SITE_PROJECT_PREFIX,
+    STATIC_SITE_BUILDSPEC,
+)
 from davdeploy.nova_apply_access import (
     APPLY_ROLE_ACCESS_TAG,
     APPLY_ROLE_POLICY_NAME,
@@ -29,6 +40,7 @@ from davdeploy.nova_apply_access import (
     SPEND_POLICY_PREFIX,
     VM_POLICY_PREFIX,
     WORKLOAD_BOUNDARY_POLICY_PREFIX,
+    build_nova_apply_builds_policy,
     build_nova_apply_container_policy,
     build_nova_apply_identity_policy,
     build_nova_apply_kubernetes_policy,
@@ -218,9 +230,107 @@ def _eks_role(prefix: str, service: str, actions: list[str], policies: list[str]
     }
 
 
+def _builder_log_group(prefix: str) -> dict:
+    return {
+        "Type": "AWS::Logs::LogGroup",
+        "Properties": {"LogGroupName": SUB + "/aws/codebuild/" + prefix + "${ConnectionId}", "RetentionInDays": 14},
+    }
+
+
+def _builder_project(prefix: str, log_group: str, description: str, image: str, privileged: bool,
+                     buildspec: str) -> dict:
+    """One customer builder: no credentials but its own logs, short timeouts, two builds at once."""
+    return {
+        "Type": "AWS::CodeBuild::Project",
+        "Properties": {
+            "Name": SUB + prefix + "${ConnectionId}",
+            "Description": description,
+            "ServiceRole": "__GETATT__BuilderRole.Arn",
+            "TimeoutInMinutes": BUILD_TIMEOUT_MINUTES,
+            "QueuedTimeoutInMinutes": BUILD_QUEUED_TIMEOUT_MINUTES,
+            "ConcurrentBuildLimit": BUILD_CONCURRENCY_LIMIT,
+            "Artifacts": {"Type": "NO_ARTIFACTS"},
+            "Environment": {
+                "ComputeType": "BUILD_GENERAL1_MEDIUM",
+                "Image": image,
+                "Type": "LINUX_CONTAINER",
+                "PrivilegedMode": privileged,
+                "ImagePullCredentialsType": "CODEBUILD",
+            },
+            "LogsConfig": {"CloudWatchLogs": {"Status": "ENABLED", "GroupName": "__REF__" + log_group}},
+            "Source": {"Type": "NO_SOURCE", "BuildSpec": buildspec},
+            "Tags": [
+                {"Key": "ManagedBy", "Value": "davdeploy"},
+                {"Key": "ConnectionId", "Value": "__REF__ConnectionId"},
+            ],
+        },
+    }
+
+
+def _builder_resources() -> dict:
+    """Customer builds run here, in the customer's account, never in DavDeploy's."""
+    return {
+        "ImageBuildLogGroup": _builder_log_group(IMAGE_PROJECT_PREFIX),
+        "SiteBuildLogGroup": _builder_log_group(SITE_PROJECT_PREFIX),
+        "BuilderRole": {
+            "Type": "AWS::IAM::Role",
+            "Properties": {
+                "RoleName": SUB + BUILDER_ROLE_PREFIX + "${ConnectionId}",
+                "Description": "Runs DavDeploy customer builds; may only write the builders' own logs.",
+                "Tags": [
+                    {"Key": "ManagedBy", "Value": "davdeploy"},
+                    {"Key": "ConnectionId", "Value": "__REF__ConnectionId"},
+                ],
+                "AssumeRolePolicyDocument": {
+                    "Version": "2012-10-17",
+                    "Statement": [{
+                        "Effect": "Allow",
+                        "Principal": {"Service": "codebuild.amazonaws.com"},
+                        "Action": "sts:AssumeRole",
+                        "Condition": {"StringEquals": {"aws:SourceAccount": "__REF__AWS::AccountId"}},
+                    }],
+                },
+                "Policies": [{
+                    "PolicyName": "davdeployBuilderLogs",
+                    "PolicyDocument": {
+                        "Version": "2012-10-17",
+                        "Statement": [{
+                            "Effect": "Allow",
+                            "Action": ["logs:CreateLogStream", "logs:PutLogEvents"],
+                            "Resource": [
+                                "__GETATT__ImageBuildLogGroup.Arn",
+                                "__GETATT__SiteBuildLogGroup.Arn",
+                            ],
+                        }],
+                    },
+                }],
+            },
+        },
+        "ImageBuildProject": _builder_project(
+            IMAGE_PROJECT_PREFIX, "ImageBuildLogGroup",
+            "Builds one DavDeploy container image from your repository; holds no credentials.",
+            "aws/codebuild/standard:7.0", True, CONTAINER_IMAGE_BUILDSPEC,
+        ),
+        "SiteBuildProject": _builder_project(
+            SITE_PROJECT_PREFIX, "SiteBuildLogGroup",
+            "Builds one DavDeploy static website from your repository; holds no credentials.",
+            "aws/codebuild/amazonlinux-x86_64-standard:5.0", False, STATIC_SITE_BUILDSPEC,
+        ),
+    }
+
+
 class _NoAliasDumper(yaml.SafeDumper):
     def ignore_aliases(self, data: object) -> bool:
         return True
+
+
+def _literal_multiline(dumper: yaml.SafeDumper, value: str) -> yaml.ScalarNode:
+    """Write a buildspec as a readable YAML block, not one escaped line."""
+    style = "|" if "\n" in value else None
+    return dumper.represent_scalar("tag:yaml.org,2002:str", value, style=style)
+
+
+_NoAliasDumper.add_representer(str, _literal_multiline)
 
 
 def render() -> str:
@@ -323,6 +433,21 @@ def render() -> str:
                     )),
                 },
             },
+            "NovaApplyBuildsPolicy": {
+                "Type": "AWS::IAM::ManagedPolicy",
+                "Properties": {
+                    "ManagedPolicyName": SUB + BUILDS_POLICY_PREFIX + "${ConnectionId}",
+                    "Description": (
+                        "Customer builds: start and read only this connection's two DavDeploy builders, "
+                        "which run in this account, and read their logs."
+                    ),
+                    "Roles": ["__REF__NovaApplyRole"],
+                    "PolicyDocument": _substitute(build_nova_apply_builds_policy(
+                        f"arn:aws:iam::{ACCOUNT}:role/davdeployNovaApply-{CONNECTION}"
+                    )),
+                },
+            },
+            **_builder_resources(),
             "EksClusterRole": _eks_role(
                 EKS_CLUSTER_ROLE_PREFIX, "eks.amazonaws.com", ["sts:AssumeRole", "sts:TagSession"],
                 ["AmazonEKSClusterPolicy", "AmazonEKSComputePolicy", "AmazonEKSBlockStoragePolicy",
