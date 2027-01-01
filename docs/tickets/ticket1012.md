@@ -30,6 +30,8 @@ Met in tests. Live evidence from a second workspace is in docs/test/test1012.md.
 ## Evidence files produced
 - docs/test/test1012.md.
 
+It also brings the runtime environment back under the repository's 4000-byte precondition: it was 4032 bytes with #1010, and the control-plane plan failed on `aws_lambda_function` until this removal.
+
 ## Boundaries
 - Builds still run in the operator's CodeBuild project. Abuse is limited by the sign-up Turnstile check (#1011), the trial's job limit and CodeBuild concurrency.
 
