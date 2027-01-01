@@ -774,121 +774,6 @@ resource "aws_codebuild_project" "customer_executor" {
   tags = merge(local.common_tags, { Purpose = "bounded-customer-terraform-execution" })
 }
 
-# Customer container images build here and nowhere else. Docker needs a
-# privileged build, so the project's role can only write its own logs: the
-# Dockerfile cannot reach any DavDeploy or customer credential. The control
-# plane hands it the source and one presigned upload URL for the run's own
-# image key, and verifies the uploaded archive itself (nova_container_image_build.py).
-locals {
-  container_image_build_project_name = "${local.name}-nova-container-image-build"
-}
-
-resource "aws_cloudwatch_log_group" "container_image_build" {
-  name              = "/aws/codebuild/${local.container_image_build_project_name}"
-  retention_in_days = 14
-  tags              = merge(local.common_tags, { Purpose = "isolated-container-image-build" })
-}
-
-resource "aws_iam_role" "container_image_build" {
-  name = local.container_image_build_project_name
-  assume_role_policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [{
-      Effect    = "Allow"
-      Principal = { Service = "codebuild.amazonaws.com" }
-      Action    = "sts:AssumeRole"
-      Condition = {
-        StringEquals = { "aws:SourceAccount" = data.aws_caller_identity.current.account_id }
-        ArnEquals = {
-          "aws:SourceArn" = "arn:${data.aws_partition.current.partition}:codebuild:${var.region}:${data.aws_caller_identity.current.account_id}:project/${local.container_image_build_project_name}"
-        }
-      }
-    }]
-  })
-  tags = merge(local.common_tags, { Purpose = "isolated-container-image-build" })
-}
-
-resource "aws_iam_role_policy" "container_image_build" {
-  name = "isolated-container-image-build-logs"
-  role = aws_iam_role.container_image_build.id
-  policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [{
-      Effect   = "Allow"
-      Action   = ["logs:CreateLogStream", "logs:PutLogEvents"]
-      Resource = "${aws_cloudwatch_log_group.container_image_build.arn}:*"
-    }]
-  })
-}
-
-resource "aws_codebuild_project" "container_image_build" {
-  name           = local.container_image_build_project_name
-  description    = "Builds one customer Dockerfile into an OCI archive; holds no credentials."
-  service_role   = aws_iam_role.container_image_build.arn
-  build_timeout  = 30
-  queued_timeout = 30
-
-  artifacts { type = "NO_ARTIFACTS" }
-
-  environment {
-    compute_type                = "BUILD_GENERAL1_MEDIUM"
-    image                       = "aws/codebuild/standard:7.0"
-    type                        = "LINUX_CONTAINER"
-    privileged_mode             = true
-    image_pull_credentials_type = "CODEBUILD"
-  }
-
-  logs_config {
-    cloudwatch_logs { group_name = aws_cloudwatch_log_group.container_image_build.name }
-  }
-
-  source {
-    type      = "NO_SOURCE"
-    buildspec = <<-EOT
-      version: 0.2
-      env:
-        shell: bash
-      phases:
-        build:
-          commands:
-            - |
-              set -euo pipefail
-              [[ "$DAVDEPLOY_SOURCE_REPOSITORY" =~ ^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]
-              [[ "$DAVDEPLOY_SOURCE_COMMIT" =~ ^[a-f0-9]{40}$ ]]
-              [[ "$DAVDEPLOY_SOURCE_PROVIDER" == "github_public" || "$DAVDEPLOY_SOURCE_PROVIDER" == "github_app" ]]
-              if [[ "$DAVDEPLOY_SOURCE_PROVIDER" == "github_app" ]]; then test -n "$DAVDEPLOY_GITHUB_INSTALLATION_TOKEN"; fi
-              [[ "$DAVDEPLOY_IMAGE_UPLOAD_URL" =~ ^https://[a-z0-9.-]+\.s3(\.[a-z0-9-]+)?\.amazonaws\.com/ ]]
-              [[ "$DAVDEPLOY_IMAGE_MAX_BYTES" =~ ^[0-9]+$ ]]
-              # Each DAVDEPLOY_STEP line names the step that runs next; the control plane
-              # explains a failure from the last one (packaging_failures.py).
-              echo "DAVDEPLOY_STEP source"
-              git init -q /tmp/source
-              git -C /tmp/source remote add origin "$DAVDEPLOY_SOURCE_REPOSITORY"
-              if [[ "$DAVDEPLOY_SOURCE_PROVIDER" == "github_app" ]]; then
-                git_auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$DAVDEPLOY_GITHUB_INSTALLATION_TOKEN" | base64 -w 0)"
-                GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0="$git_auth" git -C /tmp/source fetch -q --depth 1 origin "$DAVDEPLOY_SOURCE_COMMIT"
-                unset git_auth DAVDEPLOY_GITHUB_INSTALLATION_TOKEN
-              else
-                git -C /tmp/source fetch -q --depth 1 origin "$DAVDEPLOY_SOURCE_COMMIT"
-              fi
-              git -C /tmp/source -c advice.detachedHead=false checkout -q FETCH_HEAD
-              test "$(git -C /tmp/source rev-parse HEAD)" = "$DAVDEPLOY_SOURCE_COMMIT"
-              echo "DAVDEPLOY_STEP dockerfile"
-              test -f /tmp/source/Dockerfile && test ! -L /tmp/source/Dockerfile
-              echo "DAVDEPLOY_STEP build"
-              docker buildx create --name davdeploy --driver docker-container --driver-opt image=public.ecr.aws/vend/moby/buildkit:buildx-stable-1 --use >/dev/null
-              docker buildx build --platform linux/amd64 --provenance=false --sbom=false --output type=oci,dest=/tmp/image.tar /tmp/source
-              echo "DAVDEPLOY_STEP size"
-              test "$(stat -c %s /tmp/image.tar)" -le "$DAVDEPLOY_IMAGE_MAX_BYTES"
-              echo "DAVDEPLOY_STEP upload"
-              curl -fsS --retry 3 -X PUT --upload-file /tmp/image.tar "$DAVDEPLOY_IMAGE_UPLOAD_URL"
-              echo "uploaded $(sha256sum /tmp/image.tar | cut -c1-64)"
-    EOT
-  }
-
-  tags = merge(local.common_tags, { Purpose = "isolated-container-image-build" })
-}
-
 # Customer builds run in the customer's own account, in the builders their DavDeploy
 # connection stack creates (customer_builds.py). The API starts and reads them from
 # a session of the connection's deploy role; the session policy narrows it to those
@@ -926,17 +811,15 @@ resource "aws_iam_role_policy_attachment" "api_packaging_logs" {
   policy_arn = data.aws_iam_policy.api_packaging_logs.arn
 }
 
+# Customer container images build in the customer's account (customer_builds.py).
+# The API signs the builder's one upload URL for the run's own image key and
+# verifies the uploaded archive itself (nova_container_image_build.py).
 resource "aws_iam_role_policy" "api_container_image_build" {
   name = "container-image-build"
   role = aws_iam_role.api.id
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
-      {
-        Effect   = "Allow"
-        Action   = ["codebuild:BatchGetBuilds", "codebuild:StartBuild"]
-        Resource = aws_codebuild_project.container_image_build.arn
-      },
       {
         # PutObject only signs the builder's one upload URL; the reads verify it.
         Effect   = "Allow"
@@ -953,152 +836,14 @@ resource "aws_iam_role_policy" "api_container_image_build" {
   })
 }
 
-# Customer static websites build here and nowhere else. The build runs the
-# customer's own npm scripts, so the project's role can only write its own
-# logs. The control plane hands it the source and one presigned upload URL for
-# the run's own site key, and verifies the uploaded archive itself
-# (nova_static_site_build.py).
-locals {
-  static_site_build_project_name = "${local.name}-nova-static-site-build"
-}
-
-resource "aws_cloudwatch_log_group" "static_site_build" {
-  name              = "/aws/codebuild/${local.static_site_build_project_name}"
-  retention_in_days = 14
-  tags              = merge(local.common_tags, { Purpose = "isolated-static-site-build" })
-}
-
-resource "aws_iam_role" "static_site_build" {
-  name = local.static_site_build_project_name
-  assume_role_policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [{
-      Effect    = "Allow"
-      Principal = { Service = "codebuild.amazonaws.com" }
-      Action    = "sts:AssumeRole"
-      Condition = {
-        StringEquals = { "aws:SourceAccount" = data.aws_caller_identity.current.account_id }
-        ArnEquals = {
-          "aws:SourceArn" = "arn:${data.aws_partition.current.partition}:codebuild:${var.region}:${data.aws_caller_identity.current.account_id}:project/${local.static_site_build_project_name}"
-        }
-      }
-    }]
-  })
-  tags = merge(local.common_tags, { Purpose = "isolated-static-site-build" })
-}
-
-resource "aws_iam_role_policy" "static_site_build" {
-  name = "isolated-static-site-build-logs"
-  role = aws_iam_role.static_site_build.id
-  policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [{
-      Effect   = "Allow"
-      Action   = ["logs:CreateLogStream", "logs:PutLogEvents"]
-      Resource = "${aws_cloudwatch_log_group.static_site_build.arn}:*"
-    }]
-  })
-}
-
-resource "aws_codebuild_project" "static_site_build" {
-  name           = local.static_site_build_project_name
-  description    = "Builds one customer static website into a tar archive; holds no credentials."
-  service_role   = aws_iam_role.static_site_build.arn
-  build_timeout  = 30
-  queued_timeout = 30
-
-  artifacts { type = "NO_ARTIFACTS" }
-
-  environment {
-    compute_type                = "BUILD_GENERAL1_MEDIUM"
-    image                       = "aws/codebuild/amazonlinux-x86_64-standard:5.0"
-    type                        = "LINUX_CONTAINER"
-    privileged_mode             = false
-    image_pull_credentials_type = "CODEBUILD"
-  }
-
-  logs_config {
-    cloudwatch_logs { group_name = aws_cloudwatch_log_group.static_site_build.name }
-  }
-
-  source {
-    type      = "NO_SOURCE"
-    buildspec = <<-EOT
-      version: 0.2
-      env:
-        shell: bash
-      phases:
-        install:
-          runtime-versions:
-            nodejs: 22
-        build:
-          commands:
-            - |
-              set -euo pipefail
-              [[ "$DAVDEPLOY_SOURCE_REPOSITORY" =~ ^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]
-              [[ "$DAVDEPLOY_SOURCE_COMMIT" =~ ^[a-f0-9]{40}$ ]]
-              [[ "$DAVDEPLOY_SOURCE_PROVIDER" == "github_public" || "$DAVDEPLOY_SOURCE_PROVIDER" == "github_app" ]]
-              if [[ "$DAVDEPLOY_SOURCE_PROVIDER" == "github_app" ]]; then test -n "$DAVDEPLOY_GITHUB_INSTALLATION_TOKEN"; fi
-              [[ "$DAVDEPLOY_SITE_UPLOAD_URL" =~ ^https://[a-z0-9.-]+\.s3(\.[a-z0-9-]+)?\.amazonaws\.com/ ]]
-              [[ "$DAVDEPLOY_SITE_MAX_BYTES" =~ ^[0-9]+$ ]]
-              # Each DAVDEPLOY_STEP line names the step that runs next (packaging_failures.py).
-              echo "DAVDEPLOY_STEP source"
-              git init -q /tmp/source
-              git -C /tmp/source remote add origin "$DAVDEPLOY_SOURCE_REPOSITORY"
-              if [[ "$DAVDEPLOY_SOURCE_PROVIDER" == "github_app" ]]; then
-                git_auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$DAVDEPLOY_GITHUB_INSTALLATION_TOKEN" | base64 -w 0)"
-                GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0="$git_auth" git -C /tmp/source fetch -q --depth 1 origin "$DAVDEPLOY_SOURCE_COMMIT"
-                unset git_auth DAVDEPLOY_GITHUB_INSTALLATION_TOKEN
-              else
-                git -C /tmp/source fetch -q --depth 1 origin "$DAVDEPLOY_SOURCE_COMMIT"
-              fi
-              git -C /tmp/source -c advice.detachedHead=false checkout -q FETCH_HEAD
-              test "$(git -C /tmp/source rev-parse HEAD)" = "$DAVDEPLOY_SOURCE_COMMIT"
-              cd /tmp/source
-              SITE=.
-              if [ -f package.json ] && node -e 'process.exit(((require("./package.json").scripts) || {}).build ? 0 : 1)'; then
-                echo "DAVDEPLOY_STEP install"
-                if [ -f package-lock.json ]; then npm ci --no-audit --no-fund; else npm install --no-audit --no-fund; fi
-                echo "DAVDEPLOY_STEP build"
-                npm run build
-                SITE=""
-                for candidate in dist build out public _site; do
-                  if [ -f "$candidate/index.html" ] && [ ! -L "$candidate" ]; then SITE="$candidate"; break; fi
-                done
-              fi
-              echo "DAVDEPLOY_STEP site-root"
-              test -n "$SITE" && test -f "$SITE/index.html"
-              echo "site root: $SITE"
-              cd "$SITE"
-              # Regular files only; hidden paths stay out, except .well-known.
-              { find . -type f | sed 's|^\./||' | grep -Ev '(^|/)\.' || true
-                find . -type f -path './.well-known/*' | sed 's|^\./||' | grep -Ev '^\.well-known/(.*/)?\.' || true
-              } | grep -v '^node_modules/' | LC_ALL=C sort > /tmp/site.files
-              echo "DAVDEPLOY_STEP files"
-              test -s /tmp/site.files
-              tar --no-recursion --owner=0 --group=0 --numeric-owner --mtime=@0 --format=gnu -cf /tmp/site.tar -T /tmp/site.files
-              echo "DAVDEPLOY_STEP size"
-              test "$(stat -c %s /tmp/site.tar)" -le "$DAVDEPLOY_SITE_MAX_BYTES"
-              echo "DAVDEPLOY_STEP upload"
-              curl -fsS --retry 3 -X PUT --upload-file /tmp/site.tar "$DAVDEPLOY_SITE_UPLOAD_URL"
-              echo "uploaded $(wc -l < /tmp/site.files) files, $(sha256sum /tmp/site.tar | cut -c1-64)"
-    EOT
-  }
-
-  tags = merge(local.common_tags, { Purpose = "isolated-static-site-build" })
-}
-
+# Static sites build in the customer's account too; the API signs the upload URL
+# for the run's own site key and verifies the archive (nova_static_site_build.py).
 resource "aws_iam_role_policy" "api_static_site_build" {
   name = "static-site-build"
   role = aws_iam_role.api.id
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
-      {
-        Effect   = "Allow"
-        Action   = ["codebuild:BatchGetBuilds", "codebuild:StartBuild"]
-        Resource = aws_codebuild_project.static_site_build.arn
-      },
       {
         # PutObject only signs the builder's one upload URL; the reads verify it.
         Effect   = "Allow"
@@ -1993,8 +1738,6 @@ locals {
       DAVDEPLOY_NOVA_PLAN_ROLE_VERIFY_ENABLED              = tostring(var.enable_nova_plan_role_verification)
       DAVDEPLOY_NOVA_PLAN_CREDENTIAL_BROKER_ENABLED        = tostring(var.enable_nova_plan_credential_broker)
       DAVDEPLOY_CUSTOMER_EXECUTOR_PROJECT                  = aws_codebuild_project.customer_executor.name
-      DAVDEPLOY_CONTAINER_IMAGE_BUILD_PROJECT              = aws_codebuild_project.container_image_build.name
-      DAVDEPLOY_STATIC_SITE_BUILD_PROJECT                  = aws_codebuild_project.static_site_build.name
       DAVDEPLOY_CLOUD_EXECUTION_BACKEND                    = "codebuild"
       DAVDEPLOY_CLOUD_EXECUTION_COMMAND_ENABLED            = tostring(var.enable_customer_cloud_execution)
       DAVDEPLOY_ENABLE_APP_RUNNER_EXECUTION                = tostring(var.enable_customer_cloud_execution)
@@ -2554,8 +2297,6 @@ resource "aws_cloudwatch_event_rule" "customer_executor_completion" {
     "detail-type" = ["CodeBuild Build State Change"]
     detail = { "project-name" = [
       aws_codebuild_project.customer_executor.name,
-      aws_codebuild_project.container_image_build.name,
-      aws_codebuild_project.static_site_build.name,
     ] }
   })
   tags = local.common_tags
