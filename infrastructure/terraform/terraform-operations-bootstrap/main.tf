@@ -745,6 +745,33 @@ resource "aws_iam_role_policy_attachment" "apply_runtime_managed_policies" {
   policy_arn = aws_iam_policy.apply_runtime_managed_policies.arn
 }
 
+# The daily CodeBuild budget's action pauses new builds (serverless-control-plane,
+# build_capacity.py). Managing an action is separate from managing the budget.
+resource "aws_iam_policy" "apply_budget_actions" {
+  name        = "davdeploy-terraform-apply-budget-actions"
+  description = "Let the control-plane apply manage actions on DavDeploy's own budgets"
+  tags        = local.common_tags
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect = "Allow"
+      Action = [
+        "budgets:CreateBudgetAction", "budgets:UpdateBudgetAction", "budgets:DeleteBudgetAction",
+        "budgets:DescribeBudgetAction", "budgets:DescribeBudgetActionsForBudget", "budgets:ViewBudget",
+      ]
+      Resource = [
+        "arn:${data.aws_partition.current.partition}:budgets::${data.aws_caller_identity.current.account_id}:budget/davdeploy-*",
+        "arn:${data.aws_partition.current.partition}:budgets::${data.aws_caller_identity.current.account_id}:budget/davdeploy-*/action/*",
+      ]
+    }]
+  })
+}
+
+resource "aws_iam_role_policy_attachment" "apply_budget_actions" {
+  role       = aws_iam_role.apply.name
+  policy_arn = aws_iam_policy.apply_budget_actions.arn
+}
+
 resource "aws_iam_role" "apply" {
   name                 = "davdeploy-terraform-apply-github"
   description          = "GitHub OIDC role for applying only reviewed davdeploy saved plans"

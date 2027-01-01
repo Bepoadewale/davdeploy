@@ -26,6 +26,7 @@ from httpx import HTTPError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from davdeploy.build_capacity import BuildCapacityError, require_trial_available
 from davdeploy.integrations import (
     GitHubConnection,
     PublicGitHubRepositoryReader,
@@ -234,6 +235,7 @@ class GitHubAppService:
         if not isinstance(result, tuple) or len(result) != 2:
             raise ValueError("GitHub authorization failed; start again")
         login, reachable = str(result[0]), dict(result[1])
+        refused: str | None = None
         existing = {
             item.installation_id: item for item in self._bindings(principal.organization_id)
         }
@@ -242,6 +244,15 @@ class GitHubAppService:
             try:
                 installation = self.github.installation(installation_id)  # type: ignore[attr-defined]
             except HTTPError:
+                continue
+            try:
+                # Two free trials per GitHub account: the user who authorizes, and the
+                # account that owns the installation (build_capacity.py).
+                require_trial_available(
+                    self.db, principal.organization_id, {login, installation.account_login or ""}
+                )
+            except BuildCapacityError as error:
+                refused = str(error)
                 continue
             binding = existing.get(installation_id)
             if binding is None:
@@ -276,6 +287,8 @@ class GitHubAppService:
                 )
             )
         self.db.commit()
+        if not connected and refused:
+            raise PermissionError(refused)
         if not connected:
             raise PermissionError(
                 "Your GitHub account cannot reach any installation of the DavDeploy app yet; "
