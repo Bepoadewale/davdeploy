@@ -525,7 +525,8 @@ def _compile_container(
             name=name, image=image, **_container_size(selection, context),
             final_snapshot=f"{name}-final-{_deployment_token(context)}" if database else None,
             worker_boundary=(workload_boundary_arn(context.account_id, context.connection_id)
-                             if (worker or image.runtime_capabilities) and context.connection_id else None),
+                             if (worker or image.runtime_capabilities or file_storage) and context.connection_id
+                             else None),
             worker_enabled=worker, cache=cache, identity=identity, file_storage=file_storage,
             settings=context.app_settings,
             custom_domain=context.custom_domain,

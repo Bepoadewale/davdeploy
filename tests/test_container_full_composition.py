@@ -1,0 +1,157 @@
+"""The container blueprint with every add-on: PostgreSQL, a cache, sign-in, private uploads and a worker.
+
+The fixture is a real ``terraform show -json`` plan (AWS provider 6.75.0) of the composition
+the pinned fitness-backend asks for. Before this, the hosted plan of that composition was
+refused with 12 policy codes, although each add-on was offered and compiled.
+"""
+
+from __future__ import annotations
+
+import json
+from copy import deepcopy
+from pathlib import Path
+
+import pytest
+from davdeploy.generated_deployment_contract import (
+    GeneratedDeploymentProposal,
+    WorkloadRequirements,
+)
+from davdeploy.generated_plan_ownership import (
+    PlanOwnershipScope,
+    UntaggedResourceOwnershipRecord,
+    inject_trusted_ownership_tags,
+)
+from davdeploy.generated_plan_policy import evaluate_generated_plan_policy
+from davdeploy.nova_blueprints import BlueprintContext, BlueprintSelection, compile_blueprint
+from davdeploy.nova_container_blueprint import ContainerImageBinding
+
+FIXTURES = Path(__file__).parent / "fixtures" / "container-full"
+ACCOUNT = "654654474502"
+SCOPE = PlanOwnershipScope(organization_id="org-full", workspace_id="ws-full", project_id="project-full",
+                           plan_id="plan-full", revision_id="revision-full")
+UPLOAD_GRANT = "aws_iam_role_policy.task_upload_access"
+SECRET_GRANT = "aws_iam_role_policy.task_db_secret_access"
+
+
+def plan() -> dict:
+    return json.loads((FIXTURES / "plan.json").read_text())
+
+
+def _codes(document: dict) -> dict[str, set[str]]:
+    proposal = GeneratedDeploymentProposal.model_validate_json((FIXTURES / "proposal.json").read_text())
+    untagged = tuple(UntaggedResourceOwnershipRecord(address=address, resource_type=kind)
+                     for address, kind in json.loads((FIXTURES / "untagged.json").read_text()))
+    result = evaluate_generated_plan_policy(
+        document, proposal, expected_account_id=ACCOUNT, expected_region="us-east-1", ownership_scope=SCOPE,
+        trusted_configuration=json.loads((FIXTURES / "configuration.json").read_text()),
+        untagged_resource_ownership=untagged)
+    codes: dict[str, set[str]] = {}
+    for finding in result.findings:
+        codes.setdefault(finding.severity.value if hasattr(finding.severity, "value") else str(finding.severity),
+                         set()).add(finding.code)
+    return codes
+
+
+def _set(document: dict, address: str, field: str, value) -> dict:
+    """The same change in the planned values and in the resource change."""
+    document = deepcopy(document)
+    for item in document["planned_values"]["root_module"]["resources"]:
+        if item["address"] == address:
+            item["values"][field] = value
+    for item in document["resource_changes"]:
+        if item["address"] == address:
+            item["change"]["after"][field] = value
+    return document
+
+
+def _policy(document: dict, address: str) -> dict:
+    item = next(i for i in document["planned_values"]["root_module"]["resources"] if i["address"] == address)
+    return json.loads(item["values"]["policy"])
+
+
+def test_the_full_composition_needs_only_review():
+    codes = _codes(plan())
+    assert "deny" not in codes, codes.get("deny")
+
+
+def test_the_task_role_keeps_its_private_uploads_tag():
+    role = next(i for i in plan()["planned_values"]["root_module"]["resources"]
+                if i["address"] == "aws_iam_role.task_role")
+    assert role["values"]["tags"]["DavDeployPrivateUploads"] == "true"
+    assert role["values"]["tags"]["DavDeployProject"] == SCOPE.tags()["DavDeployProject"]
+
+
+def test_a_widened_uploads_grant_is_judged_by_the_general_rules_again():
+    document = plan()
+    grant = _policy(document, UPLOAD_GRANT)
+    grant["Statement"][0]["Resource"] = "*"
+    codes = _codes(_set(document, UPLOAD_GRANT, "policy", json.dumps(grant)))
+    assert {"iam_data_resource_unbounded", "container_upload_role_invalid"} <= codes["deny"]
+
+
+def test_an_unconditioned_database_secret_read_is_judged_by_the_general_rules_again():
+    document = plan()
+    grant = _policy(document, SECRET_GRANT)
+    del grant["Statement"][0]["Condition"]
+    codes = _codes(_set(document, SECRET_GRANT, "policy", json.dumps(grant)))
+    assert {"iam_secret_value_read_unbound", "container_worker_database_secret_invalid"} <= codes["deny"]
+
+
+def test_the_exact_grant_on_another_role_is_refused():
+    codes = _codes(_set(plan(), UPLOAD_GRANT, "role", "someone-elses-role"))
+    assert "container_upload_role_invalid" in codes["deny"]
+
+
+@pytest.mark.parametrize("field,value", [("name", "another-parameter"), ("tier", "Advanced")])
+def test_a_worker_database_parameter_outside_its_shape_is_refused(field, value):
+    codes = _codes(_set(plan(), "aws_ssm_parameter.database_host", field, value))
+    assert "container_database_parameter_invalid" in codes["deny"]
+
+
+def test_uploads_need_a_tls_deny_that_lets_aws_services_through():
+    document = plan()
+    address = "aws_s3_bucket_policy.uploads_policy"
+    policy = _policy(document, address)
+    policy["Statement"][0]["Condition"] = {"Bool": {"aws:SecureTransport": "false"}}
+    codes = _codes(_set(document, address, "policy", json.dumps(policy)))
+    assert {"s3_secure_transport_policy_incomplete", "container_upload_policy_invalid"} <= codes["deny"]
+
+
+def test_computed_encryption_fields_are_accepted_only_for_aes256():
+    document = deepcopy(plan())
+    address = "aws_s3_bucket_server_side_encryption_configuration.uploads_encryption"
+    for item in document["resource_changes"]:
+        if item["address"] == address:
+            item["change"]["after"]["rule"][0]["apply_server_side_encryption_by_default"][0]["sse_algorithm"] = "aws:kms"
+    assert "policy_critical_value_unknown" in _codes(document)["deny"]
+
+
+def test_ownership_keeps_only_the_compilers_runtime_tags_on_roles():
+    tagged = {"block": {"attributes": {"tags": {"type": ["map", "string"], "optional": True}}}}
+    schema = {"provider_schemas": {"registry.terraform.io/hashicorp/aws": {"resource_schemas": {
+        "aws_iam_role": tagged, "aws_s3_bucket": tagged}}}}
+    runtime = {"DavDeployPrivateUploads": "true", "DavDeployRuntimeCapability": "polly-synthesize-speech"}
+    config = {"resource": {
+        "aws_iam_role": {"tasks": {"name": "r", "tags": {**runtime, "DavDeployProject": "forged", "team": "a"}},
+                         "other": {"name": "o", "tags": {"DavDeployPrivateUploads": "yes"}}},
+        "aws_s3_bucket": {"files": {"bucket": "b", "tags": dict(runtime)}},
+    }}
+    inject_trusted_ownership_tags(config, schema, SCOPE, remote_state_id="0b6f2a3e-1c4d-4e5f-8a9b-0c1d2e3f4a5b",
+                                  remote_state_scope_sha256="c" * 64, expected_remote_state_scope_sha256="c" * 64)
+    resources = config["resource"]
+    assert resources["aws_iam_role"]["tasks"]["tags"] == {**runtime, "team": "a", **SCOPE.tags()}
+    assert resources["aws_iam_role"]["other"]["tags"] == SCOPE.tags()
+    assert resources["aws_s3_bucket"]["files"]["tags"] == SCOPE.tags()
+
+
+def test_uploads_without_a_worker_compile_with_the_workload_boundary():
+    context = BlueprintContext(
+        account_id=ACCOUNT, region="us-east-1", project_id="p", revision_id="r", context_sha256="a" * 64,
+        artifact_sha256="b" * 64, requirements=WorkloadRequirements(region="us-east-1", monthly_budget_minor=25000),
+        required_capabilities=("relational_data", "identity", "file_storage"), organization_id="o",
+        environment_id=None, connection_id="3964addb-9f00-4c87-b829-2c3cd3b0b48c",
+        container_image=ContainerImageBinding("sha256:" + "5" * 64, 8000, "/healthz"), plan_run_id="run-1")
+    proposal = compile_blueprint(BlueprintSelection(blueprint="container-postgres-v1", memory_mb=512,
+                                                    rationale="uploads"), context)
+    role = next(item for item in proposal.resources if item.resource_id == "task-role")
+    assert role.arguments["permissions_boundary"].endswith("davdeployNovaWorkloadBoundary-3964addb-9f00-4c87-b829-2c3cd3b0b48c")

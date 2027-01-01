@@ -18,16 +18,15 @@ from davdeploy.generated_deployment_contract import (
     terraform_resource_blocks,
 )
 from davdeploy.generated_plan_container_policy import (
-    CACHE_PARAMETER_ADDRESS as CONTAINER_CACHE_PARAMETER_ADDRESS,
-)
-from davdeploy.generated_plan_container_policy import (
     IMAGE_PUSH_ADDRESS as CONTAINER_IMAGE_PUSH_ADDRESS,
 )
 from davdeploy.generated_plan_container_policy import (
-    cache_parameter_unknown_paths,
     check_container_blueprint,
     container_unknown_paths,
+    exact_task_role_grants,
     is_container_blueprint_plan,
+    worker_parameter_references,
+    worker_parameter_unknown_paths,
 )
 from davdeploy.generated_plan_eks_policy import EDGE_ADDRESS as EKS_EDGE_ADDRESS
 from davdeploy.generated_plan_eks_policy import TRUSTED_STEPS as EKS_TRUSTED_STEPS
@@ -1194,8 +1193,10 @@ def _allowed_policy_unknown_paths(
         return _unconfigured_sqs_redrive_unknown_paths(address, change, document)
     if kind in {"aws_ecs_express_gateway_service", "aws_ecs_service"}:
         return container_unknown_paths(address, document)
-    if kind == "aws_ssm_parameter" and address == CONTAINER_CACHE_PARAMETER_ADDRESS:
-        return cache_parameter_unknown_paths(document)
+    if kind == "aws_ssm_parameter" and address in worker_parameter_references():
+        return worker_parameter_unknown_paths(document, address)
+    if kind == "aws_s3_bucket_server_side_encryption_configuration":
+        return _sse_s3_unknown_paths(change)
     if kind == "aws_rds_cluster" and _new_private_aurora_cluster(document, address):
         # Provider v6 computes this Multi-AZ-only flag; Aurora reaches the
         # network only through its instances, each proven private.
@@ -1205,6 +1206,33 @@ def _allowed_policy_unknown_paths(
     ):
         return frozenset({("source_arn",)})
     return frozenset()
+
+
+def _sse_s3_unknown_paths(change: dict[str, Any]) -> frozenset[tuple[str | int, ...]]:
+    """Provider v6 computes these for SSE-S3; none of them can weaken AES-256 at rest.
+
+    SSE-S3 uses no KMS key, a bucket key applies only to KMS, and blocked encryption
+    types can only refuse writes.
+    """
+    after = change.get("after")
+    rules = after.get("rule") if isinstance(after, dict) else None
+    if not isinstance(rules, list) or not rules or not all(
+        isinstance(rule, dict) and isinstance(rule.get("apply_server_side_encryption_by_default"), list)
+        and len(rule["apply_server_side_encryption_by_default"]) == 1
+        and isinstance(rule["apply_server_side_encryption_by_default"][0], dict)
+        and rule["apply_server_side_encryption_by_default"][0].get("sse_algorithm") == "AES256"
+        for rule in rules
+    ):
+        return frozenset()
+    return frozenset(
+        path
+        for index in range(len(rules))
+        for path in (
+            ("rule", index, "apply_server_side_encryption_by_default", 0, "kms_master_key_id"),
+            ("rule", index, "bucket_key_enabled"),
+            ("rule", index, "blocked_encryption_types"),
+        )
+    )
 
 
 def _owned_api_permission_source_proven(
@@ -2388,6 +2416,10 @@ def _check_iam(
             grant_role_names.add(planned_name)
         else:
             unknown_grant_role_identity = True
+    exact_container_grants = (
+        exact_task_role_grants(resources, expected_account_id, expected_region)
+        if is_container_blueprint_plan(resources) else {}
+    )
     for item in resources:
         kind = item.get("type")
         values = item.get("values", {})
@@ -2396,7 +2428,11 @@ def _check_iam(
         address = item.get("address")
         if kind in {"aws_iam_policy", "aws_iam_role_policy"}:
             policy = _json_document(values.get("policy"), findings, address)
-            if policy is not None:
+            # The container checks prove these exact grants; see exact_task_role_grants.
+            if policy is not None and not (
+                kind == "aws_iam_role_policy" and address in exact_container_grants
+                and (values.get("role"), policy) == exact_container_grants[address]
+            ):
                 _check_iam_permissions(
                     policy,
                     address,
@@ -7403,10 +7439,10 @@ def _check_ssm_parameters(
             )
             continue
 
-        # The container cache's endpoint parameter holds a hostname, not a
-        # secret; the container policy checks its exact shape.
+        # The container worker's parameters hold endpoints and a secret's ARN,
+        # not secrets; the container policy checks their exact shape.
         if values.get("type") != "SecureString" and not (
-            address == CONTAINER_CACHE_PARAMETER_ADDRESS and is_container_blueprint_plan(resources)
+            address in worker_parameter_references() and is_container_blueprint_plan(resources)
         ):
             _deny(
                 findings,

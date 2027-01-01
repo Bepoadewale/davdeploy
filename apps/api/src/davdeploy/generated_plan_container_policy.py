@@ -69,12 +69,16 @@ UPLOAD_RESOURCE_ADDRESSES = {
     "aws_s3_bucket_server_side_encryption_configuration.uploads_encryption",
     "aws_s3_bucket_policy.uploads_policy",
 }
-_DATABASE_WORKER_PARAMETER_ADDRESSES = {
-    "aws_ssm_parameter.database_host", "aws_ssm_parameter.database_secret_arn",
+# The worker reads the database endpoint and its managed secret's ARN (not the secret) from these.
+_DATABASE_PARAMETER_REFERENCES = {
+    "aws_ssm_parameter.database_host": {f"{DATABASE_ADDRESS}.endpoint", DATABASE_ADDRESS},
+    "aws_ssm_parameter.database_secret_arn": {
+        f"{DATABASE_ADDRESS}.master_user_secret[0].secret_arn", f"{DATABASE_ADDRESS}.master_user_secret[0]",
+        f"{DATABASE_ADDRESS}.master_user_secret", DATABASE_ADDRESS},
 }
+_DATABASE_WORKER_PARAMETER_ADDRESSES = set(_DATABASE_PARAMETER_REFERENCES)
 _UPLOAD_ROLE_POLICY_ADDRESS = "aws_iam_role_policy.task_upload_access"
 _DATABASE_ROLE_POLICY_ADDRESS = "aws_iam_role_policy.task_db_secret_access"
-_TASK_ROLE_NAME_REFERENCES = {"aws_iam_role.task_role.name", "aws_iam_role.task_role"}
 _POOL_REFERENCES = {f"{POOL_ADDRESS}.id", POOL_ADDRESS}
 _CLIENT_REFERENCES = {f"{CLIENT_ADDRESS}.id", CLIENT_ADDRESS}
 _POOL_SETTINGS = {
@@ -147,11 +151,57 @@ def container_unknown_paths(address: Any, document: dict[str, Any]) -> frozenset
     return frozenset(allowed)
 
 
-def cache_parameter_unknown_paths(document: dict[str, Any]) -> frozenset[tuple[str | int, ...]]:
-    """The worker's cache-endpoint parameter holds exactly the plan's own cache endpoint."""
+def worker_parameter_references() -> dict[str, set[str]]:
+    """Each worker parameter's address and the references its value must have: endpoints and an ARN, no secret."""
+    return {CACHE_PARAMETER_ADDRESS: _CACHE_HOST_REFERENCES, **_DATABASE_PARAMETER_REFERENCES}
+
+
+def worker_parameter_unknown_paths(document: dict[str, Any], address: Any) -> frozenset[tuple[str | int, ...]]:
+    """A worker parameter holds exactly its plan resource's own computed value."""
+    expected = worker_parameter_references().get(address)
     # A plain String parameter has no key; the provider leaves key_id computed.
-    return frozenset({("value",), ("key_id",)}) if _references(document, CACHE_PARAMETER_ADDRESS, "value") == (
-        _CACHE_HOST_REFERENCES) else frozenset()
+    return frozenset({("value",), ("key_id",)}) if expected is not None and _references(
+        document, address, "value") == expected else frozenset()
+
+
+def _upload_grant(account_id: str, name: str) -> dict[str, Any]:
+    from davdeploy.nova_container_blueprint import uploads_bucket_name
+
+    return {"Version": "2012-10-17", "Statement": [{
+        "Effect": "Allow", "Action": ["s3:DeleteObject", "s3:GetObject", "s3:PutObject"],
+        "Resource": f"arn:aws:s3:::{uploads_bucket_name(account_id, name)}/users/*/uploads/*",
+    }]}
+
+
+def _database_secret_grant(account_id: str, region: str, name: str) -> dict[str, Any]:
+    return {"Version": "2012-10-17", "Statement": [{
+        "Effect": "Allow", "Action": "secretsmanager:GetSecretValue",
+        "Resource": f"arn:aws:secretsmanager:{region}:{account_id}:secret:rds!cluster-*",
+        "Condition": {"StringEquals": {
+            "aws:ResourceTag/aws:secretsmanager:owningService": "rds",
+            "aws:ResourceTag/aws:rds:primaryDBClusterArn": f"arn:aws:rds:{region}:{account_id}:cluster:{name}-database",
+        }},
+    }]}
+
+
+def exact_task_role_grants(resources: tuple[dict[str, Any], ...], account_id: str,
+                           region: str) -> dict[str, tuple[str, dict[str, Any]]]:
+    """The task role's uploads grant and the worker's database-secret read, by address: (role, policy).
+
+    Each is this plan's one exact grant, which the container checks prove in full, so the
+    general IAM rules, written for model-generated policies, do not judge them again.
+    """
+    by_address = {item.get("address"): item for item in resources}
+    values = (by_address.get(SERVICE_ADDRESS) or {}).get("values")
+    name = values.get("service_name") if isinstance(values, dict) else None
+    if not isinstance(name, str) or not name:
+        return {}
+    grants: dict[str, tuple[str, dict[str, Any]]] = {}
+    if UPLOAD_BUCKET_ADDRESS in by_address:
+        grants[_UPLOAD_ROLE_POLICY_ADDRESS] = (f"{name}-tasks", _upload_grant(account_id, name))
+    if DATABASE_ADDRESS in by_address and WORKER_ADDRESS in by_address:
+        grants[_DATABASE_ROLE_POLICY_ADDRESS] = (f"{name}-tasks", _database_secret_grant(account_id, region, name))
+    return grants
 
 
 def _worker_unknown_paths(document: dict[str, Any]) -> frozenset[tuple[str | int, ...]]:
@@ -234,7 +284,8 @@ def proposal_app_settings(proposal: GeneratedDeploymentProposal) -> tuple[list[t
 
 
 def _system_name(name: Any) -> bool:
-    return not isinstance(name, str) or name == "QUEUE_URL" or name.startswith(("DATABASE_", "REDIS_", "COGNITO_"))
+    return (not isinstance(name, str) or name in {"QUEUE_URL", "UPLOADS_BUCKET_NAME"}
+            or name.startswith(("DATABASE_", "REDIS_", "COGNITO_")))
 
 
 def _known_or_unknown(item: dict[str, Any], field: str, known: Any) -> bool:
@@ -539,19 +590,16 @@ class _Checker:
         policy = self.values("aws_s3_bucket_policy.uploads_policy")
         expected = {"Version": "2012-10-17", "Statement": [{
             "Sid": "DenyInsecureTransport", "Effect": "Deny", "Principal": "*", "Action": "s3:*",
-            "Resource": [arn, f"{arn}/*"], "Condition": {"Bool": {"aws:SecureTransport": "false"}},
+            "Resource": [arn, f"{arn}/*"],
+            "Condition": {"Bool": {"aws:SecureTransport": "false", "aws:PrincipalIsAWSService": "false"}},
         }]}
         if (not self.refers("aws_s3_bucket_policy.uploads_policy", "bucket", UPLOAD_BUCKET_ADDRESS)
                 or _json_value(policy.get("policy")) != expected):
             self.deny("container_upload_policy_invalid", "aws_s3_bucket_policy.uploads_policy",
                       "The uploads bucket policy denies every insecure transport request.")
         access = self.values(_UPLOAD_ROLE_POLICY_ADDRESS)
-        grant = {"Version": "2012-10-17", "Statement": [{
-            "Effect": "Allow", "Action": ["s3:DeleteObject", "s3:GetObject", "s3:PutObject"],
-            "Resource": f"{arn}/users/*/uploads/*",
-        }]}
+        grant = _upload_grant(self.account_id, name)
         if (access.get("name") != f"{name}-tasks-uploads" or access.get("role") != f"{name}-tasks"
-                or _references(self.document, _UPLOAD_ROLE_POLICY_ADDRESS, "role") != _TASK_ROLE_NAME_REFERENCES
                 or _json_value(access.get("policy")) != grant):
             self.deny("container_upload_role_invalid", _UPLOAD_ROLE_POLICY_ADDRESS,
                       "The task role can access only user upload objects in this plan's bucket.")
@@ -725,22 +773,25 @@ class _Checker:
                       "The task role is the plan's own boundary-limited role that may use only the job queue.")
         if self.database:
             database_access = self.values(_DATABASE_ROLE_POLICY_ADDRESS)
-            database_grant = {"Version": "2012-10-17", "Statement": [{
-                "Effect": "Allow", "Action": "secretsmanager:GetSecretValue",
-                "Resource": f"arn:aws:secretsmanager:{self.region}:{self.account_id}:secret:rds!cluster-*",
-                "Condition": {"StringEquals": {
-                    "aws:ResourceTag/aws:secretsmanager:owningService": "rds",
-                    "aws:ResourceTag/aws:rds:primaryDBClusterArn":
-                    f"arn:aws:rds:{self.region}:{self.account_id}:cluster:{name}-database",
-                }},
-            }]}
+            database_grant = _database_secret_grant(self.account_id, self.region, name)
             if (database_access.get("name") != f"{name}-tasks-database-secret"
                     or database_access.get("role") != f"{name}-tasks"
-                    or _references(self.document, _DATABASE_ROLE_POLICY_ADDRESS, "role")
-                    != _TASK_ROLE_NAME_REFERENCES
                     or _json_value(database_access.get("policy")) != database_grant):
                 self.deny("container_worker_database_secret_invalid", _DATABASE_ROLE_POLICY_ADDRESS,
                           "The worker can read only this plan's RDS-managed database secret.")
+            cluster = self.values(DATABASE_ADDRESS)
+            for address, suffix, known in (
+                    ("aws_ssm_parameter.database_host", "database-host", cluster.get("endpoint")),
+                    ("aws_ssm_parameter.database_secret_arn", "database-secret-arn",
+                     _one(cluster.get("master_user_secret")).get("secret_arn"))):
+                parameter = self.values(address)
+                if (parameter.get("name") != f"{name}-{suffix}" or parameter.get("type") != "String"
+                        or parameter.get("tier") != "Standard" or parameter.get("key_id") not in (None, "")
+                        or parameter.get("allowed_pattern") not in (None, "")
+                        or not _known_or_unknown(parameter, "value", known)
+                        or _references(self.document, address, "value") != _DATABASE_PARAMETER_REFERENCES[address]):
+                    self.deny("container_database_parameter_invalid", address,
+                              "The worker's parameters hold only the plan's own database endpoint and secret ARN.")
 
     def worker_task(self, name: str) -> None:
         """One worker container from the approved image, with the queue's URL, logging to the service's group."""
@@ -764,7 +815,8 @@ class _Checker:
                 or not isinstance(definition, dict) or set(definition) != {
                     "name", "essential", "image", "command", "environment", "logConfiguration",
                     *(("secrets",) if self.cache or self.database or self.customer_secrets else ())}
-                or definition.get("secrets", None) != ([*([{
+                # The provider reports the worker's secrets sorted by name.
+                or definition.get("secrets", None) != (sorted([*([{
                     "name": "REDIS_HOST", "valueFrom":
                     f"arn:aws:ssm:{self.region}:{self.account_id}:parameter/{name}-cache-host"}] if self.cache else []),
                     *([{"name": "DATABASE_HOST", "valueFrom":
@@ -773,7 +825,7 @@ class _Checker:
                         f"arn:aws:ssm:{self.region}:{self.account_id}:parameter/{name}-database-secret-arn"}]
                       if self.database else []),
                     *({"name": key, "valueFrom": arn} for key, arn in self.customer_secrets),
-                ] if self.cache or self.database or self.customer_secrets else None)
+                ], key=lambda item: item["name"]) if self.cache or self.database or self.customer_secrets else None)
                 or definition.get("name") != "worker" or definition.get("essential") is not True
                 or not isinstance(image, str) or definition.get("image") != image
                 or not valid_worker_command(command)
