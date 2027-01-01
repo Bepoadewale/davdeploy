@@ -548,29 +548,33 @@ def _valid_health_outcome(status: object, health: object) -> bool:
     } and (health.get("status") == "HEALTHY") == healthy
 
 
-_TEARDOWN_NAMED_KINDS = frozenset({
-    "table", "bucket", "queue", "function", "role",
-    "database_cluster", "database_instance", "database_subnet_group", "final_snapshot",
-    "service", "repository",
-})
-# Network resources are recorded by their AWS-assigned ID, not a tenant name.
-_TEARDOWN_ID_PREFIXES = {
-    "security_group": "sg", "subnet": "subnet", "vpc": "vpc", "internet_gateway": "igw", "route_table": "rtb",
+_TENANT_NAME = r"davdeploy-[a-z0-9-]{1,80}"
+_ELB_ARN = r"arn:aws:elasticloadbalancing:[a-z0-9-]+:\d{12}:{kind}/{path}davdeploy-[a-f0-9]{20}/[a-f0-9]{16}"
+# Each kind the teardown verifier can report, and the form its name takes: a tenant
+# name, or the AWS-assigned ID or ARN the state records for it (nova_teardown).
+_TEARDOWN_ITEM_NAMES = {
+    **dict.fromkeys(("table", "bucket", "queue", "function", "role", "database_cluster", "database_instance",
+                     "database_subnet_group", "final_snapshot", "service", "repository", "cache", "parameter",
+                     "kubernetes_cluster"), _TENANT_NAME),
+    "security_group": r"sg-[0-9a-f]{8,17}", "subnet": r"subnet-[0-9a-f]{8,17}", "vpc": r"vpc-[0-9a-f]{8,17}",
+    "internet_gateway": r"igw-[0-9a-f]{8,17}", "route_table": r"rtb-[0-9a-f]{8,17}",
+    "instance": r"i-[0-9a-f]{8,17}", "launch_template": r"lt-[0-9a-f]{8,17}",
+    "log_group": r"/aws/(?:ecs|lambda)/davdeploy-[a-z0-9-]{1,80}|/davdeploy/vm/davdeploy-[a-f0-9]{20}",
+    "distribution": r"E[A-Z0-9]{8,20}", "origin_access_control": r"E[A-Z0-9]{8,20}",
+    "certificate": r"arn:aws:acm:[a-z0-9-]+:\d{12}:certificate/[a-f0-9-]{36}",
+    "load_balancer": _ELB_ARN.replace("{kind}", "loadbalancer").replace("{path}", "app/"),
+    "target_group": _ELB_ARN.replace("{kind}", "targetgroup").replace("{path}", ""),
+    "user_pool": r"[a-z]{2}(?:-[a-z]+)+-\d_[A-Za-z0-9]{1,40}",
+    # An unrecorded HTTP API, by its AWS-assigned ID (teardown_sweep).
+    "http_api": r"[a-z0-9]{10}",
 }
 
 
 def _valid_teardown_item(item: object, codes: frozenset[str]) -> bool:
     if not isinstance(item, dict) or set(item) != {"kind", "name", "code"} or item.get("code") not in codes:
         return False
-    kind, name = item.get("kind"), str(item.get("name"))
-    if kind in _TEARDOWN_ID_PREFIXES:
-        return re.fullmatch(rf"{_TEARDOWN_ID_PREFIXES[kind]}-[0-9a-f]{{8,17}}", name) is not None
-    if kind == "log_group":
-        return re.fullmatch(r"/aws/(?:ecs|lambda)/davdeploy-[a-z0-9-]{1,80}", name) is not None
-    if kind == "http_api":
-        # An HTTP API is recorded by its AWS-assigned ID.
-        return re.fullmatch(r"[a-z0-9]{10}", name) is not None
-    return kind in _TEARDOWN_NAMED_KINDS and re.fullmatch(r"davdeploy-[a-z0-9-]{1,80}", name) is not None
+    pattern = _TEARDOWN_ITEM_NAMES.get(str(item.get("kind")))
+    return pattern is not None and re.fullmatch(pattern, str(item.get("name"))) is not None
 
 
 def _valid_teardown_outcome(status: object, teardown: object) -> bool:
