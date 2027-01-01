@@ -1084,7 +1084,7 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
         self.nova_blueprint_selector = nova_blueprint_selector
         self.blog = BlogService(db)
         self.github_app = GitHubAppService(
-            db, self.github, self.public_github, self.workspace_profile
+            db, lambda: self.github, self.public_github, self.workspace_profile
         )
         self.invitations = WorkspaceInvitationService(
             db, self.invitation_sender, self._require_workspace_admin
@@ -9976,7 +9976,9 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
         project = self._project(principal, project_id)
         if not project.repository_url:
             raise ValueError("project has no repository connection")
-        installation_id = getattr(self.github, "installation_id", "fixture-installation")
+        installation_id = self.github_app.installation_for_repository(
+            principal.organization_id, project.repository_url
+        )
         connection = self.db.scalar(
             select(RepositoryConnection).where(RepositoryConnection.project_id == project.id)
         )
@@ -9986,14 +9988,17 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             "repository_analyses",
             f"repository-analysis:{uuid.uuid4()}",
         )
-        authorized_names = {
-            item.full_name.lower() for item in self.github.repositories(installation_id)
-        }
         repository_name = PublicGitHubRepositoryReader.repository_name(project.repository_url)
-        configured_fixture_repository = getattr(
-            self.github, "execution", None
-        ) == "SIMULATED" and repository_name.lower().startswith("example/")
-        if repository_name.lower() in authorized_names or configured_fixture_repository:
+        if self.github_app.simulated:
+            # The offline fixture installation holds only example/ repositories.
+            authorized = repository_name.lower().startswith("example/") or repository_name.lower() in {
+                item.full_name.lower() for item in self.github.repositories(str(installation_id))
+            }
+        else:
+            # Only an installation this workspace connected, and only repositories its
+            # authorizing GitHub user could reach; anything else is read as public.
+            authorized = installation_id is not None
+        if authorized and installation_id is not None:
             analysis = self.github.analyze_repository(
                 installation_id, project.repository_url, selected_branch
             )
@@ -10208,9 +10213,11 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             repository_url=str(repository_url),
             branch=str(branch),
         )
-        installation = self.github.installations()[0]
+        installation_id = self.github_app.require_installation_for_repository(
+            principal.organization_id, str(repository_url)
+        )
         publication = self.github.publish_reviewed_desired_state(
-            installation.id,
+            installation_id,
             str(repository_url),
             f"davdeploy/{revision.id}/desired-state-package.json",
             json.dumps(package, sort_keys=True),
@@ -13007,15 +13014,17 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             and environment.get("DAVDEPLOY_EXECUTION_OPERATION")
             in {"build-artifact", "build-push-image"}
         ):
-            token_factory = getattr(self.github, "scoped_read_token", None)
             repository = str(environment.get("DAVDEPLOY_CUSTOMER_SOURCE_REPOSITORY") or "")
-            if not callable(token_factory) or not repository:
+            if not repository:
                 source_token_error = True
             else:
                 try:
-                    # The token exists only in this worker's memory and direct build request.
-                    # It is never written to the durable run evidence or result record.
-                    context["source_access_token"] = token_factory(repository)
+                    # Only for a repository the run's own workspace connected. The token
+                    # exists only in this worker's memory and direct build request; it is
+                    # never written to the durable run evidence or result record.
+                    context["source_access_token"] = self.github_app.scoped_read_token(
+                        run.organization_id, repository
+                    )
                 except (HTTPError, PermissionError, ValueError):
                     source_token_error = True
         heartbeat_stop = threading.Event()

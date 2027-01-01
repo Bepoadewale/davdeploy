@@ -244,7 +244,7 @@ def run_migrations(target: Engine | None = None) -> None:
             _install_generated_plan_immutability(connection)
             # create_all uses current model metadata, so new databases already include
             # every table and column through the latest schema version.
-            connection.execute(text("INSERT INTO schema_migrations(version) VALUES (45)"))
+            connection.execute(text("INSERT INTO schema_migrations(version) VALUES (46)"))
             return
         if version < 2:
             connection.execute(
@@ -630,6 +630,10 @@ def run_migrations(target: Engine | None = None) -> None:
         version = _create_missing_tables(connection, version, 44)
         # 45: durable idempotent subscription entitlement admissions.
         version = _create_missing_tables(connection, version, 45)
+        # 46: a GitHub installation bound to a workspace records the repositories its
+        # authorizing GitHub user can reach, and who that user was.
+        version = _add_columns_migration(connection, version, 46, "github_app_installations",
+                                         {"authorized_repositories": "JSON", "authorized_by": "VARCHAR(160)"})
         _install_generated_plan_immutability(connection)
 
 

@@ -11,7 +11,7 @@ import time
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import ClassVar, Protocol
+from typing import Any, ClassVar, Protocol
 from urllib.parse import quote, urlparse
 
 import boto3
@@ -428,18 +428,27 @@ class GitHubAppReadOnlyConnection:
     def __init__(
         self,
         app_id: str,
-        installation_id: str,
+        installation_id: str = "",
         private_key_path: str | None = None,
         *,
         private_key: str | None = None,
+        client_id: str | None = None,
+        client_secret: str | None = None,
+        webhook_secret: str | None = None,
     ):
         if not private_key_path and not private_key:
             raise ValueError("GitHub App private key material is required")
         self.app_id = app_id
+        # Kept for configuration compatibility only: access is decided per workspace by the
+        # installations bound to it (GitHubAppService), never by this value.
         self.installation_id = installation_id
         self.private_key_path = Path(private_key_path) if private_key_path else None
         self._private_key = private_key
-        self._repository_id_cache: dict[str, int] = {}
+        self.client_id = client_id
+        self._client_secret = client_secret
+        self.webhook_secret = webhook_secret or ""
+        self._slug: str | None = None
+        self._repository_id_cache: dict[tuple[str, str], int] = {}
 
     def _app_jwt(self) -> str:
         now = datetime.now(UTC)
@@ -454,15 +463,29 @@ class GitHubAppReadOnlyConnection:
             algorithm="RS256",
         )
 
-    def _installation_token(self, repository: str | None = None) -> str:
+    def _app_headers(self) -> dict[str, str]:
+        return {
+            "Authorization": f"Bearer {self._app_jwt()}",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+        }
+
+    @staticmethod
+    def _installation_path(installation_id: str) -> str:
+        if not re.fullmatch(r"[0-9]{1,20}", str(installation_id)):
+            raise PermissionError("GitHub installation is not connected to this workspace")
+        return str(installation_id)
+
+    def _installation_token(self, repository: str | None = None, *, installation_id: str) -> str:
+        installation = self._installation_path(installation_id)
         payload = None
         if repository is not None:
             payload = {
-                "repository_ids": [self._repository_id(repository)],
+                "repository_ids": [self._repository_id(repository, installation)],
                 "permissions": {"contents": "read"},
             }
         response = httpx.post(
-            f"{self.api_url}/app/installations/{self.installation_id}/access_tokens",
+            f"{self.api_url}/app/installations/{installation}/access_tokens",
             headers={
                 "Authorization": f"Bearer {self._app_jwt()}",
                 "Accept": "application/vnd.github+json",
@@ -475,27 +498,101 @@ class GitHubAppReadOnlyConnection:
         return str(response.json()["token"])
 
     def installations(self) -> list[GitHubInstallation]:
-        # This product connection deliberately exposes only its configured installation.
-        return [GitHubInstallation(self.installation_id, "configured-github-app", "Installation")]
+        # A live App serves many workspaces: each sees only the installations bound to it.
+        return []
+
+    def installation(self, installation_id: str) -> GitHubInstallation:
+        """The installation's account, read with the App's own credentials."""
+        installation = self._installation_path(installation_id)
+        response = httpx.get(
+            f"{self.api_url}/app/installations/{installation}", headers=self._app_headers(), timeout=10
+        )
+        response.raise_for_status()
+        account = response.json().get("account") or {}
+        return GitHubInstallation(installation, str(account.get("login") or ""), str(account.get("type") or ""))
+
+    def app_slug(self) -> str:
+        if self._slug is None:
+            response = httpx.get(f"{self.api_url}/app", headers=self._app_headers(), timeout=10)
+            response.raise_for_status()
+            self._slug = str(response.json()["slug"])
+        return self._slug
+
+    def oauth_configured(self) -> bool:
+        return bool(self.client_id and self._client_secret)
+
+    def state_signing_key(self) -> bytes:
+        """A key for signing connect-flow state, derived from the App key so nothing new is stored."""
+        material = self._private_key or (self.private_key_path.read_text() if self.private_key_path else "")
+        return hashlib.sha256(b"davdeploy-github-connect-state\0" + material.encode()).digest()
+
+    def oauth_user_installations(self, code: str) -> tuple[str, dict[str, set[str]]]:
+        """The authorizing GitHub user and the installations of this App they can reach, with
+        the repositories they can reach in each.
+
+        The user token is exchanged, used and dropped here: it is never stored or returned.
+        """
+        if not self.oauth_configured():
+            raise PermissionError("GitHub user authorization is not configured")
+        exchanged = httpx.post(
+            "https://github.com/login/oauth/access_token",
+            headers={"Accept": "application/json"},
+            data={"client_id": self.client_id, "client_secret": self._client_secret, "code": code},
+            timeout=10,
+        )
+        exchanged.raise_for_status()
+        token = exchanged.json().get("access_token")
+        if not isinstance(token, str) or not token:
+            raise PermissionError("GitHub did not authorize this user")
+        headers = {
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+        }
+        user = httpx.get(f"{self.api_url}/user", headers=headers, timeout=10)
+        user.raise_for_status()
+        login = str(user.json().get("login") or "")
+        found: dict[str, set[str]] = {}
+        for item in self._pages(f"{self.api_url}/user/installations", headers, "installations"):
+            if str(item.get("app_id")) != str(self.app_id):
+                continue
+            installation = str(item["id"])
+            found[installation] = {
+                str(repository["full_name"]).lower()
+                for repository in self._pages(
+                    f"{self.api_url}/user/installations/{installation}/repositories", headers, "repositories"
+                )
+            }
+        return login, found
+
+    @staticmethod
+    def _pages(url: str, headers: dict[str, str], key: str, limit: int = 10) -> list[dict[str, Any]]:
+        items: list[dict[str, Any]] = []
+        for page in range(1, limit + 1):
+            response = httpx.get(url, headers=headers, params={"per_page": 100, "page": page}, timeout=10)
+            response.raise_for_status()
+            batch = response.json().get(key) or []
+            items += batch
+            if len(batch) < 100:
+                break
+        return items
 
     def repositories(self, installation_id: str) -> list[GitHubRepository]:
-        if installation_id != self.installation_id:
-            raise PermissionError("GitHub installation is not configured for this connection")
-        response = httpx.get(
+        installation = self._installation_path(installation_id)
+        items = self._pages(
             f"{self.api_url}/installation/repositories",
-            headers={
-                "Authorization": f"Bearer {self._installation_token()}",
+            {
+                "Authorization": f"Bearer {self._installation_token(installation_id=installation)}",
                 "Accept": "application/vnd.github+json",
                 "X-GitHub-Api-Version": "2022-11-28",
             },
-            timeout=10,
+            "repositories",
         )
-        response.raise_for_status()
         repositories = []
-        for item in response.json().get("repositories", []):
+        for item in items:
             full_name = str(item["full_name"])
             repository_id = int(item["id"])
-            self._repository_id_cache[full_name.lower()] = repository_id
+            self._repository_id_cache[(installation, full_name.lower())] = repository_id
             repositories.append(
                 GitHubRepository(
                     full_name, item["html_url"], item["default_branch"], repository_id
@@ -503,24 +600,23 @@ class GitHubAppReadOnlyConnection:
             )
         return repositories
 
-    def _repository_id(self, repository: str) -> int:
+    def _repository_id(self, repository: str, installation_id: str) -> int:
         name = self._repository_name(repository).lower()
-        repository_id = self._repository_id_cache.get(name)
+        repository_id = self._repository_id_cache.get((installation_id, name))
         if repository_id is None:
-            self.repositories(self.installation_id)
-            repository_id = self._repository_id_cache.get(name)
+            self.repositories(installation_id)
+            repository_id = self._repository_id_cache.get((installation_id, name))
         if repository_id is None:
             raise PermissionError("GitHub installation is not authorized for this repository")
         return repository_id
 
     def branches(self, installation_id: str, repository: str) -> list[str]:
-        if installation_id != self.installation_id:
-            raise PermissionError("GitHub installation is not configured for this connection")
+        installation_id = self._installation_path(installation_id)
         name = self._repository_name(repository)
         response = httpx.get(
             f"{self.api_url}/repos/{name}/branches",
             headers={
-                "Authorization": f"Bearer {self._installation_token(repository)}",
+                "Authorization": f"Bearer {self._installation_token(repository, installation_id=installation_id)}",
                 "Accept": "application/vnd.github+json",
                 "X-GitHub-Api-Version": "2022-11-28",
             },
@@ -543,13 +639,12 @@ class GitHubAppReadOnlyConnection:
         self, installation_id: str, repository: str, ref: str | None = None
     ) -> RepositoryMetadata:
         del ref
-        if installation_id != self.installation_id:
-            raise PermissionError("GitHub installation is not configured for this connection")
+        installation_id = self._installation_path(installation_id)
         name = self._repository_name(repository)
         response = httpx.get(
             f"{self.api_url}/repos/{name}",
             headers={
-                "Authorization": f"Bearer {self._installation_token(repository)}",
+                "Authorization": f"Bearer {self._installation_token(repository, installation_id=installation_id)}",
                 "Accept": "application/vnd.github+json",
                 "X-GitHub-Api-Version": "2022-11-28",
             },
@@ -558,7 +653,7 @@ class GitHubAppReadOnlyConnection:
         response.raise_for_status()
         payload = response.json()
         return RepositoryMetadata(
-            "github_app", self.installation_id, name, payload["default_branch"]
+            "github_app", installation_id, name, payload["default_branch"]
         )
 
     def analyze_repository(
@@ -567,7 +662,7 @@ class GitHubAppReadOnlyConnection:
         metadata = self.inspect_repository(installation_id, repository, ref)
         selected = ref or metadata.default_branch
         source_commit = self.resolve_commit(installation_id, repository, selected)
-        manifests = self._manifest_files(metadata.repository, source_commit)
+        manifests = self._manifest_files(metadata.repository, source_commit, installation_id)
         return RepositoryAnalysis(
             provider="github_app",
             repository=metadata.repository,
@@ -589,13 +684,12 @@ class GitHubAppReadOnlyConnection:
         )
 
     def resolve_commit(self, installation_id: str, repository: str, ref: str) -> str:
-        if installation_id != self.installation_id:
-            raise PermissionError("GitHub installation is not configured for this connection")
+        installation_id = self._installation_path(installation_id)
         name = self._repository_name(repository)
         response = httpx.get(
             f"{self.api_url}/repos/{name}/commits/{quote(ref, safe='')}",
             headers={
-                "Authorization": f"Bearer {self._installation_token(repository)}",
+                "Authorization": f"Bearer {self._installation_token(repository, installation_id=installation_id)}",
                 "Accept": "application/vnd.github+json",
                 "X-GitHub-Api-Version": "2022-11-28",
             },
@@ -607,11 +701,11 @@ class GitHubAppReadOnlyConnection:
             raise ValueError("GitHub did not return a full immutable commit SHA")
         return commit
 
-    def scoped_read_token(self, repository: str) -> str:
-        """Mint one short-lived contents:read token for a single installed repository."""
-        return self._installation_token(repository)
+    def scoped_read_token(self, repository: str, *, installation_id: str) -> str:
+        """Mint one short-lived contents:read token for a single repository of one installation."""
+        return self._installation_token(repository, installation_id=installation_id)
 
-    def _manifest_files(self, repository: str, ref: str) -> dict[str, str]:
+    def _manifest_files(self, repository: str, ref: str, installation_id: str) -> dict[str, str]:
         candidates = (
             "Dockerfile",
             "docker-compose.yml",
@@ -635,7 +729,7 @@ class GitHubAppReadOnlyConnection:
             "terraform",
         )
         headers = {
-            "Authorization": f"Bearer {self._installation_token(repository)}",
+            "Authorization": f"Bearer {self._installation_token(repository, installation_id=installation_id)}",
             "Accept": "application/vnd.github.raw+json",
             "X-GitHub-Api-Version": "2022-11-28",
         }
@@ -727,14 +821,13 @@ class GitHubAppReadOnlyConnection:
                 "live GitHub App desired-state writes are disabled; set "
                 "DAVDEPLOY_GITHUB_APP_WRITES_ENABLED=true after review"
             )
-        if installation_id != self.installation_id:
-            raise PermissionError("GitHub installation is not configured for this connection")
+        installation_id = self._installation_path(installation_id)
         package = self._desired_state_package(path, content)
         repository_name = self._repository_name(repository)
         base_branch = str(package.get("branch") or "main")
         digest = str(package.get("approved_digest") or hashlib.sha256(content.encode()).hexdigest())
         branch = f"davdeploy/desired-state-{digest[:12]}"
-        token = self._installation_token()
+        token = self._installation_token(installation_id=installation_id)
         headers = {
             "Authorization": f"Bearer {token}",
             "Accept": "application/vnd.github+json",
@@ -893,22 +986,45 @@ def configured_github_connection() -> GitHubConnection:
     key_secret_arn = os.getenv("DAVDEPLOY_GITHUB_APP_CREDENTIAL_SECRET_ARN")
     if not enabled:
         return FixtureGitHubConnection()
-    if not all([app_id, installation_id]) or not (key_path or key_secret_arn):
-        raise RuntimeError(
-            "live GitHub App mode requires app ID, installation ID, and private-key configuration"
-        )
+    if not app_id or not (key_path or key_secret_arn):
+        raise RuntimeError("live GitHub App mode requires an app ID and private-key configuration")
     if key_path and key_secret_arn:
         raise RuntimeError("configure either a GitHub App private-key path or secret ARN, not both")
+    client_id = os.getenv("DAVDEPLOY_GITHUB_APP_CLIENT_ID") or None
+    oauth = _github_app_oauth_secret(os.getenv("DAVDEPLOY_GITHUB_APP_OAUTH_SECRET_ARN"))
+    client_secret = oauth.get("client_secret") if client_id else None
+    webhook_secret = oauth.get("webhook_secret")
     if key_secret_arn:
         return GitHubAppReadOnlyConnection(
             app_id,
             installation_id,
             private_key=_github_app_private_key_from_secret(key_secret_arn),
+            client_id=client_id,
+            client_secret=client_secret,
+            webhook_secret=webhook_secret,
         )
     assert key_path is not None
     if not Path(key_path).is_file():
         raise RuntimeError("configured GitHub App private key is unavailable")
-    return GitHubAppReadOnlyConnection(app_id, installation_id, key_path)
+    return GitHubAppReadOnlyConnection(
+        app_id,
+        installation_id,
+        key_path,
+        client_id=client_id,
+        client_secret=client_secret,
+        webhook_secret=webhook_secret,
+    )
+
+
+def _github_app_oauth_secret(secret_arn: str | None) -> dict[str, str]:
+    """``{"client_secret": ..., "webhook_secret": ...}`` for the App's OAuth and webhooks."""
+    if not secret_arn:
+        return {}
+    value = boto3.client("secretsmanager").get_secret_value(SecretId=secret_arn)["SecretString"]
+    payload = json.loads(value)
+    if not isinstance(payload, dict):
+        raise TypeError("configured GitHub App OAuth secret must be a JSON object")
+    return {key: str(payload[key]) for key in ("client_secret", "webhook_secret") if payload.get(key)}
 
 
 class FixtureAwsDiscovery:
