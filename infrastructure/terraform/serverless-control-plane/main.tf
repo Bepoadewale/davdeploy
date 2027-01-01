@@ -349,11 +349,9 @@ resource "aws_iam_role_policy" "api" {
         Action   = ["secretsmanager:GetSecretValue"]
         Resource = var.github_app_credential_secret_arn
       }],
-      var.github_app_oauth_secret_arn == "" ? [] : [{
-        Effect   = "Allow"
-        Action   = ["secretsmanager:GetSecretValue"]
-        Resource = var.github_app_oauth_secret_arn
-      }],
+      # No statement for var.github_app_oauth_secret_arn: this role's inline policies are at
+      # IAM's 10,240-byte aggregate limit, so that secret's own resource policy grants
+      # davdeploy-api secretsmanager:GetSecretValue (set with the secret, outside Terraform).
       var.ses_identity_arn == "" ? [] : [{
         Effect   = "Allow"
         Action   = ["ses:SendEmail"]
