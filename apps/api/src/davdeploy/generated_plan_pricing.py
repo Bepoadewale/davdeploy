@@ -90,6 +90,10 @@ class PriceListUnavailableError(PlanPricingError):
     """The public AWS price service did not return a usable response."""
 
 
+# The operations alarms a container service gets, and the target groups each one reads.
+OPERATIONS_ALARMS = 2
+ECS_EXPRESS_TARGET_GROUPS = 2
+
 MAX_PRICING_EVIDENCE_AGE = timedelta(hours=24)
 MAX_PRICING_EVIDENCE_FUTURE_SKEW = timedelta(minutes=5)
 
@@ -2486,6 +2490,17 @@ def _price_ecs_express_services(
                             2,
                             2,
                             "Alarms",
+                            pricing_catalog.cloudwatch_standard_alarm_metric_rate(region),
+                            1,
+                        ),
+                        # DavDeploy's server-error and no-healthy-task alarms, made once alert
+                        # recipients are set (operations.alarm_specs). Each sums one metric per
+                        # target group, and ECS Express gives a service two.
+                        (
+                            "DavDeploy operations CloudWatch alarms, when alert recipients are set",
+                            0,
+                            OPERATIONS_ALARMS * ECS_EXPRESS_TARGET_GROUPS,
+                            "Alarm metrics",
                             pricing_catalog.cloudwatch_standard_alarm_metric_rate(region),
                             1,
                         ),
