@@ -2190,6 +2190,43 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             ],
         }
 
+    def workspace_plan_history(
+        self, principal: Principal, *, offset: int = 0, limit: int = 10
+    ) -> dict[str, Any]:
+        """One page of projects, newest first, each with its plans and their latest runs.
+
+        The History page reads this in one request. Asking per project took three requests
+        each, which passed the edge's per-address limit and the API's concurrency.
+        """
+        self.workspace_profile(principal)
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 10:
+            raise ValueError("plan history page size must be between 1 and 10 projects")
+        if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+            raise ValueError("plan history offset must be zero or more")
+        owned = Project.organization_id == principal.organization_id
+        total = self.db.scalar(select(func.count()).select_from(Project).where(owned)) or 0
+        projects = self.db.scalars(
+            select(Project)
+            .where(owned)
+            .order_by(Project.created_at.desc(), Project.id.desc())
+            .offset(offset)
+            .limit(limit)
+        ).all()
+        return {
+            "total_projects": total,
+            "projects": [
+                {
+                    "project": {"id": project.id, "name": project.name},
+                    "revisions": self.customer_plan_revision_history(principal, project.id),
+                    "plan_runs": self.generated_plan_run_history(principal, project.id, limit=100),
+                    "apply_runs": self.generated_plan_apply_run_history(
+                        principal, project.id, limit=100
+                    ),
+                }
+                for project in projects
+            ],
+        }
+
     def customer_plan_revision_history(
         self,
         principal: Principal,

@@ -1052,6 +1052,21 @@ def workspace_dashboard(
         translate(error)
 
 
+@app.get("/api/v1/workspace/plan-history")
+def workspace_plan_history(
+    offset: int = Query(default=0, ge=0, le=100_000),
+    limit: int = Query(default=10, ge=1, le=10),
+    principal: Principal = Depends(verify_token),
+    service: ProductService = Depends(product_service),
+):
+    """List one page of projects with their plan revisions, plan runs and apply runs."""
+    REQUESTS.labels("workspace.plan_history").inc()
+    try:
+        return service.workspace_plan_history(principal, offset=offset, limit=limit)
+    except (PermissionError, ValueError, KeyError) as error:
+        translate(error)
+
+
 @app.get("/api/v1/admin/pending-approvals")
 def pending_approvals(
     principal: Principal = Depends(verify_token), service: ProductService = Depends(product_service)
