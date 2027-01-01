@@ -691,6 +691,10 @@ class TrustedPlanPricingContext:
         )
 
 
+# Polly's voice engines, costliest first; not every region offers every engine.
+POLLY_ENGINES_BY_COST = ("long-form", "generative", "neural", "standard")
+
+
 class AwsPriceListCatalog:
     """Bounded AWS public price lookup; no billing history or write API calls."""
 
@@ -779,6 +783,57 @@ class AwsPriceListCatalog:
             # The group also holds S3 annotation request SKUs.
             usage_type=f"Requests-Tier{tier}",
         )
+
+    def polly_characters_rate(self, region: str, *, engine: str) -> CatalogRate:
+        """Amazon Polly's per-character rate for one voice engine."""
+        usage = {"standard": "SynthesizeSpeech-Characters", "neural": "SynthesizeSpeechNeural-Characters",
+                 "generative": "SynthesizeSpeechGenerative-Characters",
+                 "long-form": "SynthesizeSpeechLongForm-Characters"}.get(engine)
+        if usage is None:
+            raise PlanPricingError("Polly voice engine is unsupported")
+        if not isinstance(region, str) or not re.fullmatch(r"[a-z]{2}(?:-[a-z0-9]+)+-\d", region):
+            raise PlanPricingError("plan region is invalid")
+        cache_key = (region, f"polly-characters-{engine}")
+        now = self.clock()
+        with self._cache_lock:
+            cached = self._cache.get(cache_key)
+            if cached and cached[0] > now:
+                return cached[1]
+        try:
+            response = self.client.get_products(
+                ServiceCode="AmazonPolly", Filters=[{"Type": "TERM_MATCH", "Field": "regionCode", "Value": region}],
+                MaxResults=100)
+        except (BotoCoreError, ClientError, OSError, ValueError, TypeError):
+            raise PriceListUnavailableError("AWS regional price lookup is unavailable") from None
+        if not isinstance(response, dict) or not isinstance(response.get("PriceList"), list):
+            raise PriceListUnavailableError("AWS regional price response is malformed")
+        if response.get("NextToken"):
+            raise PlanPricingError("AWS regional price results are truncated")
+        matches = [item for item in response["PriceList"] if _product_usage_type_matches(item, usage)]
+        if not matches:
+            raise PlanPricingError("AWS regional price match is missing")
+        if len(matches) != 1:
+            raise PlanPricingError("AWS regional price match is ambiguous")
+        try:
+            # AWS lists Polly's engines under different product families.
+            family = json.loads(matches[0])["product"].get("productFamily")
+        except (ValueError, TypeError, KeyError):
+            raise PlanPricingError("AWS regional price result is malformed") from None
+        rate = _parse_regional_product(
+            matches[0], "AmazonPolly", {"productFamily": family, "regionCode": region}, "Characters")
+        with self._cache_lock:
+            self._cache[cache_key] = (now + self.cache_ttl_seconds, rate)
+        return rate
+
+    def polly_costliest_characters_rate(self, region: str) -> tuple[str, CatalogRate]:
+        """The costliest voice engine Polly offers in the region, and its per-character rate."""
+        for engine in POLLY_ENGINES_BY_COST:
+            try:
+                return engine, self.polly_characters_rate(region, engine=engine)
+            except PlanPricingError as error:
+                if str(error) != "AWS regional price match is missing":
+                    raise
+        raise PlanPricingError("AWS lists no Polly voice engine in this region")
 
     def sqs_request_rate(self, region: str, *, fifo: bool) -> CatalogRate:
         queue_type = "FIFO (first-in, first-out)" if fifo else "Standard"
@@ -1860,6 +1915,9 @@ def evaluate_generated_plan_pricing(
         ecs_express_services=groups.ecs_express_services,
         ecs_workers=groups.ecs_workers,
         caches=groups.caches,
+        # The container's speech grant: its Polly usage is priced with the service.
+        polly=any(item.get("address") == POLLY_GRANT_ADDRESS and item.get("type") == "aws_iam_role_policy"
+                  for item in resources),
         ecs_express_shape_valid=ecs_express_shape_valid,
         ecs_express_usage_document=ecs_express_usage_document,
         region=region,
@@ -2388,6 +2446,7 @@ def _price_ecs_express_services(
     region: str,
     ecs_workers: list[dict[str, Any]] | None = None,
     caches: list[dict[str, Any]] | None = None,
+    polly: bool = False,
 ) -> None:
     lines = run.lines
     findings = run.findings
@@ -2446,6 +2505,7 @@ def _price_ecs_express_services(
                         ),
                         *_worker_rates(ecs_workers or [], usage, pricing_catalog, region),
                         *_cache_rates(caches or [], pricing_catalog, region),
+                        *_polly_rates(polly, pricing_catalog, region),
                         (
                             "AWS ECS Express Application Load Balancer hours",
                             usage.monthly_alb_billed_hours.minimum,
@@ -2608,6 +2668,21 @@ def _cache_rates(caches: list[dict[str, Any]], catalog: Any, region: str) -> lis
         (f"{_CACHE_LINE_PREFIX} processing units", 0, CACHE_MAX_ECPU_PER_SECOND * seconds, "ECPUs",
          catalog.valkey_serverless_rate(region, dimension="ecpu"), 1),
     ]
+
+
+POLLY_GRANT_ADDRESS = "aws_iam_role_policy.task_polly_access"
+# Polly's usage has no AWS limit and its grant allows every voice engine (IAM has no engine
+# condition): DavDeploy bounds the estimate at this many characters a month, at the most
+# expensive engine, so its maximum is not optimistic.
+POLLY_MONTHLY_CHARACTERS_MAX = 500_000
+
+
+def _polly_rates(polly: bool, catalog: Any, region: str) -> list[tuple]:
+    if not polly:
+        return []
+    engine, rate = catalog.polly_costliest_characters_rate(region)
+    return [(f"Amazon Polly speech, up to {POLLY_MONTHLY_CHARACTERS_MAX:,} characters a month at the {engine} voice rate",
+             0, POLLY_MONTHLY_CHARACTERS_MAX, "Characters", rate, 1)]
 
 
 def _ecs_cpu_millicores(cpu_units: int) -> int:
