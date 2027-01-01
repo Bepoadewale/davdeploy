@@ -100,7 +100,10 @@ _CLIENT_SETTINGS = {
 }
 # Settings AWS reports back once the pool exists: the values the blueprint's pool has.
 _POOL_DEFAULTS = {"alias_attributes": ([], None), "admin_create_user_config": (
-    [{"allow_admin_create_user_only": False, "invite_message_template": []}],)}
+    [{"allow_admin_create_user_only": False, "invite_message_template": []}],),
+    # A refreshed pool reports its unset email settings as empty strings.
+    "email_configuration": ([{"configuration_set": "", "email_sending_account": "COGNITO_DEFAULT",
+                              "from_email_address": "", "reply_to_email_address": "", "source_arn": ""}],)}
 # The container worker blueprint adds a job queue and a Fargate worker.
 EDGE_ADDRESS = "aws_cloudfront_distribution.service_edge"
 CERTIFICATE_ADDRESS = "aws_acm_certificate.edge_certificate"
@@ -374,12 +377,8 @@ def _ecs_linked_role(account_id: str) -> tuple[str, str]:
 _ECS_EMPTY_DEFAULT_FIELDS = frozenset({"mountPoints", "portMappings", "systemControls", "volumesFrom"})
 
 
-def _only_queue_grant(inline_policy: object, name: str, grant: dict[str, Any]) -> bool:
-    """No inline policy but the plan's own queue grant, which a refreshed role reports back."""
-    if inline_policy in (None, []):
-        return True
-    return (isinstance(inline_policy, list) and len(inline_policy) == 1 and isinstance(inline_policy[0], dict)
-            and inline_policy[0].get("name") == name and _json_value(inline_policy[0].get("policy")) == grant)
+# A refreshed bucket reports disabled versioning rather than none.
+_UNVERSIONED = (None, [], [{"enabled": False, "mfa_delete": False}])
 
 class _Checker:
     def __init__(self, document: dict[str, Any], resources: tuple[dict[str, Any], ...],
@@ -411,6 +410,19 @@ class _Checker:
     def values(self, address: str) -> dict[str, Any]:
         values = (self.by_address.get(address) or {}).get("values")
         return values if isinstance(values, dict) else {}
+
+    def only_own_grants(self, inline_policy: object, role_name: str) -> bool:
+        """No inline policy but the plan's own role policies for this role, which a refreshed
+        role reports back; each of those is checked for its exact grant on its own."""
+        if inline_policy in (None, [], {}):
+            return True
+        own = {str(values.get("name")): _json_value(values.get("policy"))
+               for values in (item.get("values") for item in self.by_type.get("aws_iam_role_policy", []))
+               if isinstance(values, dict) and values.get("role") == role_name}
+        names = [entry.get("name") for entry in inline_policy if isinstance(entry, dict)] if isinstance(
+            inline_policy, list) else []
+        return (len(names) == len(inline_policy) == len(set(names)) and all(
+            entry["name"] in own and _json_value(entry.get("policy")) == own[entry["name"]] for entry in inline_policy))
 
     def refers(self, address: str, field: str, target: str) -> bool:
         return _references(self.document, address, field) == {target, f"{target}.id"}
@@ -500,7 +512,7 @@ class _Checker:
                 or _json_value(role.get("assume_role_policy")) != trust
                 or role.get("managed_policy_arns") not in (None, [])
                 or tags.get("DavDeployRuntimeCapability") != "polly-synthesize-speech"
-                or role.get("inline_policy") not in (None, [])
+                or not self.only_own_grants(role.get("inline_policy"), f"{name}-tasks")
                 or access.get("name") != f"{name}-tasks-polly" or access.get("role") != f"{name}-tasks"
                 or _json_value(access.get("policy")) != grant):
             self.deny("container_runtime_role_invalid", "aws_iam_role.task_role",
@@ -565,7 +577,7 @@ class _Checker:
         values = self.values(UPLOAD_BUCKET_ADDRESS)
         if (values.get("bucket") != bucket or values.get("force_destroy") is not True
                 or values.get("acl") not in (None, "") or values.get("object_lock_enabled") is True
-                or values.get("versioning") not in (None, [])):
+                or values.get("versioning") not in _UNVERSIONED):
             self.deny("container_upload_bucket_invalid", UPLOAD_BUCKET_ADDRESS,
                       "Uploads use only the plan's force-deletable private bucket with no ACL or versioning.")
         owner = self.values("aws_s3_bucket_ownership_controls.uploads_owner")
@@ -583,7 +595,7 @@ class _Checker:
         if (not self.refers("aws_s3_bucket_server_side_encryption_configuration.uploads_encryption", "bucket",
                             UPLOAD_BUCKET_ADDRESS)
                 or _one(_one(encryption.get("rule")).get("apply_server_side_encryption_by_default"))
-                != {"sse_algorithm": "AES256"}):
+                not in ({"sse_algorithm": "AES256"}, {"sse_algorithm": "AES256", "kms_master_key_id": ""})):
             self.deny("container_upload_encryption_invalid",
                       "aws_s3_bucket_server_side_encryption_configuration.uploads_encryption",
                       "The uploads bucket uses server-side AES-256 encryption.")
@@ -616,7 +628,7 @@ class _Checker:
                 != f"arn:aws:iam::{self.account_id}:policy/davdeployNovaWorkloadBoundary-{connection}"
                 or _json_value(role.get("assume_role_policy")) != trust
                 or role.get("managed_policy_arns") not in (None, [])
-                or role.get("inline_policy") not in (None, [], {})
+                or not self.only_own_grants(role.get("inline_policy"), f"{name}-tasks")
                 or tags.get("DavDeployPrivateUploads") != "true"):
             self.deny("container_upload_task_role_invalid", "aws_iam_role.task_role",
                       "The task role is the plan's boundary-limited role tagged for private uploads.")
@@ -766,7 +778,7 @@ class _Checker:
                 or connection == execution or _json_value(role.get("assume_role_policy")) != trust
                 or role.get("managed_policy_arns") not in (None, [])
                 or (self.file_storage and (role.get("tags") or {}).get("DavDeployPrivateUploads") != "true")
-                or not _only_queue_grant(role.get("inline_policy"), f"{name}-tasks-queue", grant)
+                or not self.only_own_grants(role.get("inline_policy"), f"{name}-tasks")
                 or access.get("name") != f"{name}-tasks-queue" or access.get("role") != f"{name}-tasks"
                 or _json_value(access.get("policy")) != grant):
             self.deny("container_worker_role_invalid", "aws_iam_role.task_role",

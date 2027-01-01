@@ -263,3 +263,41 @@ def test_the_teardown_may_not_force_delete_another_bucket():
     bucket["change"]["before"]["bucket"] = "someone-elses-bucket"
     with pytest.raises(NovaApplyAccessPolicyError):
         _apply_scope(teardown)
+
+
+# A plan made over this composition's own deployed resources: AWS reports some settings back
+# in another form. Found live when a failed deploy was planned again (project 5e8d6fbc).
+
+def _refreshed(document: dict) -> dict:
+    values = {item["address"]: item["values"] for item in document["planned_values"]["root_module"]["resources"]}
+    role = values["aws_iam_role.task_role"]["name"]
+    own = [{"name": item["name"], "policy": item.get("policy")} for item in values.values()
+           if item.get("role") == role and "policy" in item]
+    document = _set(document, "aws_iam_role.task_role", "inline_policy", own)
+    document = _set(document, "aws_s3_bucket.uploads", "versioning", [{"enabled": False, "mfa_delete": False}])
+    encryption = "aws_s3_bucket_server_side_encryption_configuration.uploads_encryption"
+    rule = deepcopy(values[encryption]["rule"])
+    rule[0]["apply_server_side_encryption_by_default"][0]["kms_master_key_id"] = ""
+    document = _set(document, encryption, "rule", rule)
+    return _set(document, "aws_cognito_user_pool.users", "email_configuration", [{
+        "configuration_set": "", "email_sending_account": "COGNITO_DEFAULT", "from_email_address": "",
+        "reply_to_email_address": "", "source_arn": ""}])
+
+
+def test_a_plan_over_the_deployed_composition_passes():
+    assert "deny" not in _codes(_refreshed(plan()))
+
+
+def test_a_refreshed_task_role_may_not_report_a_grant_the_plan_does_not_make():
+    document = _refreshed(plan())
+    role = next(item for item in document["planned_values"]["root_module"]["resources"]
+                if item["address"] == "aws_iam_role.task_role")["values"]
+    extra = [*role["inline_policy"], {"name": role["name"] + "-admin", "policy": json.dumps(
+        {"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Action": "*", "Resource": "*"}]})}]
+    assert "container_worker_role_invalid" in _codes(
+        _set(document, "aws_iam_role.task_role", "inline_policy", extra)).get("deny", set())
+
+
+def test_a_refreshed_bucket_may_not_report_versioning_enabled():
+    document = _set(_refreshed(plan()), "aws_s3_bucket.uploads", "versioning", [{"enabled": True, "mfa_delete": False}])
+    assert "container_upload_bucket_invalid" in _codes(document).get("deny", set())
