@@ -395,3 +395,36 @@ def test_a_replan_after_the_settings_change_binds_the_new_settings():
     assert fresh.id != run.id and fresh.state == "QUEUED"
     assert fresh.request_document["app_settings"]["health_path"] == "/home"
     assert not service._binds_older_settings(fresh)
+
+
+def test_a_failed_deploy_then_a_failed_teardown_leave_both_plans_to_be_made_again():
+    """Found live: a deploy over resources no state recorded failed, then its teardown's result
+    could not be verified. Neither plan could be made again, so the project was stuck."""
+    service, db, _, _ = service_with_dispatcher()
+    project, _, revision = make_submitted_revision(service)
+    deploy, deploy_artifact = _ready_with_artifact(service, db, revision, "stuck-deploy-key-01",
+                                                   expires_in=timedelta(days=5))
+    failed = _apply(db, project, revision, deploy_artifact, state="RECONCILIATION_REQUIRED", minutes=-20, index=1)
+    failed.error_code = "APPLY_BUILD_FAILED"
+    teardown, teardown_artifact = _ready_with_artifact(service, db, revision, "stuck-teardown-key-1",
+                                                       expires_in=timedelta(days=5), mode="destroy",
+                                                       manifest_sha256="8" * 64)
+    unverified = _apply(db, project, revision, teardown_artifact, state="RECONCILIATION_REQUIRED", minutes=-5, index=2)
+    unverified.error_code = "APPLY_RESULT_NOT_VERIFIED"
+    db.commit()
+    assert service._replan_reason(deploy) == "APPLY_FAILED"
+    assert service._replan_reason(teardown) == "APPLY_FAILED"
+    service.replan_generated_plan_run(founder(), deploy.id, "replan-stuck-deploy-01")
+    assert db.get(GeneratedPlanRun, deploy.id).state == "QUEUED"
+
+
+def test_a_failed_apply_does_not_unlock_its_plan_while_a_later_operation_is_uncertain():
+    service, db, _, _ = service_with_dispatcher()
+    project, _, revision = make_submitted_revision(service)
+    run, artifact = _ready_with_artifact(service, db, revision, "uncertain-key-00001", expires_in=timedelta(days=5))
+    failed = _apply(db, project, revision, artifact, state="RECONCILIATION_REQUIRED", minutes=-30, index=1)
+    failed.error_code = "APPLY_BUILD_FAILED"
+    later = _apply(db, project, revision, None, state="RECONCILIATION_REQUIRED", minutes=-5, index=2)
+    later.error_code = "APPLY_BUILD_OUTCOME_UNCERTAIN"
+    db.commit()
+    assert service._replan_reason(run) is None
