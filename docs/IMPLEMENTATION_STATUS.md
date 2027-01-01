@@ -1,5 +1,37 @@
 # Implementation Status
 
+## 1 January 2027 — the full fitness-backend, a container custom domain, and recovery from resources outside the state
+
+All results below ran on the hosted control plane against real AWS, and every workload was destroyed afterwards. The evidence is in test1004.
+
+### Certified live
+
+- **The full pinned fitness-backend composition:** PostgreSQL, Valkey, Cognito sign-in, private S3 uploads, an SQS worker and Polly, in us-east-1.
+  - Result: 43 resources, priced up to $343.21 a month, permission check passed, APPLIED_HEALTHY, `GET /healthz` 200, destroyed and verified.
+  - It first needed #995, #996, #1000, #1001, #1002 and #1003:
+    - plan policy;
+    - the review listing the add-ons;
+    - the apply scope;
+    - the permission check's batch limit, and two grants that AWS authorizes only against `*`;
+    - the uploads teardown;
+    - planning again over deployed resources.
+- **Container custom domains:** `https://domain-check.davdeploy.tech` served the app over TLS 1.3, with DavDeploy's certificate for that name. Teardown removed the 16 resources, and both DNS records were deleted.
+- **Interrupted-run recovery (B8):** seven tagged resources left outside the state were adopted by a fresh plan (#994, #998, #999). The deploy was healthy, the teardown removed all 20 resources, and none was left, with no manual cleanup.
+- **Alarm pricing (#997):** the estimate includes the container service's alarms when alert recipients are set.
+
+### Not certified
+
+- **Releases 5 and 8:** need an unfamiliar first-time user and a paying pilot customer.
+
+### Follow-ups
+
+- **Replan retries:** a replan request retried while its first attempt is still running gets a 409, though the replan goes ahead.
+- **The review:**
+  - it labels the container service "App Runner"; it is built on ECS Express;
+  - it lists Prometheus metrics, which no blueprint builds.
+- **Pricing:** Polly usage is not in the estimate; the review says so.
+- **A leaked API:** an earlier drill's HTTP API was left outside its state and survived a verified teardown. API Gateway allows duplicate names, and that recovery ran before #998, so it created a second API. It was deleted by hand. A verified teardown does not yet look for tagged resources outside its state.
+
 ## 31 December 2026 — live acceptance of Releases 1–4 and 6, deploy on push, sign-in, two databases
 
 All results below ran on the hosted control plane against real AWS in eu-west-1, and every workload was destroyed afterwards. The evidence is in test993.
