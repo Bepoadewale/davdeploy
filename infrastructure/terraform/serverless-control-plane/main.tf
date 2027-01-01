@@ -2677,7 +2677,7 @@ resource "aws_budgets_budget" "monthly" {
   }
 }
 
-# Build spending: a daily budget on DavDeploy's own CodeBuild, whose action pauses
+# Build spending: a monthly budget on DavDeploy's own CodeBuild, whose action pauses
 # every new build by attaching a deny policy to the API role (build_capacity.py).
 # The API also caps build minutes per UTC day from CloudWatch, which reacts within
 # a minute; Budgets data lags by hours, so the action is the backstop. An operator
@@ -2748,11 +2748,27 @@ resource "aws_budgets_budget" "codebuild_daily" {
   }
 }
 
+# Budgets actions do not support daily budgets, so the pause acts on a monthly
+# CodeBuild budget. The daily limit is the API's minute cap; the daily budget
+# above only emails.
+resource "aws_budgets_budget" "codebuild_monthly" {
+  name         = "${local.name}-codebuild-monthly"
+  budget_type  = "COST"
+  limit_amount = tostring(var.monthly_codebuild_budget_usd)
+  limit_unit   = "USD"
+  time_unit    = "MONTHLY"
+
+  cost_filter {
+    name   = "Service"
+    values = ["CodeBuild"]
+  }
+}
+
 resource "aws_budgets_budget_action" "codebuild_pause" {
   # A budget action needs at least one subscriber.
   count = var.budget_notification_email == "" ? 0 : 1
 
-  budget_name        = aws_budgets_budget.codebuild_daily.name
+  budget_name        = aws_budgets_budget.codebuild_monthly.name
   action_type        = "APPLY_IAM_POLICY"
   approval_model     = "AUTOMATIC"
   notification_type  = "ACTUAL"
