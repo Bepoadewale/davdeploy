@@ -1286,6 +1286,8 @@ CONTAINER_IDENTITY_TYPES = frozenset({"aws_cognito_user_pool", "aws_cognito_user
 CONTAINER_FILE_STORAGE_TYPES = frozenset({
     "aws_s3_bucket", "aws_s3_bucket_ownership_controls", "aws_s3_bucket_policy",
     "aws_s3_bucket_public_access_block", "aws_s3_bucket_server_side_encryption_configuration",
+    # The task role that reaches the uploads, and its one grant.
+    "aws_iam_role", "aws_iam_role_policy",
 })
 CONTAINER_WORKER_TYPES = frozenset({
     "aws_ecs_service", "aws_ecs_task_definition", "aws_iam_role", "aws_iam_role_policy", "aws_security_group",
@@ -1364,7 +1366,8 @@ def _internal_or_certificate_in_scope(resource_type: str, values: dict[str, Any]
 _EXACT_TENANT_NAMES = {
     "aws_ecs_task_definition": ("family", "-worker"),
     "aws_elasticache_serverless_cache": ("name", "-cache"),
-    "aws_ssm_parameter": ("name", "-cache-host"),
+    # The worker reads the cache endpoint, the database endpoint and its secret's ARN from these.
+    "aws_ssm_parameter": ("name", ("-cache-host", "-database-host", "-database-secret-arn")),
 }
 _TENANT_LOG_PATHS = ("/aws/ecs/", "/davdeploy/vm/")
 
@@ -1430,8 +1433,9 @@ def _blueprint_change_in_scope(
         return values.get("name") == f"{prefix}-worker" and values.get("cluster") in {"default"} or str(
             values.get("cluster") or "").endswith(":cluster/default") and values.get("name") == f"{prefix}-worker"
     if resource_type in _EXACT_TENANT_NAMES:
-        field, suffix = _EXACT_TENANT_NAMES[resource_type]
-        return values.get(field) == f"{prefix}{suffix}"
+        field, suffixes = _EXACT_TENANT_NAMES[resource_type]
+        return values.get(field) in {f"{prefix}{suffix}" for suffix in (
+            suffixes if isinstance(suffixes, tuple) else (suffixes,))}
     if resource_type in _BLUEPRINT_NAME_FIELDS:
         return _named_in_scope(resource_type, values, prefix=prefix)
     # Integrations, routes, stages and event-source mappings have only
@@ -1614,6 +1618,10 @@ def _container_scope_policy(*, account_id: str, region: str, scope: BlueprintApp
     if scope.container_worker:
         # The job queues, task role and task-definition family carry the tenant prefix.
         actions += ["iam:*", "sqs:*"]
+    if scope.container_worker or scope.container_file_storage:
+        # The task role, the worker's or the one reaching the uploads, carries the tenant prefix.
+        if "iam:*" not in actions:
+            actions.append("iam:*")
         tenant_roles = f"arn:{partition}:iam::{account_id}:role/{prefix}-*"
         named.append(tenant_roles)
     if scope.container_cache:
@@ -2016,7 +2024,12 @@ def _build_named_blueprint_apply_access_policy(
     if (container_database or container_worker) and any(
         item["type"] in _BLUEPRINT_ONLY_TYPES - {"aws_cloudwatch_log_group", "aws_iam_role", "aws_iam_role_policy"}
         for item in changes
-    ) or (container_database and any(item["type"].startswith("aws_iam_") for item in changes)):
+    ) or (container_database and any(
+        # The task role and its exact grants (queue, uploads, the database secret) are the
+        # container's own; no other IAM resource belongs to a container with a database.
+        item["type"].startswith("aws_iam_") and item["type"] not in {"aws_iam_role", "aws_iam_role_policy"}
+        for item in changes
+    )):
         raise NovaApplyAccessPolicyError("saved plan mixes the relational and container blueprints")
     relational = (relational or scope.relational) and not container
     # A static website plan always changes its distribution: its comment names the site. A

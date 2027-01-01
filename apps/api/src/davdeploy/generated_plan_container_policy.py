@@ -1072,6 +1072,14 @@ DEFAULT_CONTAINER_SQS_USAGE = {
     "monthly_cross_region_transfer_gb": {"minimum": 0, "maximum": 0},
     "monthly_internet_egress_gb": {"minimum": 0, "maximum": 0},
 }
+# The private uploads bucket when the customer has set none: users' files, fetched
+# through the app or presigned links; generous so the estimate's maximum is not optimistic.
+DEFAULT_CONTAINER_UPLOADS_S3_USAGE = {
+    "monthly_storage_gb": {"minimum": 0, "maximum": 10},
+    "monthly_put_copy_post_list_requests": {"minimum": 0, "maximum": 200_000},
+    "monthly_get_requests": {"minimum": 0, "maximum": 2_000_000},
+    "monthly_internet_egress_gb": {"minimum": 0, "maximum": 20},
+}
 DEFAULT_CONTAINER_ECR_USAGE = {
     "repositories": {"aws_ecr_repository.image_repository": {"monthly_stored_gb": {"minimum": 0, "maximum": 5}}},
 }
