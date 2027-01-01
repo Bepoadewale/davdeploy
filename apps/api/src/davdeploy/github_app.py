@@ -153,7 +153,9 @@ class GitHubAppService:
     def _state_key(self) -> bytes:
         key_factory = getattr(self.github, "state_signing_key", None)
         if callable(key_factory):
-            return bytes(key_factory())
+            key = key_factory()
+            if isinstance(key, bytes):
+                return key
         return hashlib.sha256(b"davdeploy-fixture-github-connect-state").digest()
 
     def _sign_state(self, organization_id: str, now: float | None = None) -> str:
@@ -223,9 +225,12 @@ class GitHubAppService:
         if not callable(exchange):
             raise PermissionError("GitHub user authorization is not configured")
         try:
-            login, reachable = exchange(code)
+            result = exchange(code)
         except HTTPError as error:
             raise ValueError("GitHub authorization failed; start again") from error
+        if not isinstance(result, tuple) or len(result) != 2:
+            raise ValueError("GitHub authorization failed; start again")
+        login, reachable = str(result[0]), dict(result[1])
         existing = {
             item.installation_id: item for item in self._bindings(principal.organization_id)
         }

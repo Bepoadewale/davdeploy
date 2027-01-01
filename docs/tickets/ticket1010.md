@@ -1,5 +1,8 @@
 # ticket1010: bind each GitHub installation to the workspace that connected it
 
+PR: #1010
+Branch: github-workspace-binding
+
 ## Problem / goal
 The live GitHub App connection exposed one configured installation (the owner's) to every workspace. Any new sign-up could list the owner's private repository names, branches and manifest-derived hints, and only the packaging allowlist stood between them and a source token. Each installation must belong to the workspace that connected it, and every repository lookup, token and webhook must be limited to that workspace.
 
