@@ -342,3 +342,16 @@ def test_api_lambda_environment_leaves_room_under_the_4_kb_limit():
         "DAVDEPLOY_GITHUB_APP_INSTALLATION_ID",
     ):
         assert removed not in main
+
+
+def test_api_role_inline_policy_does_not_grant_the_oauth_secret():
+    """davdeploy-api's inline policies are at IAM's 10,240-byte aggregate limit: the OAuth
+    secret's own resource policy grants the read instead (an inline grant failed apply)."""
+    from pathlib import Path
+
+    main = (
+        Path(__file__).resolve().parents[1]
+        / "infrastructure/terraform/serverless-control-plane/main.tf"
+    ).read_text()
+    assert "Resource = var.github_app_oauth_secret_arn" not in main
+    assert "DAVDEPLOY_GITHUB_APP_OAUTH_SECRET_ARN" in main

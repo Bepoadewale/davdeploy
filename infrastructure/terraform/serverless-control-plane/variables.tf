@@ -270,7 +270,7 @@ variable "github_app_credential_secret_arn" {
 
 variable "github_app_oauth_secret_arn" {
   type        = string
-  description = "Dedicated Secrets Manager ARN holding JSON client_id, client_secret and webhook_secret values for the GitHub App; never place either in Terraform variables or state."
+  description = "Dedicated Secrets Manager ARN holding JSON client_id, client_secret and webhook_secret values for the GitHub App; never place either in Terraform variables or state. The secret's resource policy must allow davdeploy-api to read it."
   default     = ""
 }
 
