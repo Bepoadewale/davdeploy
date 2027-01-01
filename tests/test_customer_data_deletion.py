@@ -270,7 +270,7 @@ def test_secret_cleanup_is_limited_to_references_owned_by_the_workspace():
 
 def test_the_export_sweep_removes_unrecorded_versions_under_the_tenant_prefix_only(monkeypatch):
     """Live drill: three versions from a failed export stayed after a COMPLETED deletion."""
-    from davdeploy.customer_data_deletion import _sweep_tenant_exports
+    from davdeploy.customer_data_deletion import _sweep_tenant_prefix
     from davdeploy.customer_data_exports import export_tenant_prefix
 
     mine, other = export_tenant_prefix("org-delete"), export_tenant_prefix("org-keep")
@@ -278,20 +278,20 @@ def test_the_export_sweep_removes_unrecorded_versions_under_the_tenant_prefix_on
                        (f"{mine}failed/workspace-export-v1.json", "v2", "version"),
                        (f"{mine}failed/workspace-export-v1.json", "m1", "marker"),
                        (f"{other}kept/workspace-export-v1.json", "v9", "version")])
-    removed = _sweep_tenant_exports(s3, bucket="customer-exports", owner="123456789012", prefix=mine)
+    removed = _sweep_tenant_prefix(s3, bucket="customer-exports", owner="123456789012", prefix=mine)
     assert removed == 3
     assert s3.items == [(f"{other}kept/workspace-export-v1.json", "v9", "version")]
 
 
 def test_the_export_sweep_fails_closed_when_a_version_survives():
     import pytest
-    from davdeploy.customer_data_deletion import DeletionInventoryIncomplete, _sweep_tenant_exports
+    from davdeploy.customer_data_deletion import DeletionInventoryIncomplete, _sweep_tenant_prefix
     from davdeploy.customer_data_exports import export_tenant_prefix
 
     prefix = export_tenant_prefix("org-delete")
     s3 = FakePrefixS3([(f"{prefix}x/workspace-export-v1.json", "v1", "version")], keep=frozenset({"v1"}))
     with pytest.raises(DeletionInventoryIncomplete):
-        _sweep_tenant_exports(s3, bucket="customer-exports", owner="123456789012", prefix=prefix)
+        _sweep_tenant_prefix(s3, bucket="customer-exports", owner="123456789012", prefix=prefix)
 
 
 def test_the_secret_sweep_finds_unrecorded_secrets_of_this_workspace_only():
@@ -317,3 +317,52 @@ def test_the_secret_sweep_finds_unrecorded_secrets_of_this_workspace_only():
         "davdeploy/customer-connections/org-delete/projects/p-1/push-webhook-AbCdEf",
     ]
     assert all(name.startswith("davdeploy/customer-connections/org-delete/") for name in secrets.described)
+
+
+def _packaging_run(run_id: str, key: str, *, project: str = "project-one", connection: str = "conn-one") -> dict:
+    return {"id": run_id, "project_id": project, "evidence": {
+        "result_s3_uri": f"s3://state-bucket/{key}",
+        "execution_environment": {"DAVDEPLOY_CUSTOMER_CONNECTION_ID": connection}}}
+
+
+def _deletion_env(monkeypatch):
+    monkeypatch.setenv("DAVDEPLOY_CUSTOMER_EXECUTION_STATE_BUCKET", "state-bucket")
+    monkeypatch.setenv("DAVDEPLOY_NOVA_PLAN_BUCKET_OWNER", "123456789012")
+    monkeypatch.delenv("DAVDEPLOY_CUSTOMER_DATA_EXPORT_BUCKET", raising=False)
+    collector = _DeletionCollector.for_tables(tuple(Base.metadata.sorted_tables))
+    collector.rows_by_table["data_lifecycle_requests"][("request-one",)] = {"id": "request-one"}
+    return collector
+
+
+def test_a_workspace_that_packaged_an_app_loses_its_results_and_artifacts(monkeypatch):
+    """Live drill: every workspace with a packaging run failed DELETE_INVENTORY_INCOMPLETE."""
+    collector = _deletion_env(monkeypatch)
+    mine = "davdeploy/customer/conn-one/projects/project-one"
+    runs = collector.rows_by_table["cloud_execution_runs"]
+    runs[("run-one",)] = _packaging_run("run-one", f"{mine}/runs/run-one/result.json")
+    runs[("run-two",)] = _packaging_run("run-two", "davdeploy/customer/conn-one/runs/run-two/result.json")
+    others = [("davdeploy/customer/conn-one/projects/project-one-b/artifacts/d/r/site.tar", "v8", "version"),
+              ("davdeploy/customer/conn-two/projects/project-one/artifacts/d/r/site.tar", "v9", "version")]
+    s3 = FakePrefixS3([(f"{mine}/runs/run-one/result.json", "v1", "version"),
+                       ("davdeploy/customer/conn-one/runs/run-two/result.json", "v2", "version"),
+                       (f"{mine}/artifacts/digest/run-one/site.tar", "v3", "version"),
+                       (f"{mine}/artifacts/digest/run-one/site.tar", "m1", "marker"), *others])
+    removed = delete_verified_organization_objects(
+        collector, organization_id="org-one", include_lifecycle_request_id="request-one", s3_client=s3)
+    assert removed == 4
+    assert s3.items == others
+
+
+def test_a_packaging_result_outside_its_own_project_still_blocks_deletion(monkeypatch):
+    import pytest
+    from davdeploy.customer_data_deletion import DeletionInventoryIncomplete
+
+    for project, key in (("project-one", "davdeploy/customer/conn-one/projects/project-two/runs/run-one/result.json"),
+                         ("../project", "davdeploy/customer/conn-one/projects/../project/runs/run-one/result.json")):
+        collector = _deletion_env(monkeypatch)
+        collector.rows_by_table["cloud_execution_runs"][("run-one",)] = _packaging_run("run-one", key, project=project)
+        s3 = FakePrefixS3([(key, "v1", "version")])
+        with pytest.raises(DeletionInventoryIncomplete):
+            delete_verified_organization_objects(
+                collector, organization_id="org-one", include_lifecycle_request_id="request-one", s3_client=s3)
+        assert s3.deleted == []
