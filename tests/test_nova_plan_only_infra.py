@@ -251,7 +251,7 @@ def test_nova_plan_only_service_role_is_scoped_to_plan_request_artifacts_and_log
 
 
 def test_api_can_start_only_this_project_with_the_trusted_run_id_override() -> None:
-    policy = resource_block(MAIN, "aws_iam_role_policy", "api_nova_plan_only_codebuild")
+    policy = resource_block(MAIN, "aws_iam_policy", "api_nova_plan_only_codebuild")
     assert "count = var.enable_nova_plan_only_runner ? 1 : 0" in policy
     assert 'Action   = ["codebuild:StartBuild"]' in policy
     assert 'Action   = ["codebuild:BatchGetBuilds"]' in policy
@@ -345,7 +345,7 @@ def test_fixed_dispatcher_source_sends_no_other_start_build_arguments() -> None:
 
 
 def test_api_artifact_permissions_and_completion_events_are_exactly_scoped() -> None:
-    api_artifacts = resource_block(MAIN, "aws_iam_role_policy", "api_nova_plan_only_artifacts")
+    api_artifacts = resource_block(MAIN, "aws_iam_policy", "api_nova_plan_only_artifacts")
     assert "count = var.enable_nova_plan_only_runner ? 1 : 0" in api_artifacts
     assert "nova_plan_only_input_key" in api_artifacts
     assert "nova_plan_only_build_result_key" in api_artifacts
@@ -392,7 +392,7 @@ def test_plan_only_object_keys_require_object_level_sse_kms_context() -> None:
         'resource "aws_s3_bucket_server_side_encryption_configuration" "plans"', 1
     )[1].split('\nresource "', 1)[0]
     assert "bucket_key_enabled = true" in plans_encryption
-    api_artifacts = resource_block(MAIN, "aws_iam_role_policy", "api_nova_plan_only_artifacts")
+    api_artifacts = resource_block(MAIN, "aws_iam_policy", "api_nova_plan_only_artifacts")
     assert "nova_plan_only_build_workspace_key" in api_artifacts
     bucket_context = (
         '"kms:EncryptionContext:aws:s3:arn" = '

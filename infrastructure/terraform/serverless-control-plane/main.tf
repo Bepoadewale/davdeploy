@@ -430,11 +430,12 @@ resource "aws_iam_role_policy" "api" {
   })
 }
 
-resource "aws_iam_role_policy" "api_nova_plan_only_codebuild" {
+resource "aws_iam_policy" "api_nova_plan_only_codebuild" {
   count = var.enable_nova_plan_only_runner ? 1 : 0
 
-  name = "nova-plan-only-codebuild"
-  role = aws_iam_role.api.id
+  # Managed, not inline: davdeploy-api's inline policies share one 10,240-byte cap (#1015).
+  name        = "davdeploy-runtime-api-nova-plan-only-codebuild"
+  description = "DavDeploy API access for the Nova plan-only codebuild"
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
@@ -472,6 +473,13 @@ resource "aws_iam_role_policy" "api_nova_plan_only_codebuild" {
       }
     ]
   })
+}
+
+resource "aws_iam_role_policy_attachment" "api_nova_plan_only_codebuild" {
+  count = var.enable_nova_plan_only_runner ? 1 : 0
+
+  role       = aws_iam_role.api.name
+  policy_arn = aws_iam_policy.api_nova_plan_only_codebuild[0].arn
 }
 
 # Keep the explicit StartBuild override denies on a separate managed policy.
@@ -549,11 +557,12 @@ resource "aws_iam_role_policy_attachment" "api_nova_exact_plan_apply_artifacts" 
   policy_arn = data.aws_iam_policy.api_nova_exact_plan_apply_artifacts[0].arn
 }
 
-resource "aws_iam_role_policy" "api_nova_plan_only_artifacts" {
+resource "aws_iam_policy" "api_nova_plan_only_artifacts" {
   count = var.enable_nova_plan_only_runner ? 1 : 0
 
-  name = "nova-plan-only-artifacts"
-  role = aws_iam_role.api.id
+  # Managed, not inline: davdeploy-api's inline policies share one 10,240-byte cap (#1015).
+  name        = "davdeploy-runtime-api-nova-plan-only-artifacts"
+  description = "DavDeploy API access for the Nova plan-only artifacts"
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
@@ -662,6 +671,13 @@ resource "aws_iam_role_policy" "api_nova_plan_only_artifacts" {
       },
     ]
   })
+}
+
+resource "aws_iam_role_policy_attachment" "api_nova_plan_only_artifacts" {
+  count = var.enable_nova_plan_only_runner ? 1 : 0
+
+  role       = aws_iam_role.api.name
+  policy_arn = aws_iam_policy.api_nova_plan_only_artifacts[0].arn
 }
 
 resource "aws_iam_role" "customer_executor" {
@@ -1914,7 +1930,10 @@ resource "aws_lambda_permission" "cognito_link" {
 }
 
 locals {
-  runtime_environment = merge(
+  # Every static control-plane setting. They are stored in the runtime config
+  # SSM parameter, not the Lambda environment: the environment hit Lambda's 4 KB
+  # limit (#1013), and it now holds only what must be read before the parameter.
+  runtime_settings = merge(
     {
       DAVDEPLOY_HOSTED_MODE                                = "true"
       DAVDEPLOY_AURORA_CLUSTER_ARN                         = aws_rds_cluster.control_plane.arn
@@ -1948,15 +1967,12 @@ locals {
       DAVDEPLOY_NOVA_PLAN_RUNNER_READY                     = tostring(var.enable_nova_plan_only_runner)
       DAVDEPLOY_NOVA_PLAN_ROLE_VERIFY_ENABLED              = tostring(var.enable_nova_plan_role_verification)
       DAVDEPLOY_NOVA_PLAN_CREDENTIAL_BROKER_ENABLED        = tostring(var.enable_nova_plan_credential_broker)
-      DAVDEPLOY_RUNTIME_CONFIG_PARAMETER                   = aws_ssm_parameter.runtime_config.name
       DAVDEPLOY_CUSTOMER_EXECUTOR_PROJECT                  = aws_codebuild_project.customer_executor.name
       DAVDEPLOY_CONTAINER_IMAGE_BUILD_PROJECT              = aws_codebuild_project.container_image_build.name
       DAVDEPLOY_STATIC_SITE_BUILD_PROJECT                  = aws_codebuild_project.static_site_build.name
       DAVDEPLOY_CLOUD_EXECUTION_BACKEND                    = "codebuild"
       DAVDEPLOY_CLOUD_EXECUTION_COMMAND_ENABLED            = tostring(var.enable_customer_cloud_execution)
       DAVDEPLOY_ENABLE_APP_RUNNER_EXECUTION                = tostring(var.enable_customer_cloud_execution)
-      ALLOW_CLOUD_PLAN                                     = tostring(var.enable_customer_cloud_execution)
-      ALLOW_CLOUD_APPLY                                    = tostring(var.enable_customer_cloud_execution)
       DAVDEPLOY_CUSTOMER_EXECUTION_ARTIFACT_S3_URI         = "s3://${var.artifact_bucket}/${var.customer_execution_artifact_key}"
       DAVDEPLOY_CUSTOMER_EXECUTION_STATE_BUCKET            = var.customer_execution_state_bucket
       DAVDEPLOY_CUSTOMER_EXECUTION_LOCK_TABLE              = var.customer_execution_lock_table
@@ -1991,6 +2007,7 @@ locals {
   # davdeploy.runtime_config loads them once at cold start (fail closed);
   # a real environment variable always wins over the parameter.
   runtime_config = merge(
+    local.runtime_settings,
     {
       DAVDEPLOY_AWS_CONNECTION_TEMPLATE_URL = var.aws_connection_template_url
       # Where GitHub sends deploy-on-push webhooks: the public edge, which reaches this API.
@@ -2015,6 +2032,17 @@ locals {
       DAVDEPLOY_NOVA_APPLY_BROKER_ROLE_ARN    = aws_iam_role.api.arn
     } : {},
   )
+  # What the Lambdas must read before the runtime config parameter. The SHA-256
+  # fingerprint changes the environment whenever the parameter changes, so a
+  # setting change still replaces running instances, and load_runtime_config
+  # refuses a parameter that does not match it.
+  runtime_environment = {
+    DAVDEPLOY_HOSTED_MODE              = "true"
+    DAVDEPLOY_RUNTIME_CONFIG_PARAMETER = aws_ssm_parameter.runtime_config.name
+    DAVDEPLOY_RUNTIME_CONFIG_SHA256    = sha256(jsonencode(local.runtime_config))
+    ALLOW_CLOUD_PLAN                   = tostring(var.enable_customer_cloud_execution)
+    ALLOW_CLOUD_APPLY                  = tostring(var.enable_customer_cloud_execution)
+  }
   # AWS measures the JSON form of the variables (quotes, colons and commas
   # included). jsonencode also escapes < and >, so this slightly overstates it.
   runtime_environment_size_bytes = length(jsonencode(local.runtime_environment))
@@ -2030,14 +2058,15 @@ resource "aws_ssm_parameter" "runtime_config" {
   name        = "/${local.name}/runtime-config"
   description = "Static, non-secret DavDeploy control-plane settings loaded at Lambda cold start."
   type        = "String"
-  tier        = "Standard"
-  value       = jsonencode(local.runtime_config)
-  tags        = local.common_tags
+  # Advanced holds 8 KB. It costs US$0.05 a month.
+  tier  = "Advanced"
+  value = jsonencode(local.runtime_config)
+  tags  = local.common_tags
 
   lifecycle {
     precondition {
-      condition     = length(jsonencode(local.runtime_config)) <= 4096
-      error_message = "The runtime config parameter must fit the SSM Standard tier (4 KB)."
+      condition     = length(jsonencode(local.runtime_config)) <= 7168
+      error_message = "The runtime config parameter must leave 1 KB of headroom under the SSM Advanced tier's 8 KB."
     }
   }
 }
