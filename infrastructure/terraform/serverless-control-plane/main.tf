@@ -1852,8 +1852,8 @@ resource "aws_lambda_function" "api" {
   s3_object_version = var.artifact_object_version
   timeout           = 29
   # 1,769 MB is one full vCPU; below it, sign-in checks and imports run on a fraction of one.
-  memory_size       = 1769
-  depends_on        = [aws_cloudwatch_log_group.lambda]
+  memory_size = 1769
+  depends_on  = [aws_cloudwatch_log_group.lambda]
 
   environment {
     variables = local.runtime_environment

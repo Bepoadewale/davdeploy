@@ -34,3 +34,9 @@ Met in tests. Live timings are recorded in docs/test/test1031.md after deploy.
 
 ## Evidence files produced
 - docs/test/test1031.md
+
+## Boundaries
+- No API, schema or permission changes. Writes and row locks keep their transactions.
+
+## Follow-up work
+- Record live timings after deploy.
