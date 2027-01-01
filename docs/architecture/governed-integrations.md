@@ -24,6 +24,6 @@ The local fixture returns an example role ARN and a simulated session reference.
 
 **Executed locally:** tenant ownership is enforced before repository discovery or a cloud-role contract is shown. Fixture webhook validation, persisted desired-state pull-request publication, role-contract shape, and the no-credentials boundary are unit tested.
 
-**Implemented / unexecuted:** guarded live GitHub desired-state PR publication is implemented and tested with mocked GitHub API calls. A real PR is created only when the GitHub App has write permissions and the explicit reviewed-write environment flag is enabled.
+**Implemented / unexecuted:** guarded live GitHub desired-state PR publication is implemented and tested with mocked GitHub API calls. A real PR is created only when the GitHub App has write permissions and the explicit reviewed-write environment flag is enabled. The hosted DavDeploy app has neither: since 2027-01-01 it holds only `contents:read` and `metadata:read`, so enabling this publisher also means granting `contents:write`, `pull_requests:write` and `statuses:write`, which every installation must accept.
 
 **Not executed:** live webhook delivery, production GitHub PR publication against a customer repository in this PR, AWS OIDC workload deployment, Terraform apply, GitOps publication, and Argo reconciliation.
