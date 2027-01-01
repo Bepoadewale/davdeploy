@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 
 import pytest
+from customer_build_fakes import ACCOUNT, REGION, FakeBuildSession
 from davdeploy.cloud_execution import CodeBuildCloudExecutionAdapter
 from davdeploy.nova_container_image_build import (
     ContainerImageBuildError,
@@ -98,32 +99,59 @@ def test_the_builder_refuses_any_other_source(repository, commit):
         image_build_overrides(FakeS3(b""), bucket="b", key=KEY, repository=repository, commit=commit)
 
 
-def test_a_build_outside_its_run_scope_does_not_start(monkeypatch):
-    monkeypatch.setenv("DAVDEPLOY_CONTAINER_IMAGE_BUILD_PROJECT", "davdeploy-nova-container-image-build")
+def test_a_build_outside_its_run_scope_does_not_start():
     other = image_artifact_key("conn-1", "project-1", DIGEST, "run-2")
     with pytest.raises(ContainerImageBuildError, match="outside its run scope"):
-        start_image_build(object(), FakeS3(b""), environment(DAVDEPLOY_SERVERLESS_ARTIFACT_S3_URI=f"s3://state-bucket/{other}"))
+        start_image_build(object(), FakeS3(b""), environment(DAVDEPLOY_SERVERLESS_ARTIFACT_S3_URI=f"s3://state-bucket/{other}"),
+                          project="davdeploy-image-build-conn-1")
 
 
-def test_the_executor_sends_a_container_packaging_run_to_the_image_builder(monkeypatch):
-    monkeypatch.setenv("DAVDEPLOY_CONTAINER_IMAGE_BUILD_PROJECT", "davdeploy-nova-container-image-build")
-    started: list[dict] = []
+def _customer_environment(**overrides) -> dict:
+    return environment(EXPECTED_AWS_ACCOUNT_ID=ACCOUNT, AWS_REGION="us-east-1", **overrides)
 
-    class FakeCodeBuild:
-        def start_build(self, **request):
-            started.append(request)
-            return {"build": {"id": "davdeploy-nova-container-image-build:1", "arn": "arn:build"}}
 
-    adapter = CodeBuildCloudExecutionAdapter(project_name="davdeploy-customer-executor", client=FakeCodeBuild())
+def test_the_executor_builds_a_container_in_the_customers_own_account(monkeypatch):
+    session, polls = FakeBuildSession(builder_region=REGION), []
+    monkeypatch.setattr("davdeploy.cloud_execution.enqueue_poll",
+                        lambda build_id, region: polls.append((build_id, region)) or True)
     monkeypatch.setattr("davdeploy.cloud_execution.boto3.client", lambda name: FakeS3(b""))
-    build = adapter._start(environment(), overrides=[{"name": "DAVDEPLOY_CUSTOMER_EXECUTION_ROLE_ARN", "value": "x"}])
+    davdeploy_codebuild = object()  # DavDeploy's own CodeBuild must not be used
+    adapter = CodeBuildCloudExecutionAdapter(project_name="davdeploy-customer-executor", client=davdeploy_codebuild,
+                                             customer_session_factory=lambda env: session)
 
-    assert build["id"] == "davdeploy-nova-container-image-build:1"
-    assert started[0]["projectName"] == "davdeploy-nova-container-image-build"
-    assert "DAVDEPLOY_CUSTOMER_EXECUTION_ROLE_ARN" not in {item["name"] for item in started[0]["environmentVariablesOverride"]}
+    build = adapter._start(_customer_environment(),
+                           overrides=[{"name": "DAVDEPLOY_CUSTOMER_EXECUTION_ROLE_ARN", "value": "x"}])
+
+    # The stack is in eu-north-1, not the deploy region: the builder is found there.
+    assert [item["region"] for item in session.started] == [REGION]
+    assert session.started[0]["projectName"] == "davdeploy-image-build-conn-1"
+    assert build["arn"].startswith(f"arn:aws:codebuild:{REGION}:{ACCOUNT}:build/davdeploy-image-build-conn-1:")
+    assert polls == [("davdeploy-image-build-conn-1:1", REGION)]
+    names = {item["name"] for item in session.started[0]["environmentVariablesOverride"]}
+    assert "DAVDEPLOY_CUSTOMER_EXECUTION_ROLE_ARN" not in names
 
     with pytest.raises(ValueError, match="only packaging"):
-        adapter._start(environment(DAVDEPLOY_EXECUTION_OPERATION="plan"), overrides=[])
+        adapter._start(_customer_environment(DAVDEPLOY_EXECUTION_OPERATION="plan"), overrides=[])
+
+
+def test_a_build_whose_status_checks_cannot_be_scheduled_is_stopped(monkeypatch):
+    session = FakeBuildSession(builder_region="us-east-1")
+    monkeypatch.setattr("davdeploy.cloud_execution.enqueue_poll", lambda build_id, region: False)
+    monkeypatch.setattr("davdeploy.cloud_execution.boto3.client", lambda name: FakeS3(b""))
+    adapter = CodeBuildCloudExecutionAdapter(project_name="x", client=object(), customer_session_factory=lambda env: session)
+    with pytest.raises(ValueError, match="status checks"):
+        adapter._start(_customer_environment(), overrides=[])
+    assert session.stopped == ["davdeploy-image-build-conn-1:1"]
+
+
+def test_a_stack_without_a_builder_asks_for_a_stack_update(monkeypatch):
+    session = FakeBuildSession(builder_region="nowhere-1")
+    monkeypatch.setattr("davdeploy.customer_builds.boto3.Session",
+                        lambda: type("S", (), {"get_available_regions": lambda self, name: ["us-east-1", "eu-north-1"]})())
+    adapter = CodeBuildCloudExecutionAdapter(project_name="x", client=object(), customer_session_factory=lambda env: session)
+    with pytest.raises(ValueError, match="Update the stack"):
+        adapter._start(_customer_environment(), overrides=[])
+    assert session.started == []
 
 
 def test_the_uploaded_image_is_verified_and_its_runtime_recorded():

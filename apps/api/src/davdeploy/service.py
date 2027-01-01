@@ -31,6 +31,7 @@ from davdeploy.blog import BlogService
 from davdeploy.cloud_execution import (
     CloudExecutionAdapter,
     CloudExecutionResult,
+    CodeBuildCloudExecutionAdapter,
     configured_cloud_execution_adapter,
 )
 from davdeploy.composed_deployment import ModuleLifecycleOutcome
@@ -40,6 +41,13 @@ from davdeploy.connection_secrets import (
     configured_connection_secret_store,
 )
 from davdeploy.contracts import EvidenceRef, TenantScope
+from davdeploy.customer_builds import (
+    MAX_POLL_ATTEMPTS,
+    CustomerBuildError,
+    build_region,
+    enqueue_poll,
+    is_customer_build,
+)
 from davdeploy.customer_data_deletion import (
     DeletionInventoryIncomplete,
     delete_organization_rows,
@@ -738,13 +746,16 @@ def _execution_result(run: CloudExecutionRun, evidence: dict[str, Any], result_u
     return json.loads(payload.decode("utf-8"))
 
 
-def _packaging_failure(run: CloudExecutionRun, build: dict[str, Any], status: str) -> str | None:
-    """Why a packaging build failed, from its own log; None for other runs or when unknown."""
+def _packaging_failure(run: CloudExecutionRun, build: dict[str, Any], status: str, logs: Any = None) -> str | None:
+    """Why a packaging build failed, from its own log; None for other runs or when unknown.
+
+    ``logs`` reads the account the build ran in: the customer's, for their builds.
+    """
     if (run.command or {}).get("operation") != "build-artifact":
         return None
     environment = (run.evidence or {}).get("execution_environment")
     kind = (environment.get("DAVDEPLOY_ARTIFACT_KIND") if isinstance(environment, dict) else None) or "lambda"
-    lines = [] if status == "TIMED_OUT" else read_build_log_lines(boto3.client("logs"), build)
+    lines = [] if status == "TIMED_OUT" else read_build_log_lines(logs or boto3.client("logs"), build)
     return packaging_failure_reason(str(kind), status, lines)
 
 
@@ -13514,6 +13525,63 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
         }
         return "queued"
 
+    def poll_customer_build(self, build_id: str, attempt: int = 0) -> bool:
+        """Read one build in a customer's account, and queue the next read while it runs.
+
+        The customer's CodeBuild events stay on their own event bus, so the build that
+        ``CodeBuildCloudExecutionAdapter`` started is read on a delay until it ends.
+        """
+        if not is_customer_build(build_id):
+            return False
+        normalized = build_id.rsplit("/", 1)[-1]
+        try:
+            if self.reconcile_cloud_execution_build(normalized):
+                return True
+        except (CustomerBuildError, BotoCoreError, ClientError, ValueError, KeyError):
+            self.db.rollback()
+        run = next(
+            (item for item in self.db.scalars(
+                select(CloudExecutionRun).where(CloudExecutionRun.state == "SUBMITTED"))
+             if (item.outputs or {}).get("codebuild_build_id") == normalized),
+            None,
+        )
+        if run is None:
+            return False  # finished, or not a run of ours: stop reading it
+        if attempt + 1 >= MAX_POLL_ATTEMPTS:
+            run.state = "FAILED"
+            run.outputs = {
+                **(run.outputs or {}),
+                "failure_reason": (
+                    "DavDeploy could not read the build's result from your AWS account. "
+                    "Check that your DavDeploy connection stack is in place, then try again."
+                ),
+            }
+            self._advance_cloud_execution_module_instances(run, run.state)
+            self.audit(
+                Principal("system-cloud-worker", run.organization_id, "operator"),
+                "cloud_execution.customer_build_unreadable", "cloud_execution_run", run.id,
+                {"build_id": normalized, "attempts": attempt + 1},
+            )
+            self.db.commit()
+            return True
+        region = build_region({"arn": (run.outputs or {}).get("codebuild_build_arn")})
+        enqueue_poll(normalized, region=region, attempt=attempt + 1)
+        return False
+
+    def _build_clients(self, run: CloudExecutionRun, build_id: str) -> tuple[Any, Any]:
+        """CodeBuild and Logs clients for the account a run's build ran in.
+
+        A customer's packaging build runs in their own account; DavDeploy reads it
+        from a build-only session of the connection's deploy role.
+        """
+        if not is_customer_build(build_id):
+            return boto3.client("codebuild"), boto3.client("logs")
+        environment = (run.evidence or {}).get("execution_environment") or {}
+        region = build_region({"arn": (run.outputs or {}).get("codebuild_build_arn")})
+        factory = getattr(self, "customer_build_session_factory", None)
+        session = (factory or CodeBuildCloudExecutionAdapter._customer_session)(environment)
+        return session.client("codebuild", region_name=region), session.client("logs", region_name=region)
+
     def reconcile_cloud_execution_build(self, build_id: str) -> bool:
         """Persist one CodeBuild completion received through the SQS event bridge."""
         normalized_build_id = build_id.rsplit("/", 1)[-1]
@@ -13573,7 +13641,8 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             and (run.outputs or {}).get("codebuild_build_id") != normalized_build_id
         ):
             return False
-        response = boto3.client("codebuild").batch_get_builds(ids=[normalized_build_id])
+        codebuild, logs = self._build_clients(run, normalized_build_id)
+        response = codebuild.batch_get_builds(ids=[normalized_build_id])
         builds = response.get("builds") or []
         if not builds:
             return False
@@ -13818,7 +13887,7 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             or (artifact.get("detail") or {}).get("cleanup"),
             "failure_reason": artifact_error
             or (None if status == "SUCCEEDED"
-                else _packaging_failure(run, build, status) or "Bounded CodeBuild runner failed."),
+                else _packaging_failure(run, build, status, logs) or "Bounded CodeBuild runner failed."),
         }
         # A missing result object is the one replayable CodeBuild case. Keep
         # the graph node submitted until the exact same completed build can be

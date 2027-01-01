@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import unquote
 
+from davdeploy.customer_builds import BUILDS_POLICY_PREFIX, builds_policy_arn
 from davdeploy.nova_apply_access import (
     APPLY_ROLE_ACCESS_TAG,
     APPLY_ROLE_POLICY_NAME,
@@ -33,6 +34,7 @@ from davdeploy.nova_apply_access import (
     VM_POLICY_PREFIX,
     NovaApplyAccessPolicyError,
     blueprint_simulation_targets,
+    build_nova_apply_builds_policy,
     build_nova_apply_container_policy,
     build_nova_apply_identity_policy,
     build_nova_apply_kubernetes_policy,
@@ -578,7 +580,8 @@ def _verify_container_policy(
     if sorted(_policy_names(iam, "list_attached_role_policies", role_name)) != sorted(
         [CONTAINER_POLICY_PREFIX + connection_id, VM_POLICY_PREFIX + connection_id,
          KUBERNETES_POLICY_PREFIX + connection_id, SPEND_POLICY_PREFIX + connection_id,
-         SECRETS_POLICY_PREFIX + connection_id, IDENTITY_POLICY_PREFIX + connection_id]
+         SECRETS_POLICY_PREFIX + connection_id, IDENTITY_POLICY_PREFIX + connection_id,
+         BUILDS_POLICY_PREFIX + connection_id]
     ):
         raise NovaApplyRoleOutdatedError(
             "dedicated customer apply role managed policies differ from profile",
@@ -591,6 +594,7 @@ def _verify_container_policy(
         (spend_policy_arn(account_id, connection_id), build_nova_apply_spend_policy(role_arn), "spend alerts"),
         (secrets_policy_arn(account_id, connection_id), build_nova_apply_secrets_policy(role_arn), "application secrets"),
         (identity_policy_arn(account_id, connection_id), build_nova_apply_identity_policy(role_arn), "user sign-in"),
+        (builds_policy_arn(account_id, connection_id), build_nova_apply_builds_policy(role_arn), "customer builds"),
     ):
         try:
             policy = iam.get_policy(PolicyArn=arn)["Policy"]

@@ -14,7 +14,16 @@ from pathlib import Path
 from typing import Any, ClassVar, Protocol
 
 import boto3
+from botocore.exceptions import BotoCoreError, ClientError
 
+from davdeploy.customer_builds import (
+    CustomerBuildError,
+    assume_build_session,
+    enqueue_poll,
+    image_project,
+    locate_builder,
+    site_project,
+)
 from davdeploy.module_ports import validate_module_inputs
 from davdeploy.module_renderers import renderer_for
 from davdeploy.nova_container_image_build import ARTIFACT_KIND as CONTAINER_IMAGE_ARTIFACT_KIND
@@ -223,9 +232,10 @@ class CodeBuildCloudExecutionAdapter:
         "aws-nosql-data": frozenset(),
     }
 
-    def __init__(self, project_name: str | None = None, client=None):
+    def __init__(self, project_name: str | None = None, client=None, customer_session_factory=None):
         self.project_name = project_name or os.getenv("DAVDEPLOY_CUSTOMER_EXECUTOR_PROJECT")
         self.client = client or boto3.client("codebuild")
+        self.customer_session_factory = customer_session_factory or self._customer_session
 
     def execute(self, context: dict[str, object]) -> CloudExecutionResult:
         environment = context.get("environment") or {}
@@ -324,24 +334,64 @@ class CodeBuildCloudExecutionAdapter:
         overrides: list[dict[str, str]],
         source_access_token: str | None = None,
     ) -> dict[str, Any]:
-        if environment.get("DAVDEPLOY_ARTIFACT_KIND") == CONTAINER_IMAGE_ARTIFACT_KIND:
-            # A customer Dockerfile builds only in the isolated image builder,
-            # which receives the source and one upload URL and nothing else.
+        kind = environment.get("DAVDEPLOY_ARTIFACT_KIND")
+        if kind in {CONTAINER_IMAGE_ARTIFACT_KIND, STATIC_SITE_ARTIFACT_KIND}:
+            # A customer's Dockerfile or npm scripts run only in the builder that the
+            # customer's own connection stack creates in their account. It receives
+            # the source and one upload URL for the run's artifact, and nothing else.
             if environment.get("DAVDEPLOY_EXECUTION_OPERATION") != "build-artifact":
-                raise ValueError("only packaging runs in the container image builder")
-            return start_image_build(
-                self.client, boto3.client("s3"), environment, source_access_token=source_access_token
-            )
-        if environment.get("DAVDEPLOY_ARTIFACT_KIND") == STATIC_SITE_ARTIFACT_KIND:
-            # The customer's npm scripts run only in the isolated site builder.
-            if environment.get("DAVDEPLOY_EXECUTION_OPERATION") != "build-artifact":
-                raise ValueError("only packaging runs in the static site builder")
-            return start_site_build(
-                self.client, boto3.client("s3"), environment, source_access_token=source_access_token
-            )
+                raise ValueError("only packaging runs in the customer's builder")
+            return self._start_customer_build(environment, str(kind), source_access_token)
         return self.client.start_build(
             projectName=self.project_name, environmentVariablesOverride=overrides,
         )["build"]
+
+    def _start_customer_build(
+        self, environment: dict[str, Any], kind: str, source_access_token: str | None
+    ) -> dict[str, Any]:
+        connection_id = str(environment.get("DAVDEPLOY_CUSTOMER_CONNECTION_ID") or "")
+        account_id = str(environment.get("EXPECTED_AWS_ACCOUNT_ID") or "")
+        try:
+            session = self.customer_session_factory(environment)
+            project = (image_project if kind == CONTAINER_IMAGE_ARTIFACT_KIND else site_project)(connection_id)
+            region = locate_builder(session, project, str(environment.get("AWS_REGION") or ""))
+            codebuild = session.client("codebuild", region_name=region)
+            start = start_image_build if kind == CONTAINER_IMAGE_ARTIFACT_KIND else start_site_build
+            build = start(codebuild, boto3.client("s3"), environment, project=project,
+                          source_access_token=source_access_token)
+        except CustomerBuildError as error:
+            raise ValueError(str(error)) from None
+        except (BotoCoreError, ClientError):
+            raise ValueError(
+                "Your AWS account refused the build. Update your DavDeploy connection stack and try again."
+            ) from None
+        if not str(build.get("arn") or "").startswith(f"arn:aws:codebuild:{region}:{account_id}:build/{project}:"):
+            raise ValueError("the customer build is not this connection's builder")
+        try:
+            queued = enqueue_poll(str(build["id"]), region=region)
+        except (BotoCoreError, ClientError):
+            queued = False
+        if not queued:
+            # Without its poll nothing would ever read the build's result: stop it now.
+            try:
+                codebuild.stop_build(id=str(build["id"]))
+            except (BotoCoreError, ClientError):
+                pass  # it still ends at the project's 20-minute timeout
+            raise ValueError("DavDeploy could not schedule the build's status checks; try again.")
+        return build
+
+    @staticmethod
+    def _customer_session(environment: dict[str, Any]) -> Any:
+        from davdeploy.connection_secrets import configured_connection_secret_store
+
+        reference = str(environment.get("DAVDEPLOY_EXTERNAL_ID_SECRET_ARN") or "")
+        if not reference:
+            raise CustomerBuildError("the connection's external ID is unavailable")
+        return assume_build_session(
+            account_id=str(environment.get("EXPECTED_AWS_ACCOUNT_ID") or ""),
+            connection_id=str(environment.get("DAVDEPLOY_CUSTOMER_CONNECTION_ID") or ""),
+            external_id=configured_connection_secret_store().get_external_id(reference),
+        )
 
 
 def _build_overrides(

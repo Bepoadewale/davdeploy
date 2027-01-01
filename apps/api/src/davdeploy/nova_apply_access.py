@@ -10,10 +10,11 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+from davdeploy.customer_builds import build_statements, builds_policy_arn
 from davdeploy.regions import CLOUDFRONT_CERTIFICATE_REGION
 
 NOVA_APPLY_ACCESS_POLICY_VERSION = "nova-apply-plan-scope.v27"
-NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v39"
+NOVA_APPLY_ROLE_PROFILE_VERSION = "nova-apply-role-profile.v40"
 APPLY_ROLE_POLICY_NAME = "davdeployNovaApplyBoundedExecution"
 APPLY_ROLE_ACCESS_TAG = "nova-apply-bounded-v1"
 MAX_SESSION_POLICY_BYTES = 2048
@@ -558,6 +559,9 @@ def build_nova_apply_role_policy(role_arn: str) -> dict[str, Any]:
                     | {"logs:FilterLogEvents", "cloudwatch:*", "sns:*"}
                     # User sign-in: the identity policy holds the allows, bound to the tenant tag.
                     | {"cognito-idp:*"}
+                    # Customer builds: the builds policy holds the allows, on this connection's
+                    # two builder projects only (customer_builds.py).
+                    | {"codebuild:*"}
                 ),
                 "Resource": "*",
             },
@@ -1080,7 +1084,7 @@ def build_nova_apply_role_inspection_policy(role_arn: str) -> dict[str, Any]:
                 "Resource": [
                     arn(role_arn.split(":")[4], role_arn.split("davdeployNovaApply-")[1])
                     for arn in (container_policy_arn, vm_policy_arn, kubernetes_policy_arn, spend_policy_arn,
-                                secrets_policy_arn, identity_policy_arn)
+                                secrets_policy_arn, identity_policy_arn, builds_policy_arn)
                 ],
             },
             {"Effect": "Allow", "Action": "sts:GetCallerIdentity", "Resource": "*"},
@@ -3281,5 +3285,21 @@ def build_nova_apply_identity_policy(role_arn: str) -> dict[str, Any]:
              "Condition": {"Null": {"aws:ResourceTag/DavDeployProject": "false"}}},
             {"Effect": "Allow", "Action": list(CONTAINER_POLICY_READ_ACTIONS),
              "Resource": identity_policy_arn(account_id, match.group("connection"))},
+        ],
+    }
+
+
+def build_nova_apply_builds_policy(role_arn: str) -> dict[str, Any]:
+    """Run customer builds in the customer's account: only this connection's two builders."""
+    match = _APPLY_ROLE_ARN.fullmatch(role_arn) if isinstance(role_arn, str) else None
+    if match is None:
+        raise NovaApplyAccessPolicyError("dedicated Nova apply role ARN is invalid")
+    account_id, connection_id = match.group("account"), match.group("connection")
+    return {
+        "Version": "2012-10-17",
+        "Statement": [
+            *build_statements(account_id, connection_id),
+            {"Effect": "Allow", "Action": list(CONTAINER_POLICY_READ_ACTIONS),
+             "Resource": builds_policy_arn(account_id, connection_id)},
         ],
     }

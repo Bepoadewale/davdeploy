@@ -8,6 +8,7 @@ import tarfile
 from pathlib import Path
 
 import pytest
+from customer_build_fakes import ACCOUNT, FakeBuildSession
 from davdeploy.cloud_execution import CodeBuildCloudExecutionAdapter
 from davdeploy.nova_source_artifact import (
     ArtifactBuildBinding,
@@ -226,26 +227,26 @@ def test_a_private_site_build_requires_and_scopes_its_short_lived_token():
         )
 
 
-def test_the_executor_sends_a_site_packaging_run_to_the_site_builder(monkeypatch):
-    monkeypatch.setenv("DAVDEPLOY_STATIC_SITE_BUILD_PROJECT", "davdeploy-nova-static-site-build")
-    started: list[dict] = []
-
-    class FakeCodeBuild:
-        def start_build(self, **request):
-            started.append(request)
-            return {"build": {"id": "davdeploy-nova-static-site-build:1", "arn": "arn:build"}}
-
-    adapter = CodeBuildCloudExecutionAdapter(project_name="davdeploy-customer-executor", client=FakeCodeBuild())
+def test_the_executor_builds_a_site_in_the_customers_own_account(monkeypatch):
+    session, polls = FakeBuildSession(builder_region="us-east-1"), []
+    monkeypatch.setattr("davdeploy.cloud_execution.enqueue_poll",
+                        lambda build_id, region: polls.append((build_id, region)) or True)
     monkeypatch.setattr("davdeploy.cloud_execution.boto3.client", lambda name: FakeS3(b""))
-    adapter._start(environment(), overrides=[{"name": "DAVDEPLOY_CUSTOMER_EXECUTION_ROLE_ARN", "value": "x"}])
+    adapter = CodeBuildCloudExecutionAdapter(project_name="davdeploy-customer-executor", client=object(),
+                                             customer_session_factory=lambda env: session)
+    environment_ = environment(EXPECTED_AWS_ACCOUNT_ID=ACCOUNT, AWS_REGION="us-east-1")
+    adapter._start(environment_, overrides=[{"name": "DAVDEPLOY_CUSTOMER_EXECUTION_ROLE_ARN", "value": "x"}])
 
-    assert started[0]["projectName"] == "davdeploy-nova-static-site-build"
-    assert "DAVDEPLOY_CUSTOMER_EXECUTION_ROLE_ARN" not in {i["name"] for i in started[0]["environmentVariablesOverride"]}
+    assert session.started[0]["projectName"] == "davdeploy-site-build-conn-1"
+    assert session.started[0]["region"] == "us-east-1"
+    assert polls == [("davdeploy-site-build-conn-1:1", "us-east-1")]
+    assert "DAVDEPLOY_CUSTOMER_EXECUTION_ROLE_ARN" not in {i["name"] for i in session.started[0]["environmentVariablesOverride"]}
     with pytest.raises(ValueError, match="only packaging"):
-        adapter._start(environment(DAVDEPLOY_EXECUTION_OPERATION="plan"), overrides=[])
+        adapter._start({**environment_, "DAVDEPLOY_EXECUTION_OPERATION": "plan"}, overrides=[])
     other = site_artifact_key("conn-1", "project-1", DIGEST, "run-2")
     with pytest.raises(StaticSiteBuildError, match="outside its run scope"):
-        start_site_build(object(), FakeS3(b""), environment(DAVDEPLOY_SERVERLESS_ARTIFACT_S3_URI=f"s3://state-bucket/{other}"))
+        start_site_build(object(), FakeS3(b""), environment(DAVDEPLOY_SERVERLESS_ARTIFACT_S3_URI=f"s3://state-bucket/{other}"),
+                         project="davdeploy-site-build-conn-1")
 
 
 def test_the_uploaded_site_is_verified_and_its_identity_recorded():

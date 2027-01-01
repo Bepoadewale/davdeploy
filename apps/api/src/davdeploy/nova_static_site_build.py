@@ -12,7 +12,6 @@ file itself before the site can be planned.
 
 from __future__ import annotations
 
-import os
 import re
 from typing import Any
 
@@ -85,10 +84,14 @@ def start_site_build(
     s3: Any,
     environment: dict[str, Any],
     *,
+    project: str,
     source_access_token: str | None = None,
 ) -> dict[str, Any]:
-    """Start the isolated builder for one build-artifact run; returns the CodeBuild build."""
-    project = os.getenv("DAVDEPLOY_STATIC_SITE_BUILD_PROJECT", "")
+    """Start the builder in the customer's account for one build-artifact run; returns the CodeBuild build.
+
+    ``codebuild`` is a build session of the connection's deploy role (customer_builds.py),
+    and ``project`` is that connection stack's builder.
+    """
     uri = str(environment.get("DAVDEPLOY_SERVERLESS_ARTIFACT_S3_URI") or "")
     if not project or not uri.startswith("s3://"):
         raise StaticSiteBuildError("the static site builder is not configured")

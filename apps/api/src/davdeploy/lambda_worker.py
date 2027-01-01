@@ -14,6 +14,7 @@ import json
 import os
 from typing import Any
 
+from davdeploy.customer_builds import POLL_SOURCE
 from davdeploy.db import SessionLocal
 from davdeploy.service import ProductService
 
@@ -50,7 +51,12 @@ def handler(event: dict[str, Any], _context: Any) -> dict[str, int]:
                 # repeatedly redrive an otherwise healthy durable worker backlog.
                 message = {}
             build_id = ((message.get("detail") or {}).get("build-id")) if isinstance(message, dict) else None
-            if build_id:
+            if build_id and message.get("source") == POLL_SOURCE:
+                # A build in a customer's account, read on a delay (customer_builds.py).
+                attempt = (message.get("detail") or {}).get("attempt")
+                if service.poll_customer_build(str(build_id), attempt if isinstance(attempt, int) else 0):
+                    processed_events += 1
+            elif build_id:
                 reconciled = service.reconcile_cloud_execution_build(str(build_id))
                 if not reconciled:
                     reconciled = service.reconcile_generated_plan_build(str(build_id))

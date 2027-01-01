@@ -41,6 +41,7 @@ Each role trusts `arn:aws:iam::654654474502:role/davdeploy-api` with `sts:Extern
 | `davdeploy-apply-verify-*` | `davdeployNovaApply-*` | Role profile inspection |
 | `davdeploy-nova-health-*` | `davdeployNovaApply-*` | The post-apply health gate |
 | `davdeploy-spend-*` | `davdeployNovaApply-*` | Spend alerts, through the managed policy `davdeploy-api-spend-alerts` |
+| `davdeploy-build-*` | `davdeployNovaApply-*` | Customer builds: start and read the stack's builders, through `davdeploy-runtime-api-customer-builds` |
 
 Cross-account, the broker's identity policy must allow each session name. A same-account test can't show this, because there the role's trust policy alone is enough (#888).
 
@@ -52,16 +53,31 @@ CodeBuild never assumes a customer role. The plan and apply builds receive short
 
 - the trust policy and tags;
 - the inline policy, which must equal `build_nova_apply_role_policy`;
-- the exact set of attached managed policies (`davdeployNovaApplyContainers-`, `-Vms-`, `-Kubernetes-` and `-Spend-<connection>`), each byte for byte against its builder;
+- the exact set of attached managed policies (`davdeployNovaApplyContainers-`, `-Vms-`, `-Kubernetes-`, `-Spend-`, `-Secrets-`, `-Identity-` and `-Builds-<connection>`), each byte for byte against its builder;
 - IAM policy simulation for the actions the plan needs. That is the permission check: it runs in the SQS worker (`run_next_permission_preflight`), because it can take longer than one API request may. `POST …/permission-preflight` queues it and returns 202, and `GET` on the same path returns its result (#938).
 
-The profile version is `NOVA_APPLY_ROLE_PROFILE_VERSION` (`v39` for the composed container workload). Any difference raises `NovaApplyRoleOutdatedError`. The API then returns `role_update`: the stack to update, its template URL, and the parameters to set (`ApplyTemplateUrl` for a one-stack connection).
+The profile version is `NOVA_APPLY_ROLE_PROFILE_VERSION` (`v40`, which adds the customer builders). Any difference raises `NovaApplyRoleOutdatedError`. The API then returns `role_update`: the stack to update, its template URL, and the parameters to set (`ApplyTemplateUrl` for a one-stack connection).
 
 Constraints to know before changing the role:
 
-- **Size limit.** The inline policy is about 10,201 of 10,240 bytes. New service permissions go in a managed policy in the same stack.
+- **Size limit.** The inline policy is about 10,106 of 10,240 bytes with a 36-character connection ID. New service permissions go in a managed policy in the same stack.
 - **Inline ceiling.** The inline policy ends with `Deny NotAction`, which caps every session of the role. A new service must be on that list, or it is denied even when a managed policy allows it (#898).
 - **Self-read.** Each managed policy must grant `iam:GetPolicy` and `iam:GetPolicyVersion` on itself and be listed in `build_nova_apply_role_inspection_policy`; otherwise the check reports `UNVERIFIABLE` (#897).
+
+## Customer builds
+
+A customer's Dockerfile or npm scripts run in their own account, never DavDeploy's. The deploy role's template creates:
+- two CodeBuild projects, `davdeploy-image-build-<connection>` (privileged, for Docker) and `davdeploy-site-build-<connection>`, with 20-minute build and 15-minute queue timeouts and at most two builds at once;
+- their log groups, kept 14 days;
+- `davdeployBuilder-<connection>`, the projects' role. It may only write those logs.
+
+The builds run in the stack's own region. Setup links leave that region to the customer's console, so `customer_builds.locate_builder` looks in the deploy region first, then in every CodeBuild region.
+
+DavDeploy starts and reads builds from a `davdeploy-build-*` session of the deploy role. The session policy allows only StartBuild, BatchGetBuilds, BatchGetProjects and StopBuild on those two projects, and FilterLogEvents on their logs. The `-Builds-` managed policy holds the same allows, and `codebuild:*` is on the inline ceiling.
+
+The builder receives the repository, the commit, the GitHub App installation token when the repository is private, and one presigned PUT URL for the run's own key in DavDeploy's bucket. DavDeploy verifies the uploaded archive itself.
+
+Completion events stay on the customer's event bus. Each started build therefore queues a delayed worker message (`davdeploy.customer-build-poll`) every 60 seconds until the build ends. After the queue and build timeouts have passed, the run fails with a reason that names the connection stack.
 
 ## Publishing templates
 
