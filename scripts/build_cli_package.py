@@ -11,7 +11,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 SOURCE = Path(__file__).resolve().parents[1] / "apps" / "api" / "src" / "davdeploy"
 MODULES = ("__init__", "cli", "cli_auth", "client", "lifecycle_client", "progress")
 

@@ -3,9 +3,12 @@
 Customers install one small package. It holds only the CLI: not the server, and not the local MCP server.
 
 ```sh
-uv tool install https://github.com/Bepoadewale/davdeploy/releases/download/cli-v1.0.0/davdeploy_cli-1.0.0-py3-none-any.whl
+uv tool install https://github.com/Bepoadewale/davdeploy/releases/download/cli-v1.0.1/davdeploy_cli-1.0.1-py3-none-any.whl
 davdeploy auth login
+davdeploy projects
 ```
+
+`davdeploy projects` lists project ids, which most commands need.
 
 ## Sign in
 

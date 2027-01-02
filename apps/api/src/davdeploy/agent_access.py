@@ -55,7 +55,7 @@ _NO_STORE = {"Cache-Control": "no-store", "Pragma": "no-cache"}
 # connected apps stay on the website: a CLI token cannot reach them.
 _CLI_PATHS = re.compile(
     r"/api/v1/(?:"
-    r"me|workspace/plan-history|audit-events|admin/customer-plan-revisions"
+    r"me|workspace/plan-history|workspace/activity|audit-events|admin/customer-plan-revisions"
     r"|(?:projects|intents|deployment-plans|customer-plan-revisions|customer-plans|generated-plan-runs"
     r"|generated-plan-artifacts|generated-plan-apply-runs|cloud-connections|cloud-execution-runs|environments)"
     r"(?:/.*)?)"

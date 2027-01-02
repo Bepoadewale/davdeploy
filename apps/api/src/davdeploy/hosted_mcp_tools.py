@@ -52,26 +52,8 @@ def review_url(revision_id: Any) -> str:
     return f"{frontend_origin()}/plans/{lifecycle._id(revision_id)}"
 
 
-def _newest(page: Any, count: int = 3) -> Any:
-    items = page.get("items") if isinstance(page, dict) else page
-    return items[:count] if isinstance(items, list) else page
-
-
 def _list_projects(client: ProductApiClient, a: dict[str, Any]) -> Any:
-    offset = max(0, int(a.get("offset") or 0))
-    history = client.request("GET", f"/api/v1/workspace/plan-history?offset={offset}&limit=10")
-    return {
-        "total_projects": history["total_projects"],
-        "projects": [
-            {
-                **entry["project"],
-                "newest_revisions": _newest(entry["revisions"]),
-                "newest_plan_runs": _newest(entry["plan_runs"]),
-                "newest_apply_runs": _newest(entry["apply_runs"]),
-            }
-            for entry in history["projects"]
-        ],
-    }
+    return lifecycle.list_projects(client, int(a.get("offset") or 0))
 
 
 def _start_plan(client: ProductApiClient, a: dict[str, Any]) -> Any:
