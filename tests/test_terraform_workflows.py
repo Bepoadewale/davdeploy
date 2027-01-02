@@ -135,3 +135,28 @@ def test_protected_plan_refuses_a_stale_customer_template_url() -> None:
     assert 'require_current_template "${TF_VAR_nova_apply_role_template_url}" ' \
         "infrastructure/cloudformation/customer-nova-apply-role.yaml" in validation
     assert 'sha256sum "${file}"' in validation
+
+
+def test_migrations_retry_while_aurora_resumes_and_stop_on_any_other_error():
+    """A paused database raises its own error, or SQLAlchemy wraps it (run 53261037173)."""
+    import json
+    import re
+    import shutil
+    import subprocess
+
+    workflow = (ROOT / ".github/workflows/terraform-apply.yml").read_text()
+    rule = re.search(r"if ! jq -e '(.*?)' migration-response\.json", workflow, re.DOTALL).group(1)
+    jq = shutil.which("jq")
+    assert jq
+
+    def retried(kind, message):
+        body = json.dumps({"errorType": kind, "errorMessage": message})
+        return subprocess.run(
+            [jq, "-e", rule], check=False, input=body, text=True, capture_output=True
+        ).returncode == 0
+
+    resuming = "An error occurred (DatabaseResumingException) when calling BeginTransaction"
+    assert retried("DatabaseResumingException", resuming)
+    assert retried("StatementError", resuming)
+    assert not retried("StatementError", "relation does not exist")
+    assert not retried("ProgrammingError", resuming)

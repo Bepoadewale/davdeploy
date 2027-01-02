@@ -145,7 +145,7 @@ jobs:
             fi
 
             if ! jq -e '
-              .errorType == "StatementError"
+              (.errorType == "StatementError" or .errorType == "DatabaseResumingException")
               and (.errorMessage | contains("DatabaseResumingException"))
             ' migration-response.json >/dev/null; then
               echo "Migration Lambda returned a non-retryable failure" >&2
