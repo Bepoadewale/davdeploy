@@ -177,5 +177,5 @@ def test_a_refused_connection_is_a_message_not_a_traceback(monkeypatch, capsys):
     original = cli.ProductApiClient
     monkeypatch.setattr(cli, "ProductApiClient", lambda url, token: original(
         url, token, httpx.Client(transport=httpx.MockTransport(Account()))))
-    assert cli.main(["--api-url", "https://api.example.test", "connect-account", "--account-id", "123456789012"]) == 1
+    assert cli.main(["--api-url", "https://api.example.test", "--token", "token", "connect-account", "--account-id", "123456789012"]) == 1
     assert "deploy role" in capsys.readouterr().err

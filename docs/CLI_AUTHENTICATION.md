@@ -1,36 +1,36 @@
-# DavDeploy CLI authentication
+# DavDeploy CLI
 
-The CLI authenticates a human workspace user with the configured Cognito
-user-pool client, requires the user's authenticator-app code, verifies the
-identity against the DavDeploy API, and stores the resulting session in macOS
-Keychain. Passwords, authenticator codes and bearer tokens are never accepted
-as command-line arguments or printed. AWS operator credentials remain separate
-from DavDeploy workspace authorization.
+Customers install one small package. It holds only the CLI: not the server, and not the local MCP server.
+
+```sh
+uv tool install https://github.com/Bepoadewale/davdeploy/releases/download/cli-v1.0.0/davdeploy_cli-1.0.0-py3-none-any.whl
+davdeploy auth login
+```
 
 ## Sign in
 
-Set the hosted API URL and run the login command from an interactive terminal:
+`davdeploy auth login` opens the website. The person signs in as usual and presses Allow. The CLI never
+sees a password. Over SSH, `davdeploy auth login --no-browser` prints the address instead, and takes the
+return address pasted back. [ADR-017](decisions/ADR-017-agent-access.md) has the design.
 
-```sh
-export DAVDEPLOY_API_URL=https://api.davdeploy.tech
-davdeploy auth login --username you@example.com
-```
+- **Kept in** the system's password store: Keychain, Windows Credential Manager or Secret Service. Where there is none, such as a server, it is a file only the user can read, and the CLI says so.
+- **Access** lasts an hour and is renewed by itself. It ends 90 days after signing in, or after 30 days without use.
+- **Sign out** with `davdeploy auth logout`, or disconnect the CLI on the website under Agents and CLI.
+- `davdeploy auth status` shows the workspace.
 
-The CLI asks for the password and current authenticator-app code using hidden
-prompts. It verifies the identity through `GET /api/v1/me` before storing the
-session. The default Cognito region and public app-client ID target DavDeploy's
-hosted control plane; `DAVDEPLOY_COGNITO_REGION` and
-`DAVDEPLOY_COGNITO_CLIENT_ID` can override them.
+The CLI uses `https://api.davdeploy.tech` unless `DAVDEPLOY_API_URL` says otherwise, and never sends a
+session to a different API. Signed in, it calls the API under `/cli`, which refuses what the CLI has no
+command for: members, credentials, billing, data deletion and connected apps. `DAVDEPLOY_TOKEN` and
+`--token` still go straight to the API, for automation.
 
-After sign-in, normal governed CLI commands use the Keychain session
-automatically when they target the same API URL used at sign-in. The CLI refuses
-to send the saved token to a different API. It refreshes the short-lived
-identity token before a request when needed. Cognito refresh tokens expire; run
-`davdeploy auth login` again after the configured refresh period, currently 30 days.
-Refreshing the short-lived identity token does not extend that 30-day period.
-The existing `--token` and `DAVDEPLOY_TOKEN` overrides remain available for
-automation. Do not put tokens
-in shell history, repository files, issue text or logs.
+A session saved by an older CLI is not used. On a Mac, remove it with
+`security delete-generic-password -s davdeploy-cli-session-v1`.
+
+## Publish a version
+
+Change `VERSION` in `scripts/build_cli_package.py`, merge, then push the tag `cli-v<version>`. The
+`CLI package` workflow installs it on Linux, macOS and Windows before it publishes. Then change the
+address on the website's Agents and CLI page.
 
 ## Review and approve an exact generated plan
 
@@ -49,10 +49,6 @@ or sensitive state. Approval is bound to the immutable manifest digest. DavDeplo
 rechecks the artifact's target, proposal, configuration, provider schema,
 policy, saved-plan and regional pricing evidence; this command does not apply
 infrastructure. Apply remains a separate authorized action with its own gates.
-
-Secure session persistence currently requires macOS Keychain and Swift. On
-other platforms, use an externally provisioned `DAVDEPLOY_TOKEN`; this CLI does
-not store credentials in a plain-text file.
 
 ## Progress while a command waits
 

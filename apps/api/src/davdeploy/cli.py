@@ -1,4 +1,4 @@
-"""Thin operator/developer CLI. It forwards a caller's token to the governed API."""
+"""The davdeploy command line. It forwards a caller's token to the governed API."""
 
 from __future__ import annotations
 
@@ -8,8 +8,8 @@ import os
 import sys
 from typing import Any
 
+from davdeploy import cli_auth
 from davdeploy import lifecycle_client as lifecycle
-from davdeploy.cli_auth import login as cognito_login
 from davdeploy.cli_auth import resolve_token
 from davdeploy.client import ProductApiClient
 from davdeploy.progress import terminal_progress
@@ -18,24 +18,19 @@ CLI_PROTOCOL_VERSION = "v1"
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="davdeploy governed API client")
-    parser.add_argument(
-        "--api-url", default=os.getenv("DAVDEPLOY_API_URL", "http://127.0.0.1:8080")
-    )
+    parser = argparse.ArgumentParser(prog="davdeploy", description="Plan, approve and deploy with DavDeploy.")
+    parser.add_argument("--api-url", default=os.getenv("DAVDEPLOY_API_URL", cli_auth.DEFAULT_API_URL))
     parser.add_argument("--token", default=os.getenv("DAVDEPLOY_TOKEN"))
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     auth = subparsers.add_parser("auth", help="authenticate this CLI with DavDeploy")
     auth_subparsers = auth.add_subparsers(dest="auth_command", required=True)
-    auth_login = auth_subparsers.add_parser("login", help="sign in with password and authenticator code")
-    auth_login.add_argument("--username", default=os.getenv("DAVDEPLOY_USERNAME"))
+    auth_login = auth_subparsers.add_parser("login", help="sign in through your browser")
     auth_login.add_argument(
-        "--cognito-region", default=os.getenv("DAVDEPLOY_COGNITO_REGION", "us-east-1")
+        "--no-browser", action="store_true", help="print the address instead; use this over SSH"
     )
-    auth_login.add_argument(
-        "--cognito-client-id",
-        default=os.getenv("DAVDEPLOY_COGNITO_CLIENT_ID", "5f5f3jq5afh628m4c8csd7rjo5"),
-    )
+    auth_subparsers.add_parser("status", help="show who this CLI is signed in as")
+    auth_subparsers.add_parser("logout", help="sign out and end this CLI's access")
 
     _lifecycle_parsers(subparsers)
 
@@ -535,33 +530,39 @@ def _run_request(
     raise ValueError(f"unknown command: {args.command}")
 
 
+def _auth(args: argparse.Namespace) -> int:
+    try:
+        if args.auth_command == "login":
+            result = cli_auth.login(api_url=args.api_url, open_browser=not args.no_browser)
+        elif args.auth_command == "status":
+            result = cli_auth.status(api_url=args.api_url)
+        else:
+            result = cli_auth.logout()
+    except RuntimeError as error:
+        print(f"davdeploy auth: {error}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print("davdeploy auth: stopped", file=sys.stderr)
+        return 130
+    print(json.dumps(result, indent=2, default=str))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
-    if args.command == "auth" and args.auth_command == "login":
-        try:
-            result = cognito_login(
-                api_url=args.api_url,
-                username=args.username,
-                region=args.cognito_region,
-                client_id=args.cognito_client_id,
-            )
-        except RuntimeError as error:
-            print(f"davdeploy auth: {error}", file=sys.stderr)
-            return 1
-        print(json.dumps(result, indent=2, default=str))
-        return 0
+    if args.command == "auth":
+        return _auth(args)
     try:
         token = resolve_token(args.token, api_url=args.api_url)
     except RuntimeError as error:
         print(f"davdeploy auth: {error}", file=sys.stderr)
         return 1
     if not token:
-        raise SystemExit(
-            "run `davdeploy --api-url https://api.davdeploy.tech auth login` or set DAVDEPLOY_TOKEN"
-        )
+        raise SystemExit("run `davdeploy auth login` or set DAVDEPLOY_TOKEN")
+    api_url = cli_auth.request_url(args.token, args.api_url)
     try:
         with terminal_progress():
-            result = run(args, ProductApiClient(args.api_url, token))
+            result = run(args, ProductApiClient(api_url, token))
     except (RuntimeError, ValueError) as error:
         print(f"davdeploy: {error}", file=sys.stderr)
         return 1
