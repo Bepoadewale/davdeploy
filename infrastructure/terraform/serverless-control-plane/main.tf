@@ -2157,6 +2157,32 @@ resource "aws_apigatewayv2_route" "public_blog_read" {
   target    = "integrations/${aws_apigatewayv2_integration.api.id}"
 }
 
+# AI apps and the CLI carry DavDeploy's own access tokens, not Cognito's, so the gateway cannot
+# check them: the API does, on every call. Discovery, registration and token exchange happen
+# before an app has a token. Approval itself stays behind the JWT-protected $default route.
+locals {
+  agent_access_route_limits = {
+    "GET /.well-known/oauth-protected-resource"     = { burst = 20, rate = 10 }
+    "GET /.well-known/oauth-protected-resource/mcp" = { burst = 20, rate = 10 }
+    "GET /.well-known/oauth-authorization-server"   = { burst = 20, rate = 10 }
+    "POST /oauth/register"                          = { burst = 5, rate = 2 }
+    "POST /oauth/token"                             = { burst = 10, rate = 5 }
+    "POST /oauth/revoke"                            = { burst = 5, rate = 2 }
+    "POST /mcp"                                     = { burst = 20, rate = 10 }
+    "GET /mcp"                                      = { burst = 5, rate = 2 }
+    "DELETE /mcp"                                   = { burst = 5, rate = 2 }
+    "ANY /cli/{proxy+}"                             = { burst = 20, rate = 10 }
+  }
+}
+
+resource "aws_apigatewayv2_route" "agent_access" {
+  for_each = local.agent_access_route_limits
+
+  api_id    = aws_apigatewayv2_api.control_plane.id
+  route_key = each.key
+  target    = "integrations/${aws_apigatewayv2_integration.api.id}"
+}
+
 # An authenticated $default route also captures preflight requests. Explicit OPTIONS routes take
 # precedence and let the API's CORS middleware answer browsers without weakening application routes.
 resource "aws_apigatewayv2_route" "preflight_root" {
@@ -2186,6 +2212,7 @@ resource "aws_apigatewayv2_stage" "default" {
     aws_apigatewayv2_route.nova_exact_plan_apply_input,
     aws_apigatewayv2_route.terraform_state,
     aws_apigatewayv2_route.push_webhook,
+    aws_apigatewayv2_route.agent_access,
   ]
 
   default_route_settings {
@@ -2196,7 +2223,9 @@ resource "aws_apigatewayv2_stage" "default" {
   # These routes trigger email delivery, model work, cloud API calls, or credentials.
   # Gateway enforcement is shared across Lambda instances and happens before application work.
   dynamic "route_settings" {
-    for_each = merge(local.sensitive_api_route_limits, local.push_webhook_route_limits)
+    for_each = merge(
+      local.sensitive_api_route_limits, local.push_webhook_route_limits, local.agent_access_route_limits
+    )
 
     content {
       route_key              = route_settings.key

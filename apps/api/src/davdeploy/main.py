@@ -23,6 +23,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
+from davdeploy.agent_access import DATABASE_FREE_PATHS, agent_router
 from davdeploy.app_settings_service import AppSettingsRoleUpdateRequired
 from davdeploy.db import (
     AuroraDatabaseUnavailable,
@@ -98,6 +99,7 @@ from davdeploy.runner_credentials import router as runner_credentials_router
 from davdeploy.security import (
     IdentityClaims,
     Principal,
+    delegated_principal,
     issue_local_token,
     require_local_fixture_auth,
     verify_identity_token,
@@ -252,6 +254,9 @@ async def validation_error_without_input(
 @app.middleware("http")
 async def apply_api_guardrails(request: Request, call_next):
     """Apply bounded abuse protection, contract metadata and security headers."""
+    if delegated_principal(request) is not None:
+        # agent_access already passed these checks for the outer request and is calling in-process.
+        return await call_next(request)
     request_id = str(uuid4())
     bootstrap_principal = request.headers.get("x-davdeploy-bootstrap-principal")
     plan_role = os.getenv("DAVDEPLOY_NOVA_PLAN_ONLY_ROLE_ARN")
@@ -313,6 +318,7 @@ async def apply_api_guardrails(request: Request, call_next):
             headers={"Retry-After": "60", "X-Request-ID": request_id},
         )
     public_paths = {"/", "/healthz", "/healthz/deep", "/status", "/metrics", "/openapi.json"}
+    public_paths |= DATABASE_FREE_PATHS
     if request.method != "OPTIONS" and request.url.path not in public_paths:
         try:
             await run_in_threadpool(ensure_aurora_ready)
@@ -348,6 +354,7 @@ def product_service(db: Session = Depends(session)) -> ProductService:
 # Runner credential routes must stay registered before /api/v1/terraform-state/{state_id},
 # which would otherwise capture POST /api/v1/terraform-state/credentials.
 app.include_router(runner_credentials_router)
+app.include_router(agent_router)
 
 
 _STATE_LOG = logging.getLogger("davdeploy.terraform_state")
