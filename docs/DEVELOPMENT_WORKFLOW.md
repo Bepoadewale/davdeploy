@@ -50,7 +50,7 @@ After a release is deployed and the read-only hosted environment canary passes,
 prepare one representative customer-plan revision in `SUBMITTED` state. Sign in
 with `davdeploy auth login`, then run `uv run davdeploy-hosted-plan-smoke` with
 that revision ID, a release-candidate idempotency key, and the required
-`PLAN_ONLY_HOSTED_SMOKE` confirmation. The command reuses the signed-in Keychain
+`PLAN_ONLY_HOSTED_SMOKE` confirmation. The command reuses the signed-in CLI
 session, requests one Nova plan, and waits for its review-only artifact. It
 never approves, applies, or destroys a plan.
 

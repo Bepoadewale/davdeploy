@@ -10,7 +10,7 @@ from contextlib import contextmanager
 from typing import Any
 
 from davdeploy import lifecycle_client as lifecycle
-from davdeploy.cli_auth import resolve_token
+from davdeploy.cli_auth import request_url, resolve_token
 from davdeploy.client import ProductApiClient
 from davdeploy.progress import ticking
 
@@ -694,7 +694,7 @@ def main() -> int:
         return 2
     # A signed-in session's token lasts an hour; the server asks for the current one each call.
     provider = token if os.getenv("DAVDEPLOY_TOKEN") else (lambda: resolve_token(None, api_url=api_url))
-    server = davdeployMcp(ProductApiClient(api_url, provider))
+    server = davdeployMcp(ProductApiClient(request_url(os.getenv("DAVDEPLOY_TOKEN"), api_url), provider))
     for line in sys.stdin:
         if not line.strip():
             continue

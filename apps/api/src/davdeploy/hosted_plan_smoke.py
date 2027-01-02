@@ -15,7 +15,7 @@ from collections.abc import Callable
 from typing import Any
 from urllib.parse import urlsplit
 
-from davdeploy.cli_auth import load_session, resolve_token
+from davdeploy.cli_auth import load_session, request_url, resolve_token
 from davdeploy.client import ProductApiClient
 
 TERMINAL_FAILURES = {"FAILED", "RECONCILIATION_REQUIRED", "PLAN_RESULT_RECONCILIATION_REQUIRED"}
@@ -139,7 +139,7 @@ def main() -> None:
     if not token:
         raise SystemExit("Sign in with `davdeploy auth login` before running the hosted smoke.")
 
-    client = ProductApiClient(api_url, token)
+    client = ProductApiClient(request_url(explicit_token, api_url), token)
     try:
         result = run_smoke(
             client,
