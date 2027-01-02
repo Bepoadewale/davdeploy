@@ -21,12 +21,14 @@ class ProductApiClient:
         base_url: str,
         token: str | Callable[[], str | None],
         client: httpx.Client | None = None,
+        retry_delays: tuple[float, ...] = RETRY_DELAYS_SECONDS,
     ):
         self.base_url = base_url.rstrip("/")
         # A callable gives the current token on every request: a long-lived client (the MCP
         # server) outlives one signed-in session token, which the provider refreshes.
         self.token = token
         self.sleep = time.sleep
+        self.retry_delays = retry_delays
         # Planning asks Nova for an architecture, which can take a minute.
         self.client = client or httpx.Client(timeout=180)
 
@@ -59,7 +61,7 @@ class ProductApiClient:
         # A read, a read-only check, or a request with its Idempotency-Key is safe to repeat when
         # the gateway answers 502/503/504 (an API instance busy past API Gateway's 29 s limit).
         repeatable = method == "GET" or idempotent or retry_safe
-        for delay in (*RETRY_DELAYS_SECONDS, None):
+        for delay in (*self.retry_delays, None):
             response = self.client.request(
                 method, f"{self.base_url}{path}", headers=headers, json=payload
             )

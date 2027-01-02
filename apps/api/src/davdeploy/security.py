@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 
 import boto3
 import jwt
-from fastapi import Header, HTTPException
+from fastapi import Header, HTTPException, Request
 
 from davdeploy.db import SessionLocal
 from davdeploy.models import ProductUser
@@ -224,7 +224,21 @@ def configured_verifier() -> IdentityVerifier:
     return LocalIdentityVerifier()
 
 
-def verify_token(authorization: str = Header(...)) -> Principal:
+# Set only by agent_access when it dispatches a request inside this process. A network
+# caller controls headers, never the ASGI scope, so it cannot set or forge this.
+DELEGATED_PRINCIPAL = "davdeploy.delegated_principal"
+
+
+def delegated_principal(request: Request | None) -> Principal | None:
+    """The person an app acts for, on a request agent_access already authorized."""
+    value = request.scope.get(DELEGATED_PRINCIPAL) if request is not None else None
+    return value if isinstance(value, Principal) else None
+
+
+def verify_token(authorization: str = Header(...), request: Request = None) -> Principal:  # type: ignore[assignment]
+    delegated = delegated_principal(request)
+    if delegated is not None:
+        return delegated
     if not authorization.startswith("Bearer "):
         raise HTTPException(401, "bearer token required")
     return configured_verifier().verify(authorization.removeprefix("Bearer "))

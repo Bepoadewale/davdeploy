@@ -10,7 +10,7 @@ The current SQLAlchemy models attach these tables directly to an organization. T
 uses the matching explicit table allowlist in `customer_data_exports.py`; CI requires the list to
 match this inventory and the ORM metadata:
 
-- Identity and workspace: `users`, `workspace_invitations`, `api_credentials`,
+- Identity and workspace: `users`, `workspace_invitations`, `api_credentials`, `agent_grants`, `agent_tokens`,
   `workspace_subscriptions`, `organization_plan_rate_limits`,
   `subscription_operation_admissions`.
 - Product usage and support: `usage_records`, `support_tickets`, `data_lifecycle_requests`,

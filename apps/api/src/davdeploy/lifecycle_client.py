@@ -36,6 +36,20 @@ def start_plan(
 ) -> Json:
     """Repository evidence, intent, architecture plan and its customer review: the web app's New plan."""
     ensure_region_inventory(client, connection_id, region)
+    intent = create_intent(
+        client, project_id=project_id, connection_id=connection_id, repository_url=repository_url, prompt=prompt,
+        region=region, monthly_budget_usd=monthly_budget_usd, environment=environment, availability=availability,
+        workload=workload, data_classification=data_classification, average_rps=average_rps, peak_rps=peak_rps)
+    return finish_plan(client, intent["id"])
+
+
+def create_intent(
+    client: ProductApiClient, *, project_id: str, connection_id: str, repository_url: str, prompt: str,
+    region: str = "us-east-1",
+    monthly_budget_usd: int = 250, environment: str = "production", availability: str = "99.9%",
+    workload: str = "Web application", data_classification: str = "restricted", average_rps: int = 5, peak_rps: int = 20,
+) -> Json:
+    """The first half of a plan: read the repository and record what was asked for."""
     client.request("GET", f"/api/v1/projects/{_id(project_id)}/repository-discovery")
     constraints = (
         f"\n\nExplicit constraints: region={region}; data={data_classification}; monthly budget USD="
@@ -44,8 +58,12 @@ def start_plan(
     )
     body: Json = {"project_id": project_id, "prompt": prompt.strip() + constraints,
                   "source_repository": repository_url, "cloud_connection_id": connection_id}
-    intent = client.request("POST", "/api/v1/intents", body, idempotent=True)
-    plan = client.request("POST", f"/api/v1/intents/{_id(intent['id'])}/plans")
+    return client.request("POST", "/api/v1/intents", body, idempotent=True)
+
+
+def finish_plan(client: ProductApiClient, intent_id: str) -> Json:
+    """The second half: choose the architecture and open it for review."""
+    plan = client.request("POST", f"/api/v1/intents/{_id(intent_id)}/plans")
     return client.request("POST", f"/api/v1/deployment-plans/{_id(plan['id'])}/customer-review")
 
 

@@ -31,6 +31,8 @@ DIRECT_TENANT_TABLES = frozenset(
         "users",
         "workspace_invitations",
         "api_credentials",
+        "agent_grants",
+        "agent_tokens",
         "workspace_subscriptions",
         "organization_plan_rate_limits",
         "subscription_operation_admissions",

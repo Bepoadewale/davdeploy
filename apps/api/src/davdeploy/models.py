@@ -79,6 +79,42 @@ class ApiCredential(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class AgentGrant(Base):
+    """One person's permission for one app (an AI app or the CLI) to act as them in DavDeploy."""
+
+    __tablename__ = "agent_grants"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), index=True)
+    subject: Mapped[str] = mapped_column(String(160), index=True)
+    client_id: Mapped[str] = mapped_column(Text)
+    client_name: Mapped[str] = mapped_column(String(100))
+    client_host: Mapped[str] = mapped_column(String(255))
+    resource: Mapped[str] = mapped_column(String(255))
+    scopes: Mapped[dict] = mapped_column(JSON, default=dict)
+    connected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    window_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    window_calls: Mapped[int] = mapped_column(Integer, default=0)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class AgentToken(Base):
+    """A digest of one code, access token or refresh token. The raw value is never stored."""
+
+    __tablename__ = "agent_tokens"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), index=True)
+    grant_id: Mapped[str] = mapped_column(ForeignKey("agent_grants.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(12))
+    token_digest: Mapped[str] = mapped_column(String(64), unique=True)
+    binding: Mapped[dict] = mapped_column(JSON, default=dict)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class PlanComment(Base):
     __tablename__ = "plan_comments"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
