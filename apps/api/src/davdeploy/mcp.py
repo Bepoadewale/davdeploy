@@ -5,13 +5,17 @@ from __future__ import annotations
 import json
 import os
 import sys
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from typing import Any
 
 from davdeploy import lifecycle_client as lifecycle
 from davdeploy.cli_auth import resolve_token
 from davdeploy.client import ProductApiClient
+from davdeploy.progress import ticking
 
 MCP_TOOL_SCHEMA_VERSION = "v1"
+PROGRESS_INTERVAL_SECONDS = 1.0
 
 TOOL_DEFINITIONS = [
     {
@@ -611,7 +615,36 @@ def _lifecycle_calls(client: ProductApiClient, a: dict[str, Any]) -> dict[str, A
     }
 
 
-def handle_request(server: davdeployMcp, request: dict[str, Any]) -> dict[str, Any] | None:
+def _send(message: dict[str, Any]) -> None:
+    print(json.dumps(message), flush=True)
+
+
+@contextmanager
+def _call_progress(params: dict[str, Any], notify: Callable[[dict[str, Any]], None]) -> Iterator[None]:
+    """Send MCP progress notifications while a tool runs, if the client asked for them."""
+    token = (params.get("_meta") or {}).get("progressToken")
+    if token is None:
+        yield
+        return
+    last = 0
+
+    def report(percent: int) -> None:
+        nonlocal last
+        # The protocol requires each value to be higher than the one before.
+        if percent <= last:
+            return
+        last = percent
+        notify({"jsonrpc": "2.0", "method": "notifications/progress", "params": {
+            "progressToken": token, "progress": percent, "total": 100,
+            "message": f"{params.get('name')} is still running (estimate)"}})
+
+    with ticking(report, PROGRESS_INTERVAL_SECONDS):
+        yield
+
+
+def handle_request(
+    server: davdeployMcp, request: dict[str, Any], notify: Callable[[dict[str, Any]], None] = _send
+) -> dict[str, Any] | None:
     method = request.get("method")
     request_id = request.get("id")
     if method == "notifications/initialized":
@@ -627,7 +660,8 @@ def handle_request(server: davdeployMcp, request: dict[str, Any]) -> dict[str, A
     elif method == "tools/call":
         params = request.get("params", {})
         try:
-            payload = server.call_tool(params["name"], params.get("arguments", {}))
+            with _call_progress(params, notify):
+                payload = server.call_tool(params["name"], params.get("arguments", {}))
             result = {"content": [{"type": "text", "text": json.dumps(payload, default=str)}]}
         except (KeyError, ValueError, RuntimeError) as error:
             result = {"content": [{"type": "text", "text": str(error)}], "isError": True}
@@ -666,7 +700,7 @@ def main() -> int:
             continue
         response = handle_request(server, json.loads(line))
         if response is not None:
-            print(json.dumps(response), flush=True)
+            _send(response)
     return 0
 
 
