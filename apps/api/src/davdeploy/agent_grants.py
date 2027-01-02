@@ -441,6 +441,10 @@ def list_grants(db: Session, principal: Principal) -> list[dict[str, Any]]:
             "name": grant.client_name,
             "host": grant.client_host or None,
             "scopes": [{"name": scope, "text": SCOPE_TEXT[scope]} for scope in grant.scopes["items"]],
+            # What the person may change here. The CLI has one fixed permission.
+            "choices": [] if CLI in grant.scopes["items"] else [
+                {"name": scope, "text": SCOPE_TEXT[scope], "required": scope == READ} for scope in MCP_SCOPES
+            ],
             "connected_at": grant.connected_at,
             "last_used_at": grant.last_used_at,
             "expires_at": grant.expires_at,
@@ -449,7 +453,7 @@ def list_grants(db: Session, principal: Principal) -> list[dict[str, Any]]:
     ]
 
 
-def disconnect(db: Session, principal: Principal, grant_id: str) -> None:
+def _own_grant(db: Session, principal: Principal, grant_id: str) -> AgentGrant:
     grant = db.scalar(
         select(AgentGrant).where(
             AgentGrant.id == grant_id,
@@ -459,6 +463,29 @@ def disconnect(db: Session, principal: Principal, grant_id: str) -> None:
     )
     if grant is None:
         raise KeyError("connected app not found")
+    return grant
+
+
+def change_scopes(db: Session, principal: Principal, grant_id: str, scopes: list[str]) -> None:
+    """Change what a connected AI app may do. Its next call follows the new choice; its end date stays."""
+    grant = _own_grant(db, principal, grant_id)
+    if not _live(grant) or grant.connected_at is None:
+        raise KeyError("connected app not found")
+    if CLI in grant.scopes["items"] or not set(scopes) <= set(MCP_SCOPES):
+        raise ValueError("this app cannot be given that permission")
+    before = list(grant.scopes["items"])
+    after = [scope for scope in MCP_SCOPES if scope == READ or scope in scopes]
+    if after == before:
+        return
+    grant.scopes = {"items": after}
+    record_audit(db, principal, "agent_access.changed", "agent_grant", grant.id, {
+        "app": grant.client_name, "host": grant.client_host or None, "before": before, "scopes": after,
+    })
+    db.commit()
+
+
+def disconnect(db: Session, principal: Principal, grant_id: str) -> None:
+    grant = _own_grant(db, principal, grant_id)
     if grant.revoked_at is None:
         record_audit(db, principal, "agent_access.revoked", "agent_grant", grant.id, {"app": grant.client_name})
         _revoke(db, grant)

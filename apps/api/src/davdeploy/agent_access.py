@@ -194,6 +194,10 @@ class AuthorizationDecision(BaseModel):
     scopes: list[str] = Field(default_factory=list, max_length=10)
 
 
+class PermissionChange(BaseModel):
+    scopes: list[str] = Field(max_length=10)
+
+
 def _read_request(parameters: AuthorizationParameters) -> grants.AuthorizationRequest:
     try:
         return grants.read_authorization_request(parameters.model_dump())
@@ -224,6 +228,22 @@ def connected_apps(
     principal: Principal = Depends(_website_user), db: Session = Depends(session)
 ) -> list[dict[str, Any]]:
     return grants.list_grants(db, principal)
+
+
+@agent_router.put("/api/v1/agent-access/connections/{grant_id}", status_code=204)
+def change_app_permissions(
+    grant_id: str,
+    change: PermissionChange,
+    principal: Principal = Depends(_website_user),
+    db: Session = Depends(session),
+) -> Response:
+    try:
+        grants.change_scopes(db, principal, grant_id, change.scopes)
+    except KeyError as error:
+        raise HTTPException(404, "connected app not found") from error
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    return Response(status_code=204)
 
 
 @agent_router.delete("/api/v1/agent-access/connections/{grant_id}", status_code=204)
