@@ -136,6 +136,36 @@ def replan(client: ProductApiClient, plan_run_id: str) -> Json:
     return client.request("POST", f"/api/v1/generated-plan-runs/{_id(plan_run_id)}/replan", idempotent=True)
 
 
+def _newest(page: Any, count: int = 3) -> Any:
+    items = page.get("items") if isinstance(page, dict) else page
+    return items[:count] if isinstance(items, list) else page
+
+
+def list_projects(client: ProductApiClient, offset: int = 0) -> Json:
+    """Ten projects, newest first, each with its newest revisions, plan runs and apply runs."""
+    history = client.request("GET", f"/api/v1/workspace/plan-history?offset={max(0, offset)}&limit=10")
+    return {
+        "total_projects": history["total_projects"],
+        "projects": [
+            {
+                **entry["project"],
+                "newest_revisions": _newest(entry["revisions"]),
+                "newest_plan_runs": _newest(entry["plan_runs"]),
+                "newest_apply_runs": _newest(entry["apply_runs"]),
+            }
+            for entry in history["projects"]
+        ],
+    }
+
+
+def activity(client: ProductApiClient, environment_id: str | None, limit: int, cursor: str | None) -> Any:
+    """One environment's events, or one page of the workspace's, newest first."""
+    if environment_id:
+        return client.request("GET", f"/api/v1/audit-events?environment_id={_id(environment_id)}")
+    after = f"&cursor={_id(cursor)}" if cursor else ""
+    return client.request("GET", f"/api/v1/workspace/activity?limit={limit}{after}")
+
+
 def lifecycle_status(client: ProductApiClient, project_id: str, revision_id: str | None = None) -> Json:
     """The newest plan runs and apply runs (and the revision), as the plan page shows them."""
     suffix = f"revision_id={_id(revision_id)}&limit=10" if revision_id else "limit=10"

@@ -106,6 +106,30 @@ def test_variables_are_name_value_pairs():
         _run(["set-variables", "--project-id", "p-1", "broken"], recorder)
 
 
+def test_projects_are_listed_with_their_ids_and_newest_work():
+    def answer(request: httpx.Request) -> httpx.Response:
+        assert request.url.raw_path.decode() == "/api/v1/workspace/plan-history?offset=10&limit=10"
+        runs = {"items": [{"id": n} for n in range(5)]}
+        return httpx.Response(200, json={"total_projects": 11, "projects": [
+            {"project": {"id": "p-1", "name": "site"}, "revisions": runs, "plan_runs": runs, "apply_runs": []}]})
+
+    client = ProductApiClient("https://api.example.test", "token", httpx.Client(transport=httpx.MockTransport(answer)))
+    listed = cli.run(cli._parser().parse_args(["projects", "--offset", "10"]), client)
+    assert listed["total_projects"] == 11
+    assert listed["projects"][0]["id"] == "p-1" and listed["projects"][0]["newest_apply_runs"] == []
+    assert len(listed["projects"][0]["newest_plan_runs"]) == 3
+
+
+def test_activity_is_read_a_page_at_a_time():
+    recorder = Recorder()
+    _run(["get-audit-events"], recorder)
+    _run(["get-audit-events", "--limit", "5", "--cursor", "e-1"], recorder)
+    _run(["get-audit-events", "--environment-id", "env-1"], recorder)
+    assert [path for _, path, *_ in recorder.calls] == [
+        "/api/v1/workspace/activity?limit=50", "/api/v1/workspace/activity?limit=5&cursor=e-1",
+        "/api/v1/audit-events?environment_id=env-1"]
+
+
 def test_status_reads_plan_and_apply_runs_for_the_revision():
     recorder = Recorder()
     _run(["lifecycle-status", "--project-id", "p-1", "--revision-id", "rev-1"], recorder)

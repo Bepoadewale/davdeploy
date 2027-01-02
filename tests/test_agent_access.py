@@ -471,6 +471,7 @@ def test_the_cli_uses_the_api_as_the_person(client):
         "name": f"cli-{uuid4().hex[:12]}", "repository_url": "https://github.com/acme/cli-made"})
     assert made.status_code == 201
     assert client.get("/cli/api/v1/workspace/plan-history?limit=1", headers=headers).json()["projects"]
+    assert client.get("/cli/api/v1/workspace/activity?limit=1", headers=headers).json()["items"]
 
 
 @pytest.mark.parametrize("path", [

@@ -56,8 +56,10 @@ def _parser() -> argparse.ArgumentParser:
     environment = subparsers.add_parser("get-environment-status")
     environment.add_argument("--environment-id", required=True)
 
-    audit = subparsers.add_parser("get-audit-events")
+    audit = subparsers.add_parser("get-audit-events", help="workspace activity, newest first, or one environment's")
     audit.add_argument("--environment-id")
+    audit.add_argument("--limit", type=int, default=50, help="workspace events a page, 1 to 200 (default 50)")
+    audit.add_argument("--cursor", help="next_cursor from the previous page")
 
     destroy = subparsers.add_parser("destroy-environment")
     destroy.add_argument("--environment-id", required=True)
@@ -207,6 +209,8 @@ def _lifecycle_parsers(subparsers: Any) -> None:
     command.add_argument("--destroy", action="store_true")
     command = add("replan", help="request a fresh plan for a plan run")
     command.add_argument("--plan-run-id", required=True)
+    command = add("projects", help="your projects and their ids, newest first, ten at a time")
+    command.add_argument("--offset", type=int, default=0, help="how many projects to skip")
     command = add("lifecycle-status", help="newest plan runs and apply runs of a project")
     command.add_argument("--project-id", required=True)
     command.add_argument("--revision-id")
@@ -320,6 +324,8 @@ def _run_lifecycle(args: argparse.Namespace, client: ProductApiClient) -> Any:
         "request-generated-plan": lambda: lifecycle.request_plan(
             client, args.revision_id, "destroy" if args.destroy else "apply"),
         "replan": lambda: lifecycle.replan(client, args.plan_run_id),
+        "projects": lambda: lifecycle.list_projects(client, args.offset),
+        "get-audit-events": lambda: lifecycle.activity(client, args.environment_id, args.limit, args.cursor),
         "lifecycle-status": lambda: lifecycle.lifecycle_status(client, args.project_id, args.revision_id),
         "preflight-generated-plan": lambda: lifecycle.preflight(client, args.artifact_id),
         "apply-generated-plan": lambda: lifecycle.apply_artifact(
@@ -516,9 +522,6 @@ def _run_request(
         return client.request("POST", f"/api/v1/deployment-plans/{args.plan_id}/execute")
     if args.command == "get-environment-status":
         return client.request("GET", f"/api/v1/environments/{args.environment_id}")
-    if args.command == "get-audit-events":
-        suffix = f"?environment_id={args.environment_id}" if args.environment_id else ""
-        return client.request("GET", f"/api/v1/audit-events{suffix}")
     if args.command == "destroy-environment":
         return client.request("POST", f"/api/v1/environments/{args.environment_id}/destroy-plan")
     if args.command == "recommend-optimization":
