@@ -21,6 +21,8 @@ Customers use DavDeploy from a browser, the CLI and their own AI agents. The CLI
 | `davdeploy:plan` | Create projects and plans, change plain settings | On |
 | `davdeploy:deploy` | Deploy or tear down a plan a person has already approved | Off |
 
+A person changes an app's permissions on the website at any time. The next call follows the change, the 90 days do not restart, and Activity records it. An app that lacks a permission is told which one, and may ask the person to sign in again. No app, the CLI included, can change permissions.
+
 No hosted tool can approve anything, take a secret's value, connect or remove an AWS account, change deploy on push, or change who receives spend alerts.
 
 ## Safeguards

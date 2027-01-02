@@ -1576,6 +1576,23 @@
         "title": "OnboardingRequest",
         "type": "object"
       },
+      "PermissionChange": {
+        "properties": {
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 10,
+            "title": "Scopes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "scopes"
+        ],
+        "title": "PermissionChange",
+        "type": "object"
+      },
       "PlanCommentRequest": {
         "properties": {
           "body": {
@@ -2302,6 +2319,55 @@
           }
         },
         "summary": "Disconnect App"
+      },
+      "put": {
+        "operationId": "change_app_permissions_api_v1_agent_access_connections__grant_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "grant_id",
+            "required": true,
+            "schema": {
+              "title": "Grant Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": true,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PermissionChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Change App Permissions"
       }
     },
     "/api/v1/agent-access/decisions": {

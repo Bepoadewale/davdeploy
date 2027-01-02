@@ -347,6 +347,61 @@ def test_a_person_sees_and_disconnects_only_their_own_apps(client):
         item["id"] for item in client.get("/api/v1/agent-access/connections", headers=_person()).json()}
 
 
+def _grant_id(token):
+    with SessionLocal() as db:
+        digest = hashlib.sha256(token.encode()).hexdigest()
+        return db.scalar(select(AgentToken).where(AgentToken.token_digest == digest)).grant_id
+
+
+def _listed(client, grant_id):
+    apps = client.get("/api/v1/agent-access/connections", headers=_person()).json()
+    return next(item for item in apps if item["id"] == grant_id)
+
+
+def test_a_person_changes_what_a_connected_app_may_do(client):
+    client_id, pair = _connect(client)
+    token, grant_id = pair["access_token"], _grant_id(pair["access_token"])
+    path = f"/api/v1/agent-access/connections/{grant_id}"
+    deploy = ("apply_generated_plan", {"artifact_id": "a", "manifest_sha256": "b" * 64})
+    before = _listed(client, grant_id)
+    assert [item["name"] for item in before["choices"]] == list(agent_grants.MCP_SCOPES)
+    assert _call(client, token, *deploy).status_code == 403
+    raised = client.put(path, headers=_person(), json={"scopes": [agent_grants.PLAN, agent_grants.DEPLOY]})
+    assert raised.status_code == 204
+    assert "davdeploy API 4" in _text(_call(client, token, *deploy))  # past the permission, to the missing plan
+    assert client.put(path, headers=_person(), json={"scopes": []}).status_code == 204
+    assert _call(client, token, *deploy).status_code == 403
+    assert _call(client, token, "list_projects").status_code == 200  # reading always stays
+    after = _listed(client, grant_id)
+    assert [item["name"] for item in after["scopes"]] == [agent_grants.READ]
+    assert after["expires_at"] == before["expires_at"]
+    assert _refresh(client, client_id, pair["refresh_token"]).json()["scope"] == agent_grants.READ
+    with SessionLocal() as db:
+        events = list(db.scalars(select(AuditEvent).where(
+            AuditEvent.action == "agent_access.changed", AuditEvent.entity_id == grant_id)))
+    assert len(events) == 2
+
+
+def test_only_the_person_on_the_website_changes_an_apps_permissions(client):
+    _, pair = _connect(client)
+    path = f"/api/v1/agent-access/connections/{_grant_id(pair['access_token'])}"
+    wanted = {"scopes": [agent_grants.DEPLOY]}
+    assert client.put(path, headers=_person("administrator"), json=wanted).status_code == 404
+    assert client.put(path, headers={"Authorization": f"Bearer {pair['access_token']}"}, json=wanted).status_code == 401
+    cli = {"Authorization": f"Bearer {_connect_cli(client)['access_token']}"}
+    assert client.put(f"/cli{path}", headers=cli, json=wanted).status_code == 403
+    assert client.put(path, headers=_person(), json={"scopes": [agent_grants.CLI]}).status_code == 422
+    assert client.delete(path, headers=_person()).status_code == 204
+    assert client.put(path, headers=_person(), json=wanted).status_code == 404
+
+
+def test_the_clis_permission_is_fixed(client):
+    grant_id = _grant_id(_connect_cli(client)["access_token"])
+    assert _listed(client, grant_id)["choices"] == []
+    assert client.put(f"/api/v1/agent-access/connections/{grant_id}", headers=_person(),
+                      json={"scopes": [agent_grants.READ]}).status_code == 422
+
+
 def test_an_approval_never_redeemed_is_not_listed(client):
     _approve(client, _register(client))
     with SessionLocal() as db:
