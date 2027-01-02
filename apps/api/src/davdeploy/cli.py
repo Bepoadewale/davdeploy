@@ -12,6 +12,7 @@ from davdeploy import lifecycle_client as lifecycle
 from davdeploy.cli_auth import login as cognito_login
 from davdeploy.cli_auth import resolve_token
 from davdeploy.client import ProductApiClient
+from davdeploy.progress import terminal_progress
 
 CLI_PROTOCOL_VERSION = "v1"
 
@@ -559,7 +560,8 @@ def main(argv: list[str] | None = None) -> int:
             "run `davdeploy --api-url https://api.davdeploy.tech auth login` or set DAVDEPLOY_TOKEN"
         )
     try:
-        result = run(args, ProductApiClient(args.api_url, token))
+        with terminal_progress():
+            result = run(args, ProductApiClient(args.api_url, token))
     except (RuntimeError, ValueError) as error:
         print(f"davdeploy: {error}", file=sys.stderr)
         return 1

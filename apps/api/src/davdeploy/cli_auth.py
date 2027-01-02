@@ -19,6 +19,7 @@ from botocore import UNSIGNED
 from botocore.config import Config
 
 from davdeploy.client import ProductApiClient
+from davdeploy.progress import terminal_progress
 
 KEYCHAIN_SERVICE = "davdeploy-cli-session-v1"
 KEYCHAIN_ACCOUNT = "active"
@@ -260,11 +261,12 @@ def login(
         raise RuntimeError("A password is required.")
     cognito = boto3.client("cognito-idp", region_name=region)
     try:
-        challenge = cognito.initiate_auth(
-            AuthFlow="USER_PASSWORD_AUTH",
-            ClientId=client_id,
-            AuthParameters={"USERNAME": normalized, "PASSWORD": password},
-        )
+        with terminal_progress("Checking your password"):
+            challenge = cognito.initiate_auth(
+                AuthFlow="USER_PASSWORD_AUTH",
+                ClientId=client_id,
+                AuthParameters={"USERNAME": normalized, "PASSWORD": password},
+            )
     except Exception as error:
         raise RuntimeError("Cognito sign-in failed; check the email and password.") from error
     if challenge.get("ChallengeName") != "SOFTWARE_TOKEN_MFA" or not challenge.get("Session"):
@@ -273,15 +275,16 @@ def login(
         )
     code = getpass.getpass("Authenticator code: ").strip()
     try:
-        response = cognito.respond_to_auth_challenge(
-            ClientId=client_id,
-            ChallengeName="SOFTWARE_TOKEN_MFA",
-            Session=challenge["Session"],
-            ChallengeResponses={
-                "USERNAME": normalized,
-                "SOFTWARE_TOKEN_MFA_CODE": code,
-            },
-        )
+        with terminal_progress("Checking your code"):
+            response = cognito.respond_to_auth_challenge(
+                ClientId=client_id,
+                ChallengeName="SOFTWARE_TOKEN_MFA",
+                Session=challenge["Session"],
+                ChallengeResponses={
+                    "USERNAME": normalized,
+                    "SOFTWARE_TOKEN_MFA_CODE": code,
+                },
+            )
     except Exception as error:
         raise RuntimeError("Cognito could not verify the authenticator code.") from error
     authentication = response.get("AuthenticationResult", {})
@@ -290,7 +293,8 @@ def login(
     if not identity_token or not refresh_token:
         raise RuntimeError("Cognito did not return a complete DavDeploy session.")
     try:
-        ProductApiClient(api_url, identity_token).request("GET", "/api/v1/me")
+        with terminal_progress("Opening your workspace"):
+            ProductApiClient(api_url, identity_token).request("GET", "/api/v1/me")
     except Exception as error:
         status = re.search(r"davdeploy API (\d{3})", str(error))
         suffix = f" (HTTP {status.group(1)})" if status else " (API request failed)"

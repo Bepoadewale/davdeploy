@@ -53,3 +53,7 @@ infrastructure. Apply remains a separate authorized action with its own gates.
 Secure session persistence currently requires macOS Keychain and Swift. On
 other platforms, use an externally provisioned `DAVDEPLOY_TOKEN`; this CLI does
 not store credentials in a plain-text file.
+
+## Progress while a command waits
+
+A command that waits shows an estimated percentage on stderr: a moving bar in a terminal, or a line every 10 seconds in a log or an agent's shell. The JSON result stays alone on stdout. The MCP server sends `notifications/progress` once a second to a client that passes a `progressToken`.
