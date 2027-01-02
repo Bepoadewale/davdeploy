@@ -20,22 +20,6 @@ gate = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gate)
 
 
-class Session:
-    def __init__(self, fail=False):
-        self.fail, self.closed = fail, False
-
-    def execute(self, statement):
-        if self.fail:
-            raise RuntimeError("relation does not exist: arn:aws:secret")
-        return self
-
-    def scalar(self):
-        return 0
-
-    def close(self):
-        self.closed = True
-
-
 class Secrets:
     def __init__(self, denied=()):
         self.denied, self.calls = set(denied), []
@@ -54,7 +38,7 @@ class Clock:
         return self.now
 
 
-def _health(monkeypatch, secrets, session=None, clock=None):
+def _health(monkeypatch, secrets, clock=None):
     monkeypatch.setenv("DAVDEPLOY_GITHUB_APP_CREDENTIAL_SECRET_ARN", "arn:credential")
     monkeypatch.setenv("DAVDEPLOY_GITHUB_APP_OAUTH_SECRET_ARN", "arn:oauth")
     for name in (
@@ -64,7 +48,6 @@ def _health(monkeypatch, secrets, session=None, clock=None):
     ):
         monkeypatch.delenv(name, raising=False)
     return DeepHealth(
-        session_factory=lambda: session or Session(),
         secrets_client=lambda: secrets,
         clock=clock or Clock(),
     )
@@ -73,14 +56,20 @@ def _health(monkeypatch, secrets, session=None, clock=None):
 def test_a_secret_the_role_cannot_read_fails_the_check_without_leaking_its_name(monkeypatch):
     healthy, checks = _health(monkeypatch, Secrets(denied={"arn:oauth"})).run()
     assert not healthy
-    assert checks == {"database": "ok", "github-app-credential": "ok", "github-app-oauth": "failed"}
+    assert checks == {"github-app-credential": "ok", "github-app-oauth": "failed"}
     assert "arn" not in json.dumps(checks)
 
 
-def test_a_database_failure_fails_the_check_and_the_session_is_closed(monkeypatch):
-    session = Session(fail=True)
-    healthy, checks = _health(monkeypatch, Secrets(), session=session).run()
-    assert not healthy and checks["database"] == "failed" and session.closed
+def test_health_checks_never_wake_the_database(monkeypatch):
+    def refuse():
+        raise AssertionError("a health check used the database")
+
+    monkeypatch.setattr(main, "ensure_aurora_ready", refuse)
+    monkeypatch.setattr(main, "DEEP_HEALTH", _health(monkeypatch, Secrets()))
+    client = TestClient(main.app)
+    for path in ("/healthz", "/healthz/deep"):
+        assert client.get(path).status_code == 200
+    assert "sqlalchemy" not in (ROOT / "apps/api/src/davdeploy/deep_health.py").read_text()
 
 
 def test_a_pass_is_cached_briefly_and_a_failure_never(monkeypatch):
@@ -253,7 +242,7 @@ def test_the_apply_workflow_gates_every_apply_even_a_half_finished_one():
     assert "if: always() && steps.apply.outputs.snapshot == 'ready'" in gate_step
     assert "/healthz/deep" in gate_step and "rollback --snapshot" in gate_step
     uptime = (ROOT / "scripts/ops/ensure_uptime_checks.py").read_text()
-    assert '"ResourcePath": "/healthz/deep"' in uptime
+    assert '"ResourcePath": "/healthz",' in uptime and "/healthz/deep" not in uptime
 
 
 def test_the_gate_names_itself_because_cloudflare_refuses_python_urllib():

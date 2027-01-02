@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from davdeploy.domain import InfrastructurePlanDecision, InfrastructurePlanState
 from davdeploy.main import list_customer_plan_revisions
-from davdeploy.models import Organization, ProductUser, Project
+from davdeploy.models import AuditEvent, Organization, ProductUser, Project
 from davdeploy.security import LOCAL_USERS, Principal, issue_local_token, verify_token
 from sqlalchemy import select
 from test_infrastructure_plan_lifecycle import plan_content
@@ -302,3 +302,109 @@ def test_workspace_plan_history_is_tenant_scoped_and_bounded():
     for arguments in ({"limit": 0}, {"limit": 11}, {"offset": -1}):
         with pytest.raises(ValueError):
             service.workspace_plan_history(founder(), **arguments)
+
+
+def test_a_long_review_queue_takes_a_fixed_number_of_queries():
+    from sqlalchemy import event
+
+    service, db = make_service()
+    for index in range(3):
+        submitted_plan(service, f"queue-{index}")
+    statements = []
+
+    @event.listens_for(db.get_bind(), "before_cursor_execute")
+    def _count(_conn, _cursor, statement, *_args):
+        statements.append(statement)
+
+    def load():
+        db.expire_all()
+        statements.clear()
+        return service.admin_infrastructure_plan_revisions(administrator(), "SUBMITTED")
+
+    short = load()
+    few = len(statements)
+    for index in range(3, 20):
+        submitted_plan(service, f"queue-{index}")
+    queue = load()
+    assert len(queue) == len(short) + 17
+    assert queue[0]["project_name"] and queue[0]["decision"] is None
+    assert len(statements) == few == 4  # ids, one batch of plans, decisions, project names
+
+
+def test_workspace_activity_pages_every_event_once_newest_first():
+    service, db = make_service()
+    admin = Principal(administrator().subject, founder().organization_id, "administrator")
+    moment = datetime(2030, 1, 1, tzinfo=UTC)
+    for index in range(25):  # groups of five share a time, so the id breaks the tie
+        db.add(
+            AuditEvent(
+                organization_id=founder().organization_id,
+                actor_subject="founder",
+                action="project.created",
+                entity_type="project",
+                entity_id=f"p-{index}",
+                detail={"n": index},
+                created_at=moment + timedelta(minutes=index // 5),
+            )
+        )
+    db.commit()
+    total = service.workspace_activity(admin)["total"]
+    seen, cursor = [], None
+    while True:
+        page = service.workspace_activity(admin, limit=7, cursor=cursor)
+        seen.extend(page["items"])
+        cursor = page["next_cursor"]
+        if cursor is None:
+            break
+    assert len(seen) == len({item["id"] for item in seen}) == total >= 25
+    times = [item["at"] for item in seen[:25]]
+    assert times == sorted(times, reverse=True)
+    whole = {item["id"]: item for item in service.audit_evidence(admin)}
+    assert {item["id"]: item for item in seen} == whole
+
+
+def test_workspace_activity_is_tenant_scoped_and_bounded():
+    service, db = make_service()
+    submitted_plan(service)
+    event_id = service.workspace_activity(founder())["items"][0]["id"]
+    db.add(Organization(id="other-organization", name="Other"))
+    db.add(ProductUser(subject="other-user", organization_id="other-organization", role="developer"))
+    db.commit()
+    other = Principal("other-user", "other-organization", "developer")
+    assert service.workspace_activity(other) == {"total": 0, "items": [], "next_cursor": None}
+    with pytest.raises(ValueError):  # another tenant's event is not a usable cursor
+        service.workspace_activity(other, cursor=event_id)
+    with pytest.raises(PermissionError):
+        service.workspace_activity(Principal("stranger", founder().organization_id, "developer"))
+    for limit in (0, 201):
+        with pytest.raises(ValueError):
+            service.workspace_activity(founder(), limit=limit)
+
+
+def test_workspace_settings_matches_the_separate_lists_and_their_permissions():
+    service, db = make_service()
+    admin = Principal(administrator().subject, founder().organization_id, "administrator")
+    service.create_support_ticket(admin, "Question", "Body of the question", None)
+    settings = service.workspace_settings(admin)
+    assert settings == {
+        "members": service.list_workspace_members(admin),
+        "invitations": service.invitations.list_for_workspace(admin),
+        "credentials": service.api_credentials(admin),
+        "usage": service.usage_summary(admin),
+        "data_lifecycle": service.data_lifecycle_requests(admin),
+        "support_tickets": service.support_tickets(admin),
+    }
+    assert len(settings["support_tickets"]) == 1
+
+    db.add(
+        ProductUser(
+            subject="settings-member", organization_id=founder().organization_id, role="developer"
+        )
+    )
+    db.commit()
+    member = Principal("settings-member", founder().organization_id, "developer")
+    limited = service.workspace_settings(member)
+    assert limited["members"] and limited["support_tickets"] == []
+    assert limited["invitations"] == limited["credentials"] == limited["data_lifecycle"] == []
+    with pytest.raises(PermissionError):
+        service.workspace_settings(Principal("stranger", founder().organization_id, "developer"))

@@ -2108,8 +2108,7 @@ resource "aws_apigatewayv2_route" "health" {
   target    = "integrations/${aws_apigatewayv2_integration.api.id}"
 }
 
-# The deep check needs no sign-in either: the uptime check and the post-deploy gate
-# call it. Without this route it falls to $default and its JWT authorizer (401).
+# The deep check needs no sign-in either: the post-deploy gate calls it. Without this route it falls to $default and its JWT authorizer (401).
 resource "aws_apigatewayv2_route" "deep_health" {
   api_id    = aws_apigatewayv2_api.control_plane.id
   route_key = "GET /healthz/deep"
