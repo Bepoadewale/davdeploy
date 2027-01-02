@@ -328,7 +328,7 @@ NOVA_PLAN_WORKER_HEARTBEAT_SECONDS = 30
 NOVA_PLAN_MAX_EXPLICIT_RETRIES = 3
 NOVA_PLAN_MAX_REPLANS = 20
 ADMIN_PLAN_QUEUE_LIMIT = 200
-ADMIN_PLAN_QUEUE_BATCH = 10
+ADMIN_PLAN_QUEUE_BATCH = 25
 NOVA_PLAN_UNCERTAIN_ERROR_CODES = frozenset(
     {
         "DISPATCH_UNCERTAIN",
@@ -2190,6 +2190,22 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             ],
         }
 
+    def workspace_settings(self, principal: Principal) -> dict[str, Any]:
+        """Everything the Settings page shows, with the same rules as the separate lists.
+
+        Six requests at once started several API instances, each about three seconds slow.
+        """
+        members = self.list_workspace_members(principal)
+        administrator = self._is_workspace_administrator(principal)
+        return {
+            "members": members,
+            "invitations": self.invitations.list_for_workspace(principal) if administrator else [],
+            "credentials": self.api_credentials(principal) if administrator else [],
+            "usage": self.usage_summary(principal),
+            "data_lifecycle": self.data_lifecycle_requests(principal) if administrator else [],
+            "support_tickets": self.support_tickets(principal),
+        }
+
     def workspace_plan_history(
         self, principal: Principal, *, offset: int = 0, limit: int = 10
     ) -> dict[str, Any]:
@@ -2319,7 +2335,7 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
         rows = self._admin_infrastructure_revision_rows(
             principal, InfrastructurePlanState.SUBMITTED
         )
-        return [self._admin_plan_queue_item(revision, plan) for revision, plan in rows]
+        return self._admin_plan_queue_items(rows)
 
     def admin_infrastructure_plan_revisions(
         self, principal: Principal, state: str | None = None
@@ -2336,7 +2352,7 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             else:
                 normalized = InfrastructurePlanState(state_key)
         rows = self._admin_infrastructure_revision_rows(principal, normalized)
-        items = [self._admin_plan_queue_item(revision, plan) for revision, plan in rows]
+        items = self._admin_plan_queue_items(rows)
         if self_approved_only:
             return [item for item in items if item["is_self_approval"]]
         return items
@@ -2387,24 +2403,53 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             rows.extend(loaded[revision_id] for revision_id in batch if revision_id in loaded)
         return rows
 
-    def _admin_plan_queue_item(
-        self, revision: InfrastructurePlanRevision, plan: InfrastructurePlan
-    ) -> dict[str, Any]:
-        decision = self.db.scalar(
-            select(InfrastructurePlanDecisionRecord).where(
-                InfrastructurePlanDecisionRecord.revision_id == revision.id
+    def _admin_plan_queue_items(
+        self, rows: list[tuple[InfrastructurePlanRevision, InfrastructurePlan]]
+    ) -> list[dict[str, Any]]:
+        """Describe a queue with one query for its decisions and one for its project names."""
+        if not rows:
+            return []
+        decisions = {
+            decision.revision_id: decision
+            for decision in self.db.scalars(
+                select(InfrastructurePlanDecisionRecord).where(
+                    InfrastructurePlanDecisionRecord.revision_id.in_(
+                        [revision.id for revision, _ in rows]
+                    )
+                )
             )
-        )
+        }
+        names = {
+            project_id: name
+            for project_id, name in self.db.execute(
+                select(Project.id, Project.name).where(
+                    Project.id.in_(sorted({plan.project_id for _, plan in rows}))
+                )
+            )
+        }
+        return [
+            self._admin_plan_queue_item(
+                revision, plan, decisions.get(revision.id), names.get(plan.project_id)
+            )
+            for revision, plan in rows
+        ]
+
+    @staticmethod
+    def _admin_plan_queue_item(
+        revision: InfrastructurePlanRevision,
+        plan: InfrastructurePlan,
+        decision: InfrastructurePlanDecisionRecord | None,
+        project_name: str | None,
+    ) -> dict[str, Any]:
         content = revision.content or {}
         target = content.get("target") or {}
         application = content.get("application_analysis") or {}
         policy = content.get("policy_findings") or {}
-        project = self.db.get(Project, plan.project_id)
         return {
             "id": revision.id,
             "plan_id": plan.id,
             "project_id": plan.project_id,
-            "project_name": project.name if project else None,
+            "project_name": project_name,
             "created_at": revision.created_at.isoformat() if revision.created_at else None,
             "title": plan.title,
             "revision": revision.revision_number,
@@ -15298,6 +15343,44 @@ class ProductService(SpendLimitMixin, AppSettingsMixin, OperationsMixin):
             )
         }
         return [self._audit_evidence_item(event, users) for event in events]
+
+    def workspace_activity(
+        self, principal: Principal, *, limit: int = 100, cursor: str | None = None
+    ) -> dict[str, Any]:
+        """One page of the workspace's audit events, newest first."""
+        self.workspace_profile(principal)
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 200:
+            raise ValueError("activity page size must be between 1 and 200")
+        owned = AuditEvent.organization_id == principal.organization_id
+        total = self.db.scalar(select(func.count()).select_from(AuditEvent).where(owned)) or 0
+        query = select(AuditEvent).where(owned)
+        if cursor is not None:
+            anchor = self.db.scalar(select(AuditEvent).where(owned, AuditEvent.id == cursor))
+            if anchor is None:
+                raise ValueError("activity cursor is invalid")
+            query = query.where(
+                or_(
+                    AuditEvent.created_at < anchor.created_at,
+                    and_(AuditEvent.created_at == anchor.created_at, AuditEvent.id < anchor.id),
+                )
+            )
+        events = self.db.scalars(
+            query.order_by(AuditEvent.created_at.desc(), AuditEvent.id.desc()).limit(limit + 1)
+        ).all()
+        page = events[:limit]
+        roles = {
+            subject: role
+            for subject, role in self.db.execute(
+                select(ProductUser.subject, ProductUser.role).where(
+                    ProductUser.organization_id == principal.organization_id
+                )
+            )
+        }
+        return {
+            "total": total,
+            "items": [self._audit_evidence_item(event, roles) for event in page],
+            "next_cursor": page[-1].id if len(events) > limit else None,
+        }
 
     @staticmethod
     def _audit_evidence_item(event: AuditEvent, roles: dict[str, str]) -> dict[str, Any]:

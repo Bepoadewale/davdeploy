@@ -10,6 +10,7 @@ class DataApi:
     exceptions = SimpleNamespace(
         BadRequestException=type("BadRequestException", (Exception,), {}),
         DatabaseErrorException=type("DatabaseErrorException", (Exception,), {}),
+        UnsupportedResultException=type("UnsupportedResultException", (Exception,), {}),
     )
 
     def __init__(self, too_large=False):
@@ -77,6 +78,59 @@ def test_a_large_read_is_paged_inside_a_transaction():
     cursor.execute("SELECT detail FROM audit_events")
     assert cursor.fetchall() == []
     assert api.calls == [("SELECT", None), ("begin", None), ("DECLARE", "tx"), ("FETCH", "tx")]
+
+
+class SizedDataApi(DataApi):
+    """A PostgreSQL cursor behind the Data API's limit on the size of one result."""
+
+    def __init__(self, sizes, limit):
+        super().__init__()
+        self.rows, self.limit, self.position = list(enumerate(sizes)), limit, 0
+
+    def answer(self, rows):
+        if sum(size for _, size in rows) > self.limit:
+            raise self.exceptions.UnsupportedResultException(
+                "The result exceeds the size limit 1 MB."
+            )
+        return {
+            "records": [[{"longValue": index}] for index, _ in rows],
+            "columnMetadata": [{"name": "id", "typeName": "int8"}],
+        }
+
+    def execute_statement(self, **arguments):
+        words = arguments["sql"].split()
+        self.calls.append((words[0], arguments.get("transactionId")))
+        if words[0] == "FETCH":
+            rows = self.rows[self.position : self.position + int(words[1])]
+            self.position += len(rows)
+            return self.answer(rows)
+        if words[0] == "MOVE":
+            assert words[1] == "ABSOLUTE"
+            self.position = int(words[2])
+        return self.answer(self.rows) if words[0] in {"SELECT", "INSERT"} else {}
+
+
+@pytest.mark.parametrize("count", [1, 199, 200, 201, 450, 1000])
+def test_a_read_over_the_size_limit_returns_every_row_once(count):
+    # Large rows at the end make the last, short page the one that has to shrink.
+    sizes = [1] * (count - count // 3) + [9] * (count // 3)
+    cursor = connect(SizedDataApi(sizes, limit=max(9, sum(sizes) // 7))).cursor()
+    cursor.execute("SELECT id FROM audit_events")
+    assert [column.name for column in cursor.description] == ["id"]
+    assert cursor.fetchall() == [(index,) for index in range(count)]
+
+
+def test_one_row_over_the_size_limit_is_an_error():
+    api = SizedDataApi([5], limit=1)
+    with pytest.raises(api.exceptions.UnsupportedResultException):
+        connect(api).cursor().execute("SELECT id FROM audit_events")
+
+
+def test_a_write_with_a_large_result_is_never_repeated():
+    api = SizedDataApi([5, 5], limit=1)
+    with pytest.raises(api.exceptions.UnsupportedResultException):
+        connect(api).cursor().execute("INSERT INTO audit_events SELECT 1 RETURNING id")
+    assert [call for call, _ in api.calls] == ["begin", "INSERT"]
 
 
 @pytest.mark.parametrize(

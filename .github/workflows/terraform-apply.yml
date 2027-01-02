@@ -164,7 +164,7 @@ jobs:
           done
 
       # /healthz stayed green through the 1 January 2027 outage. This gate uses the
-      # endpoint that runs a real query and reads every secret, and restores the
+      # endpoint that reads every secret (it leaves the database alone), and restores the
       # previous code and settings if it fails, even after a half-finished apply.
       - name: Check deep health, and roll back the Lambdas if it fails
         if: always() && steps.apply.outputs.snapshot == 'ready'

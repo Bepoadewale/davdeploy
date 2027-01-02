@@ -7774,6 +7774,73 @@
         "summary": "Model Generation Report"
       }
     },
+    "/api/v1/workspace/activity": {
+      "get": {
+        "description": "List one page of the workspace's audit events, newest first.",
+        "operationId": "workspace_activity_api_v1_workspace_activity_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 36,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": true,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Workspace Activity"
+      }
+    },
     "/api/v1/workspace/invitations": {
       "get": {
         "operationId": "workspace_invitations_api_v1_workspace_invitations_get",
@@ -8106,6 +8173,44 @@
         "summary": "Workspace Plan History"
       }
     },
+    "/api/v1/workspace/settings": {
+      "get": {
+        "description": "Everything the Settings page shows, in one request.",
+        "operationId": "workspace_settings_api_v1_workspace_settings_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": true,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Workspace Settings"
+      }
+    },
     "/healthz": {
       "get": {
         "operationId": "healthz_healthz_get",
@@ -8124,7 +8229,7 @@
     },
     "/healthz/deep": {
       "get": {
-        "description": "Unauthenticated readiness: a real query plus every configured secret.\n\nReturns 503 when any check fails. It names checks, never values or errors.\nThe uptime check and the post-deploy rollback gate use this, not /healthz.",
+        "description": "Unauthenticated readiness: every configured secret, without the database.\n\nReturns 503 when any check fails. It names checks, never values or errors.\nThe post-deploy rollback gate uses this; the uptime check uses /healthz.",
         "operationId": "deep_healthz_healthz_deep_get",
         "responses": {
           "200": {

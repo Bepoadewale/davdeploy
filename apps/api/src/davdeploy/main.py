@@ -312,7 +312,7 @@ async def apply_api_guardrails(request: Request, call_next):
             media_type="application/json",
             headers={"Retry-After": "60", "X-Request-ID": request_id},
         )
-    public_paths = {"/", "/healthz", "/status", "/metrics", "/openapi.json"}
+    public_paths = {"/", "/healthz", "/healthz/deep", "/status", "/metrics", "/openapi.json"}
     if request.method != "OPTIONS" and request.url.path not in public_paths:
         try:
             await run_in_threadpool(ensure_aurora_ready)
@@ -642,10 +642,10 @@ def healthz():
 
 @app.get("/healthz/deep")
 def deep_healthz():
-    """Unauthenticated readiness: a real query plus every configured secret.
+    """Unauthenticated readiness: every configured secret, without the database.
 
     Returns 503 when any check fails. It names checks, never values or errors.
-    The uptime check and the post-deploy rollback gate use this, not /healthz.
+    The post-deploy rollback gate uses this; the uptime check uses /healthz.
     """
     healthy, checks = DEEP_HEALTH.run()
     return JSONResponse(
@@ -1064,6 +1064,34 @@ def workspace_plan_history(
     try:
         return service.workspace_plan_history(principal, offset=offset, limit=limit)
     except (PermissionError, ValueError, KeyError) as error:
+        translate(error)
+
+
+@app.get("/api/v1/workspace/activity")
+def workspace_activity(
+    limit: int = Query(default=100, ge=1, le=200),
+    cursor: str | None = Query(default=None, max_length=36),
+    principal: Principal = Depends(verify_token),
+    service: ProductService = Depends(product_service),
+):
+    """List one page of the workspace's audit events, newest first."""
+    REQUESTS.labels("workspace.activity").inc()
+    try:
+        return service.workspace_activity(principal, limit=limit, cursor=cursor)
+    except (PermissionError, ValueError, KeyError) as error:
+        translate(error)
+
+
+@app.get("/api/v1/workspace/settings")
+def workspace_settings(
+    principal: Principal = Depends(verify_token),
+    service: ProductService = Depends(product_service),
+):
+    """Everything the Settings page shows, in one request."""
+    REQUESTS.labels("workspace.settings").inc()
+    try:
+        return service.workspace_settings(principal)
+    except PermissionError as error:
         translate(error)
 
 
